@@ -1,5 +1,5 @@
 import type { RepoConfig, Worktree, ProcInfo, Workspace, WorkflowStatus, MergeRequest, MergeRequestChange, ReviewDiscussion, ReviewCommit, CodeReview, CodeReviewCounts, CodeReviewRepository, MachineSample, UsageAccount, UsageSummary } from './types';
-import type { RunCommand, SessionMetrics, AgentConnection, ConnectionAgent, HostInfo, SandboxList, SandboxAction, LogPage, LogQuery, FileTreePage, FileList, FileContent, FileMarks, FileWriteBody, FileWriteResult, NavAnswer, HoverAnswer, OutlineAnswer, SearchQuery, SearchAnswer, LspServerId, LspServerStatus, EditorId, EditorsAnswer, OpenInEditorBody, ChatEntry, JarvisMeta, JarvisAgent, JarvisSettings } from './types';
+import type { RunCommand, SessionMetrics, AgentConnection, ConnectionAgent, HostInfo, SandboxList, SandboxAction, LogPage, LogQuery, FileTreePage, FileList, FileContent, FileMarks, FileBlame, FileWriteBody, FileWriteResult, NavAnswer, HoverAnswer, OutlineAnswer, SearchQuery, SearchAnswer, LspServerId, LspServerStatus, EditorId, EditorsAnswer, OpenInEditorBody, ChatEntry, JarvisMeta, JarvisAgent, JarvisSettings } from './types';
 
 /** Per-worktree outcome of a merge-request lookup, as the batch route reports it. */
 export type WorktreeMergeRequests =
@@ -770,6 +770,9 @@ export const api = {
       filesGet<FileContent>(wsId, worktreePath, 'files/read', { path }, remote),
     marks: (wsId: string, worktreePath: string, path: string, remote?: RemoteFilesTarget) =>
       filesGet<FileMarks>(wsId, worktreePath, 'files/marks', { path }, remote),
+    /** Who last changed each line (git blame); empty for a file git doesn't track. */
+    blame: (wsId: string, worktreePath: string, path: string, remote?: RemoteFilesTarget) =>
+      filesGet<FileBlame>(wsId, worktreePath, 'files/blame', { path }, remote),
     /** Replace an existing text file (this machine only). A file that changed
      * since `baseVersion` throws ApiClientError 'CONFLICT' with details { version }. */
     write: (wsId: string, worktreePath: string, body: FileWriteBody) =>

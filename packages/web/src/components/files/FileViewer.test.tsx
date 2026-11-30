@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FileContent, FileMarks } from '../../types';
+import type { FileBlame, FileContent, FileMarks } from '../../types';
 
 type Opts = { doc: string; path: string; language: string | null; onSelection: (s: { from: number; to: number; text: string } | null) => void; onChange?: (text: string) => void };
 const cm = vi.hoisted(() => ({
   opts: null as Opts | null,
-  view: { goToLine: vi.fn(), focus: vi.fn(), step: vi.fn(), setMarks: vi.fn(), setHighlight: vi.fn(), setText: vi.fn(), destroy: vi.fn() },
+  view: { goToLine: vi.fn(), focus: vi.fn(), step: vi.fn(), setMarks: vi.fn(), setBlame: vi.fn(), setHighlight: vi.fn(), setText: vi.fn(), destroy: vi.fn() },
 }));
 vi.mock('./codeView', () => ({
   createCodeView: vi.fn(async (_el: HTMLElement, o: Opts) => { cm.opts = o; return cm.view; }),
@@ -16,6 +16,7 @@ import { __resetBuffers, getBuffer, isDirty } from './buffers';
 
 const TEXT: FileContent = { path: 'src/app.ts', size: 40, binary: false, tooLarge: false, text: 'const a = 1;\nconst b = 2;\n', language: 'typescript', change: 'M' };
 const MARKS: FileMarks = { path: 'src/app.ts', added: [[2, 2]], modified: [[5, 6]], deletedAfter: [] };
+const BLAME: FileBlame = { path: 'src/app.ts', lines: ['h', null], commits: { h: { hash: 'h', author: 'Ann', authorMail: 'a@x', time: 1, summary: 's', message: 's', you: false } } };
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
 
 function show(over: Partial<Parameters<typeof FileViewer>[0]> = {}, file: FileContent = TEXT, marks: FileMarks = MARKS) {
@@ -178,6 +179,22 @@ describe('FileViewer', () => {
     expect(cm.opts!.doc).toBe('changed by an agent\n');
   });
 
+  it('reads the file\'s blame and hands it to the editor, read-only too (a runner)', async () => {
+    const blame = vi.fn(async () => BLAME);
+    show({ blame });
+    await flush();
+    expect(blame).toHaveBeenCalledWith('src/app.ts');
+    expect(cm.view.setBlame).toHaveBeenLastCalledWith(BLAME);
+  });
+
+  it('blame failing still shows the file, with no blame', async () => {
+    show({ blame: vi.fn(async () => { throw new Error('no git'); }) });
+    await flush();
+    expect(cm.opts?.doc).toBe(TEXT.text);
+    expect(cm.view.setBlame).not.toHaveBeenCalledWith(expect.objectContaining({ lines: expect.anything() }));
+    expect(screen.queryByText(/no git/)).toBeNull();
+  });
+
   it('marks failing still shows the file', async () => {
     show({ marks: vi.fn(async () => { throw new Error('no git'); }) });
     await flush();
@@ -262,6 +279,18 @@ describe('FileViewer', () => {
       expect(screen.queryByTestId('conflict-bar')).toBeNull();
       expect(isDirty(getBuffer('/wt', 'src/app.ts'))).toBe(false);
       expect(props.marks).toHaveBeenCalledTimes(2);
+    });
+
+    it('a save re-reads the blame', async () => {
+      const blame = vi.fn(async () => BLAME);
+      show({ write: written(), blame }, V1);
+      await flush();
+      expect(blame).toHaveBeenCalledTimes(1);
+      act(() => cm.opts!.onChange!('mine\n'));
+      const { saveBuffer } = await import('./buffers');
+      await act(async () => { await saveBuffer('/wt', 'src/app.ts'); });
+      await flush();
+      expect(blame).toHaveBeenCalledTimes(2);
     });
 
     it('a failed save says so in fixed words above the code', async () => {
