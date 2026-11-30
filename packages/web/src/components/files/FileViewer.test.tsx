@@ -281,6 +281,39 @@ describe('FileViewer', () => {
       expect(props.marks).toHaveBeenCalledTimes(2);
     });
 
+    it('an older blame landing after a newer one is dropped', async () => {
+      const OLD = { ...BLAME, lines: ['old', null] };
+      const NEW = { ...BLAME, lines: ['new', null] };
+      let first!: (b: typeof BLAME) => void;
+      const blame = vi.fn()
+        .mockImplementationOnce(() => new Promise((r) => { first = r; }))
+        .mockImplementation(async () => NEW);
+      show({ write: written(), blame }, V1);
+      await flush();
+      act(() => cm.opts!.onChange!('mine\n'));
+      const { saveBuffer } = await import('./buffers');
+      await act(async () => { await saveBuffer('/wt', 'src/app.ts'); });
+      await flush();
+      await act(async () => { first(OLD); });
+      await flush();
+      expect(cm.view.setBlame).toHaveBeenLastCalledWith(expect.objectContaining({ lines: ['new', null] }), expect.anything());
+      expect(cm.view.setBlame).not.toHaveBeenCalledWith(expect.objectContaining({ lines: ['old', null] }), expect.anything());
+    });
+
+    it('in a conflict, blame is paired with the disk text it describes, not the old base', async () => {
+      let disk = V1;
+      const read = vi.fn(async () => disk);
+      const blame = vi.fn(async () => ({ ...BLAME }));
+      const { props, rerender } = show({ write: written(), read, blame }, V1);
+      await flush();
+      act(() => cm.opts!.onChange!('mine\n'));
+      disk = { ...V1, text: 'theirs\n', version: 'v2' };
+      rerender(<FileViewer {...props} reloadKey={1} />);
+      await flush();
+      expect(screen.getByTestId('conflict-bar')).toBeInTheDocument();
+      expect(cm.view.setBlame).toHaveBeenLastCalledWith(expect.anything(), 'theirs\n');
+    });
+
     it('a save re-reads the blame', async () => {
       const blame = vi.fn(async () => ({ ...BLAME }));
       show({ write: written(), blame }, V1);

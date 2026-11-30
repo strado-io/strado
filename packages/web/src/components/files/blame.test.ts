@@ -57,6 +57,10 @@ describe('mapBlameLines', () => {
     expect(run('a\nb\n', ['h1', 'h2'], { from: 0, insert: 'x' })).toEqual([null, 'h2']);
     expect(run('a\nb\n', ['h1', 'h2'], { from: 4, insert: 'c\n' })).toEqual(['h1', 'h2', null]);
   });
+  it('deleting the final newline keeps the last line\'s commit; typing on the trailing empty line is uncommitted', () => {
+    expect(run('a\nb\n', ['h1', 'h2'], { from: 3, to: 4 })).toEqual(['h1', 'h2']);
+    expect(run('a\nb\n', ['h1', 'h2'], { from: 4, insert: 'c' })).toEqual(['h1', 'h2', null]);
+  });
   it('deleting line 1 entirely drops it', () => {
     expect(run('a\nb\nc', L, { from: 0, to: 2 })).toEqual(['h2', 'h3']);
   });

@@ -93,6 +93,8 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
   blameRef.current = blame;
   const readBlameRef = useRef(readBlame);
   readBlameRef.current = readBlame;
+  // Only the latest blame request may land (a slow first one can finish after a save's).
+  const blameSeq = useRef(0);
   // A file that isn't UTF-8 is shown, never written (saving would change its
   // bytes); nor is one with mixed line endings (they can't round-trip).
   const mixedEndings = !!file?.text && lineEndings(file.text) === 'mixed';
@@ -129,9 +131,10 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
       .then((m) => { if (live) setMarks(m); })
       .catch(() => { /* no gutter */ });
     if (readBlameRef.current) {
+      const seq = ++blameSeq.current;
       Promise.resolve().then(() => readBlameRef.current!(path))
-        .then((b) => { if (live) setBlame(b); })
-        .catch(() => { if (live) setBlame(null); });
+        .then((b) => { if (live && seq === blameSeq.current) setBlame(b); })
+        .catch(() => { if (live && seq === blameSeq.current) setBlame(null); });
     }
     return () => { live = false; };
     // A new nonce (the same file opened again) or reloadKey re-reads: agents
@@ -139,10 +142,14 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
   }, [path, read, readMarks, nonce, reloadKey]);
 
   const text = file && !file.binary && !file.tooLarge ? (editable ? buf?.text ?? file.text ?? '' : file.text ?? '') : null;
-  // The text a blame describes: what's on disk (the buffer's base when editing).
+  // The text a blame describes: what's on disk — the buffer's base when editing,
+  // except in a conflict, where the base is the old disk text and the last read is the new.
   const fileRef = useRef(file);
   fileRef.current = file;
-  const blameBase = () => (editable ? getBuffer(worktreePath, path)?.base : undefined) ?? fileRef.current?.text ?? undefined;
+  const blameBase = () => {
+    const b = editable ? getBuffer(worktreePath, path) : undefined;
+    return (b && !b.conflict ? b.base : undefined) ?? fileRef.current?.text ?? undefined;
+  };
   // Read-only, the editor is built per text; editing, once per file, and the
   // buffer's changes (a reload, the other pane) go in with setText.
   const docKey = editable ? (text === null ? null : 'live') : text;
@@ -209,7 +216,8 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
     if (!buf?.saved) return;
     let live = true;
     readMarks(path).then((m) => { if (live) setMarks(m); }).catch(() => { /* keeps the old gutter */ });
-    readBlameRef.current?.(path).then((b) => { if (live) setBlame(b); }).catch(() => { /* keeps the old blame */ });
+    const seq = ++blameSeq.current;
+    readBlameRef.current?.(path).then((b) => { if (live && seq === blameSeq.current) setBlame(b); }).catch(() => { /* keeps the old blame */ });
     return () => { live = false; };
   }, [buf?.saved]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { viewRef.current?.setMarks(marks); }, [marks, text]);

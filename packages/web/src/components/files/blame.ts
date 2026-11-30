@@ -33,8 +33,8 @@ export function blameLabel(c: BlameCommit | null, nowMs: number): string {
 export function mapBlameLines(lines: (string | null)[], changes: ChangeSet, oldDoc: Text, newDoc: Text): (string | null)[] {
   // No blame (not in git): nothing to carry, and nothing becomes 'uncommitted'.
   if (!lines.length) return lines;
-  // Sized from the blame, not the editor: the empty line after a final newline has none.
-  const size = Math.max(0, lines.length + newDoc.lines - oldDoc.lines);
+  // Every real line, but not the empty one after a final newline (git has no line there).
+  const size = newDoc.lines - (newDoc.line(newDoc.lines).length === 0 ? 1 : 0);
   const out: (string | null)[] = new Array(size).fill(null);
   const n = Math.min(lines.length, oldDoc.lines);
   for (let i = 1; i <= n; i++) {
