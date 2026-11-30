@@ -184,7 +184,7 @@ describe('FileViewer', () => {
     show({ blame });
     await flush();
     expect(blame).toHaveBeenCalledWith('src/app.ts');
-    expect(cm.view.setBlame).toHaveBeenLastCalledWith(BLAME);
+    expect(cm.view.setBlame).toHaveBeenLastCalledWith(BLAME, TEXT.text);
   });
 
   it('blame failing still shows the file, with no blame', async () => {
@@ -282,7 +282,7 @@ describe('FileViewer', () => {
     });
 
     it('a save re-reads the blame', async () => {
-      const blame = vi.fn(async () => BLAME);
+      const blame = vi.fn(async () => ({ ...BLAME }));
       show({ write: written(), blame }, V1);
       await flush();
       expect(blame).toHaveBeenCalledTimes(1);
@@ -291,6 +291,8 @@ describe('FileViewer', () => {
       await act(async () => { await saveBuffer('/wt', 'src/app.ts'); });
       await flush();
       expect(blame).toHaveBeenCalledTimes(2);
+      // Paired with the text it describes (what was saved), not the live buffer.
+      expect(cm.view.setBlame).toHaveBeenLastCalledWith(expect.objectContaining({ lines: BLAME.lines }), 'mine\n');
     });
 
     it('a failed save says so in fixed words above the code', async () => {

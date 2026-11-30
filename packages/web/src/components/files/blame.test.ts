@@ -45,6 +45,18 @@ describe('mapBlameLines', () => {
   it('a file with no blame stays without blame after an edit', () => {
     expect(run('a\nb', [], { from: 0, insert: 'x' })).toEqual([]);
   });
+  it('deleting a line next to an identical one keeps the survivor\'s own commit, through undo too', () => {
+    const s0 = EditorState.create({ doc: 'a\n}\n}\nz' });
+    const del = s0.update({ changes: { from: 2, to: 4 } });
+    const after = mapBlameLines(['A', 'B', 'C', 'D'], del.changes, s0.doc, del.newDoc);
+    expect(after).toEqual(['A', 'C', 'D']);
+    const undo = del.changes.invert(s0.doc);
+    expect(mapBlameLines(after, undo, del.newDoc, s0.doc)).toEqual(['A', null, 'C', 'D']);
+  });
+  it('a file ending in a newline gets no blame on its empty last line after an edit', () => {
+    expect(run('a\nb\n', ['h1', 'h2'], { from: 0, insert: 'x' })).toEqual([null, 'h2']);
+    expect(run('a\nb\n', ['h1', 'h2'], { from: 4, insert: 'c\n' })).toEqual(['h1', 'h2', null]);
+  });
   it('deleting line 1 entirely drops it', () => {
     expect(run('a\nb\nc', L, { from: 0, to: 2 })).toEqual(['h2', 'h3']);
   });

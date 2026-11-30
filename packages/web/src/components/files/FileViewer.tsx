@@ -139,6 +139,10 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
   }, [path, read, readMarks, nonce, reloadKey]);
 
   const text = file && !file.binary && !file.tooLarge ? (editable ? buf?.text ?? file.text ?? '' : file.text ?? '') : null;
+  // The text a blame describes: what's on disk (the buffer's base when editing).
+  const fileRef = useRef(file);
+  fileRef.current = file;
+  const blameBase = () => (editable ? getBuffer(worktreePath, path)?.base : undefined) ?? fileRef.current?.text ?? undefined;
   // Read-only, the editor is built per text; editing, once per file, and the
   // buffer's changes (a reload, the other pane) go in with setText.
   const docKey = editable ? (text === null ? null : 'live') : text;
@@ -173,7 +177,7 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
         view = v;
         viewRef.current = v;
         v.setMarks(marksRef.current);
-        v.setBlame(blameRef.current);
+        v.setBlame(blameRef.current, blameBase());
         v.setHighlight(highlightRef.current);
         // Edited (or reloaded) while CodeMirror was loading.
         const now = editable ? getBuffer(worktreePath, file.path) : undefined;
@@ -209,7 +213,7 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
     return () => { live = false; };
   }, [buf?.saved]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { viewRef.current?.setMarks(marks); }, [marks, text]);
-  useEffect(() => { viewRef.current?.setBlame(blame); }, [blame]);
+  useEffect(() => { viewRef.current?.setBlame(blame, blameBase()); }, [blame]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { viewRef.current?.setHighlight(highlight); }, [highlight]);
   useEffect(() => {
     if (!askKey || !viewRef.current || appliedAsk.current === askKey) return;

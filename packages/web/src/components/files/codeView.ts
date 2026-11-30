@@ -3,9 +3,9 @@
 // so CodeMirror stays out of the main bundle. Colours come from
 // the app's theme vars (zinc/sky scales, --pane-card), so every preset —
 // GitHub Light included — holds without a hex in sight.
-import { Annotation, EditorState, RangeSetBuilder, type SelectionRange, StateEffect, StateField, Transaction } from '@codemirror/state';
+import { Annotation, ChangeSet, EditorState, Text, RangeSetBuilder, type SelectionRange, StateEffect, StateField, Transaction } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, gutter, highlightActiveLine, hoverTooltip, keymap, lineNumbers } from '@codemirror/view';
+import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, gutter, highlightActiveLine, hoverTooltip, showTooltip, type Tooltip, keymap, lineNumbers } from '@codemirror/view';
 import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { SearchQuery as CmQuery, highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
@@ -82,12 +82,9 @@ const theme = EditorView.theme({
     whiteSpace: 'nowrap', userSelect: 'none', cursor: 'default',
   },
   '.cm-blame-card': {
-    display: 'none', position: 'absolute', left: '0', top: '100%', zIndex: '20', marginTop: '4px',
-    minWidth: '240px', maxWidth: '560px', padding: '8px 10px', fontStyle: 'normal', fontSize: '11px', lineHeight: '1.5',
-    whiteSpace: 'pre-wrap', color: v('zinc-300'), backgroundColor: v('zinc-900'),
-    border: `1px solid ${v('zinc-700')}`, borderRadius: '8px', boxShadow: '0 6px 24px rgb(0 0 0 / 0.35)',
+    minWidth: '240px', maxWidth: '560px', padding: '8px 10px', fontSize: '11px', lineHeight: '1.5',
+    whiteSpace: 'pre-wrap', color: v('zinc-300'), userSelect: 'text',
   },
-  '.cm-blame:hover .cm-blame-card': { display: 'block' },
   '.cm-blame-hash': { fontFamily: 'var(--font-mono)', color: v('sky-400') },
   '.cm-blame-who': { color: v('zinc-200') },
   '.cm-blame-msg': { marginTop: '6px', color: v('zinc-100') },
@@ -170,15 +167,30 @@ const setBlame = StateEffect.define<FileBlame | null>();
 class BlameNote extends WidgetType {
   constructor(readonly hash: string | null, readonly commit: BlameCommit | null, readonly label: string) { super(); }
   eq(other: BlameNote) { return other.hash === this.hash && other.label === this.label; }
-  toDOM() {
+  toDOM(view: EditorView) {
     const el = document.createElement('span');
     el.className = 'cm-blame';
     el.dataset.hash = this.hash ?? '';
     el.textContent = this.label;
-    const c = this.commit;
-    if (c) {
+    if (this.commit) {
+      el.addEventListener('mouseenter', () => view.dispatch({ effects: showCard.of(true) }));
+      el.addEventListener('mouseleave', () => hideCardSoon(view));
+    }
+    return el;
+  }
+  ignoreEvent() { return true; }
+}
+// The card is a CodeMirror tooltip, so it stays inside the window instead of
+// being clipped by the scroller. Leaving the note for the card keeps it up.
+const showCard = StateEffect.define<boolean>();
+const hideCardSoon = (view: EditorView) => setTimeout(() => {
+  if (view.dom.querySelector('.cm-blame:hover, .cm-blame-card:hover')) return;
+  if (view.state.field(cardField, false)) view.dispatch({ effects: showCard.of(false) });
+}, 150);
+const blameCard = (c: BlameCommit, view: EditorView) => {
       const card = document.createElement('div');
       card.className = 'cm-blame-card';
+      card.addEventListener('mouseleave', () => hideCardSoon(view));
       const head = document.createElement('div');
       const hash = document.createElement('span');
       hash.className = 'cm-blame-hash';
@@ -193,12 +205,24 @@ class BlameNote extends WidgetType {
       msg.className = 'cm-blame-msg';
       msg.textContent = c.message;
       card.append(head, when, msg);
-      el.append(card);
+      return card;
+};
+const cardField = StateField.define<Tooltip | null>({
+  create: () => null,
+  update: (value, tr) => {
+    for (const e of tr.effects) {
+      if (!e.is(showCard)) continue;
+      if (!e.value) return null;
+      const { blame } = tr.state.field(blameField);
+      const line = tr.state.doc.lineAt(tr.state.selection.main.head);
+      const hash = blame?.lines[line.number - 1];
+      const c = hash ? blame!.commits[hash] : undefined;
+      return c ? { pos: line.to, above: false, create: (view) => ({ dom: blameCard(c, view) }) } : null;
     }
-    return el;
-  }
-  ignoreEvent() { return true; }
-}
+    return value && (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setBlame))) ? null : value;
+  },
+  provide: (f) => showTooltip.from(f),
+});
 const blameNote = (state: EditorState, blame: BlameState): DecorationSet => {
   if (!blame || !blame.lines.length) return Decoration.none;
   const line = state.doc.lineAt(state.selection.main.head);
@@ -258,13 +282,22 @@ export type CodeView = {
   step(dir: 1 | -1): number | null;
   setMarks(marks: FileMarks | null): void;
   /** Who last changed each line (null clears); shown for the cursor line. */
-  setBlame(blame: FileBlame | null): void;
+  setBlame(blame: FileBlame | null, base?: string): void;
   /** Mark every match of a ⌘⇧F query (null clears). */
   setHighlight(q: SearchQuery | null): void;
   /** Replace the text (a reload, or the same file edited in the other pane); not an edit of this view's. */
   setText(text: string): void;
   destroy(): void;
 };
+
+/** How much two texts share at the start (`from`) and, after that, at the end (`end`). */
+function sameEnds(a: string, b: string): { from: number; end: number } {
+  let from = 0;
+  while (from < a.length && from < b.length && a.charCodeAt(from) === b.charCodeAt(from)) from++;
+  let end = 0;
+  while (end < a.length - from && end < b.length - from && a.charCodeAt(a.length - 1 - end) === b.charCodeAt(b.length - 1 - end)) end++;
+  return { from, end };
+}
 
 // Text set from outside (setText): not reported back as an edit.
 const external = Annotation.define<boolean>();
@@ -350,6 +383,7 @@ export async function createCodeView(parent: HTMLElement, o: {
         lineNumbers(),
         marksField.init(() => o.marks),
         blameField,
+        cardField,
         highlightField,
         changeGutter,
         highlightActiveLine(),
@@ -392,6 +426,18 @@ export async function createCodeView(parent: HTMLElement, o: {
     }),
   });
 
+  // Blame describes `base` (the saved text): carried onto the editor's text, so
+  // unsaved edits are uncommitted and the lines under them keep their commits.
+  function blameOnDoc(blame: FileBlame | null, base?: string): FileBlame | null {
+    if (!blame || base == null || !blame.lines.length) return blame;
+    const sep = view.state.lineBreak;
+    const from0 = sep === '\n' ? base : base.split(sep).join('\n');
+    const cur = view.state.doc.toString();
+    if (cur === from0) return blame;
+    const { from, end } = sameEnds(from0, cur);
+    const changes = ChangeSet.of({ from, to: from0.length - end, insert: cur.slice(from, cur.length - end) }, from0.length);
+    return { ...blame, lines: mapBlameLines(blame.lines, changes, Text.of(from0.split('\n')), view.state.doc) };
+  }
   if (o.blame) view.dispatch({ effects: setBlame.of(o.blame) });
   registerSelection(view.dom, () => { const { from, to } = view.state.selection.main; return view.state.sliceDoc(from, to); });
   return {
@@ -400,7 +446,7 @@ export async function createCodeView(parent: HTMLElement, o: {
     cursor: () => posOf(view.state.selection.main.head),
     step,
     setMarks: (marks) => view.dispatch({ effects: setMarks.of(marks) }),
-    setBlame: (blame) => view.dispatch({ effects: setBlame.of(blame) }),
+    setBlame: (blame, base) => view.dispatch({ effects: setBlame.of(blameOnDoc(blame, base)) }),
     setHighlight: (q) => view.dispatch({ effects: setHighlight.of(q) }),
     setText: (text) => {
       // Compared and diffed with "\n" breaks, where an offset is a document
@@ -410,10 +456,7 @@ export async function createCodeView(parent: HTMLElement, o: {
       const next = sep === '\n' ? text : text.split(sep).join('\n');
       if (cur === next) return;
       // Only the part that differs, so the cursor and scroll stay where they were.
-      let from = 0;
-      while (from < cur.length && from < next.length && cur.charCodeAt(from) === next.charCodeAt(from)) from++;
-      let end = 0;
-      while (end < cur.length - from && end < next.length - from && cur.charCodeAt(cur.length - 1 - end) === next.charCodeAt(next.length - 1 - end)) end++;
+      const { from, end } = sameEnds(cur, next);
       const insert = next.slice(from, next.length - end);
       view.dispatch({
         changes: { from, to: cur.length - end, insert: sep === '\n' ? insert : insert.split('\n').join(sep) },
