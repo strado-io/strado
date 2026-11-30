@@ -1,6 +1,6 @@
 // The editor's line blame: how long ago, the cursor-line label, and keeping
 // each line's commit attached to it while the buffer is edited.
-import type { ChangeSet, Text } from '@codemirror/state';
+import { type ChangeSet, MapMode, type Text } from '@codemirror/state';
 import type { BlameCommit } from '../../types';
 
 const UNITS: [number, string][] = [
@@ -33,15 +33,19 @@ export function blameLabel(c: BlameCommit | null, nowMs: number): string {
 export function mapBlameLines(lines: (string | null)[], changes: ChangeSet, oldDoc: Text, newDoc: Text): (string | null)[] {
   // No blame (not in git): nothing to carry, and nothing becomes 'uncommitted'.
   if (!lines.length) return lines;
-  const out: (string | null)[] = new Array(newDoc.lines).fill(null);
+  // Sized from the blame, not the editor: the empty line after a final newline has none.
+  const size = Math.max(0, lines.length + newDoc.lines - oldDoc.lines);
+  const out: (string | null)[] = new Array(size).fill(null);
   const n = Math.min(lines.length, oldDoc.lines);
   for (let i = 1; i <= n; i++) {
     const hash = lines[i - 1];
     if (!hash) continue;
     const old = oldDoc.line(i);
-    const pos = changes.mapPos(old.from, 1);
+    // A deleted line maps nowhere (TrackAfter), so it can't land on an identical neighbour.
+    const pos = changes.mapPos(old.from, 1, MapMode.TrackAfter);
+    if (pos === null) continue;
     const now = newDoc.lineAt(pos);
-    if (now.from === pos && now.text === old.text && out[now.number - 1] === null) out[now.number - 1] = hash;
+    if (now.number <= size && now.from === pos && now.text === old.text && out[now.number - 1] === null) out[now.number - 1] = hash;
   }
   return out;
 }

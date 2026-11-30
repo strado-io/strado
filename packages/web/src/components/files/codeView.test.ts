@@ -1,6 +1,6 @@
 // A smoke test with the real CodeMirror in jsdom: the lazy module builds a
 // read-only view with line numbers, the change gutter, and n/p navigation.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { EditorView } from '@codemirror/view';
 import { createCodeView } from './codeView';
 
@@ -142,6 +142,12 @@ describe('codeView (real CodeMirror)', () => {
     view.destroy();
   });
   it('shows the cursor line\'s blame at its end, with the full commit on hover; uncommitted and no-blame cases', async () => {
+    // jsdom can't measure text; the tooltip only needs some rect to place itself.
+    const rect = { x: 0, y: 0, top: 0, left: 0, right: 10, bottom: 10, width: 10, height: 10, toJSON: () => ({}) };
+    const proto = Range.prototype as unknown as Record<string, unknown>;
+    proto.getClientRects = () => Object.assign([rect], { item: () => rect });
+    proto.getBoundingClientRect = () => rect;
+    onTestFinished(() => { delete proto.getClientRects; delete proto.getBoundingClientRect; });
     const parent = document.createElement('div');
     document.body.append(parent);
     const h1 = '1'.repeat(40);
@@ -163,18 +169,38 @@ describe('codeView (real CodeMirror)', () => {
     expect(notes()).toHaveLength(1);
     const note = notes()[0]!;
     expect(note.textContent).toContain('Bob, 1 hour ago · second');
-    const card = note.querySelector('.cm-blame-card')!;
+    expect(note.querySelector('.cm-blame-card')).toBeNull();
+    note.dispatchEvent(new MouseEvent('mouseenter'));
+    // The tooltip mounts on CodeMirror's next measure (an animation frame).
+    await new Promise((r) => setTimeout(r, 50));
+    const card = parent.querySelector('.cm-tooltip.cm-blame-card')!;
+    expect(card).not.toBeNull();
     expect(card.textContent).toContain('the long story');
     expect(card.textContent).toContain(h2.slice(0, 8));
     expect(card.textContent).toContain('bob@x');
     view.goToLine(4);
     expect(notes()).toHaveLength(1);
     expect(notes()[0]!.textContent).toBe('You · Uncommitted changes');
+    expect(parent.querySelector('.cm-blame-card')).toBeNull();
     view.setBlame(null);
     expect(notes()).toHaveLength(0);
     view.setBlame({ path: 'x.txt', lines: [], commits: {} });
     view.goToLine(1);
     expect(notes()).toHaveLength(0);
+    view.destroy();
+  });
+  it('blame for the saved text lands on the right lines of a buffer with unsaved edits', async () => {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const h = 'h'.repeat(40);
+    const view = await createCodeView(parent, { doc: 'new\na\nb', path: 'x.txt', language: null, marks: null, onSelection: () => {} });
+    view.setBlame({ path: 'x.txt', lines: [h, h], commits: { [h]: { hash: h, author: 'Ann', authorMail: 'a@x', time: 1, summary: 'old', message: 'old', you: false } } }, 'a\nb');
+    view.goToLine(1);
+    expect(parent.querySelector('.cm-blame')!.textContent).toBe('You · Uncommitted changes');
+    view.goToLine(2);
+    expect(parent.querySelector('.cm-blame')!.textContent).toContain('Ann');
+    view.goToLine(3);
+    expect(parent.querySelector('.cm-blame')!.textContent).toContain('Ann');
     view.destroy();
   });
 });
