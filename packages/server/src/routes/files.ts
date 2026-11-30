@@ -6,7 +6,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
 import { assertPathUnder } from '../paths.js';
-import { listFiles, readFile, readMarks, readTree, writeFile } from '../services/files/files.js';
+import { listFiles, readBlame, readFile, readMarks, readTree, writeFile } from '../services/files/files.js';
 import { FILES_LIMITS, FILES_ROUTES } from '../services/files/types.js';
 import { searchFiles } from '../services/files/search.js';
 import type { LspManager } from '../services/lsp/manager.js';
@@ -78,6 +78,11 @@ export async function registerFilesRoutes(app: FastifyInstance, lsp?: Pick<LspMa
   app.get<{ Params: Params }>(FILES_ROUTES.marks, async (req) => {
     const { path } = PathQuery.parse(req.query);
     return readMarks(await resolveTarget(req), path);
+  });
+
+  app.get<{ Params: Params }>(FILES_ROUTES.blame, async (req) => {
+    const { path } = PathQuery.parse(req.query);
+    return readBlame(await resolveTarget(req), path);
   });
 
   // ⌘⇧F (and the fallback for code navigation): rg or git grep, capped.

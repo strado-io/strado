@@ -73,6 +73,30 @@ export type FileMarks = {
   deletedAfter: number[];
 };
 
+/**
+ * GET FILES_ROUTES.blame?path=<rel> — who last changed each line of the
+ * working copy (`git blame --porcelain`). Empty (no lines) for a file git
+ * does not track, outside a repo, binary, or over FILES_LIMITS.readBytes.
+ */
+export type BlameCommit = {
+  hash: string;
+  author: string;
+  authorMail: string;
+  /** Unix seconds. */
+  time: number;
+  summary: string;
+  /** The full commit message (the summary when it could not be read). */
+  message: string;
+  /** Authored with this repo's user.email. */
+  you: boolean;
+};
+export type FileBlame = {
+  path: string;
+  /** Index = line - 1: the commit hash, or null for an uncommitted line. */
+  lines: (string | null)[];
+  commits: Record<string, BlameCommit>;
+};
+
 export const FILES_LIMITS = {
   treeEntries: 2000,
   listFiles: 50_000,
@@ -85,6 +109,7 @@ export const FILES_ROUTES = {
   list: '/worktrees/:encodedPath/files/list',
   read: '/worktrees/:encodedPath/files/read',
   marks: '/worktrees/:encodedPath/files/marks',
+  blame: '/worktrees/:encodedPath/files/blame',
   /** POST FileWriteBody → FileWriteResult (200) | 409 FileWriteConflict.
    * Behind assertLocalHub. Same path rules as read, plus: the file must exist,
    * be a regular text file within FILES_LIMITS.readBytes, and stay within it. */
