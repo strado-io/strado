@@ -9,6 +9,8 @@ import path from 'node:path';
 import { AppError } from '../../errors.js';
 import {
   FILES_LIMITS,
+  type BlameCommit,
+  type FileBlame,
   type FileChange,
   type FileContent,
   type FileList,
@@ -418,4 +420,89 @@ export async function readMarks(root: string, relIn: string): Promise<FileMarks>
   // No HEAD yet (a fresh repo): everything in the file is new.
   if (r.code !== 0) return allAdded();
   return parseMarks(rel, r.stdout);
+}
+
+const ZERO_HASH = /^0{40}$/;
+const BLAME_MESSAGES_MAX = 500;
+
+/** `git blame --porcelain` → the commit behind each final line. */
+export function parseBlame(rel: string, porcelain: string): FileBlame {
+  const out: FileBlame = { path: rel, lines: [], commits: {} };
+  const seen = new Map<string, BlameCommit>();
+  let cur: BlameCommit | null = null;
+  let line = 0;
+  for (const row of porcelain.split('\n')) {
+    if (row.startsWith('\t')) {
+      if (cur && line > 0) out.lines[line - 1] = ZERO_HASH.test(cur.hash) ? null : cur.hash;
+      continue;
+    }
+    const head = /^([0-9a-f]{40}) \d+ (\d+)(?: \d+)?$/.exec(row);
+    if (head) {
+      const hash = head[1]!;
+      line = Number(head[2]);
+      cur = seen.get(hash) ?? null;
+      if (!cur) {
+        cur = { hash, author: '', authorMail: '', time: 0, summary: '', message: '', you: false };
+        seen.set(hash, cur);
+      }
+      continue;
+    }
+    if (!cur) continue;
+    const sp = row.indexOf(' ');
+    const key = sp < 0 ? row : row.slice(0, sp);
+    const val = sp < 0 ? '' : row.slice(sp + 1);
+    if (key === 'author') cur.author = val;
+    else if (key === 'author-mail') cur.authorMail = val.replace(/^<|>$/g, '');
+    else if (key === 'author-time') cur.time = Number(val) || 0;
+    else if (key === 'summary') cur.summary = cur.message = val;
+  }
+  for (let i = 0; i < out.lines.length; i++) if (out.lines[i] === undefined) out.lines[i] = null;
+  for (const [hash, c] of seen) if (!ZERO_HASH.test(hash)) out.commits[hash] = c;
+  return out;
+}
+
+export async function readBlame(root: string, relIn: string): Promise<FileBlame> {
+  const rel = safeRel(relIn);
+  if (!rel) throw new AppError('VALIDATION', 'path is required');
+  const none: FileBlame = { path: rel, lines: [], commits: {} };
+  let real: string;
+  try {
+    ({ real } = await resolveInside(root, rel));
+  } catch (err) {
+    if (err instanceof AppError && err.code === 'NOT_FOUND') return none;
+    throw err;
+  }
+  const stat = await fs.stat(real);
+  if (!stat.isFile()) throw new AppError('VALIDATION', 'not a file');
+  if (stat.size > FILES_LIMITS.readBytes) return none;
+  const fh = await fs.open(real, 'r');
+  try {
+    const sniff = Buffer.alloc(Math.min(BINARY_SNIFF, stat.size));
+    await fh.read(sniff, 0, sniff.length, 0);
+    if (isBinary(sniff)) return none;
+  } finally {
+    await fh.close();
+  }
+  const st = await gitStatus(root, rel, true);
+  if (!st || changeFor(st, rel, 'file') === '?') return none;
+  const r = await runGit(root, ['blame', '--porcelain', '--', rel]);
+  if (r.code !== 0) return none;
+  const blame = parseBlame(rel, r.stdout);
+  const hashes = Object.keys(blame.commits).slice(0, BLAME_MESSAGES_MAX);
+  const [show, me] = await Promise.all([
+    hashes.length ? runGit(root, ['show', '-s', '--no-color', '--format=%H%x00%B%x1e', ...hashes]) : null,
+    runGit(root, ['config', 'user.email']),
+  ]);
+  if (show?.code === 0) {
+    for (const rec of show.stdout.split('\x1e')) {
+      const nul = rec.indexOf('\0');
+      if (nul < 0) continue;
+      const c = blame.commits[rec.slice(0, nul).trim()];
+      const msg = rec.slice(nul + 1).replace(/\s+$/, '');
+      if (c && msg) c.message = msg;
+    }
+  }
+  const myMail = me.code === 0 ? me.stdout.trim().toLowerCase() : '';
+  if (myMail) for (const c of Object.values(blame.commits)) c.you = c.authorMail.toLowerCase() === myMail;
+  return blame;
 }
