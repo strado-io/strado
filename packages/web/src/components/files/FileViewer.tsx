@@ -9,7 +9,7 @@
 // keeps the history); hover and the outline are this file's own.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { FileAskContext, FileContent, FileMarks, FileWriteBody, FileWriteResult, HoverAnswer, OutlineAnswer, SearchQuery } from '../../types';
+import type { FileAskContext, FileBlame, FileContent, FileMarks, FileWriteBody, FileWriteResult, HoverAnswer, OutlineAnswer, SearchQuery } from '../../types';
 import { editBuffer, getBuffer, openBuffer, reloadBuffer, saveBuffer, useBuffer } from './buffers';
 import { lineEndings } from './lineEndings';
 import { OutlinePanel } from './OutlinePanel';
@@ -24,7 +24,7 @@ const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
 /** A place in a file, 1-based. */
 export type FileAt = { path: string; line: number; col: number };
 
-export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, read, marks: readMarks, write, readOnlyWhy, highlight = null, onAskAgent, onNavigate, onCursor, hover, outline, headerStart, headerEnd, headerSlot, onMissing }: {
+export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, read, marks: readMarks, blame: readBlame, write, readOnlyWhy, highlight = null, onAskAgent, onNavigate, onCursor, hover, outline, headerStart, headerEnd, headerSlot, onMissing }: {
   worktreePath: string;
   path: string;
   /** Scroll here (1-based) once loaded; a new `nonce` asks again. */
@@ -35,6 +35,8 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
   reloadKey?: number;
   read: (path: string) => Promise<FileContent>;
   marks: (path: string) => Promise<FileMarks>;
+  /** Who last changed each line, for the cursor line's note. Without it, no blame. */
+  blame?: (path: string) => Promise<FileBlame>;
   /** Editing: writes the file (this machine only). Without it the file is read-only. */
   write?: (body: FileWriteBody) => Promise<FileWriteResult>;
   /** Why it is read-only, for the hint's tooltip (a runner's worktree). */
@@ -60,6 +62,7 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
 }) {
   const [file, setFile] = useState<FileContent | null>(null);
   const [marks, setMarks] = useState<FileMarks | null>(null);
+  const [blame, setBlame] = useState<FileBlame | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
   const [editorFailed, setEditorFailed] = useState(false);
@@ -86,6 +89,12 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
   const highlightRef = useRef(highlight);
   highlightRef.current = highlight;
   marksRef.current = marks;
+  const blameRef = useRef<FileBlame | null>(null);
+  blameRef.current = blame;
+  const readBlameRef = useRef(readBlame);
+  readBlameRef.current = readBlame;
+  // Only the latest blame request may land (a slow first one can finish after a save's).
+  const blameSeq = useRef(0);
   // A file that isn't UTF-8 is shown, never written (saving would change its
   // bytes); nor is one with mixed line endings (they can't round-trip).
   const mixedEndings = !!file?.text && lineEndings(file.text) === 'mixed';
@@ -100,7 +109,7 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
     // A new path starts blank; a re-read of the same one keeps the old copy up until the new one lands.
     if (shownPath.current !== path) {
       shownPath.current = path;
-      setFile(null); setMarks(null); setError(null); setSelection(null);
+      setFile(null); setMarks(null); setBlame(null); setError(null); setSelection(null);
     }
     Promise.resolve().then(() => read(path))
       .then((f) => {
@@ -121,12 +130,26 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
     Promise.resolve().then(() => readMarks(path))
       .then((m) => { if (live) setMarks(m); })
       .catch(() => { /* no gutter */ });
+    if (readBlameRef.current) {
+      const seq = ++blameSeq.current;
+      Promise.resolve().then(() => readBlameRef.current!(path))
+        .then((b) => { if (live && seq === blameSeq.current) setBlame(b); })
+        .catch(() => { if (live && seq === blameSeq.current) setBlame(null); });
+    }
     return () => { live = false; };
     // A new nonce (the same file opened again) or reloadKey re-reads: agents
     // change files all the time and an old copy is worse than a reload.
   }, [path, read, readMarks, nonce, reloadKey]);
 
   const text = file && !file.binary && !file.tooLarge ? (editable ? buf?.text ?? file.text ?? '' : file.text ?? '') : null;
+  // The text a blame describes: what's on disk — the buffer's base when editing,
+  // except in a conflict, where the base is the old disk text and the last read is the new.
+  const fileRef = useRef(file);
+  fileRef.current = file;
+  const blameBase = () => {
+    const b = editable ? getBuffer(worktreePath, path) : undefined;
+    return (b && !b.conflict ? b.base : undefined) ?? fileRef.current?.text ?? undefined;
+  };
   // Read-only, the editor is built per text; editing, once per file, and the
   // buffer's changes (a reload, the other pane) go in with setText.
   const docKey = editable ? (text === null ? null : 'live') : text;
@@ -144,6 +167,7 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
         path: file.path,
         language: file.language,
         marks: marksRef.current,
+        blame: blameRef.current,
         onSelection: (s) => {
           if (s) cursorLine.current = s.from;
           setSelection(s);
@@ -160,6 +184,7 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
         view = v;
         viewRef.current = v;
         v.setMarks(marksRef.current);
+        v.setBlame(blameRef.current, blameBase());
         v.setHighlight(highlightRef.current);
         // Edited (or reloaded) while CodeMirror was loading.
         const now = editable ? getBuffer(worktreePath, file.path) : undefined;
@@ -191,9 +216,12 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
     if (!buf?.saved) return;
     let live = true;
     readMarks(path).then((m) => { if (live) setMarks(m); }).catch(() => { /* keeps the old gutter */ });
+    const seq = ++blameSeq.current;
+    readBlameRef.current?.(path).then((b) => { if (live && seq === blameSeq.current) setBlame(b); }).catch(() => { /* keeps the old blame */ });
     return () => { live = false; };
   }, [buf?.saved]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { viewRef.current?.setMarks(marks); }, [marks, text]);
+  useEffect(() => { viewRef.current?.setBlame(blame, blameBase()); }, [blame]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { viewRef.current?.setHighlight(highlight); }, [highlight]);
   useEffect(() => {
     if (!askKey || !viewRef.current || appliedAsk.current === askKey) return;

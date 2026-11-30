@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { exec } from '../../shell.js';
 import crypto from 'node:crypto';
-import { fileLocksHeld, languageFor, listFiles, parseMarks, readFile, readMarks, readTree, safeRel, writeFile } from './files.js';
+import { fileLocksHeld, languageFor, listFiles, parseBlame, parseMarks, readBlame, readFile, readMarks, readTree, safeRel, writeFile } from './files.js';
 import { FILES_LIMITS } from './types.js';
 
 let tmp: string;
@@ -421,5 +421,72 @@ describe('readMarks', () => {
   it('refuses bad paths', async () => {
     await expect(readMarks(repo, '../x')).rejects.toMatchObject({ httpStatus: 400 });
     await expect(readMarks(repo, '.git/config')).rejects.toMatchObject({ httpStatus: 400 });
+  });
+});
+
+describe('readBlame', () => {
+  const H1 = 'a'.repeat(40);
+  const H2 = 'b'.repeat(40);
+  const ZERO = '0'.repeat(40);
+  const header = (h: string, author: string, mail: string, time: number, summary: string) =>
+    `author ${author}\nauthor-mail <${mail}>\nauthor-time ${time}\nauthor-tz +0000\ncommitter x\ncommitter-mail <x>\ncommitter-time ${time}\ncommitter-tz +0000\nsummary ${summary}\n`;
+
+  it('parseBlame maps final lines to commits; the zero hash is uncommitted', () => {
+    const porcelain = [
+      `${H1} 1 1 2\n${header(H1, 'Ann', 'ann@x', 100, 'first')}boundary\nfilename a.txt\n\tone\n`,
+      `${H1} 2 2\n\ttwo\n`,
+      `${ZERO} 3 3 1\n${header(ZERO, 'Not Committed Yet', 'not.committed.yet', 200, 'Version of a.txt from a.txt')}filename a.txt\n\tthree\n`,
+      `${H2} 3 4 1\n${header(H2, 'Zoë', 'zoe@x', 300, 'second')}previous ${H1} a.txt\nfilename a.txt\n\tfour\n`,
+    ].join('');
+    const b = parseBlame('a.txt', porcelain);
+    expect(b.path).toBe('a.txt');
+    expect(b.lines).toEqual([H1, H1, null, H2]);
+    expect(Object.keys(b.commits).sort()).toEqual([H1, H2]);
+    expect(b.commits[H1]).toMatchObject({ hash: H1, author: 'Ann', authorMail: 'ann@x', time: 100, summary: 'first', message: 'first' });
+    expect(b.commits[H2]!.author).toBe('Zoë');
+  });
+
+  it('blames a committed file to HEAD with the full message, and knows it is you', async () => {
+    await write('m.txt', 'l1\nl2\nl3\n');
+    await git('add', 'm.txt');
+    await git('commit', '-q', '-m', 'subj', '-m', 'body line');
+    const head = (await git('rev-parse', 'HEAD')).stdout.trim();
+    const b = await readBlame(repo, 'm.txt');
+    expect(b.lines).toEqual([head, head, head]);
+    expect(b.commits[head]!.message).toBe('subj\n\nbody line');
+    expect(b.commits[head]!.summary).toBe('subj');
+    expect(b.commits[head]!.you).toBe(true);
+  });
+
+  it('an edited working-copy line is uncommitted', async () => {
+    await write('a.txt', 'one\nTWO\nthree\n');
+    const head = (await git('rev-parse', 'HEAD')).stdout.trim();
+    const b = await readBlame(repo, 'a.txt');
+    expect(b.lines).toEqual([head, null, head]);
+  });
+
+  it('round-trips a unicode author', async () => {
+    await write('u.txt', 'u\n');
+    await git('add', 'u.txt');
+    await git('-c', 'user.name=Zoë', '-c', 'user.email=zoe@x', 'commit', '-q', '-m', 'ü');
+    const b = await readBlame(repo, 'u.txt');
+    const c = b.commits[b.lines[0]!]!;
+    expect(c.author).toBe('Zoë');
+    expect(c.summary).toBe('ü');
+    expect(c.you).toBe(false);
+  });
+
+  it('is empty for an untracked file, a file outside git, and a file over the read limit', async () => {
+    const empty = (p: string) => ({ path: p, lines: [], commits: {} });
+    await write('new.txt', 'n\n');
+    expect(await readBlame(repo, 'new.txt')).toEqual(empty('new.txt'));
+    const plain = path.join(tmp, 'plain');
+    await fs.mkdir(plain);
+    await fs.writeFile(path.join(plain, 'f.txt'), 'f\n');
+    expect(await readBlame(plain, 'f.txt')).toEqual(empty('f.txt'));
+    await write('big.txt', 'x'.repeat(FILES_LIMITS.readBytes + 1));
+    await git('add', 'big.txt');
+    await git('commit', '-q', '-m', 'big');
+    expect(await readBlame(repo, 'big.txt')).toEqual(empty('big.txt'));
   });
 });

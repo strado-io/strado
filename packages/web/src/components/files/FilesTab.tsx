@@ -251,6 +251,8 @@ export function FilesTab({ wsId, worktreePath, remote, openPath, searchRequest =
   const read = useCallback((p: string) => api.files.read(wsId, worktreePath, p, where), [wsId, worktreePath, runnerId, remoteWsId]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const marks = useCallback((p: string) => api.files.marks(wsId, worktreePath, p, where), [wsId, worktreePath, runnerId, remoteWsId]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const blame = useCallback((p: string) => api.files.blame(wsId, worktreePath, p, where), [wsId, worktreePath, runnerId, remoteWsId]);
   // Editing is this machine's only: a runner's files are read-only here.
   const write = useCallback((body: FileWriteBody) => api.files.write(wsId, worktreePath, body), [wsId, worktreePath]);
   const dirty = useDirtyFiles(where ? '' : worktreePath);
@@ -508,7 +510,7 @@ export function FilesTab({ wsId, worktreePath, remote, openPath, searchRequest =
                   <div role="tabpanel" id={tabIds(pane.id).panel} aria-labelledby={t ? tabIds(pane.id).tab(t.path) : undefined} className="flex min-h-0 flex-1 flex-col">
                   {t ? (
                     <FileViewer key={`${worktreePath}\0${t.path}`} onMissing={t.restored ? () => dispatch({ type: 'close', pane: pi, path: t.path }) : undefined} worktreePath={worktreePath} path={t.path} line={t.go.line} col={t.go.col} nonce={t.nonce} reloadKey={reloadKey}
-                      read={read} marks={marks} highlight={searchMarks} onAskAgent={onAskAgent}
+                      read={read} marks={marks} blame={blame} highlight={searchMarks} onAskAgent={onAskAgent}
                       write={where ? undefined : write} readOnlyWhy={where ? `Files on ${remote?.name ?? 'a runner'} are read-only here` : undefined}
                       onNavigate={(kind, at) => navigate(kind, at, pi)} onCursor={(at) => moved(at, pi)} hover={hover} outline={outline}
                       headerStart={historyButtons} headerSlot={slots[pane.id] ?? null}
