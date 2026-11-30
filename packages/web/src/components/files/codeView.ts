@@ -5,12 +5,13 @@
 // GitHub Light included — holds without a hex in sight.
 import { Annotation, EditorState, RangeSetBuilder, type SelectionRange, StateEffect, StateField, Transaction } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { Decoration, type DecorationSet, EditorView, GutterMarker, gutter, highlightActiveLine, hoverTooltip, keymap, lineNumbers } from '@codemirror/view';
+import { Decoration, type DecorationSet, EditorView, GutterMarker, WidgetType, gutter, highlightActiveLine, hoverTooltip, keymap, lineNumbers } from '@codemirror/view';
 import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import { SearchQuery as CmQuery, highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { tags as t } from '@lezer/highlight';
-import type { FileMarks, SearchQuery } from '../../types';
+import type { BlameCommit, FileBlame, FileMarks, SearchQuery } from '../../types';
+import { blameLabel, mapBlameLines } from './blame';
 import { changeStarts, lineMarks, stepChange, type LineMark } from './changes';
 import { createFindPanel, openReplace } from './findPanel';
 import { registerSelection } from './codeSelection';
@@ -75,6 +76,21 @@ const theme = EditorView.theme({
   '.cm-hover-code': { margin: '0 0 4px', fontFamily: 'var(--font-mono)', fontSize: '11px', whiteSpace: 'pre-wrap', color: v('zinc-100') },
   '.cm-hover-text': { margin: '0 0 4px', whiteSpace: 'pre-wrap', color: v('zinc-300') },
   '&.cm-nav-mod .cm-content': { cursor: 'pointer' },
+  // Line blame: a quiet note after the cursor line; its card on hover.
+  '.cm-blame': {
+    position: 'relative', marginLeft: '2.5em', color: v('zinc-500'), fontStyle: 'italic', fontSize: '11px',
+    whiteSpace: 'nowrap', userSelect: 'none', cursor: 'default',
+  },
+  '.cm-blame-card': {
+    display: 'none', position: 'absolute', left: '0', top: '100%', zIndex: '20', marginTop: '4px',
+    minWidth: '240px', maxWidth: '560px', padding: '8px 10px', fontStyle: 'normal', fontSize: '11px', lineHeight: '1.5',
+    whiteSpace: 'pre-wrap', color: v('zinc-300'), backgroundColor: v('zinc-900'),
+    border: `1px solid ${v('zinc-700')}`, borderRadius: '8px', boxShadow: '0 6px 24px rgb(0 0 0 / 0.35)',
+  },
+  '.cm-blame:hover .cm-blame-card': { display: 'block' },
+  '.cm-blame-hash': { fontFamily: 'var(--font-mono)', color: v('sky-400') },
+  '.cm-blame-who': { color: v('zinc-200') },
+  '.cm-blame-msg': { marginTop: '6px', color: v('zinc-100') },
 });
 
 // Only theme scales: keywords and types in the accent, strings and numbers in
@@ -147,6 +163,63 @@ const marksField = StateField.define<FileMarks | null>({
   create: () => null,
   update: (value, tr) => tr.effects.reduce((acc, e) => (e.is(setMarks) ? e.value : acc), value),
 });
+// Line blame: each line's commit, carried through edits (an edited line is
+// uncommitted), and a note at the end of the cursor line.
+type BlameState = { lines: (string | null)[]; commits: Record<string, BlameCommit> } | null;
+const setBlame = StateEffect.define<FileBlame | null>();
+class BlameNote extends WidgetType {
+  constructor(readonly hash: string | null, readonly commit: BlameCommit | null, readonly label: string) { super(); }
+  eq(other: BlameNote) { return other.hash === this.hash && other.label === this.label; }
+  toDOM() {
+    const el = document.createElement('span');
+    el.className = 'cm-blame';
+    el.dataset.hash = this.hash ?? '';
+    el.textContent = this.label;
+    const c = this.commit;
+    if (c) {
+      const card = document.createElement('div');
+      card.className = 'cm-blame-card';
+      const head = document.createElement('div');
+      const hash = document.createElement('span');
+      hash.className = 'cm-blame-hash';
+      hash.textContent = c.hash.slice(0, 8);
+      const who = document.createElement('span');
+      who.className = 'cm-blame-who';
+      who.textContent = ` ${c.author} <${c.authorMail}>`;
+      head.append(hash, who);
+      const when = document.createElement('div');
+      when.textContent = new Date(c.time * 1000).toLocaleString();
+      const msg = document.createElement('div');
+      msg.className = 'cm-blame-msg';
+      msg.textContent = c.message;
+      card.append(head, when, msg);
+      el.append(card);
+    }
+    return el;
+  }
+  ignoreEvent() { return true; }
+}
+const blameNote = (state: EditorState, blame: BlameState): DecorationSet => {
+  if (!blame || !blame.lines.length) return Decoration.none;
+  const line = state.doc.lineAt(state.selection.main.head);
+  if (line.number > blame.lines.length) return Decoration.none;
+  const hash = blame.lines[line.number - 1] ?? null;
+  const commit = hash ? blame.commits[hash] ?? null : null;
+  const widget = new BlameNote(hash, commit, blameLabel(commit, Date.now()));
+  return Decoration.set([Decoration.widget({ widget, side: 1 }).range(line.to)]);
+};
+const blameField = StateField.define<{ blame: BlameState; deco: DecorationSet }>({
+  create: () => ({ blame: null, deco: Decoration.none }),
+  update: (value, tr) => {
+    let blame = value.blame;
+    for (const e of tr.effects) if (e.is(setBlame)) blame = e.value ? { lines: e.value.lines, commits: e.value.commits } : null;
+    if (blame === value.blame && tr.docChanged && blame) blame = { ...blame, lines: mapBlameLines(blame.lines, tr.changes, tr.startState.doc, tr.newDoc) };
+    if (blame === value.blame && !tr.docChanged && !tr.selection) return value;
+    return { blame, deco: blameNote(tr.state, blame) };
+  },
+  provide: (f) => EditorView.decorations.from(f, (b) => b.deco),
+});
+
 const changeGutter = gutter({
   class: 'cm-change-gutter',
   markers: (view) => {
@@ -184,6 +257,8 @@ export type CodeView = {
   /** Jump to the next/previous change; returns the line it landed on, or null. */
   step(dir: 1 | -1): number | null;
   setMarks(marks: FileMarks | null): void;
+  /** Who last changed each line (null clears); shown for the cursor line. */
+  setBlame(blame: FileBlame | null): void;
   /** Mark every match of a ⌘⇧F query (null clears). */
   setHighlight(q: SearchQuery | null): void;
   /** Replace the text (a reload, or the same file edited in the other pane); not an edit of this view's. */
@@ -199,6 +274,7 @@ export async function createCodeView(parent: HTMLElement, o: {
   path: string;
   language: string | null;
   marks: FileMarks | null;
+  blame?: FileBlame | null;
   onSelection: (s: Selection) => void;
   /** ⌘/Ctrl-click or F12 (definition), ⇧F12 (references), at a 1-based position. */
   onNavigate?: (kind: NavKind, at: Pos) => void;
@@ -273,6 +349,7 @@ export async function createCodeView(parent: HTMLElement, o: {
         ...(editable ? [history()] : []),
         lineNumbers(),
         marksField.init(() => o.marks),
+        blameField,
         highlightField,
         changeGutter,
         highlightActiveLine(),
@@ -315,6 +392,7 @@ export async function createCodeView(parent: HTMLElement, o: {
     }),
   });
 
+  if (o.blame) view.dispatch({ effects: setBlame.of(o.blame) });
   registerSelection(view.dom, () => { const { from, to } = view.state.selection.main; return view.state.sliceDoc(from, to); });
   return {
     goToLine,
@@ -322,6 +400,7 @@ export async function createCodeView(parent: HTMLElement, o: {
     cursor: () => posOf(view.state.selection.main.head),
     step,
     setMarks: (marks) => view.dispatch({ effects: setMarks.of(marks) }),
+    setBlame: (blame) => view.dispatch({ effects: setBlame.of(blame) }),
     setHighlight: (q) => view.dispatch({ effects: setHighlight.of(q) }),
     setText: (text) => {
       // Compared and diffed with "\n" breaks, where an offset is a document

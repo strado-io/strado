@@ -141,4 +141,40 @@ describe('codeView (real CodeMirror)', () => {
     expect(onCursor).toHaveBeenLastCalledWith({ line: 2, col: 2 });
     view.destroy();
   });
+  it('shows the cursor line\'s blame at its end, with the full commit on hover; uncommitted and no-blame cases', async () => {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const h1 = '1'.repeat(40);
+    const h2 = '2'.repeat(40);
+    const t = Math.floor(Date.now() / 1000) - 3600;
+    const view = await createCodeView(parent, {
+      doc: 'a\nb\nc\nd\ne', path: 'x.txt', language: null, marks: null, onSelection: () => {},
+      blame: {
+        path: 'x.txt',
+        lines: [h1, h1, h2, null, h2],
+        commits: {
+          [h1]: { hash: h1, author: 'Ann', authorMail: 'ann@x', time: t, summary: 'first', message: 'first', you: false },
+          [h2]: { hash: h2, author: 'Bob', authorMail: 'bob@x', time: t, summary: 'second', message: 'second\n\nthe long story', you: false },
+        },
+      },
+    });
+    const notes = () => [...parent.querySelectorAll('.cm-blame')];
+    view.goToLine(3);
+    expect(notes()).toHaveLength(1);
+    const note = notes()[0]!;
+    expect(note.textContent).toContain('Bob, 1 hour ago · second');
+    const card = note.querySelector('.cm-blame-card')!;
+    expect(card.textContent).toContain('the long story');
+    expect(card.textContent).toContain(h2.slice(0, 8));
+    expect(card.textContent).toContain('bob@x');
+    view.goToLine(4);
+    expect(notes()).toHaveLength(1);
+    expect(notes()[0]!.textContent).toBe('You · Uncommitted changes');
+    view.setBlame(null);
+    expect(notes()).toHaveLength(0);
+    view.setBlame({ path: 'x.txt', lines: [], commits: {} });
+    view.goToLine(1);
+    expect(notes()).toHaveLength(0);
+    view.destroy();
+  });
 });
