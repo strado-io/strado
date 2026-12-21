@@ -2,7 +2,12 @@
 // Usage, then what is running, Settings at the end), so the rail above is the Focus. No counts:
 // the row is for going somewhere, not for reading numbers. Account things —
 // profile, organization, feedback, sign out — live in Settings.
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { SidebarView } from '../Sidebar';
+import { useQuotaAccounts } from '../../hooks/usage';
+import { useRendererOverlay } from '../../contexts/RendererOverlay';
+import { UsagePopoverBody } from '../usage/UsagePopover';
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
 
@@ -39,21 +44,94 @@ function NavButton({ label, icon, active = false, onClick }: {
   );
 }
 
-export function SidebarNav({ selected, onSelect, onOpenSettings, running }: {
+const OPEN_DELAY_MS = 300;
+const CLOSE_GRACE_MS = 150;
+
+/**
+ * The Usage button with every agent's limits on hover (or focus): a pause before
+ * it opens so a pass over the bar doesn't flash it, and a grace on leaving so
+ * the pointer can cross into the popover. A click still opens the Usage page.
+ */
+function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; onOpen: () => void }) {
+  const accounts = useQuotaAccounts(wsId);
+  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<{ left: number; bottom: number; mid: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A Browser tab's native view paints over the DOM: it steps aside while this shows.
+  useRendererOverlay(open);
+
+  const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
+  const openSoon = () => {
+    clear();
+    if (open) return;
+    timer.current = setTimeout(() => {
+      const r = btn.current?.getBoundingClientRect();
+      // Above the sidebar's bottom bar, from its left edge (the bar is the button's positioned parent).
+      const bar = btn.current?.closest('nav')?.getBoundingClientRect();
+      if (r) setAnchor({ left: bar?.left ?? r.left, bottom: window.innerHeight - (bar?.top ?? r.top) + 8, mid: r.left - (bar?.left ?? r.left) + r.width / 2 });
+      setOpen(true);
+    }, OPEN_DELAY_MS);
+  };
+  const closeSoon = () => { clear(); timer.current = setTimeout(() => setOpen(false), CLOSE_GRACE_MS); };
+  const closeNow = () => { clear(); setOpen(false); };
+
+  useEffect(() => () => clear(), []);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeNow(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  return (
+    <>
+      <button ref={btn} type="button" aria-label="Usage" title={open ? undefined : 'Usage'} aria-current={active ? 'page' : undefined}
+        aria-haspopup="dialog" aria-expanded={open}
+        onMouseEnter={openSoon} onMouseLeave={closeSoon} onFocus={openSoon} onBlur={closeSoon}
+        onClick={() => { closeNow(); onOpen(); }}
+        className={`flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
+          active ? 'tab-pill text-zinc-100' : 'border-transparent text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'}`}>
+        {usageIcon}
+      </button>
+      {open && createPortal(
+        // Opaque (menu-solid) and portalled: inside the bar's own glass it would sit under the panes.
+        <div role="dialog" aria-label="Agent usage" onMouseEnter={clear} onMouseLeave={closeSoon}
+          style={anchor ? { left: anchor.left, bottom: anchor.bottom } : undefined}
+          className="menu-solid fixed z-[91] w-[340px] rounded-lg p-2 shadow-[0_12px_32px_-8px_rgb(0_0_0/0.6)]">
+          <div className="mb-1.5 flex items-baseline justify-between px-1">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Limits left</span>
+            <span className="text-[10px] text-zinc-600">refreshes in</span>
+          </div>
+          <UsagePopoverBody accounts={accounts} />
+          <span aria-hidden style={{ left: (anchor?.mid ?? 14) - 5 }}
+            className="absolute -bottom-[5px] h-2.5 w-2.5 rotate-45 border-b border-r border-white/[0.09] bg-[rgb(20_21_25)] [:root[data-theme=light]_&]:border-black/[0.12] [:root[data-theme=light]_&]:bg-white" />
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+export function SidebarNav({ selected, onSelect, onOpenSettings, running, wsId }: {
   /** The page shown; null on home (no page is current there). */
   selected: SidebarView | null;
   onSelect: (view: SidebarView) => void;
   onOpenSettings: () => void;
   /** The running-dev-servers chip, after Usage; it renders nothing at zero. */
   running?: React.ReactNode;
+  /** The workspace whose agent limits the Usage button shows on hover; none, no popover. */
+  wsId?: string;
 }) {
   return (
     // A glass bar like a pane card: 40px, the 28px buttons inside, settings at the right.
     <nav aria-label="Pages" data-testid="sidebar-nav" className="glass pane-card relative flex h-10 items-center gap-1 px-1.5">
       <NavButton label="Code reviews" icon={reviewsIcon} active={selected?.kind === 'reviews'}
         onClick={() => onSelect({ kind: 'reviews' })} />
-      <NavButton label="Usage" icon={usageIcon} active={selected?.kind === 'usage'}
-        onClick={() => onSelect({ kind: 'usage' })} />
+      {wsId
+        ? <UsageButton wsId={wsId} active={selected?.kind === 'usage'} onOpen={() => onSelect({ kind: 'usage' })} />
+        : <NavButton label="Usage" icon={usageIcon} active={selected?.kind === 'usage'}
+            onClick={() => onSelect({ kind: 'usage' })} />}
       {running}
       <span className="flex-1" />
       <NavButton label="Open settings" icon={settingsIcon} onClick={onOpenSettings} />

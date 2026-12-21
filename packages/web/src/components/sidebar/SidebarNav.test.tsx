@@ -1,0 +1,84 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetQuotaCache } from '../../hooks/usage';
+
+const mocks = vi.hoisted(() => ({ accounts: vi.fn(), overlay: vi.fn() }));
+vi.mock('../../api', () => ({ api: { usage: { accounts: mocks.accounts } } }));
+vi.mock('../../contexts/RendererOverlay', () => ({ useRendererOverlay: mocks.overlay }));
+
+import { SidebarNav } from './SidebarNav';
+
+const account = (agent: 'claude' | 'antigravity') => ({
+  agent, measuredAt: Date.now(), accountLabel: agent, plan: null, credentialSource: 'x', quotaStatus: 'official',
+  windows: [{ label: `${agent} 5h`, usedPercent: 10, resetsAt: null }],
+});
+
+const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+const usage = () => screen.getByRole('button', { name: 'Usage' });
+const dialog = () => screen.queryByRole('dialog', { name: 'Agent usage' });
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  resetQuotaCache();
+  mocks.accounts.mockReset().mockResolvedValue([account('claude'), account('antigravity')]);
+  mocks.overlay.mockReset();
+});
+afterEach(() => { vi.useRealTimers(); });
+
+function show(onSelect = vi.fn()) {
+  render(<SidebarNav wsId="default" selected={null} onSelect={onSelect} onOpenSettings={vi.fn()} />);
+  return onSelect;
+}
+
+describe('SidebarNav usage popover', () => {
+  it('hovering Usage shows every agent after a short pause', async () => {
+    show();
+    await flush();
+    fireEvent.mouseEnter(usage());
+    expect(dialog()).toBeNull();
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(dialog()).not.toBeNull();
+    expect(screen.getByText('claude 5h')).toBeInTheDocument();
+    expect(screen.getByText('antigravity 5h')).toBeInTheDocument();
+    expect(mocks.overlay).toHaveBeenLastCalledWith(true);
+  });
+
+  it('moving from the button into the popover keeps it; leaving both closes it', async () => {
+    show();
+    await flush();
+    fireEvent.mouseEnter(usage());
+    act(() => { vi.advanceTimersByTime(300); });
+    fireEvent.mouseLeave(usage());
+    act(() => { vi.advanceTimersByTime(100); });
+    fireEvent.mouseEnter(dialog()!);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(dialog()).not.toBeNull();
+    fireEvent.mouseLeave(dialog()!);
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(dialog()).toBeNull();
+    expect(mocks.overlay).toHaveBeenLastCalledWith(false);
+  });
+
+  it('a click still opens the Usage page and closes the popover; Escape closes it', async () => {
+    const onSelect = show();
+    await flush();
+    fireEvent.mouseEnter(usage());
+    act(() => { vi.advanceTimersByTime(300); });
+    fireEvent.click(usage());
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'usage' });
+    expect(dialog()).toBeNull();
+    fireEvent.focus(usage());
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(dialog()).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(dialog()).toBeNull();
+  });
+
+  it('without a workspace there is no popover', async () => {
+    render(<SidebarNav selected={null} onSelect={vi.fn()} onOpenSettings={vi.fn()} />);
+    await flush();
+    fireEvent.mouseEnter(usage());
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(dialog()).toBeNull();
+  });
+});

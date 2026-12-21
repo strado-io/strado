@@ -316,7 +316,7 @@ export function Sidebar({
       {/* The page icons in one glass bar, its bottom on the Dock's line. */}
       <div className="flex flex-col gap-1.5 px-2 pb-2 pt-1.5">
         <UpdateFooter {...update} />
-        <SidebarNav selected={selected} onSelect={onSelect} onOpenSettings={onOpenSettings} running={running} />
+        <SidebarNav selected={selected} onSelect={onSelect} onOpenSettings={onOpenSettings} running={running} wsId={workspace?.id} />
       </div>
     </aside>
   );
