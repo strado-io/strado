@@ -32,20 +32,19 @@ const bottomButton = (el: HTMLElement) => {
 };
 
 describe('sidebar chrome', () => {
-  it('focus rows: the date stays on one line; repeated names get a number; the unread dot says what it is', () => {
+  it('focus rows are just the name: no number on repeat names, no date', () => {
     const f = (id: string, name: string, at: string) => ({ id, name, members: [], createdAt: at, lastActiveAt: at });
     render(<FocusList focuses={[f('a', 'asdf', '2026-03-01'), f('b', 'asdf', '2026-03-02'), f('c', 'other', '2026-03-03')]}
-      activeId="c" badges={new Map([['a', { unread: true }]])} menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>
+      activeId="c" badges={new Map()} menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>
       {() => null}
     </FocusList>);
-    const first = screen.getByRole('button', { name: 'Switch to asdf' });
-    const second = screen.getByRole('button', { name: 'Switch to asdf (2)' });
-    expect(within(second).getByText('2')).toBeInTheDocument();
-    expect(within(first).queryByText('1')).toBeNull();
-    const date = first.querySelector('.font-mono')!;
-    expect(date.className).toMatch(/\bwhitespace-nowrap\b/);
-    expect(date.className.split(/\s+/)).not.toContain('w-7');
-    expect(within(first).getByRole('img', { name: 'new reply from Jarvis' })).toHaveAttribute('title', 'New reply from Jarvis');
+    const rows = screen.getAllByRole('button', { name: 'Switch to asdf' });
+    expect(rows).toHaveLength(2);
+    for (const r of rows) {
+      expect(r.textContent).toBe('asdf');
+      expect(r.querySelector('.font-mono')).toBeNull();
+    }
+    expect(screen.getByRole('heading', { name: 'other' }).parentElement!.querySelector('.font-mono')).toBeNull();
   });
 
   it('bottom nav: 36px buttons with 18px icons in a 48px bar; Usage is round; the current page is a tab pill', () => {
