@@ -143,16 +143,25 @@ describe('SidebarNav usage popover', () => {
     expect(dialog()).toBeNull();
   });
 
-  it('the icon is a ring of what is left of the closest limit, amber when low', async () => {
+  it('the icon is a split ring: top half the closest 5-hour limit, bottom half the closest weekly', async () => {
     mocks.accounts.mockReset().mockResolvedValue([
-      account('claude'),
-      { ...account('antigravity'), windows: [{ label: 'Gemini · 5h', usedPercent: 75, resetsAt: null }] },
+      { ...account('claude'), windows: [
+        { label: 'Session (5h)', usedPercent: 10, resetsAt: null },
+        { label: 'Weekly', usedPercent: 40, resetsAt: null },
+      ] },
+      { ...account('antigravity'), windows: [
+        { label: 'Gemini · 5h', usedPercent: 75, resetsAt: null },
+        { label: 'Gemini · Weekly', usedPercent: 20, resetsAt: null },
+      ] },
     ]);
     show();
     await flush();
-    const ring = usage().querySelector('[data-usage-ring]')!;
-    expect(ring).toHaveAttribute('data-left', '25');
-    expect(ring.getAttribute('class')).toContain('text-amber-400');
+    const top = usage().querySelector('[data-ring-half="5h"]')!;
+    const bottom = usage().querySelector('[data-ring-half="weekly"]')!;
+    expect(top).toHaveAttribute('data-left', '25');
+    expect(top.getAttribute('class')).toContain('text-amber-400');
+    expect(bottom).toHaveAttribute('data-left', '60');
+    expect(bottom.getAttribute('class')).toContain('text-zinc-400');
   });
 
   it('without a workspace there is no popover', async () => {

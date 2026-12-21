@@ -8,7 +8,7 @@ import type { SidebarView } from '../Sidebar';
 import { refreshQuotaAccounts, useQuotaAccountsState } from '../../hooks/usage';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
 import { UsagePopoverBody } from '../usage/UsagePopover';
-import { ringTone, tightestWindow } from '../usage/QuotaCircle';
+import { ringTone } from '../usage/QuotaCircle';
 import type { UsageAccount } from '../../types';
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
@@ -46,24 +46,56 @@ function NavButton({ label, icon, active = false, onClick }: {
   );
 }
 
+/** The most-used window of a kind across every agent: 5-hour or weekly. */
+function closest(accounts: UsageAccount[], kind: '5h' | 'weekly'): number | null {
+  let used: number | null = null;
+  for (const a of accounts) {
+    if (a.quotaStatus !== 'official') continue;
+    for (const w of a.windows) {
+      const is5h = /\b5h\b|Session/.test(w.label);
+      const isWeekly = /Weekly/.test(w.label);
+      if (kind === '5h' ? !is5h : !isWeekly) continue;
+      const u = Math.max(0, Math.min(100, w.usedPercent));
+      if (used === null || u > used) used = u;
+    }
+  }
+  return used;
+}
+
+// Each half is a semicircle from the left edge (9 o'clock) to the right, over
+// the top or under the bottom; pathLength 100 with a small gap at both ends.
+const HALF_PATH = { '5h': 'M2 8A6 6 0 0 1 14 8', weekly: 'M2 8A6 6 0 0 0 14 8' } as const;
+const GAP = 12;
+
+function RingHalf({ kind, used }: { kind: '5h' | 'weekly'; used: number | null }) {
+  const span = 100 - 2 * GAP;
+  const left = used === null ? null : Math.round(100 - used);
+  return (
+    <g data-ring-half={kind} data-left={left ?? undefined} className={used === null ? 'text-zinc-600' : ringTone(used)}>
+      <path d={HALF_PATH[kind]} pathLength={100} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.6"
+        strokeDasharray={`${span} 100`} strokeDashoffset={-GAP} />
+      {left !== null && left > 0 && (
+        <path d={HALF_PATH[kind]} pathLength={100} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"
+          strokeDasharray={`${(span * left) / 100} 100`} strokeDashoffset={-GAP} />
+      )}
+    </g>
+  );
+}
+
 /**
- * The Usage icon as a ring of what is left of the closest limit (any agent),
- * like ChatGPT's: full when fresh, emptying as it is used; amber, then red.
- * The plain gauge until the first numbers arrive.
+ * The Usage icon as ChatGPT draws it: a ring in two halves, the top for the
+ * closest 5-hour limit and the bottom for the closest weekly one (any agent),
+ * each emptying as it is used; amber, then red. The plain gauge until numbers arrive.
  */
 function UsageRing({ accounts }: { accounts: UsageAccount[] }) {
-  const tight = tightestWindow(accounts);
-  if (!tight) return usageIcon;
-  const used = Math.max(0, Math.min(100, tight.window.usedPercent));
-  const left = Math.round(100 - used);
-  const r = 6;
-  const c = 2 * Math.PI * r;
+  const five = closest(accounts, '5h');
+  const week = closest(accounts, 'weekly');
+  if (five === null && week === null) return usageIcon;
   return (
-    <svg data-usage-ring data-left={left} width="16" height="16" viewBox="0 0 16 16" aria-hidden className={ringTone(used)}>
-      <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.6" />
-      <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"
-        strokeDasharray={`${(c * left) / 100} ${c}`} transform="rotate(-90 8 8)" />
-      <rect x="6.3" y="6.3" width="3.4" height="3.4" rx="0.6" fill="currentColor" transform="rotate(45 8 8)" />
+    <svg data-usage-ring width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+      <RingHalf kind="5h" used={five} />
+      <RingHalf kind="weekly" used={week} />
+      <rect x="6.3" y="6.3" width="3.4" height="3.4" rx="0.6" fill="currentColor" className="text-zinc-400" transform="rotate(45 8 8)" />
     </svg>
   );
 }
