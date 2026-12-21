@@ -113,9 +113,9 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
         <div ref={panel} role="dialog" aria-label="Agent usage" onMouseEnter={clear} onMouseLeave={closeSoon}
           onFocus={clear} onBlur={onBlurOut}
           style={anchor ? { left: anchor.left, bottom: anchor.bottom } : undefined}
-          className="menu-solid fixed z-[91] w-[360px] rounded-lg p-2 shadow-[0_12px_32px_-8px_rgb(0_0_0/0.6)]">
-          <div className="mb-1.5 flex items-baseline justify-between px-1">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Limits left</span>
+          className="menu-solid fixed z-[91] w-[300px] rounded-xl p-1.5 shadow-[0_12px_32px_-8px_rgb(0_0_0/0.6)]">
+          <div className="flex items-center justify-between px-2 pb-0.5 pt-0.5">
+            <span className="text-[11px] text-zinc-500">Usage limits</span>
             <button ref={refreshBtn} type="button" aria-label="Refresh limits" title="Refresh limits" onClick={refresh} disabled={refreshing}
               className="flex h-5 w-5 items-center justify-center rounded text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200 disabled:opacity-60">
               <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden {...stroke} className={refreshing ? 'animate-spin' : undefined}>
@@ -126,7 +126,12 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
           </div>
           {loaded
             ? <UsagePopoverBody accounts={accounts} />
-            : <div className="px-1 py-1.5 text-[11px] text-zinc-500">Loading limits…</div>}
+            : <div className="px-2 py-1.5 text-[12px] text-zinc-500">Loading limits…</div>}
+          <div className="my-1 border-t border-white/[0.08] [:root[data-theme=light]_&]:border-black/[0.1]" />
+          <button type="button" onClick={() => { closeNow(); onOpen(); }}
+            className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-[12px] text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-100">
+            Open usage details
+          </button>
           <span aria-hidden style={{ left: (anchor?.mid ?? 14) - 5 }}
             className="absolute -bottom-[5px] h-2.5 w-2.5 rotate-45 border-b border-r border-white/[0.09] bg-[rgb(20_21_25)] [:root[data-theme=light]_&]:border-black/[0.12] [:root[data-theme=light]_&]:bg-white" />
         </div>,

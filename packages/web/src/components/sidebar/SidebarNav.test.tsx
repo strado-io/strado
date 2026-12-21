@@ -126,6 +126,16 @@ describe('SidebarNav usage popover', () => {
     expect(screen.queryByText('No agent limits to show')).toBeNull();
   });
 
+  it('"Open usage details" at the bottom opens the Usage page and closes the popover', async () => {
+    const onSelect = show();
+    await flush();
+    fireEvent.mouseEnter(usage());
+    act(() => { vi.advanceTimersByTime(300); });
+    fireEvent.click(screen.getByRole('button', { name: 'Open usage details' }));
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'usage' });
+    expect(dialog()).toBeNull();
+  });
+
   it('without a workspace there is no popover', async () => {
     render(<SidebarNav selected={null} onSelect={vi.fn()} onOpenSettings={vi.fn()} />);
     await flush();
