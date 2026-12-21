@@ -10,7 +10,7 @@ function LeftRow({ window: w, fill, now }: { window: UsageQuotaWindow; fill: str
   const reset = untilReset(w.resetsAt, now);
   return (
     <div data-quota-row className="flex items-center gap-2 py-[3px] text-[11px]">
-      <span className="w-[112px] shrink-0 truncate text-zinc-400">{w.label}</span>
+      <span className="w-[132px] shrink-0 truncate text-zinc-400">{w.label}</span>
       <div role="meter" aria-label={`${w.label} left`} aria-valuenow={left} aria-valuemin={0} aria-valuemax={100}
         className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-800">
         {/* A sliver even at 0% left, so the bar reads as a limit, not a gap. */}

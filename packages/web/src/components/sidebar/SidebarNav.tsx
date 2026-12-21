@@ -98,7 +98,7 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
         // Opaque (menu-solid) and portalled: inside the bar's own glass it would sit under the panes.
         <div role="dialog" aria-label="Agent usage" onMouseEnter={clear} onMouseLeave={closeSoon}
           style={anchor ? { left: anchor.left, bottom: anchor.bottom } : undefined}
-          className="menu-solid fixed z-[91] w-[340px] rounded-lg p-2 shadow-[0_12px_32px_-8px_rgb(0_0_0/0.6)]">
+          className="menu-solid fixed z-[91] w-[360px] rounded-lg p-2 shadow-[0_12px_32px_-8px_rgb(0_0_0/0.6)]">
           <div className="mb-1.5 flex items-baseline justify-between px-1">
             <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Limits left</span>
             <span className="text-[10px] text-zinc-600">refreshes in</span>
