@@ -45,17 +45,6 @@ export function installClaudeMcp(worktreePath: string, opts: { file?: string } =
   }, opts);
 }
 
-/** Mark `folderPath` trusted in Claude Code, as its own trust dialog does
- * (projects[path].hasTrustDialogAccepted). Only for a folder the person just
- * approved creating (a Focus Jarvis new worktree): trusting is their call. */
-export function trustClaudeFolder(folderPath: string, opts: { file?: string } = {}): Promise<'written' | 'unchanged' | 'skipped'> {
-  return editClaudeJson((root) => {
-    const projects = isObject(root.projects) ? root.projects : (root.projects = {});
-    const project = isObject(projects[folderPath]) ? (projects[folderPath] as Json) : (projects[folderPath] = {});
-    project.hasTrustDialogAccepted = true;
-  }, opts);
-}
-
 /** One serialized read-modify-write of ~/.claude.json: `mutate` edits the
  * parsed root in place; nothing else in the file changes. */
 function editClaudeJson(mutate: (root: Json) => void, opts: { file?: string }): Promise<'written' | 'unchanged' | 'skipped'> {

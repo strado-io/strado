@@ -38,7 +38,7 @@ export type IntercomPush = {
   consider(scopeId: string, agentId: string, trigger: PushReason): Promise<'sent' | 'skipped'>;
   /**
    * Force one line into a tab (a prompt typed on an agent's behalf, e.g. by
-   * Jarvis or a tab operation). Neither the claude-only mode gate nor the once-per-idle
+   * the human's hub routes or a tab operation). Neither the claude-only mode gate nor the once-per-idle
    * -period dedupe applies — the caller, not the inbox, decided this line is
    * owed. The kill switch, the typing guard and the repaint guard still do:
    * writing over someone's half-typed command, into a TUI mid-paint, or after
