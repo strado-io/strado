@@ -113,7 +113,10 @@ async function defaultAgyUsage(agentHomeDir: string): Promise<string> {
   }
 }
 
-export type QuotaService = { accounts(): Promise<AccountCard[]> };
+/** A fresh read (the popover's Refresh) still waits this long between vendor calls. */
+const FRESH_MIN_MS = 10_000;
+
+export type QuotaService = { accounts(opts?: { fresh?: boolean }): Promise<AccountCard[]> };
 
 const asPercent = (value: unknown): number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
@@ -381,8 +384,9 @@ export function createQuotaService({
   }
 
   return {
-    async accounts() {
-      if (cached && Date.now() - cached.at < CACHE_MS) return cached.cards;
+    async accounts(opts = {}) {
+      const maxAge = opts.fresh ? FRESH_MIN_MS : CACHE_MS;
+      if (cached && Date.now() - cached.at < maxAge) return cached.cards;
       const [claude, codex, antigravity] = await Promise.all([claudeCard(), codexCard(), antigravityCard()]);
       const cards = [claude, codex, antigravity].filter((card): card is AccountCard => card !== null);
       cached = { at: Date.now(), cards };

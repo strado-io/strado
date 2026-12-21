@@ -74,6 +74,20 @@ describe('SidebarNav usage popover', () => {
     expect(dialog()).toBeNull();
   });
 
+  it('Refresh asks for fresh limits and shows them, keeping the popover open', async () => {
+    show();
+    await flush();
+    fireEvent.mouseEnter(usage());
+    act(() => { vi.advanceTimersByTime(300); });
+    fireEvent.mouseEnter(dialog()!);
+    mocks.accounts.mockResolvedValueOnce([{ ...account('claude'), windows: [{ label: 'claude 5h', usedPercent: 60, resetsAt: null }] }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh limits' }));
+    await flush();
+    expect(mocks.accounts).toHaveBeenLastCalledWith('default', true);
+    expect(dialog()).not.toBeNull();
+    expect(screen.getByText('40% left')).toBeInTheDocument();
+  });
+
   it('without a workspace there is no popover', async () => {
     render(<SidebarNav selected={null} onSelect={vi.fn()} onOpenSettings={vi.fn()} />);
     await flush();

@@ -54,7 +54,11 @@ export async function registerUsageRoutes(app: FastifyInstance) {
     return store.summary({ days: Number(days), worktrees });
   });
 
-  app.get('/usage/accounts', async () => ({ accounts: await quota.accounts() }));
+  // ?fresh=1: the popover's Refresh — past the 5-minute cache (the service still spaces vendor calls).
+  app.get('/usage/accounts', async (req) => {
+    const fresh = (req.query as { fresh?: string } | undefined)?.fresh === '1';
+    return { accounts: await quota.accounts({ fresh }) };
+  });
 
   app.get('/usage/machine', async () => sampleMachine());
 }

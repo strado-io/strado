@@ -464,3 +464,22 @@ describe('antigravity', () => {
     }
   });
 });
+
+describe('refresh', () => {
+  it('accounts({ fresh: true }) skips the 5-minute cache, but not more than every 10 s', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = Date.UTC(2026, 11, 21, 12);
+    vi.setSystemTime(t0);
+    let calls = 0;
+    const svc = service({ runAgyUsage: async () => { calls++; return AGY_SAMPLE; } });
+    await svc.accounts();
+    await svc.accounts();
+    expect(calls).toBe(1);
+    vi.setSystemTime(t0 + 5_000);
+    await svc.accounts({ fresh: true });
+    expect(calls).toBe(1);
+    vi.setSystemTime(t0 + 11_000);
+    await svc.accounts({ fresh: true });
+    expect(calls).toBe(2);
+  });
+});

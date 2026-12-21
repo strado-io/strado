@@ -184,4 +184,9 @@ describe('GET /api/w/:ws/usage/machine', () => {
     expect(body.memTotalBytes).toBeGreaterThan(0);
     expect(body.cpuCount).toBeGreaterThan(0);
   });
+  it('accepts ?fresh=1', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/w/default/usage/accounts?fresh=1' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ accounts: [] });
+  });
 });

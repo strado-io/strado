@@ -506,8 +506,9 @@ export const api = {
   usage: {
     summary: (wsId: string, days: 7 | 30 | 90) =>
       request<UsageSummary>(`${wsBase(wsId)}/usage/summary?days=${days}`),
-    accounts: (wsId: string) =>
-      request<{ accounts: UsageAccount[] }>(`${wsBase(wsId)}/usage/accounts`).then((b) => b.accounts),
+    /** `fresh`: past the server's 5-minute cache (a Refresh the person asked for). */
+    accounts: (wsId: string, fresh?: boolean) =>
+      request<{ accounts: UsageAccount[] }>(`${wsBase(wsId)}/usage/accounts${fresh ? '?fresh=1' : ''}`).then((b) => b.accounts),
     machine: (wsId: string) => request<MachineSample>(`${wsBase(wsId)}/usage/machine`),
   },
   worktrees: {

@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { SidebarView } from '../Sidebar';
-import { useQuotaAccounts } from '../../hooks/usage';
+import { refreshQuotaAccounts, useQuotaAccounts } from '../../hooks/usage';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
 import { UsagePopoverBody } from '../usage/UsagePopover';
 
@@ -55,6 +55,12 @@ const CLOSE_GRACE_MS = 150;
 function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; onOpen: () => void }) {
   const accounts = useQuotaAccounts(wsId);
   const [open, setOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    refreshQuotaAccounts(wsId).catch(() => { /* keeps the last numbers */ }).finally(() => setRefreshing(false));
+  };
   const [anchor, setAnchor] = useState<{ left: number; bottom: number; mid: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -101,7 +107,13 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
           className="menu-solid fixed z-[91] w-[360px] rounded-lg p-2 shadow-[0_12px_32px_-8px_rgb(0_0_0/0.6)]">
           <div className="mb-1.5 flex items-baseline justify-between px-1">
             <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Limits left</span>
-            <span className="text-[10px] text-zinc-600">refreshes in</span>
+            <button type="button" aria-label="Refresh limits" title="Refresh limits" onClick={refresh} disabled={refreshing}
+              className="flex h-5 w-5 items-center justify-center rounded text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200 disabled:opacity-60">
+              <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden {...stroke} className={refreshing ? 'animate-spin' : undefined}>
+                <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
+                <path d="M13.5 2.5v3h-3" />
+              </svg>
+            </button>
           </div>
           <UsagePopoverBody accounts={accounts} />
           <span aria-hidden style={{ left: (anchor?.mid ?? 14) - 5 }}
