@@ -98,6 +98,7 @@ export function isDestructive(step: Step, ctx: ParseContext): string | null {
     if (step.action === 'agent.steer') return `Stop ${who(step.args.agentId)} and tell it: "${step.args.text}"`;
     // Sharing usage data is the user's own decision, not a model's guess.
     if (step.action === 'settings.set' && step.args.setting === 'privacy.telemetry' && step.args.value === 'on') return 'Turn telemetry on (shares usage data)?';
+    if (step.action === 'settings.set' && step.args.setting === 'commandbox.localOnly' && step.args.value === 'off') return 'Turn Local only off (commands may be sent to the model)?';
     const anchor = 'place' in step.args ? step.args.place?.anchor : undefined;
     for (const target of [step.target, anchor]) {
       if (target?.kind === 'tab' && tabOf(ctx, target.ref)?.humanActive) return "you're using that tab right now";

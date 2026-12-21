@@ -10,8 +10,8 @@ import { text } from './rpc.mjs';
 // cap (15 s) + the window ack (3 s); leave headroom over the sum.
 const SPAWN_HTTP_TIMEOUT_MS = 40000;
 const UI_HTTP_TIMEOUT_MS = 8000;
-/** The server waits up to 20 s for the window; leave headroom. */
-const APP_ACTION_HTTP_TIMEOUT_MS = 25000;
+/** The server waits up to 35 s for the window; leave headroom. */
+const APP_ACTION_HTTP_TIMEOUT_MS = 40000;
 export const WAIT_POLL_MS = 2000;
 export const WAIT_DEFAULT_MS = 300000;
 
@@ -135,7 +135,7 @@ export function appTools(env = process.env) {
     },
     {
       name: 'app_actions',
-      description: 'List what the Strado app itself can be told to do with app_action: show/hide the sidebar, open a page (usage, reviews…), open settings, switch worktree or Focus, create/edit a Focus, open/close/rename/move tabs, run a command in a shell, message an agent, start/stop the dev server, theme and fonts. Each line: id, what it does, and its args.',
+      description: 'List what the Strado app itself can be told to do with app_action: show/hide the sidebar, open a page (usage, reviews…), open settings, switch worktree or Focus, create/edit a Focus, open/close/rename/move tabs, run a command in a shell, start/stop the dev server, theme and fonts. Each line: id, what it does, and its args.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       run: guarded(async () => {
         const r = await call('GET', '/api/intercom/ui/actions');
@@ -144,7 +144,7 @@ export function appTools(env = process.env) {
     },
     {
       name: 'app_action',
-      description: 'Do one thing in the Strado app the user is looking at, right away — e.g. {action:"ui.sidebar", args:{show:false}} hides the sidebar; {action:"nav.page", args:{page:"usage"}} opens Usage. Use names as the user says them (tabs, worktrees, Focuses); the app resolves them. See app_actions for every id and its args. Something the app would confirm first (closing, deleting) comes back asking for confirm:true — ask the user, then repeat with confirm:true.',
+      description: 'Do one thing in the Strado app the user is looking at, right away — e.g. {action:"ui.sidebar", args:{show:false}} hides the sidebar; {action:"nav.page", args:{page:"usage"}} opens Usage. Use names as the user says them (tabs, worktrees, Focuses); the app resolves them. See app_actions for every id and its args. Something the app would confirm first (closing a busy tab, deleting) comes back asking for confirm:true — ask the user, then repeat with confirm:true.',
       inputSchema: {
         type: 'object',
         properties: {

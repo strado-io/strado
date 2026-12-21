@@ -869,6 +869,18 @@ describe('FilesTab', () => {
       expect(screen.queryByRole('textbox', { name: 'New file name' })).toBeNull();
     });
 
+    it('the name box does not come back after search is opened and closed', async () => {
+      render(<FilesTab wsId="ws1" worktreePath="/wt" />);
+      await flush();
+      fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+      fireEvent.keyDown(screen.getByRole('textbox', { name: 'New file name' }), { key: 'Escape' });
+      fireEvent.click(screen.getByRole('button', { name: 'Search files' }));
+      await flush();
+      fireEvent.click(screen.getByRole('button', { name: 'Search files' }));
+      await flush();
+      expect(screen.queryByRole('textbox', { name: 'New file name' })).toBeNull();
+    });
+
     it('goes in the open file\'s folder', async () => {
       files.tree.mockImplementation(async (_ws: string, _wt: string, dir: string) => ({ dir, truncated: false,
         entries: dir === '' ? [{ name: 'src', path: 'src', kind: 'dir' }] : dir === 'src' ? [{ name: 'a.ts', path: 'src/a.ts', kind: 'file' }] : [] }));

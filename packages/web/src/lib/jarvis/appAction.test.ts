@@ -40,4 +40,25 @@ describe('runAppAction: one action from an agent, run like the ⌘K box runs it'
     expect(second.ok).toBe(true);
     expect(sidebar).toHaveBeenCalled();
   });
+
+  describe('closing or interrupting a shell', () => {
+    const ref = { worktreePath: '/w/a', mode: 'shell' as const, sessionId: '2' };
+    const real = planFromModel([{ action: 'ui.sidebar', args: { show: false } }], ctx);
+    const toPlan = (action: string) => (): Plan => ({ ...real, summary: 'Close shell-2', steps: [{ ...real.steps[0]!, action, args: {}, target: { kind: 'tab', ref } } as unknown as Plan['steps'][number]] });
+    const run = (action: string, isBusy: () => Promise<boolean>) =>
+      runAppAction({ action, args: {}, confirm: false }, { context: () => ctx, ports: () => ports(), toPlan: toPlan(action), isBusy });
+
+    it.each(['tab.close', 'tab.interrupt'])('%s on a busy shell asks first', async (action) => {
+      const isBusy = vi.fn(async () => true);
+      const r = await run(action, isBusy);
+      expect(isBusy).toHaveBeenCalledWith(ref);
+      expect(r).toMatchObject({ ok: false, text: expect.stringMatching(/running something.*confirm:true/s) });
+    });
+    it('a check that fails counts as busy', async () => {
+      expect((await run('tab.close', async () => { throw new Error('down'); })).text).toContain('confirm:true');
+    });
+    it('an idle shell is not asked about', async () => {
+      expect((await run('tab.close', async () => false)).text).not.toContain('confirm:true');
+    });
+  });
 });

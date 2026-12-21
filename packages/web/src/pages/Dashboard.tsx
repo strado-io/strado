@@ -271,11 +271,14 @@ export function Dashboard(props: {
   // is read-only for it, so a not-yet-restored null never wipes it, and the
   // selection on screen is never written under a Focus it did not come from.
   const restoredForRef = useRef<string | null>(null);
+  // The Focus list has loaded once here: a Focus becoming active after that is a switch.
+  const focusSettledRef = useRef(false);
   // A workspace change (swipe, ⌘K) closes the hub; the Focus effect below
   // brings its active Focus's worktree back once its Focuses are known. A
   // ⌘K deep-link to another workspace overrides this via pendingOpenRef.
   useEffect(() => {
     restoredForRef.current = null;
+    focusSettledRef.current = false;
     setSelectedMode(undefined);
     setSelectedSessionId(undefined);
     setSelectedRemote(null);
@@ -678,9 +681,13 @@ export function Dashboard(props: {
   // a worktree the sidebar does not.
   useEffect(() => {
     if (!focusApi.loaded) return;
+    const switched = focusSettledRef.current;
+    focusSettledRef.current = true;
     const active = focusApi.active;
     const pin = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
     if (active && restoredForRef.current !== active.id) {
+      // A switch (not the first load) leaves Usage or Code reviews for the Focus.
+      if (switched) setActiveView(INITIAL_VIEW);
       restoredForRef.current = active.id;
       const path = readSelMap()[active.id] ?? null;
       if (path && active.members.includes(`local:${path}`)) {

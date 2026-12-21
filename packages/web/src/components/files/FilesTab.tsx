@@ -135,6 +135,7 @@ export function FilesTab({ wsId, worktreePath, remote, openPath, searchRequest =
   const openSearch = () => {
     setSearchSeed((s) => ({ text: selectedLine(), nonce: s.nonce + 1 }));
     if (explorerHidden) setSearchPeek(true);
+    setNewFile(null); // the tree unmounts under search: its name box must not come back with it
     setSearching(true);
   };
   useEffect(() => { if (searchRequest > 0) openSearch(); }, [searchRequest]); // eslint-disable-line react-hooks/exhaustive-deps

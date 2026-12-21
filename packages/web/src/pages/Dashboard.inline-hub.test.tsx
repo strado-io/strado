@@ -480,6 +480,21 @@ describe('Dashboard inline hub', () => {
     expect(focusPill('Perf')).toBeInTheDocument();
   });
 
+  it('from the Usage page, a click on a Focus with nothing saved leaves the page for home', async () => {
+    fakeFocuses.reset([
+      { id: 'f1', name: 'Working on', members: ['local:/wt/FD-9'], createdAt: 't', lastActiveAt: '2026-02-01' },
+      { id: 'f2', name: 'Perf', members: [], createdAt: 't', lastActiveAt: '2026-01-01' },
+    ]);
+    renderDashboard();
+    await waitFor(() => expect(repoRow()).toBeInTheDocument());
+    const usage = () => screen.getByRole('button', { name: 'Usage' });
+    fireEvent.click(usage());
+    fireEvent.click(screen.getByRole('button', { name: 'Open usage details' }));
+    expect(usage()).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(focusRow('Perf'));
+    await waitFor(() => expect(usage()).not.toHaveAttribute('aria-current'));
+  });
+
   it('switching back, by ⌘ number or by its row, reopens the worktree it had open', async () => {
     fakeFocuses.reset([
       { id: 'f1', name: 'Working on', members: ['local:/wt/FD-9'], createdAt: 't', lastActiveAt: '2026-02-01' },

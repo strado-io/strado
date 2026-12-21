@@ -128,7 +128,7 @@ export function JarvisPaletteHost({ wsId, nav, app, lastActedOn, onRan, onOpenCo
     },
   };
   // Any agent driving the app over MCP (app_action): the same context and ports as this box.
-  useAppActionHandler((a) => runAppAction(a, { context, ports: jarvis.ports }));
+  useAppActionHandler((a) => runAppAction(a, { context, ports: jarvis.ports, isBusy: jarvis.isBusy }));
   // An agent's own tab: focus it (opening its worktree first), else just its worktree.
   const openAgent = (agentId: string) => {
     const ctx = context();

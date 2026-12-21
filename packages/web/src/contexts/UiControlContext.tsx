@@ -8,7 +8,7 @@ import type { TabInfo, TabRef } from '../lib/jarvis/types';
 import { JARVIS_UI_OP, type JarvisUiActionArgs, type JarvisUiActionResult } from '../types';
 
 /** Runs an agent's `app.action` in this window, the way the ⌘K box would (JarvisPaletteHost registers it). */
-export type AppActionHandler = (args: { action: string; args: Record<string, unknown>; confirm: boolean }) => Promise<{ ok: boolean; text: string }>;
+export type AppActionHandler = (args: { action: string; args: Record<string, unknown>; confirm: boolean }) => Promise<{ ok: boolean; text: string; opened?: TabRef }>;
 
 /** Runs a server `jarvis.action` in this window (FocusJarvisProvider registers it). */
 export type JarvisActionHandler = (args: JarvisUiActionArgs) => Promise<JarvisUiActionResult>;

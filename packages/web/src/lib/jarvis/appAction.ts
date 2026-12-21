@@ -5,14 +5,17 @@
 // until the agent repeats it with confirm:true (after asking the user).
 import { describeRun, planFromModel } from './model';
 import { runPlan, type JarvisPorts } from './execute';
-import type { ParseContext, Plan } from './types';
+import type { ParseContext, Plan, TabRef } from './types';
 
 export type AppActionArgs = { action: string; args: Record<string, unknown>; confirm: boolean };
-export type AppActionResult = { ok: boolean; text: string };
+/** `opened`: the tab a tab.open made, so the server can count it as the agent's own. */
+export type AppActionResult = { ok: boolean; text: string; opened?: TabRef };
 
 export type AppActionDeps = {
   context: () => ParseContext;
   ports: () => JarvisPorts;
+  /** Is this shell running something? Not in the context (it takes a request). */
+  isBusy?: (ref: TabRef) => Promise<boolean>;
   /** Overridden in tests; the box's own model → plan step. */
   toPlan?: (calls: { action: string; args: unknown }[], ctx: ParseContext) => Plan;
 };
@@ -27,10 +30,24 @@ export async function runAppAction({ action, args, confirm }: AppActionArgs, dep
     if (!confirm && plan.steps.some((s) => s.needsConfirm)) {
       return { ok: false, text: `Needs the user's OK first: ${plan.summary}. Ask them, then repeat with confirm:true.` };
     }
+    if (!confirm && deps.isBusy) {
+      for (const s of plan.steps) {
+        if ((s.action !== 'tab.close' && s.action !== 'tab.interrupt') || s.target.kind !== 'tab' || s.target.ref.mode !== 'shell') continue;
+        // Unknown counts as busy: closing it could kill the user's work.
+        if (await deps.isBusy(s.target.ref).catch(() => true)) {
+          return { ok: false, text: `Needs the user's OK first: ${plan.summary} (that shell is running something). Ask them, then repeat with confirm:true.` };
+        }
+      }
+    }
     const run = await runPlan({ steps: plan.steps.map((s) => ({ ...s, needsConfirm: false })) }, deps.ports());
     const line = describeRun(plan, run, deps.context()).replace(/^Ran: /, '');
     const text = [line.charAt(0).toUpperCase() + line.slice(1), run.recap ?? ''].filter(Boolean).join('\n\n');
-    return { ok: run.ok, text: text || (run.ok ? 'Done' : run.failed?.reason ?? APP_ACTION_FAILED) };
+    const tab = action === 'tab.open' ? run.opened.find((t) => t != null) : undefined;
+    return {
+      ok: run.ok,
+      text: text || (run.ok ? 'Done' : run.failed?.reason ?? APP_ACTION_FAILED),
+      ...(tab ? { opened: { worktreePath: tab.worktreePath, mode: tab.mode, sessionId: tab.sessionId } } : {}),
+    };
   } catch {
     return { ok: false, text: APP_ACTION_FAILED };
   }
