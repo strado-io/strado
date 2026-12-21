@@ -1,38 +1,15 @@
 // Every Focus, as an accordion. Making a Focus active (a click on its row,
-// ⌘1–9, any switch) opens its Jarvis chat, expands it and folds every other
-// one. A click on the active row shows its chat, or, once the chat shows,
-// folds or expands it. The chevron toggles just that Focus without activating
-// it, to peek at another one's worktrees. What is expanded is remembered per window.
-// The active row is its Jarvis, with its status, selected while the chat
-// shows. The others are flat one-line headings with their
-// live badges — headings, not cards, so they never read as worktrees. They
-// keep one stable order, creation (byCreated), so using a Focus never moves
-// it. All of them show, no cap. No
-// header: New focus is the + in the workspace row.
+// ⌘1–9, any switch) expands it and folds every other one. A click on the
+// active row folds or expands it. The chevron toggles just that Focus without
+// activating it, to peek at another one's worktrees. What is expanded is
+// remembered per window. Rows are flat one-line headings — headings, not
+// cards, so they never read as worktrees. They keep one stable order,
+// creation (byCreated), so using a Focus never moves it. All of them show,
+// no cap. No header: New focus is the + in the workspace row.
 import { useEffect, useRef, useState } from 'react';
 import type { Focus } from '../../api';
 import { byCreated } from './FocusSwitcher';
 import { Menu, type MenuItem } from './rowBits';
-
-/** What a collapsed row says about its Focus, beyond its name. */
-export type FocusBadges = {
-  /** Agents busy (or waiting) in its worktrees: their faces, as on the cards. */
-  agents?: React.ReactNode;
-  /** Its Jarvis is waiting on the person (meta.pendingApprovals). */
-  pendingApprovals?: number;
-  /** Jarvis replied since this window last had that chat open. */
-  unread?: boolean;
-};
-
-/** The open Focus's Jarvis, shown in its header: Jarvis is the Focus itself. */
-export type FocusJarvisHeader = {
-  /** A pulsing dot while it works, ⚠ amber while an approval waits, nothing at rest. */
-  status: React.ReactNode;
-  /** The chat is what the main area shows: the header reads as selected. */
-  selected: boolean;
-  /** The header row was clicked: open the chat. */
-  onOpen: () => void;
-};
 
 const EXPANDED_KEY = 'strado:focus-expanded';
 const EXPANDED_FOR_KEY = 'strado:focus-expanded-for';
@@ -53,17 +30,14 @@ const Chevron = ({ open }: { open: boolean }) => (
 /** The sidebar's search: the Focuses that match, and those to show expanded (a worktree in them matched). */
 export type FocusFilter = { ids: ReadonlySet<string>; expand: ReadonlySet<string> };
 
-export function FocusList({ focuses, activeId, badges, onOpen, menuFor, onRename, jarvis, filter, children }: {
+export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter, children }: {
   focuses: Focus[];
   activeId: string | null;
-  badges: Map<string, FocusBadges>;
   /** An inactive row was clicked: make that Focus the active one. */
   onOpen: (id: string) => void;
   /** A Focus's ⋯ menu (Rename is added here): always shown on the open one, on hover on the rest. */
   menuFor: (f: Focus) => MenuItem[];
   onRename: (id: string, name: string) => void;
-  /** The active Focus's Jarvis, for its header. */
-  jarvis?: FocusJarvisHeader;
   /** While searching: only these, uncapped. */
   filter?: FocusFilter | null;
   /** An expanded Focus's contents: its worktree cards (or a blank Focus's Add/New rows). */
@@ -96,18 +70,16 @@ export function FocusList({ focuses, activeId, badges, onOpen, menuFor, onRename
               onClick={(e) => { e.stopPropagation(); toggle(f.id); }}
               className="-ml-0.5 flex h-5 w-4 shrink-0 items-center justify-center text-zinc-500 hover:text-zinc-200"><Chevron open={open} /></button>
           );
-          const b = badges.get(f.id) ?? {};
           return (
             // Its spacing is the same folded or not: the panel carries its own gaps, so
             // expanding never moves this row or any above it.
             <div key={f.id} data-testid={isActive ? 'focus-open' : 'focus-row'} data-focus-item data-expanded={open || undefined}
               className="flex flex-col">
               {isActive ? (
-                // The active Focus's header is its Jarvis. A click anywhere on it (but ⋯)
-                // shows the chat; once the chat shows, it folds or expands the Focus.
-                <div data-testid="focus-header" data-selected={jarvis?.selected || undefined}
-                  onClick={renaming !== f.id ? () => { if (jarvis && !jarvis.selected) jarvis.onOpen(); else toggle(f.id); } : undefined}
-                  className={`${HEADER} group cursor-pointer ${jarvis?.selected ? 'bg-[rgb(var(--pane-edge)/0.08)]' : 'hover:bg-[rgb(var(--pane-edge)/0.05)]'}`}>
+                // The active Focus's header: a click anywhere on it (but ⋯) folds or expands it.
+                <div data-testid="focus-header"
+                  onClick={renaming !== f.id ? () => toggle(f.id) : undefined}
+                  className={`${HEADER} group cursor-pointer hover:bg-[rgb(var(--pane-edge)/0.05)]`}>
                   <div className="flex h-6 min-w-0 items-center gap-1.5">
                     {chevron}
                     {renaming === f.id ? (
@@ -118,8 +90,6 @@ export function FocusList({ focuses, activeId, badges, onOpen, menuFor, onRename
                         <button type="button" aria-expanded={open} className="max-w-full truncate text-left">{f.name}</button>
                       </h3>
                     )}
-                    {b.agents}
-                    {jarvis?.status}
                     <Menu label={`${f.name} actions`} alwaysVisible
                       items={[{ text: 'Rename', onClick: () => setRenaming(f.id) }, ...menuFor(f)]} />
                   </div>
@@ -130,13 +100,6 @@ export function FocusList({ focuses, activeId, badges, onOpen, menuFor, onRename
                   <button type="button" onClick={() => onOpen(f.id)} title={`Switch to ${f.name}${hint}`} aria-label={`Switch to ${f.name}`}
                     className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left">
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-400">{f.name}</span>
-                    {b.agents}
-                    {(b.pendingApprovals ?? 0) > 0 && (
-                      <span role="img" aria-label={`${b.pendingApprovals} waiting for approval`} title="Jarvis is waiting for your approval" className="shrink-0 text-[11px] text-amber-400">⚠</span>
-                    )}
-                    {b.unread && (
-                      <span role="img" aria-label="new reply from Jarvis" title="New reply from Jarvis" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#e8906f]" />
-                    )}
                   </button>
                   {/* On hover, the same ⋯ as the open Focus's; each item switches to this one first. */}
                   <Menu label={`${f.name} actions`}

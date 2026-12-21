@@ -35,7 +35,7 @@ describe('sidebar chrome', () => {
   it('focus rows are just the name: no number on repeat names, no date', () => {
     const f = (id: string, name: string, at: string) => ({ id, name, members: [], createdAt: at, lastActiveAt: at });
     render(<FocusList focuses={[f('a', 'asdf', '2026-03-01'), f('b', 'asdf', '2026-03-02'), f('c', 'other', '2026-03-03')]}
-      activeId="c" badges={new Map()} menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>
+      activeId="c" menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>
       {() => null}
     </FocusList>);
     const rows = screen.getAllByRole('button', { name: 'Switch to asdf' });
@@ -89,7 +89,7 @@ describe('sidebar chrome', () => {
 
   it('the Focus list has no header: no caption, no + of its own (New focus is in the workspace row)', () => {
     const focus = { id: 'f', name: 'test 2', members: [], createdAt: 't', lastActiveAt: 't' };
-    render(<FocusList focuses={[focus]} activeId="f" badges={new Map()} menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>{() => 'cards'}</FocusList>);
+    render(<FocusList focuses={[focus]} activeId="f" menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>{() => 'cards'}</FocusList>);
     expect(screen.queryByText(/^Focuses$/i)).toBeNull();
     expect(screen.queryByRole('button', { name: 'New focus' })).toBeNull();
     expect(screen.getByRole('heading', { name: 'test 2' })).toBeInTheDocument();
@@ -98,7 +98,7 @@ describe('sidebar chrome', () => {
   it('Focus rows are headings, not cards: flat with a theme-aware hover tint; the open one\'s contents sit in one quiet group', () => {
     const f = (id: string, name: string, at: string) => ({ id, name, members: [], createdAt: 't', lastActiveAt: at });
     sessionStorage.setItem('strado:focus-expanded', JSON.stringify(['a']));
-    render(<FocusList focuses={[f('a', 'Open one', '2026-03-01'), f('b', 'Other', '2026-02-01')]} activeId="a" badges={new Map()} menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>
+    render(<FocusList focuses={[f('a', 'Open one', '2026-03-01'), f('b', 'Other', '2026-02-01')]} activeId="a" menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>
       {() => <div data-testid="cards">cards</div>}
     </FocusList>);
     const row = screen.getByRole('button', { name: 'Switch to Other' }).parentElement!;
@@ -126,8 +126,7 @@ describe('sidebar chrome', () => {
   it('expanding or folding a Focus never moves its row: same classes either way; only the panel, below, grows and shrinks', () => {
     const f = (id: string, name: string, at: string) => ({ id, name, members: [], createdAt: at, lastActiveAt: at });
     sessionStorage.setItem('strado:focus-expanded', JSON.stringify(['a']));
-    render(<FocusList focuses={[f('a', 'Open one', '2026-03-01'), f('b', 'Other', '2026-03-02')]} activeId="a" badges={new Map()} menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}
-      jarvis={{ status: null, selected: false, onOpen: vi.fn() }}>
+    render(<FocusList focuses={[f('a', 'Open one', '2026-03-01'), f('b', 'Other', '2026-03-02')]} activeId="a" menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>
       {() => <div data-testid="cards">cards</div>}
     </FocusList>);
     const items = () => [...document.querySelectorAll<HTMLElement>('[data-focus-item]')];

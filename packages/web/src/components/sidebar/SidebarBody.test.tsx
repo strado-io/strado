@@ -5,7 +5,6 @@ import type { Focus, RemoteWorktree } from '../../api';
 import { useMrSummaries } from '../../hooks/mrSummaries';
 import { publishTickets } from '../../hooks/tickets';
 import { SidebarBody, type SidebarBodyProps } from './SidebarBody';
-import type { FocusJarvisHeader } from './FocusList';
 import { resetEditorsCache } from '../../hooks/editors';
 
 vi.mock('../../hooks/mrSummaries', () => ({ useMrSummaries: vi.fn(() => new Map()) }));
@@ -190,90 +189,55 @@ describe('SidebarBody: the active Focus', () => {
     expect(screen.getByTestId('sidebar-toolbar')).toContainElement(news[0]!);
   });
 
-  const header = (over: Partial<FocusJarvisHeader> = {}): FocusJarvisHeader => ({
-    status: <span role="img" aria-label="working">✦</span>, selected: false, onOpen: vi.fn(), ...over,
-  });
-
-  it('the open Focus\'s header is its Jarvis: its status; no Jarvis card in the panel, only worktree cards', () => {
+  it('the open Focus\'s header shows only its name and ⋯; the panel holds its worktree cards', () => {
     withFocus('local:/r1/wt');
-    render(<SidebarBody {...props({ jarvis: header() })} />);
+    render(<SidebarBody {...props()} />);
     const h = screen.getByTestId('focus-header');
-    expect(within(h).getByRole('img', { name: 'working' })).toBeInTheDocument();
+    expect(within(h).queryByRole('img')).toBeNull();
+    expect(h).not.toHaveAttribute('data-selected');
     const group = screen.getByTestId('focus-group');
     expect(within(group).getByRole('button', { name: 'fx-412' })).toBeInTheDocument();
   });
 
-  it('clicking the header opens the chat; the chevron only folds the cards; ⋯ only opens its menu', () => {
+  it('a click anywhere on the open Focus\'s header folds and expands it; ⋯ only opens its menu', () => {
     withFocus('local:/r1/wt');
-    const onOpen = vi.fn();
-    render(<SidebarBody {...props({ jarvis: header({ onOpen }) })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Fold Billing' }));
-    expect(onOpen).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('focus-group')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Show Billing' }));
-    expect(screen.getByTestId('focus-group')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Billing actions' }));
-    expect(onOpen).not.toHaveBeenCalled();
-    fireEvent.keyDown(window, { key: 'Escape' });
-    fireEvent.click(screen.getByRole('button', { name: 'Billing' }));
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTestId('focus-header'));
-    expect(onOpen).toHaveBeenCalledTimes(2);
-  });
-
-  it('the whole active row toggles once the chat shows; before that, its first click shows the chat and folds nothing; ⋯ never toggles', () => {
-    withFocus('local:/r1/wt');
-    const onOpen = vi.fn();
-    const { rerender } = render(<SidebarBody {...props({ jarvis: header({ onOpen, selected: false }) })} />);
+    render(<SidebarBody {...props()} />);
     const name = () => screen.getByRole('button', { name: 'Billing' });
     expect(name()).toHaveAttribute('aria-expanded', 'true');
-    // A worktree is open: the click shows the chat, the panel stays.
-    fireEvent.click(screen.getByTestId('focus-header'));
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('focus-group')).toBeInTheDocument();
-    // The chat shows: a click anywhere on the row folds, and again expands.
-    rerender(<SidebarBody {...props({ jarvis: header({ onOpen, selected: true }) })} />);
     fireEvent.click(screen.getByTestId('focus-header'));
     expect(screen.queryByTestId('focus-group')).toBeNull();
     expect(name()).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(screen.getByTestId('focus-header'));
     expect(screen.getByTestId('focus-group')).toBeInTheDocument();
-    expect(name()).toHaveAttribute('aria-expanded', 'true');
     // Enter or Space on the name button is its click, so the row's.
     fireEvent.click(name());
     expect(name()).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(name());
-    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(name()).toHaveAttribute('aria-expanded', 'true');
+    // The chevron folds too.
+    fireEvent.click(screen.getByRole('button', { name: 'Fold Billing' }));
+    expect(screen.queryByTestId('focus-group')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show Billing' }));
     // ⋯ opens its menu only.
     fireEvent.click(screen.getByRole('button', { name: 'Billing actions' }));
     expect(screen.getByTestId('focus-group')).toBeInTheDocument();
-    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
   it('an inactive row still activates and expands that Focus, alone', () => {
     focusMock.focuses = [focus('f1', 'Billing', ['local:/r1/wt']), focus('f2', 'Perf', [])];
     focusMock.activeId = 'f1';
-    const { rerender } = render(<SidebarBody {...props({ jarvis: header() })} />);
+    const { rerender } = render(<SidebarBody {...props()} />);
     focusMock.activate.mockImplementation((id: string) => { focusMock.activeId = id; });
     fireEvent.click(screen.getByRole('button', { name: 'Switch to Perf' }));
-    rerender(<SidebarBody {...props({ jarvis: header() })} />);
+    rerender(<SidebarBody {...props()} />);
     expect(screen.getAllByTestId('focus-group')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Perf' })).toHaveAttribute('aria-expanded', 'true');
-  });
-
-  it('while the chat shows, the header reads as selected', () => {
-    withFocus('local:/r1/wt');
-    const { rerender } = render(<SidebarBody {...props({ jarvis: header() })} />);
-    expect(screen.getByTestId('focus-header')).not.toHaveAttribute('data-selected');
-    rerender(<SidebarBody {...props({ jarvis: header({ selected: true }) })} />);
-    expect(screen.getByTestId('focus-header')).toHaveAttribute('data-selected', 'true');
-    expect(screen.getByTestId('focus-header').className).toMatch(/bg-\[rgb\(var\(--pane-edge\)\/0\.08\)\]/);
   });
 
   it('a blank Focus: the header, and only the Add/New rows in its panel', () => {
     focusMock.focuses = [focus('f1', 'Billing')];
     focusMock.activeId = 'f1';
-    render(<SidebarBody {...props({ jarvis: header() })} />);
+    render(<SidebarBody {...props()} />);
     expect(screen.getByTestId('focus-header')).toBeInTheDocument();
     const group = screen.getByTestId('focus-group');
     expect(within(group).getByRole('button', { name: 'Add existing' })).toBeInTheDocument();
@@ -398,12 +362,10 @@ describe('SidebarBody: the Focus accordion', () => {
     expect(rowNames()).toEqual(['Onboarding', 'Perf']);
   });
 
-  it('clicking a row activates that Focus (the Dashboard hears it first, to open its Jarvis)', () => {
-    const calls: string[] = [];
-    focusMock.activate.mockImplementation((id: string) => calls.push(`activate ${id}`));
-    render(<SidebarBody {...props({ onOpenFocus: (id) => calls.push(`open ${id}`) })} />);
+  it('clicking a row activates that Focus', () => {
+    render(<SidebarBody {...props()} />);
     fireEvent.click(within(list()).getByRole('button', { name: 'Switch to Perf' }));
-    expect(calls).toEqual(['open f3', 'activate f3']);
+    expect(focusMock.activate).toHaveBeenCalledWith('f3');
   });
 
   // Each Focus's own panel (its worktree cards), or null while it is folded.
@@ -423,42 +385,27 @@ describe('SidebarBody: the Focus accordion', () => {
     expect(screen.getAllByTestId('focus-group')).toHaveLength(1);
   });
 
-  it('clicking B activates it, opens its chat, expands it and collapses A; the order stays', () => {
-    const onOpenFocus = vi.fn();
-    const { rerender } = render(<SidebarBody {...props({ onOpenFocus })} />);
+  it('clicking B activates it, expands it and collapses A; the order stays', () => {
+    const { rerender } = render(<SidebarBody {...props()} />);
     expect(panelOf('Billing')).not.toBeNull();
     focusMock.activate.mockImplementation((id: string) => { focusMock.activeId = id; });
     fireEvent.click(within(list()).getByRole('button', { name: 'Switch to Perf' }));
-    expect(onOpenFocus).toHaveBeenCalledWith('f3');
-    rerender(<SidebarBody {...props({ onOpenFocus })} />);
+    expect(focusMock.activate).toHaveBeenCalledWith('f3');
+    rerender(<SidebarBody {...props()} />);
     expect(panelOf('Perf')).not.toBeNull();
     expect(panelOf('Billing')).toBeNull();
     fireEvent.click(within(list()).getByRole('button', { name: 'Switch to Billing' }));
-    rerender(<SidebarBody {...props({ onOpenFocus })} />);
+    rerender(<SidebarBody {...props()} />);
     expect(panelOf('Billing')).not.toBeNull();
     expect(panelOf('Perf')).toBeNull();
     expect(rowNames()).toEqual(['Onboarding', 'Perf']);
     expect(openHeader()).toHaveTextContent('Billing');
   });
 
-  it('after peeking with chevrons, clicking the active header shows its chat and leaves the panels as they are', () => {
-    const onOpen = vi.fn();
-    render(<SidebarBody {...props({ jarvis: { status: null, selected: false, onOpen } })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Show Perf' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Show Onboarding' }));
-    expect(screen.getAllByTestId('focus-group')).toHaveLength(3);
-    fireEvent.click(screen.getByTestId('focus-header'));
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(screen.getAllByTestId('focus-group')).toHaveLength(3);
-    expect(panelOf('Billing')).not.toBeNull();
-  });
-
   it('the chevron expands a Focus and does not activate it; several can be expanded at once', () => {
-    const onOpenFocus = vi.fn();
-    render(<SidebarBody {...props({ onOpenFocus })} />);
+    render(<SidebarBody {...props()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Show Perf' }));
     expect(focusMock.activate).not.toHaveBeenCalled();
-    expect(onOpenFocus).not.toHaveBeenCalled();
     expect(within(panelOf('Perf')!).getAllByRole('button', { name: 'fx-412' })).toHaveLength(2);
     expect(panelOf('Billing')).not.toBeNull();
     expect(screen.getAllByTestId('focus-group')).toHaveLength(2);
@@ -494,12 +441,10 @@ describe('SidebarBody: the Focus accordion', () => {
     expect(panelOf('Billing')).toBeNull();
   });
 
-  it('the active Focus folded is still clearly the current one: its header, with status', () => {
+  it('the active Focus folded is still clearly the current one: its header', () => {
     sessionStorage.setItem('strado:focus-expanded', '[]');
-    render(<SidebarBody {...props({ jarvis: { status: <span role="img" aria-label="needs approval">⚠</span>, selected: true, onOpen: vi.fn() } })} />);
-    const h = screen.getByTestId('focus-header');
-    expect(h).toHaveAttribute('data-selected', 'true');
-    expect(within(h).getByRole('img', { name: 'needs approval' })).toBeInTheDocument();
+    render(<SidebarBody {...props()} />);
+    expect(screen.getByTestId('focus-header')).toHaveTextContent('Billing');
     expect(panelOf('Billing')).toBeNull();
   });
 
@@ -517,19 +462,14 @@ describe('SidebarBody: the Focus accordion', () => {
     expect(calls).toEqual(['activate f3', 'open /r2/wt', 'open /r1/wt']);
   });
 
-  it('badges: approvals waiting, an unread reply; agent faces stay on the worktree cards, not the Focus', () => {
+  it('a Focus row shows just its name: no badges, and agent faces stay on the worktree cards', () => {
     const working = { ...wt('/r2/wt', 'r2'), claudeStatus: 'working', hasClaudeSession: true, claudeSessions: ['1'] } as Worktree;
-    render(<SidebarBody {...props({
-      worktrees: [wt('/r1/wt', 'r1'), working, wt('/r2/other', 'r2')],
-      jarvisBadges: new Map([['f2', { pendingApprovals: 2, unread: true }], ['f3', { pendingApprovals: 0, unread: false }]]),
-    })} />);
-    const perf = within(list()).getByRole('button', { name: 'Switch to Perf' });
-    expect(within(perf).queryByTestId('focus-agents-f3')).toBeNull();
-    expect(within(perf).queryByRole('img', { name: /waiting for approval/ })).toBeNull();
-    const onboarding = within(list()).getByRole('button', { name: 'Switch to Onboarding' });
-    expect(within(onboarding).getByRole('img', { name: '2 waiting for approval' })).toBeInTheDocument();
-    expect(within(onboarding).getByRole('img', { name: 'new reply from Jarvis' })).toBeInTheDocument();
-    expect(within(onboarding).queryByTestId('focus-agents-f2')).toBeNull();
+    render(<SidebarBody {...props({ worktrees: [wt('/r1/wt', 'r1'), working, wt('/r2/other', 'r2')] })} />);
+    for (const name of ['Perf', 'Onboarding']) {
+      const row = within(list()).getByRole('button', { name: `Switch to ${name}` });
+      expect(within(row).queryByRole('img')).toBeNull();
+      expect(row).toHaveTextContent(new RegExp(`^${name}$`));
+    }
   });
 
   it('clicking a Focus does not move it: activating touches its last-active time, never its place', () => {

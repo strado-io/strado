@@ -1,5 +1,5 @@
 // ⌘[ and ⌘] across the app, like a browser's back and forward: every place you
-// land (a worktree's tab, a Focus's Jarvis chat, Code reviews, Usage) goes into
+// land (a worktree's tab, Code reviews, Usage, home) goes into
 // a history, one per workspace. A place is recorded once it has held still for
 // RECORD_MS, so the in-between states of a switch (a Focus restoring its
 // worktree, a hub picking its tab) don't fill the history. Going back to a
@@ -11,7 +11,6 @@ export type HubTab = { mode: string; id: string };
 export type Place =
   | { kind: 'hub'; focusId: string | null; path: string; tab?: HubTab }
   | { kind: 'remote'; focusId: string | null; runnerId: string; path: string }
-  | { kind: 'jarvis'; focusId: string }
   | { kind: 'page'; page: 'reviews' | 'usage' }
   | { kind: 'home' };
 
@@ -24,7 +23,6 @@ export const placeKey = (p: Place): string => {
   switch (p.kind) {
     case 'hub': return `hub\0${p.focusId ?? ''}\0${p.path}\0${p.tab ? `${p.tab.mode}:${p.tab.id}` : ''}`;
     case 'remote': return `remote\0${p.focusId ?? ''}\0${p.runnerId}\0${p.path}`;
-    case 'jarvis': return `jarvis\0${p.focusId}`;
     case 'page': return `page\0${p.page}`;
     case 'home': return 'home';
   }

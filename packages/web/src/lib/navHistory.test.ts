@@ -17,7 +17,7 @@ describe('navHistory', () => {
   });
 
   it('back and forward; a new place after going back drops what was ahead', () => {
-    let h = [hub('/a', ['shell', '1']), hub('/b', ['claude', '1']), { kind: 'jarvis', focusId: 'f1' } as Place]
+    let h = [hub('/a', ['shell', '1']), hub('/b', ['claude', '1']), { kind: 'home' } as Place]
       .reduce(record, emptyHistory());
     const back = step(h, -1, all)!;
     expect(back.place).toEqual(hub('/b', ['claude', '1']));
@@ -75,7 +75,7 @@ describe('useAppHistory', () => {
     rerender({ place: hub('/gone') });
     act(() => { vi.advanceTimersByTime(RECORD_MS); });
     // A passing state that doesn't hold still isn't recorded.
-    rerender({ place: { kind: 'jarvis', focusId: 'f1' } });
+    rerender({ place: { kind: 'home' } });
     act(() => { vi.advanceTimersByTime(RECORD_MS / 2); });
     rerender({ place: usage });
     act(() => { vi.advanceTimersByTime(RECORD_MS); });

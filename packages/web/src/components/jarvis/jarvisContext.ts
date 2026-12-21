@@ -31,7 +31,7 @@ export function buildParseContext(input: {
   /** The intercom stations feed: its open calls to the human ("answer claude-1 …"). */
   stations?: StationDto[];
   /** Browser tabs no hub shows (stored per worktree): listed with the off-screen tabs, so
-   * "close the Google tab" finds one in a worktree that isn't on screen. Focus Jarvis passes its Focus's. */
+   * "close the Google tab" finds one in a worktree that isn't on screen. The `jarvis.action` runner passes its Focus's. */
   storedBrowsers?: { worktreePath: string; sessionId: string; label: string }[];
 }): ParseContext {
   const hc = input.hub?.context ?? null;

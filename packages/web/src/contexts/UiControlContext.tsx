@@ -7,7 +7,7 @@ import type { JarvisHubPort } from '../lib/jarvis/execute';
 import type { TabInfo, TabRef } from '../lib/jarvis/types';
 import { JARVIS_UI_OP, type JarvisUiActionArgs, type JarvisUiActionResult } from '../types';
 
-/** Runs a Focus Jarvis action in this window (FocusJarvisProvider registers it). */
+/** Runs a server `jarvis.action` in this window (FocusJarvisProvider registers it). */
 export type JarvisActionHandler = (args: JarvisUiActionArgs) => Promise<JarvisUiActionResult>;
 
 /** What the mounted hub exposes to app control: the worktree it shows, the
@@ -28,7 +28,7 @@ export type UiHubBridge = {
 
 type Registry = {
   register(bridge: UiHubBridge): () => void; notify(): void; hub(): UiHubBridge | null;
-  /** The window's Focus Jarvis action runner; the latest registration wins. */
+  /** The window's `jarvis.action` runner; the latest registration wins. */
   setJarvisAction(handler: JarvisActionHandler): () => void;
 };
 const UiControlContext = createContext<Registry | null>(null);
@@ -82,7 +82,7 @@ export function UiControlProvider({ wsId, openWorktree, children }: {
   });
 
   const onCommand = async (raw: UiCommand): Promise<UiCommandAck> => {
-    // A Focus Jarvis action does real work under the server's own, longer
+    // A `jarvis.action` does real work under the server's own, longer
     // wait, in the background: it never needs the hub on screen.
     if (raw.op === JARVIS_UI_OP) {
       const run = jarvisRef.current;
@@ -160,7 +160,7 @@ export function useUiHubBridge(bridge: UiHubBridge | null): () => void {
 }
 const noop = () => undefined;
 
-/** Registers this window's Focus Jarvis action runner while mounted (read at call time, so it may change every render). */
+/** Registers this window's `jarvis.action` runner while mounted (read at call time, so it may change every render). */
 export function useJarvisActionHandler(handler: JarvisActionHandler): void {
   const ctx = useContext(UiControlContext);
   const ref = useRef(handler);

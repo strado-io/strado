@@ -1,4 +1,3 @@
-import { OpenSidebarButton } from '../components/SidebarToggle';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { api, type FocusTicket, type RemoteWorktree, type RunnerStatus, type TicketProviderId } from '../api';
 import { subscribeWorktrees, worktreesReducer } from '../eventStream';
@@ -9,7 +8,6 @@ import type { CommandBarHandle } from '../components/CommandPalette';
 import { Dock } from '../components/dock/Dock';
 import { HomeScreen } from '../components/home/HomeScreen';
 import { recentInFocus, recentWorktrees } from '../lib/home/recent';
-import { AddWorktreesDialog } from '../components/focus/AddWorktreesDialog';
 import { lightOf } from '../lib/dock/stations';
 import { focusWorktreesOf, missionStations } from '../components/mission/mission';
 import { MissionStack } from '../components/mission/MissionStack';
@@ -53,9 +51,7 @@ import { UsagePage } from '../components/usage/UsagePage';
 import { useCodeReviews } from '../hooks/codeReviews';
 import { requestRunInShell } from '../lib/runInShell';
 import { worktreeLabel } from '../components/sidebar/labels';
-import { FocusJarvisMain, FocusJarvisProvider, FocusJarvisStatus, type OpenCard } from '../components/focusJarvis/FocusJarvisHost';
-import type { JarvisStart } from '../components/focusJarvis/FocusJarvisView';
-import { useFocusJarvisBadges } from '../components/focusJarvis/badges';
+import { FocusJarvisProvider } from '../components/focusJarvis/FocusJarvisHost';
 
 type State = {
   repos: RepoConfig[];
@@ -117,19 +113,6 @@ const STORE_SELECTED = 'strado:selected-by-focus';
 function readSelMap(): Record<string, string> {
   try { return JSON.parse(localStorage.getItem(STORE_SELECTED) || '{}') as Record<string, string>; }
   catch { return {}; }
-}
-// The Focuses whose Jarvis chat this window has open (per window: another
-// window may be on the same Focus, looking at a worktree).
-const STORE_JARVIS = 'strado:jarvis-by-focus';
-function readJarvisOpen(focusId: string): boolean {
-  try { return (JSON.parse(sessionStorage.getItem(STORE_JARVIS) || '[]') as string[]).includes(focusId); }
-  catch { return false; }
-}
-function writeJarvisOpen(focusId: string, open: boolean): void {
-  try {
-    const ids = (JSON.parse(sessionStorage.getItem(STORE_JARVIS) || '[]') as string[]).filter((x) => x !== focusId);
-    sessionStorage.setItem(STORE_JARVIS, JSON.stringify(open ? [...ids, focusId] : ids));
-  } catch { /* disabled storage — ignore */ }
 }
 function writeSelPath(focusId: string, path: string | null): void {
   try {
@@ -272,10 +255,6 @@ export function Dashboard(props: {
   // A worktree on a runner, when that is what's open. Mutually exclusive with
   // selectedPath: one hub at a time.
   const [selectedRemote, setSelectedRemote] = useState<RemoteWorktree | null>(null);
-  // The active Focus's Jarvis chat fills the main area. Opening a worktree,
-  // a remote one or a page replaces it.
-  const [jarvisOpen, setJarvisOpen] = useState(false);
-  useEffect(() => { if (selectedPath || selectedRemote) setJarvisOpen(false); }, [selectedPath, selectedRemote]);
   // undefined = a generic open — TerminalView restores the worktree's
   // last-active tab instead of being forced onto one.
   const [selectedMode, setSelectedMode] = useState<'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'browser' | 'files' | undefined>(undefined);
@@ -380,7 +359,6 @@ export function Dashboard(props: {
   const setReviewRepoId = (value: string) => setReviewRepoFilter({ wsId, value });
   // Top-level destinations close whichever worktree hub is open.
   const selectView = (view: SidebarView) => {
-    setJarvisOpen(false);
     setActiveView(view);
     setSelectedPath(null);
     setSelectedRemote(null);
@@ -637,43 +615,12 @@ export function Dashboard(props: {
       .catch((err) => dispatch({ type: 'error', message: `Could not add to focus: ${(err as Error).message}` }))
       .finally(() => { joiningRef.current.delete(pinId); });
   };
-  // Jarvis needs a Focus; which Focus has it open is kept for this window.
-  useEffect(() => {
-    if (focusApi.loaded && !focusApi.active) setJarvisOpen(false);
-  }, [focusApi.loaded, focusApi.active]);
-  useEffect(() => {
-    const id = focusApi.activeId;
-    if (id && restoredForRef.current === id) writeJarvisOpen(id, jarvisOpen);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jarvisOpen]);
-  // The other Focuses' rows: approvals waiting and unread replies, refreshed on the stations feed's events.
-  const jarvisBadges = useFocusJarvisBadges(wsId, focusApi.focuses, focusApi.activeId, stations);
-  // With a Focus active, the main area is never the global home: nothing else
-  // open means its Jarvis chat. Home is for when no Focus is active.
+  // Nothing open (no hub, no page): home, with the active Focus's recent worktrees when there is one.
   const hubOpen = !!selectedRemote || !!(selectedPath && state.worktrees.some((w) => w.path === selectedPath));
-  const chatShown = !!focusApi.active && !hubOpen && (jarvisOpen || activeView.kind === 'worktrees');
-  const onHome = !chatShown && !hubOpen && activeView.kind === 'worktrees' && !state.loading && state.repos.length > 0
-    && !focusApi.active && (focusApi.loaded || !focusApi.activeId);
+  const onHome = !hubOpen && activeView.kind === 'worktrees' && !state.loading && state.repos.length > 0
+    && (focusApi.loaded || !focusApi.activeId);
   // Until the list loads, a stored active Focus means its view is coming: no home flash.
   const focusPending = !focusApi.loaded && !!focusApi.activeId;
-  // The empty chat's starting points: the Focus's own recent worktrees, or ways to fill a blank one.
-  const [addingToFocus, setAddingToFocus] = useState(false);
-  const jarvisStart: JarvisStart | undefined = focusApi.active ? {
-    recent: recentInFocus(focusApi.active.members, state.worktrees, state.repos, readWorktreeLru()),
-    onOpenRecent: (w) => openInlineHub(w),
-    onAddWorktrees: () => setAddingToFocus(true),
-    onNewWorktree: () => props.onNewWorktree(undefined, focusApi.active?.ticket),
-  } : undefined;
-  const openJarvis = () => {
-    setSelectedRemote(null);
-    setSelectedPath(null);
-    setJarvisOpen(true);
-  };
-  // A card in the chat opens its tab: the worktree's hub on that session.
-  const openJarvisCard: OpenCard = (r) => {
-    const w = state.worktrees.find((x) => x.path === r.worktreePath);
-    if (w) openInlineHub(w, r.mode, r.sessionId);
-  };
   // ⌘[ / ⌘]: where you are, as a place in the workspace's history (lib/navHistory).
   const navPlace: Place | null = !focusApi.loaded && !!focusApi.activeId ? null
     : selectedRemote ? { kind: 'remote', focusId: focusApi.activeId, runnerId: selectedRemote.runnerId, path: selectedRemote.path }
@@ -682,7 +629,6 @@ export function Dashboard(props: {
       ...(hubTab && hubTab.path === selectedPath ? { tab: { mode: hubTab.mode, id: hubTab.id } } : {}),
     }
     : activeView.kind !== 'worktrees' ? { kind: 'page', page: activeView.kind }
-    : chatShown && focusApi.activeId ? { kind: 'jarvis', focusId: focusApi.activeId }
     : { kind: 'home' };
   const navFocusOk = (id: string | null) => id === null || focusApi.focuses.some((f) => f.id === id);
   useAppHistory({
@@ -691,20 +637,17 @@ export function Dashboard(props: {
     valid: (p) => {
       if (p.kind === 'hub') return navFocusOk(p.focusId) && state.worktrees.some((w) => w.path === p.path);
       if (p.kind === 'remote') return navFocusOk(p.focusId) && remote.worktrees.some((w) => w.runnerId === p.runnerId && w.path === p.path);
-      if (p.kind === 'jarvis') return navFocusOk(p.focusId);
       return true;
     },
     go: (p) => {
       if (p.kind === 'page') { selectView({ kind: p.page }); return; }
-      if (p.kind === 'home') { selectView(INITIAL_VIEW); setJarvisOpen(false); return; }
+      if (p.kind === 'home') { selectView(INITIAL_VIEW); return; }
       // Another Focus: leave it set to come back to this place, then switch; its restore opens it.
       if (p.focusId && p.focusId !== focusApi.activeId) {
-        writeJarvisOpen(p.focusId, p.kind === 'jarvis');
         if (p.kind === 'hub') writeSelPath(p.focusId, p.path);
         focusApi.activate(p.focusId);
         return;
       }
-      if (p.kind === 'jarvis') { setActiveView(INITIAL_VIEW); openJarvis(); return; }
       if (p.kind === 'remote') {
         const w = remote.worktrees.find((x) => x.runnerId === p.runnerId && x.path === p.path);
         if (w) openRemoteWorktree(w);
@@ -739,14 +682,6 @@ export function Dashboard(props: {
     const pin = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
     if (active && restoredForRef.current !== active.id) {
       restoredForRef.current = active.id;
-      // A blank Focus is only its Jarvis; one left on Jarvis in this window comes back to it.
-      if (active.members.length === 0 || readJarvisOpen(active.id)) {
-        setSelectedRemote(null);
-        setSelectedPath(null);
-        setJarvisOpen(true);
-        return;
-      }
-      setJarvisOpen(false);
       const path = readSelMap()[active.id] ?? null;
       if (path && active.members.includes(`local:${path}`)) {
         if (path !== selectedPath || selectedRemote) {
@@ -757,7 +692,7 @@ export function Dashboard(props: {
         }
         return;
       }
-      // No saved view: nothing is selected, so the main area shows its Jarvis (chatShown).
+      // No saved view: nothing is selected, so the main area shows home.
     }
     if (!pin || joiningRef.current.has(pin)) return;
     if (active?.members.includes(pin)) return;
@@ -1082,13 +1017,7 @@ export function Dashboard(props: {
     <UiControlProvider wsId={wsId} openWorktree={openWorktreeForAgent}>
     <RendererOverlayContext.Provider value={overlays.report}>
     <FocusJarvisProvider wsId={wsId} focus={focusApi.active ?? null} focuses={focusApi.focuses} worktrees={state.worktrees} repos={state.repos}
-      workspaces={allWorkspaces} stations={stations} lastActedOn={jarvisLastActed}
-      chatOpen={chatShown}
-      onTreeChanged={() => {
-        void Promise.all([api.repos.list(wsId), api.worktrees.list(wsId)])
-          .then(([repos, worktrees]) => { if (wsRef.current === wsId) commitTree(repos, worktrees); })
-          .catch(() => { /* the 15 s re-sync catches up */ });
-      }}>
+      workspaces={allWorkspaces} stations={stations} lastActedOn={jarvisLastActed}>
     <div className="flex h-screen overflow-hidden bg-zinc-950 text-zinc-200">
       {/* Settings is a modal over the app, which stays in view behind it. */}
       <div className="flex min-w-0 flex-1" aria-hidden={settingsSection ? true : undefined}>
@@ -1105,7 +1034,7 @@ export function Dashboard(props: {
           onOpenRemoteWorktree={openRemoteWorktree}
           // Home is no page: nothing in the page row is current there.
           // A worktree's tabs are open: no page is current (the rail shows which worktree).
-          selected={onHome || chatShown || selectedRemote || selectedWorktree ? null : activeView}
+          selected={onHome || selectedRemote || selectedWorktree ? null : activeView}
           onSelect={selectView}
           onSwitchError={(message) => dispatch({ type: 'error', message })}
           onOpenSettings={() => setSettingsSection('profile')}
@@ -1124,11 +1053,6 @@ export function Dashboard(props: {
           onProjectSettings={(repoId) => { setSettingsProject(repoId); setSettingsSection('projects'); setSettingsNonce((n) => n + 1); }}
           onDeleteWorktree={(w) => props.onDeleteWorktree(w)}
           update={props.update}
-          // The open Focus's header is its Jarvis: status, click to open the chat.
-          jarvis={{ status: <FocusJarvisStatus />, selected: chatShown, onOpen: openJarvis }}
-          jarvisBadges={jarvisBadges}
-          // A Focus opened from its row lands on its Jarvis chat (the restore below reads this).
-          onOpenFocus={(id) => writeJarvisOpen(id, true)}
         />
         </div>
 
@@ -1171,16 +1095,6 @@ export function Dashboard(props: {
               modalOpen={modalOpen}
               mission={hubMission}
             />
-          </div>
-        ) : chatShown ? (
-          <div className="flex min-h-0 flex-1 flex-col">
-            {/* The window's grab strip, as on home and the worktree view. */}
-            <div data-testid="jarvis-drag" className="app-drag flex h-11 shrink-0 items-center gap-2 px-3">
-              <OpenSidebarButton />
-            </div>
-            <div className="flex min-h-0 flex-1">
-              <FocusJarvisMain onOpenCard={openJarvisCard} start={jarvisStart} />
-            </div>
           </div>
         ) : activeView.kind === 'reviews' ? (
           <CodeReviewsPage
@@ -1242,7 +1156,9 @@ export function Dashboard(props: {
               <HomeScreen
                 bar={settingsSection ? null : commandBar(true)}
                 strip={settingsSection ? null : missionStack(false)}
-                recent={recentWorktrees(state.worktrees, state.repos, readWorktreeLru())}
+                recent={focusApi.active
+                  ? recentInFocus(focusApi.active.members, state.worktrees, state.repos, readWorktreeLru())
+                  : recentWorktrees(state.worktrees, state.repos, readWorktreeLru())}
                 waiting={stations.filter((st) => lightOf(st) === 'calling').length}
                 onOpenRecent={(w) => openInlineHub(w)}
                 onAddRepo={() => { setAddRepoAnchor(null); setShowAddRepo(true); }}
@@ -1333,11 +1249,6 @@ export function Dashboard(props: {
         context={activeView.kind}
       />
 
-      {addingToFocus && focusApi.active && (
-        <AddWorktreesDialog focus={focusApi.active} repos={state.repos} worktrees={state.worktrees} remoteWorktrees={remote.worktrees}
-          onAdd={(ids) => void focusApi.addMembers(focusApi.active!.id, ids).catch((err: Error) => dispatch({ type: 'error', message: `Could not add to ${focusApi.active?.name ?? 'focus'}: ${err.message}` }))}
-          onClose={() => setAddingToFocus(false)} />
-      )}
       {showAddRepo && (
         <AddRepoDialog
           anchor={addRepoAnchor}

@@ -21,7 +21,7 @@ export function storedBrowserTabs(path: string): { id: string; url: string | nul
   return ids.map((id) => ({ id, url: urls[previewKey(path, id)] ?? null, label: browserTabLabel(meta[previewKey(path, id)]?.title, id) }));
 }
 
-/** A hub port for a worktree no hub shows, so Focus Jarvis can lay it out
+/** A hub port for a worktree no hub shows, so a server action can lay it out
  * without moving the window: placements go to its stored layout, focus to its
  * stored active tab, a Browser tab to its stored Browser tabs. Opening the
  * worktree (a card's Open, or a later visit) shows it all as left. Undo is the
