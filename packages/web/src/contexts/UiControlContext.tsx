@@ -7,6 +7,9 @@ import type { JarvisHubPort } from '../lib/jarvis/execute';
 import type { TabInfo, TabRef } from '../lib/jarvis/types';
 import { JARVIS_UI_OP, type JarvisUiActionArgs, type JarvisUiActionResult } from '../types';
 
+/** Runs an agent's `app.action` in this window, the way the ⌘K box would (JarvisPaletteHost registers it). */
+export type AppActionHandler = (args: { action: string; args: Record<string, unknown>; confirm: boolean }) => Promise<{ ok: boolean; text: string }>;
+
 /** Runs a server `jarvis.action` in this window (FocusJarvisProvider registers it). */
 export type JarvisActionHandler = (args: JarvisUiActionArgs) => Promise<JarvisUiActionResult>;
 
@@ -30,6 +33,8 @@ type Registry = {
   register(bridge: UiHubBridge): () => void; notify(): void; hub(): UiHubBridge | null;
   /** The window's `jarvis.action` runner; the latest registration wins. */
   setJarvisAction(handler: JarvisActionHandler): () => void;
+  /** The window's `app.action` runner; the latest registration wins. */
+  setAppAction(handler: AppActionHandler): () => void;
 };
 const UiControlContext = createContext<Registry | null>(null);
 
@@ -55,6 +60,11 @@ export function UiControlProvider({ wsId, openWorktree, children }: {
   const setJarvisAction = useCallback((handler: JarvisActionHandler) => {
     jarvisRef.current = handler;
     return () => { if (jarvisRef.current === handler) jarvisRef.current = null; };
+  }, []);
+  const appRef = useRef<AppActionHandler | null>(null);
+  const setAppAction = useCallback((handler: AppActionHandler) => {
+    appRef.current = handler;
+    return () => { if (appRef.current === handler) appRef.current = null; };
   }, []);
   const waiters = useRef(new Set<() => void>());
   const handleRef = useRef<UiControlHandle | null>(null);
@@ -96,6 +106,14 @@ export function UiControlProvider({ wsId, openWorktree, children }: {
       if (t !== undefined && (!t || typeof t !== 'object' || typeof t.worktreePath !== 'string' || typeof t.tab !== 'string')) return { applied: false, reason: 'bad_args' };
       return { applied: true, result: await run({ action: a.action, args: a.args as Record<string, unknown>, scope: a.scope, focusId: a.focusId, ...(a.target ? { target: a.target } : {}) }) };
     }
+    // An agent driving the app: one action, run like the ⌘K box runs it.
+    if (raw.op === 'app.action') {
+      const run = appRef.current;
+      if (!run) return { applied: false, reason: 'no_runner' };
+      const a = raw.args as { action?: unknown; args?: unknown; confirm?: unknown };
+      if (typeof a.action !== 'string' || !a.args || typeof a.args !== 'object' || Array.isArray(a.args)) return { applied: false, reason: 'bad_args' };
+      return { applied: true, result: await run({ action: a.action, args: a.args as Record<string, unknown>, confirm: a.confirm === true }) };
+    }
     const deadline = Date.now() + UI_COMMAND_BUDGET_MS;
     const parsed = parseUiCommand(raw);
     if (!parsed.ok) return { applied: false, reason: parsed.reason };
@@ -133,7 +151,7 @@ export function UiControlProvider({ wsId, openWorktree, children }: {
     return () => { handle(); handleRef.current = null; };
   }, [wsId]);
 
-  const value = useRef<Registry>({ register, notify, hub: () => bridgeRef.current, setJarvisAction }).current;
+  const value = useRef<Registry>({ register, notify, hub: () => bridgeRef.current, setJarvisAction, setAppAction }).current;
   return <UiControlContext.Provider value={value}>{children}</UiControlContext.Provider>;
 }
 
@@ -166,6 +184,14 @@ export function useJarvisActionHandler(handler: JarvisActionHandler): void {
   const ref = useRef(handler);
   ref.current = handler;
   useEffect(() => ctx?.setJarvisAction((args) => ref.current(args)), [ctx]);
+}
+
+/** Registers this window's `app.action` runner while mounted (read at call time). */
+export function useAppActionHandler(handler: AppActionHandler): void {
+  const ctx = useContext(UiControlContext);
+  const ref = useRef(handler);
+  ref.current = handler;
+  useEffect(() => ctx?.setAppAction((args) => ref.current(args)), [ctx]);
 }
 
 /** The hub currently registered in this window (for the ⌘K box), read at call time. */

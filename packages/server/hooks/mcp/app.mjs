@@ -10,6 +10,8 @@ import { text } from './rpc.mjs';
 // cap (15 s) + the window ack (3 s); leave headroom over the sum.
 const SPAWN_HTTP_TIMEOUT_MS = 40000;
 const UI_HTTP_TIMEOUT_MS = 8000;
+/** The server waits up to 20 s for the window; leave headroom. */
+const APP_ACTION_HTTP_TIMEOUT_MS = 25000;
 export const WAIT_POLL_MS = 2000;
 export const WAIT_DEFAULT_MS = 300000;
 
@@ -129,6 +131,34 @@ export function appTools(env = process.env) {
         const r = await call('POST', '/api/intercom/ui/browser', { url: a.url, ...(a.worktree ? { worktreePath: a.worktree } : {}), place }, UI_HTTP_TIMEOUT_MS);
         if (!r.applied) return text(`could not open ${r.url}: ${r.reason === 'no_window' ? 'no Strado window is open' : r.reason === 'no_browser' ? 'Browser tabs only exist in the Strado desktop app — open Strado desktop' : reasonText(r.reason)}`);
         return text(`opened ${r.url}${r.tabId ? ` in Browser tab ${r.tabId}` : ''}`);
+      }),
+    },
+    {
+      name: 'app_actions',
+      description: 'List what the Strado app itself can be told to do with app_action: show/hide the sidebar, open a page (usage, reviews…), open settings, switch worktree or Focus, create/edit a Focus, open/close/rename/move tabs, run a command in a shell, message an agent, start/stop the dev server, theme and fonts. Each line: id, what it does, and its args.',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      run: guarded(async () => {
+        const r = await call('GET', '/api/intercom/ui/actions');
+        return text(r.actions.map((a) => `${a.id} — ${a.description}${Object.keys(a.args).length ? `\n  args: ${Object.entries(a.args).map(([k, d]) => `${k} (${d})`).join('; ')}` : ''}`).join('\n'));
+      }),
+    },
+    {
+      name: 'app_action',
+      description: 'Do one thing in the Strado app the user is looking at, right away — e.g. {action:"ui.sidebar", args:{show:false}} hides the sidebar; {action:"nav.page", args:{page:"usage"}} opens Usage. Use names as the user says them (tabs, worktrees, Focuses); the app resolves them. See app_actions for every id and its args. Something the app would confirm first (closing, deleting) comes back asking for confirm:true — ask the user, then repeat with confirm:true.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', description: 'action id from app_actions, e.g. "ui.sidebar"' },
+          args: { type: 'object', description: 'that action\'s args; omit ones you do not need' },
+          confirm: { type: 'boolean', description: 'true only after the user agreed to a step the app asked to confirm' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      run: guarded(async (a) => {
+        required(a, 'action');
+        const r = await call('POST', '/api/intercom/ui/action', { action: a.action, args: a.args ?? {}, confirm: a.confirm === true }, APP_ACTION_HTTP_TIMEOUT_MS);
+        return text(`${r.ok ? 'done' : 'not done'}: ${r.text}`);
       }),
     },
     {

@@ -270,3 +270,32 @@ describe('helpers', () => {
     expect(promptLine('fix\n\nthe bug', 'claude-1@repo')).toBe('fix the bug (Asked by claude-1@repo via Strado; when done, tell it with intercom_send to=claude-1@repo.)');
   });
 });
+
+describe('app control: app actions (any agent drives the app)', () => {
+  it('lists what the app can be told to do, each with its args', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/intercom/ui/actions', headers: auth(tok) });
+    expect(res.statusCode).toBe(200);
+    const ids = (res.json().actions as { id: string; args: Record<string, string> }[]).map((a) => a.id);
+    expect(ids).toEqual(expect.arrayContaining(['ui.sidebar', 'nav.page', 'settings.open', 'tab.open', 'shell.run']));
+    const sidebar = res.json().actions.find((a: { id: string }) => a.id === 'ui.sidebar');
+    expect(Object.keys(sidebar.args).length).toBeGreaterThan(0);
+  });
+
+  it('runs one in the caller\'s window and returns what the window said', async () => {
+    const got = fakeWindow((cmd) => (cmd.op === 'app.action' ? { applied: true, result: { ok: true, text: 'Hid the sidebar' } } : null));
+    const res = await app.inject({ method: 'POST', url: '/api/intercom/ui/action', headers: auth(tok), payload: { action: 'ui.sidebar', args: { show: false } } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, text: 'Hid the sidebar' });
+    expect(got).toEqual([expect.objectContaining({ op: 'app.action', args: { action: 'ui.sidebar', args: { show: false }, confirm: false } })]);
+  });
+
+  it('an unknown action is a 400; no window is a plain "not done"', async () => {
+    expect((await app.inject({ method: 'POST', url: '/api/intercom/ui/action', headers: auth(tok), payload: { action: 'rm.rf', args: {} } })).statusCode).toBe(400);
+    const res = await app.inject({ method: 'POST', url: '/api/intercom/ui/action', headers: auth(tok), payload: { action: 'ui.sidebar', args: {} } });
+    expect(res.json()).toEqual({ ok: false, text: 'No Strado window is open' });
+  });
+
+  it('401 without a token', async () => {
+    expect((await app.inject({ method: 'POST', url: '/api/intercom/ui/action', payload: { action: 'ui.sidebar', args: {} } })).statusCode).toBe(401);
+  });
+});

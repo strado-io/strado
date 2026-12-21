@@ -47,7 +47,7 @@ export function startMcp(env: Record<string, string | undefined>, cwd: string): 
 }
 
 export const PREVIEW = ['preview_tabs', 'preview_status', 'preview_screenshot', 'preview_eval', 'preview_console', 'preview_network', 'preview_click', 'preview_fill', 'preview_navigate', 'preview_reload'];
-export const APP = ['agent_spawn', 'ui_place', 'preview_open', 'ui_state', 'agent_close', 'shell_interrupt', 'agent_wait'];
+export const APP = ['agent_spawn', 'ui_place', 'preview_open', 'app_actions', 'app_action', 'ui_state', 'agent_close', 'shell_interrupt', 'agent_wait'];
 export const INTERCOM = ['intercom_send', 'intercom_peers', 'intercom_inbox', 'intercom_diary', 'run_in_shell', 'read_tab', 'task_create', 'task_list', 'task_claim', 'task_done', 'task_release', 'intercom_escalate', 'intercom_ask'];
 
 describe('strado MCP server — protocol and preview tools', () => {

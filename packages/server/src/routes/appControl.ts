@@ -15,6 +15,14 @@ import { cleanLine, createTabOps, type CommandResult } from '../services/tabOps.
 // window's, reached through uiClients as a best-effort command.
 
 export const APP_CONTROL_ENV = 'STRADO_MCP_APP_CONTROL';
+/** An app action may open an agent and type into it; leave room for that. */
+export const APP_ACTION_TIMEOUT_MS = 20_000;
+const APP_ACTION_REASONS: Record<string, string> = {
+  no_window: 'No Strado window is open',
+  window_closed: 'The Strado window closed',
+  timeout: 'The Strado window did not finish in time',
+  no_runner: 'This Strado window is too old to take app actions — rebuild and reload it',
+};
 export const PROMPT_MAX = 8 * 1024;
 export { SPAWN_COMMAND_TIMEOUT_MS, SHELL_SETTLE_QUIET_MS, SHELL_SETTLE_MAX_MS, PROMPT_DELIVERY_WINDOW_MS, PROMPT_DELIVERY_RETRY_MS, PROMPT_CONFIRM_MS } from '../services/tabOps.js';
 
@@ -72,6 +80,7 @@ const EventsQuery = z.object({
 export { refKey, type TabRef } from '../services/tabOps.js';
 import { keyOfRef, refKey, refOf, refOfKey, type TabRef } from '../services/tabOps.js';
 import { HUMAN_AGENT_ID } from '../services/intercomSchema.js';
+import { ACTIONS } from '../services/actions.js';
 
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
@@ -247,6 +256,44 @@ export async function registerAppControlRoutes(app: FastifyInstance): Promise<vo
     const r = await app.deps.uiClients.dispatch(ex.scopeId, 'browser.open', { worktreePath, url, ...(placeArg ? { place: placeArg } : {}) }, anchorKey, worktreePath);
     const tabId = typeof r.result?.tabId === 'string' ? r.result.tabId : undefined;
     return { applied: r.applied, ...(r.reason ? { reason: r.reason } : {}), url, ...(tabId ? { tabId } : {}) };
+  });
+
+  // Any agent drives the app: the actions the window's ⌘K box runs (sidebar,
+  // pages, settings, tabs, shells, Focuses…), listed with their args, and run
+  // one at a time in the caller's window. The window decides how to do it and
+  // asks for `confirm` before anything its own box would confirm.
+  const appActions = ACTIONS.filter((a) => a.model);
+  const appActionIds = new Set(appActions.map((a) => a.id));
+  const ActionBody = z.object({
+    action: z.string().min(1).max(100),
+    args: z.record(z.unknown()).default({}),
+    confirm: z.boolean().default(false),
+  }).strict();
+
+  app.get('/api/intercom/ui/actions', async (req) => {
+    requireAgent(app, req); assertEnabled();
+    return {
+      actions: appActions.map((a) => ({
+        id: a.id,
+        risk: a.risk,
+        description: a.model!.description,
+        args: Object.fromEntries(Object.entries(a.model!.properties).map(([k, v]) => [k, String((v as { description?: unknown }).description ?? '')])),
+      })),
+    };
+  });
+
+  app.post('/api/intercom/ui/action', { bodyLimit: 64 * 1024 }, async (req) => {
+    const ex = requireAgent(app, req); assertEnabled();
+    if (isSandboxed(ex)) throw new AppError('FORBIDDEN', 'App actions are not available inside a sandbox');
+    const b = ActionBody.parse(req.body);
+    if (!appActionIds.has(b.action)) throw new AppError('VALIDATION', `unknown action "${b.action}" — see ui/actions`);
+    const r = await app.deps.uiClients.dispatch(ex.scopeId, 'app.action', { action: b.action, args: b.args, confirm: b.confirm },
+      refKey(refOfKey(ex.key)), null, { timeoutMs: APP_ACTION_TIMEOUT_MS });
+    if (!r.applied) return { ok: false, text: APP_ACTION_REASONS[r.reason ?? ''] ?? 'The Strado window could not do it' };
+    const res = r.result as { ok?: unknown; text?: unknown } | undefined;
+    return typeof res?.ok === 'boolean' && typeof res.text === 'string'
+      ? { ok: res.ok, text: res.text.slice(0, 4000) }
+      : { ok: false, text: 'The Strado window could not do it' };
   });
 
   app.get('/api/intercom/ui/state', async (req) => {
