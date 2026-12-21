@@ -221,6 +221,8 @@ export type ReviewChanges = {
 
 /** Which agent a usage figure came from. */
 export type UsageAgent = 'claude' | 'codex';
+/** Agents whose limits Strado can read: the cost agents plus Antigravity (`agy usage`). */
+export type QuotaAgent = UsageAgent | 'antigravity';
 
 export type UsageAgentTotals = { cost: number; tokens: number };
 
@@ -273,7 +275,7 @@ export type UsageSummary = {
 export type UsageQuotaWindow = { label: string; usedPercent: number; resetsAt: number | null };
 
 export type UsageAccount = {
-  agent: UsageAgent;
+  agent: QuotaAgent;
   /** When the figures were measured; Codex reports only while a session runs. */
   measuredAt: number | null;
   accountLabel: string;

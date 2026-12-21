@@ -1,9 +1,10 @@
 import { percent, untilReset } from './format';
-import type { UsageQuotaWindow } from '../../types';
+import type { QuotaAgent, UsageQuotaWindow } from '../../types';
 
-const AGENT_FILL: Record<'claude' | 'codex', string> = {
+export const AGENT_FILL: Record<QuotaAgent, string> = {
   claude: 'bg-sky-500',
   codex: 'bg-blue-400',
+  antigravity: 'bg-violet-400',
 };
 
 /**
@@ -11,7 +12,7 @@ const AGENT_FILL: Record<'claude' | 'codex', string> = {
  * it resets. A window at 0% still shows a tick of fill so the row reads as a
  * live limit rather than a missing one.
  */
-export function QuotaBar({ window: quotaWindow, agent }: { window: UsageQuotaWindow; agent: 'claude' | 'codex' }) {
+export function QuotaBar({ window: quotaWindow, agent }: { window: UsageQuotaWindow; agent: QuotaAgent }) {
   const used = Math.max(0, Math.min(100, quotaWindow.usedPercent));
   const reset = untilReset(quotaWindow.resetsAt);
   return (
