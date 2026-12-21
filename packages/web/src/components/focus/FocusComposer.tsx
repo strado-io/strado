@@ -14,6 +14,7 @@ import type { FocusTicket, RemoteWorktree, TicketIssueDto, TicketProviderId } fr
 import type { RepoConfig, Worktree } from '../../types';
 import { useTickets } from '../../hooks/tickets';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
+import { useOpenForm } from '../../lib/openForm';
 import { worktreeLabel } from '../sidebar/labels';
 import { createdPinId, localPinId, remotePinId } from '../sidebar/pinIds';
 import { WorktreePicker } from './WorktreePicker';
@@ -167,6 +168,31 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
     box.current?.focus();
   };
   const agentInfo = AGENTS.find((a) => a.mode === agent);
+  // The same fields, for an agent filling this in (lib/openForm).
+  const NO_AGENT = 'No agent'; const NO_PROJECT = 'No project'; const NEW = 'New worktree'; const MAIN = 'Main checkout';
+  useOpenForm({
+    title: 'New focus', action: 'Create', error: error ?? progress.error ?? null, submit: () => void submit(), cancel: () => { if (!creating) onClose(); },
+    blocked: creating ? 'it is being created' : !name ? 'it needs a task or a ticket' : needsWorktree ? `pick a project or a worktree for ${agentInfo?.label}` : null,
+    fields: [
+      { name: 'Task', value: text, set: setText },
+      { name: 'Agent', value: agentInfo?.label ?? NO_AGENT, options: [NO_AGENT, ...AGENTS.map((a) => a.label)], set: (v) => setAgent(AGENTS.find((a) => a.label === v)?.mode ?? null) },
+      { name: 'Project', value: repo?.name ?? NO_PROJECT, options: [NO_PROJECT, ...repos.map((r) => r.name)],
+        set: (v) => { setRepoId(repos.find((r) => r.name === v)?.id ?? null); setPlace({ kind: 'new' }); } },
+      ...(repo ? [{ name: 'Worktree', value: placeLabel ?? NEW, options: [NEW, ...(mainCheckout ? [MAIN] : []), ...repoWorktrees.map(worktreeLabel)],
+        set: (v: string) => {
+          const w = repoWorktrees.find((x) => worktreeLabel(x) === v);
+          setPlace(v === NEW ? { kind: 'new' } : w ? { kind: 'existing', pinId: localPinId(w) } : { kind: 'main' });
+        } }] : []),
+      { name: 'Add worktrees', value: [...chips].map(chipLabel).join(', '), options: worktrees.map(worktreeLabel), many: true,
+        set: (v) => setChips(new Set(v.split(', ').flatMap((l) => worktrees.filter((w) => worktreeLabel(w) === l).slice(0, 1).map(localPinId)))) },
+      ...(configured.length > 0 ? [{ name: 'Ticket', value: ticket?.key ?? '', set: async (v: string) => {
+        const key = v.trim();
+        if (!key) { setTicket(null); return; }
+        const mine = (await loadMyTickets(configured).catch(() => [])).find((i) => i.key.toLowerCase() === key.toLowerCase());
+        pickTicket({ provider: mine?.provider ?? configured[0]!, key: mine?.key ?? key.toUpperCase() }, mine?.summary);
+      } }] : []),
+    ],
+  });
   const iconBtn = (on: boolean) => `flex h-8 w-8 items-center justify-center rounded-lg transition ${on ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100'}`;
   const footChip = 'flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200 disabled:opacity-50';
 

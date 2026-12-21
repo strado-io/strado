@@ -6,6 +6,7 @@ import { JobSteps } from './JobSteps';
 import { TicketSourceBadge } from './TicketSourceBadge';
 import { useTickets } from '../hooks/tickets';
 import { SearchSelect } from './SearchSelect';
+import { useOpenForm } from '../lib/openForm';
 
 
 // Most common ticket prefix across the workspace ("FD-123" → "FD") — used to
@@ -206,8 +207,8 @@ export function NewWorktreeDialog({
         || issue.summary.toLowerCase().includes(normalizedTicketQuery))
     : myIssues;
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submit(e?: React.FormEvent) {
+    e?.preventDefault();
     if (!title.trim()) {
       setError('title required');
       return;
@@ -241,6 +242,20 @@ export function NewWorktreeDialog({
       setCreating(false);
     }
   }
+
+  // The same fields, for an agent filling this in (lib/openForm).
+  useOpenForm({
+    title: 'New worktree', action: 'Create', error: error ?? progress.error ?? null, submit: () => void submit(), cancel: () => { if (!creating) onCancel(); },
+    blocked: creating ? 'it is being created' : !title.trim() ? 'it needs a title' : null,
+    fields: [
+      { name: 'Title', value: title, set: (v) => { setTitle(v); setError(null); } },
+      ...(lockedRepo ? [] : [{ name: 'Project', value: selectedRepo?.name ?? '', options: repos.map((r) => r.name), set: (v: string) => { const r = repos.find((x) => x.name === v); if (r) changeRepo(r.id); } }]),
+      { name: 'Source branch', value: sourceBranch, options: branchOptions, set: setSourceBranch },
+      { name: 'Ticket', value: ticketId, set: (v) => { setTicketId(v.trim()); setTicketProvider(undefined); } },
+      ...(runners.length > 0 ? [{ name: 'Where', value: selectedRunnerLabel, options: runnerChoices.filter((c) => !c.disabled).map((c) => c.label),
+        set: (v: string) => setRunnerId(runnerChoices.find((c) => c.label === v)?.id ?? '') }] : []),
+    ],
+  });
 
   const showingJob = jobId !== null;
   const runnerName = runnerId

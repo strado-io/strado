@@ -347,4 +347,14 @@ describe('app control: app actions keep the agent rules', () => {
     expect((await act('ui.sidebar')).json().text).toMatch(/may still be running/);
     expect((await listed()).find((a) => a.id === 'tab.open')!.args.mode).toContain('shell');
   });
+
+  it('passes form actions to the window; a tab an agent opened cannot submit one', async () => {
+    const got = fakeWindow(() => ({ applied: true, result: { ok: true, text: 'filled' } }));
+    expect((await listed()).map((a) => a.id)).toEqual(expect.arrayContaining(['form.read', 'form.fill', 'form.submit', 'form.cancel']));
+    expect((await act('form.fill', { fields: { Task: 'x' } })).json()).toEqual({ ok: true, text: 'filled' });
+    expect(got).toHaveLength(1);
+    (await deps.spawnGuard.admit('default', 'someone')).commit(deps.agents.byToken(tok)!.executionId);
+    expect((await act('form.submit', {}, true)).statusCode).toBe(403);
+    expect(got).toHaveLength(1);
+  });
 });
