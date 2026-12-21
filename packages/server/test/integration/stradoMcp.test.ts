@@ -138,6 +138,10 @@ describe('strado MCP server — intercom tools against a real app', () => {
     mcp = startMcp(shellEnv(), repo);
     const list = await mcp.call('tools/list');
     expect(list.result.tools.map((t: Json) => t.name)).toEqual([...PREVIEW, ...INTERCOM, ...APP]);
+    // "Create a focus" opens its window; the agent must not interview the user first.
+    const act = list.result.tools.find((t: Json) => t.name === 'app_action').description;
+    expect(act).toMatch(/nav\.newFocus/);
+    expect(act).toMatch(/never ask for a name/);
   });
 
   it('peers marks the caller; send lands in the peer\'s pull with the right kind; reply without replyTo is an error', async () => {
