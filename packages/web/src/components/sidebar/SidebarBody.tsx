@@ -60,6 +60,8 @@ export type SidebarBodyProps = {
   onError?: (message: string) => void;
   /** False for a neighbour space's pane in the carousel: it shows, but does not answer global events. */
   isActivePane?: boolean;
+  /** The open workspace's pane, shown or not: it answers "new Focus" even while the sidebar is hidden. */
+  isCurrent?: boolean;
 };
 
 /**
@@ -168,7 +170,7 @@ export function SidebarBody({
   onAddRepo, onOpenWorktree, activeWorktreePath,
   onOpenMr, onOpenDiff, onNewWorktree, onWorktreeSettings, onProjectSettings, onDeleteWorktree,
   onOpenRemoteWorktree, onDeleteRemoteWorktree, onRebuildSandbox,
-  remoteLoading = false, onError, isActivePane = true,
+  remoteLoading = false, onError, isActivePane = true, isCurrent = isActivePane,
 }: SidebarBodyProps) {
   const mrByPath = useMrSummaries(wsId, worktrees.map((w) => w.path));
   const { focuses, active, activeId, activate, create, rename, remove, setMembership, addMembers } = useFocuses(wsId);
@@ -176,9 +178,10 @@ export function SidebarBody({
   // The composer (New focus, from the list's +, the empty state, the
   // blank-space menu, ⇧⌘N and the hub gate, which seeds it with the worktree
   // being opened) and Add worktrees.
-  const [composer, setComposer] = useState<{ seedPinId: string | null } | null>(null);
+  type Seed = { seedPinId?: string | null; name?: string | null; pinIds?: string[] };
+  const [composer, setComposer] = useState<Seed | null>(null);
   const [addingMembers, setAddingMembers] = useState(false);
-  const openComposer = (seedPinId: string | null = null) => { setComposer({ seedPinId }); };
+  const openComposer = (seed: Seed = {}) => { setComposer(seed); };
   // The composer's agent: started with the task as its first prompt, then
   // its tab opened — a new worktree may take a moment to be listed.
   const worktreesRef = useRef(worktrees);
@@ -197,11 +200,11 @@ export function SidebarBody({
   // Only the active pane answers the event: the carousel's neighbour panes
   // would each open one too.
   useEffect(() => {
-    if (!isActivePane) return;
-    const onNew = (e: Event) => openComposer((e as CustomEvent<{ seedPinId?: string }>).detail?.seedPinId ?? null);
+    if (!isCurrent) return;
+    const onNew = (e: Event) => openComposer((e as CustomEvent<Seed | null>).detail ?? {});
     window.addEventListener(NEW_FOCUS_EVENT, onNew);
     return () => window.removeEventListener(NEW_FOCUS_EVENT, onNew);
-  }, [isActivePane]);
+  }, [isCurrent]);
   // Right-click on a worktree row: its ⋯ menu, at the cursor.
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const openContextMenu = (e: React.MouseEvent, items: MenuItem[]) => {
@@ -407,6 +410,7 @@ export function SidebarBody({
 
       {composer && (
         <FocusComposer workspaceId={wsId} repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees} seedPinId={composer.seedPinId}
+          seedName={composer.name} seedPinIds={composer.pinIds}
           onCreate={(name, members, ticket) => create(name, members, ticket).catch(report('Could not create focus'))}
           onStartAgent={startAgent}
           onClose={() => setComposer(null)} />

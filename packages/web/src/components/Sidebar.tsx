@@ -258,6 +258,7 @@ export function Sidebar({
     content: (
       <SidebarBody
         isActivePane={!hidden}
+        isCurrent
         {...bodyProps}
         wsId={workspace.id}
         repos={repos}

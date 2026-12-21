@@ -984,6 +984,12 @@ export function Dashboard(props: {
       // Settings open: show the new value there.
       if (settingsOpenRef.current) setSettingsNonce((n) => n + 1);
     },
+    closeSettings: () => { setSettingsSection(null); setSettingsHost(undefined); setSettingsProject(null); },
+    newFocus: (name, worktreePaths) => {
+      setSettingsSection(null);
+      const pinIds = state.worktrees.filter((w) => worktreePaths.includes(w.path)).map(localPinId);
+      window.dispatchEvent(new CustomEvent(NEW_FOCUS_EVENT, { detail: { name, pinIds } }));
+    },
     // The same state ⌘B and the collapse/open buttons use.
     sidebar: (show) => setSidebarCollapsed(!(show ?? getSidebarCollapsed())),
     // Focus edits go through the sidebar's own calls: a new Focus becomes the

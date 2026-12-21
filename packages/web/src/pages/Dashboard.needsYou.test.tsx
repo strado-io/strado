@@ -103,3 +103,13 @@ describe('Dashboard: an agent in another workspace needs you', () => {
     } finally { vi.unstubAllGlobals(); }
   }, 12_000);
 });
+
+describe('Dashboard: ⇧⌘N with the sidebar hidden', () => {
+  it('still opens the New focus window', async () => {
+    renderIt();
+    await screen.findByRole('button', { name: /^Switch workspace/ });
+    fireEvent.keyDown(window, { key: 'b', metaKey: true });
+    act(() => { window.dispatchEvent(new CustomEvent('strado:new-focus', { detail: { name: 'Dashcam' } })); });
+    expect(await screen.findByRole('textbox', { name: 'What are you working on?' })).toHaveValue('Dashcam');
+  });
+});

@@ -347,6 +347,20 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
   const placeOr = (v: Place | Resolved): Place => (isPlace(v) ? v : v.kind === 'none' ? refuse(v.message) : refuse(`Which ${v.kind === 'ambiguous' ? v.what : 'tab'}? Name the anchor exactly`));
 
   /** A Focus by its name (any case), or "this focus" / "the focus" for the one open here. */
+  // The worktrees a Focus action names, as paths.
+  const worktreeList = (v: unknown): string[] => {
+    const raw = v ?? null;
+    if (raw !== null && !Array.isArray(raw)) refuse('worktrees must be a list');
+    const list = (raw ?? []) as unknown[];
+    if (list.length > MODEL_CAPS.worktrees) refuse('Too many worktrees');
+    const worktreePaths: string[] = [];
+    for (const w of list) {
+      if (typeof w !== 'string' || !w.trim()) refuse('A worktree must be named');
+      const path = worktreeByName(w as string) ?? refuse(`No worktree "${w as string}"`);
+      if (!worktreePaths.includes(path)) worktreePaths.push(path);
+    }
+    return worktreePaths;
+  };
   const focusNamed = (name: string): ParseContext['focuses'][number] => {
     if (/^(this|the|current|this current)( focus)?$/i.test(name.trim())) {
       const cur = ctx.currentFocus ?? refuse('No Focus is open here');
@@ -553,6 +567,13 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         }
         return { kind: 'ok', step: mk('nav.newWorktree', { repoPath }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ arg: 'repoPath', label: 'New worktree', candidates: [] }], ctx) };
       }
+      case 'nav.newFocus': {
+        const name = str(a, 'name', { max: 60, line: true });
+        return { kind: 'ok', step: mk('nav.newFocus', { name: name || null, worktreePaths: worktreeList(a.worktrees) }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false },
+          [{ arg: 'name', label: `Opened the New focus window${name ? ` for "${name}"` : ''}`, candidates: [] }], ctx) };
+      }
+      case 'settings.close':
+        return { kind: 'ok', step: mk('settings.close', {}, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ arg: 'section', label: 'Close Settings', candidates: [] }], ctx) };
       case 'nav.page': {
         const page = str(a, 'page', { required: true, max: 20 })!;
         if (!(APP_PAGES as readonly string[]).includes(page)) refuse(`No page "${page}"`);
@@ -590,16 +611,7 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         }
         const name = op === 'create' || op === 'rename' ? str(a, 'name', { max: 60, line: true }) ?? refuse(`The Focus needs a ${op === 'rename' ? 'new ' : ''}name`) : null;
         if (name && byName(name).some((f) => f.id !== focusId)) refuse(`A Focus called "${name}" already exists`);
-        const raw = a.worktrees ?? null;
-        if (raw !== null && !Array.isArray(raw)) refuse('worktrees must be a list');
-        const list = (raw ?? []) as unknown[];
-        if (list.length > MODEL_CAPS.worktrees) refuse('Too many worktrees');
-        const worktreePaths: string[] = [];
-        for (const w of list) {
-          if (typeof w !== 'string' || !w.trim()) refuse('A worktree must be named');
-          const path = worktreeByName(w as string) ?? refuse(`No worktree "${w as string}"`);
-          if (!worktreePaths.includes(path)) worktreePaths.push(path);
-        }
+        const worktreePaths = worktreeList(a.worktrees);
         if ((op === 'add' || op === 'remove') && worktreePaths.length === 0) refuse(`Name the worktrees to ${op}`);
         return { kind: 'ok', step: mk('focus.edit', { op: op as FocusOp, focusId, name, worktreePaths }, { kind: 'none' }, { risk: 'layout', where: 'hub', undoable: false },
           [{ arg: 'op', label: `${op[0]!.toUpperCase()}${op.slice(1)} Focus`, candidates: [] }], ctx) };

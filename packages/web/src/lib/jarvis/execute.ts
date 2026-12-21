@@ -79,6 +79,9 @@ export type JarvisAppPort = {
   set(setting: SettingId, value: string): Promise<void>;
   /** Edit a Focus: the step's args as they are. A create resolves with the new Focus's id. */
   focus?(edit: ActionArgs['focus.edit']): Promise<{ focusId: string } | void>;
+  /** The New focus window, filled in; the person presses Create. */
+  newFocus?(name: string | null, worktreePaths: string[]): void;
+  closeSettings?(): void;
   /** Show, hide, or (null) toggle the sidebar. */
   sidebar?(show: boolean | null): void;
 };
@@ -325,6 +328,16 @@ export async function runPlan(plan: { steps: Step[] }, ports: JarvisPorts): Prom
         case 'nav.repo': ports.nav.repo(s.args.repoPath); break;
         case 'nav.page': (ports.app ?? fail('Pages are not available here')).page(s.args.page); break;
         case 'settings.open': (ports.app ?? fail('Settings are not available here')).settings(s.args.section, s.args.projectPath); break;
+        case 'nav.newFocus': {
+          if (!ports.app?.newFocus) fail('Focuses are not available here');
+          ports.app!.newFocus!(s.args.name, s.args.worktreePaths);
+          break;
+        }
+        case 'settings.close': {
+          if (!ports.app?.closeSettings) fail('Settings are not available here');
+          ports.app!.closeSettings!();
+          break;
+        }
         case 'ui.sidebar': {
           const app = ports.app;
           if (!app?.sidebar) fail('The sidebar is not available here');

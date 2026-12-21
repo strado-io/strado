@@ -147,4 +147,12 @@ describe('FocusComposer', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('opened for you with a name and worktrees: filled in, nothing made until you press Create', async () => {
+    const { onCreate } = mount({ seedName: 'Dashcam', seedPinIds: ['local:/r1/a', 'local:/r2/c'] });
+    expect(box()).toHaveValue('Dashcam');
+    expect(onCreate).not.toHaveBeenCalled();
+    enter();
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith('Dashcam', ['local:/r1/a', 'local:/r2/c'], undefined));
+  });
 });

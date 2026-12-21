@@ -25,7 +25,10 @@ export const APP_ACTION_FAILED = "The Strado window couldn't do that.";
 export async function runAppAction({ action, args, confirm }: AppActionArgs, deps: AppActionDeps): Promise<AppActionResult> {
   try {
     const ctx = deps.context();
-    const plan = (deps.toPlan ?? planFromModel)([{ action, args }], ctx);
+    // A new Focus is the person's to fill in: the window opens, nothing is made.
+    const call = action === 'focus.edit' && args.op === 'create'
+      ? { action: 'nav.newFocus', args: { name: args.name ?? null, worktrees: args.worktrees ?? null } } : { action, args };
+    const plan = (deps.toPlan ?? planFromModel)([call], ctx);
     if (plan.steps.length === 0) return { ok: false, text: plan.summary || `Couldn't do ${action} with those args` };
     if (!confirm && plan.steps.some((s) => s.needsConfirm)) {
       return { ok: false, text: `Needs the user's OK first: ${plan.summary}. Ask them, then repeat with confirm:true.` };

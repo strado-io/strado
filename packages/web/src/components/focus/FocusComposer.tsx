@@ -38,7 +38,7 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 /** Where the Focus's own worktree comes from, once a project is picked. */
 type Place = { kind: 'new' } | { kind: 'main' } | { kind: 'existing'; pinId: string };
 
-export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, seedPinId, onCreate, onStartAgent, onClose }: {
+export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, seedPinId, seedName, seedPinIds, onCreate, onStartAgent, onClose }: {
   /** Where a new worktree is made; without it, projects can't make one. */
   workspaceId?: string;
   repos: RepoConfig[];
@@ -46,6 +46,9 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   remoteWorktrees: RemoteWorktree[];
   /** A worktree to start from: a chip, and the name when nothing else gives one. */
   seedPinId?: string | null;
+  /** Opened by the app for the person ("create a Focus called …"): the text and chips to start with. */
+  seedName?: string | null;
+  seedPinIds?: string[];
   onCreate: (name: string, members: string[], ticket?: FocusTicket) => Promise<unknown> | void;
   /** After the Focus exists: start `mode` in that worktree with the task as its first prompt. */
   onStartAgent?: (worktreePath: string, mode: AgentMode, prompt: string) => void;
@@ -62,8 +65,8 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
     return null;
   }, [seedPinId, worktrees, remoteWorktrees]);
 
-  const [text, setText] = useState(seed?.label ?? '');
-  const [chips, setChips] = useState<Set<string>>(() => new Set(seed ? [seed.pinId] : []));
+  const [text, setText] = useState(seedName || seed?.label || '');
+  const [chips, setChips] = useState<Set<string>>(() => new Set([...(seed ? [seed.pinId] : []), ...(seedPinIds ?? [])]));
   const [ticket, setTicket] = useState<FocusTicket | null>(seed?.ticket ? { provider: seed.provider ?? 'jira', key: seed.ticket } : null);
   const [agent, setAgent] = useState<AgentMode | null>(null);
   const [repoId, setRepoId] = useState<string | null>(null);
