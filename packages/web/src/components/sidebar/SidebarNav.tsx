@@ -14,32 +14,32 @@ import type { UsageAccount } from '../../types';
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
 
 const reviewsIcon = (
-  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden fill="currentColor">
+  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden fill="currentColor">
     <path d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354Z" />
   </svg>
 );
 // A gauge: the quota dial the Usage page is mostly about.
 const usageIcon = (
-  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden {...stroke}>
+  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden {...stroke}>
     <path d="M2.2 11.5a6.5 6.5 0 1 1 11.6 0" />
     <path d="M8 8.5 11 5.8" />
   </svg>
 );
 // Lucide "settings".
 const settingsIcon = (
-  <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
     <circle cx="12" cy="12" r="3" />
   </svg>
 );
 
-function NavButton({ label, icon, active = false, onClick }: {
-  label: string; icon: React.ReactNode; active?: boolean; onClick: () => void;
+function NavButton({ label, icon, active = false, onClick, round = false }: {
+  label: string; icon: React.ReactNode; active?: boolean; onClick: () => void; round?: boolean;
 }) {
   return (
     <button type="button" aria-label={label} title={label} aria-current={active ? 'page' : undefined} onClick={onClick}
-      // The right side's look: quiet 28px buttons; the current page is a tab pill.
-      className={`flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
+      // Quiet 36px buttons (a size up so the usage ring reads); the current page is a tab pill.
+      className={`flex h-9 w-9 items-center justify-center ${round ? 'rounded-full' : 'rounded-md'} border transition-colors ${
         active ? 'tab-pill text-zinc-100' : 'border-transparent text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'}`}>
       {icon}
     </button>
@@ -65,15 +65,15 @@ function closest(accounts: UsageAccount[], kind: '5h' | 'weekly'): number | null
 // Two arcs on one circle, both filling from the left: a short one over the top
 // (120°) for the 5-hour limit, a long one under the bottom (200°) for the
 // weekly limit — the longer window gets the longer arc. pathLength 100 each.
-const ARC_PATH = { '5h': 'M3.50 6.25A7.5 7.5 0 0 1 16.50 6.25', weekly: 'M2.61 8.70A7.5 7.5 0 1 0 17.39 8.70' } as const;
+const ARC_PATH = { '5h': 'M3.77 7.25A9.5 9.5 0 0 1 20.23 7.25', weekly: 'M2.64 10.35A9.5 9.5 0 1 0 21.36 10.35' } as const;
 
 function RingHalf({ kind, used }: { kind: '5h' | 'weekly'; used: number | null }) {
   const left = used === null ? null : Math.round(100 - used);
   return (
     <g data-ring-half={kind} data-left={left ?? undefined} className={used === null ? 'text-zinc-600' : ringTone(used)}>
-      <path d={ARC_PATH[kind]} pathLength={100} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2.4" strokeLinecap="round" />
+      <path d={ARC_PATH[kind]} pathLength={100} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" strokeLinecap="round" />
       {left !== null && left > 0 && (
-        <path d={ARC_PATH[kind]} pathLength={100} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"
+        <path d={ARC_PATH[kind]} pathLength={100} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
           strokeDasharray={`${left} 100`} />
       )}
     </g>
@@ -90,10 +90,10 @@ function UsageRing({ accounts }: { accounts: UsageAccount[] }) {
   const week = closest(accounts, 'weekly');
   if (five === null && week === null) return usageIcon;
   return (
-    <svg data-usage-ring width="20" height="20" viewBox="0 0 20 20" aria-hidden>
+    <svg data-usage-ring width="28" height="28" viewBox="0 0 24 24" aria-hidden>
       <RingHalf kind="5h" used={five} />
       <RingHalf kind="weekly" used={week} />
-      <rect x="8" y="8" width="4" height="4" rx="0.8" fill="currentColor" className="text-zinc-400" transform="rotate(45 10 10)" />
+      <rect x="9.2" y="9.2" width="5.6" height="5.6" rx="1" fill="currentColor" className="text-zinc-500" transform="rotate(45 12 12)" />
     </svg>
   );
 }
@@ -161,7 +161,7 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
         onKeyDown={(e) => { if (open && e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); clear(); refreshBtn.current?.focus(); } }}
         // The icon only shows the popover; "Open usage details" inside it opens the page.
         onClick={openNow}
-        className={`flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
+        className={`flex h-9 w-9 items-center justify-center rounded-full border transition-colors ${
           active ? 'tab-pill text-zinc-100' : 'border-transparent text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'}`}>
         <UsageRing accounts={accounts} />
       </button>
@@ -210,12 +210,12 @@ export function SidebarNav({ selected, onSelect, onOpenSettings, running, wsId }
 }) {
   return (
     // A glass bar like a pane card: 40px, the 28px buttons inside, settings at the right.
-    <nav aria-label="Pages" data-testid="sidebar-nav" className="glass pane-card relative flex h-10 items-center gap-1 px-1.5">
+    <nav aria-label="Pages" data-testid="sidebar-nav" className="glass pane-card relative flex h-12 items-center gap-1 px-1.5">
       <NavButton label="Code reviews" icon={reviewsIcon} active={selected?.kind === 'reviews'}
         onClick={() => onSelect({ kind: 'reviews' })} />
       {wsId
         ? <UsageButton wsId={wsId} active={selected?.kind === 'usage'} onOpen={() => onSelect({ kind: 'usage' })} />
-        : <NavButton label="Usage" icon={usageIcon} active={selected?.kind === 'usage'}
+        : <NavButton label="Usage" icon={usageIcon} round active={selected?.kind === 'usage'}
             onClick={() => onSelect({ kind: 'usage' })} />}
       {running}
       <span className="flex-1" />

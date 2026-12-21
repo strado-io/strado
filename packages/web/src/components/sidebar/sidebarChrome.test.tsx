@@ -22,20 +22,31 @@ const quietButton = (el: HTMLElement) => {
   expect(svgSize(el)).toBe('14');
 };
 
+// The bottom bar is a size up from the rest of the chrome, so the usage ring
+// reads at a glance: 36px buttons, 16px icons, a 48px bar; Usage is round.
+const bottomButton = (el: HTMLElement) => {
+  expect(el.className).toMatch(/\bh-9\b/);
+  expect(el.className).toMatch(/\bw-9\b/);
+  expect(el.className).toMatch(/\btext-zinc-500\b/);
+  expect(svgSize(el)).toBe('16');
+};
+
 describe('sidebar chrome', () => {
-  it('bottom nav: quiet 28px buttons with 14px icons; the current page is a tab pill', () => {
+  it('bottom nav: 36px buttons with 16px icons in a 48px bar; Usage is round; the current page is a tab pill', () => {
     render(<SidebarNav selected={{ kind: 'usage' }} onSelect={vi.fn()} onOpenSettings={vi.fn()} />);
-    // One glass bar, 40px, like a pane card.
+    // One glass bar, 48px, like a pane card.
     const nav = screen.getByTestId('sidebar-nav');
     expect(nav.className).toMatch(/\bglass\b/);
     expect(nav.className).toMatch(/\bpane-card\b/);
-    expect(nav.className).toMatch(/\bh-10\b/);
-    quietButton(screen.getByRole('button', { name: 'Code reviews' }));
-    quietButton(screen.getByRole('button', { name: 'Open settings' }));
+    expect(nav.className).toMatch(/\bh-12\b/);
+    bottomButton(screen.getByRole('button', { name: 'Code reviews' }));
+    bottomButton(screen.getByRole('button', { name: 'Open settings' }));
     const usage = screen.getByRole('button', { name: 'Usage' });
     expect(usage).toHaveAttribute('aria-current', 'page');
     expect(usage.className).toMatch(/\btab-pill\b/);
     expect(usage.className).toMatch(/\btext-zinc-100\b/);
+    expect(usage.className).toMatch(/\bh-9\b/);
+    expect(usage.className).toMatch(/\brounded-full\b/);
     expect(screen.getByRole('button', { name: 'Code reviews' }).className).not.toMatch(/tab-pill/);
   });
 
