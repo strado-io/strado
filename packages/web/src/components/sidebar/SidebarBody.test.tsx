@@ -184,7 +184,10 @@ describe('SidebarBody: the active Focus', () => {
   it('with no Focus, nothing is open and the list shows no New focus button (the toolbar has it)', () => {
     render(<SidebarBody {...props()} />);
     expect(screen.queryByTestId('focus-open')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'New focus' })).toBeNull();
+    // The only New focus button is the toolbar's.
+    const news = screen.getAllByRole('button', { name: 'New focus' });
+    expect(news).toHaveLength(1);
+    expect(screen.getByTestId('sidebar-toolbar')).toContainElement(news[0]!);
   });
 
   const header = (over: Partial<FocusJarvisHeader> = {}): FocusJarvisHeader => ({
@@ -312,12 +315,12 @@ describe('SidebarBody: the active Focus', () => {
     render(<SidebarBody {...props({ onAddRepo })} />);
     const toolbar = within(screen.getByTestId('sidebar-toolbar'));
     expect(screen.getByTestId('sidebar-toolbar').className.split(/\s+/)).toContain('h-8');
-    expect(toolbar.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Search', 'Add project', 'New']);
+    expect(toolbar.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Search', 'Add project', 'New focus']);
     expect(toolbar.getByRole('button', { name: 'Add project' })).toHaveAttribute('title', 'Add project');
     fireEvent.click(toolbar.getByRole('button', { name: 'Add project' }));
     expect(onAddRepo).toHaveBeenCalledWith({ left: expect.any(Number), right: expect.any(Number), bottom: expect.any(Number) });
-    expect(toolbar.getByRole('button', { name: 'New' })).toHaveAttribute('title', 'New (⇧⌘N)');
-    fireEvent.click(toolbar.getByRole('button', { name: 'New' }));
+    expect(toolbar.getByRole('button', { name: 'New focus' })).toHaveAttribute('title', 'New focus (⇧⌘N)');
+    fireEvent.click(toolbar.getByRole('button', { name: 'New focus' }));
     expect(screen.getByRole('dialog', { name: 'New focus' })).toBeInTheDocument();
   });
 

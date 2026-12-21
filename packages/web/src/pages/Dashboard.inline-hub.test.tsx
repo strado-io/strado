@@ -430,7 +430,9 @@ describe('Dashboard inline hub', () => {
     renderDashboard();
     await waitFor(() => expect(repoRow()).toBeInTheDocument());
     const usage = () => screen.getByRole('button', { name: 'Usage' });
+    // The icon shows the limits popover; the page opens from "Open usage details".
     fireEvent.click(usage());
+    fireEvent.click(screen.getByRole('button', { name: 'Open usage details' }));
     expect(usage()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(await sidebarRow());
     await screen.findByTestId('inline-hub');

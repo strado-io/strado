@@ -384,8 +384,8 @@ describe('Sidebar tree', () => {
     expect(button).toHaveAttribute('aria-label', expect.stringMatching(/^Switch workspace/));
     const row = button.parentElement!;
     expect(within(row).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([expect.stringMatching(/^Switch workspace/)]);
-    const plus = within(activePane().getByTestId('sidebar-toolbar')).getByRole('button', { name: 'New' });
-    expect(plus).toHaveAttribute('title', 'New (⇧⌘N)');
+    const plus = within(activePane().getByTestId('sidebar-toolbar')).getByRole('button', { name: 'New focus' });
+    expect(plus).toHaveAttribute('title', 'New focus (⇧⌘N)');
     fireEvent.click(plus);
     expect(screen.getAllByRole('dialog', { name: 'New focus' })).toHaveLength(1);
   });

@@ -23,16 +23,32 @@ const quietButton = (el: HTMLElement) => {
 };
 
 // The bottom bar is a size up from the rest of the chrome, so the usage ring
-// reads at a glance: 36px buttons, 16px icons, a 48px bar; Usage is round.
+// reads at a glance: 36px buttons, 18px icons, a 48px bar; Usage is round.
 const bottomButton = (el: HTMLElement) => {
   expect(el.className).toMatch(/\bh-9\b/);
   expect(el.className).toMatch(/\bw-9\b/);
   expect(el.className).toMatch(/\btext-zinc-500\b/);
-  expect(svgSize(el)).toBe('16');
+  expect(svgSize(el)).toBe('18');
 };
 
 describe('sidebar chrome', () => {
-  it('bottom nav: 36px buttons with 16px icons in a 48px bar; Usage is round; the current page is a tab pill', () => {
+  it('focus rows: the date stays on one line; repeated names get a number; the unread dot says what it is', () => {
+    const f = (id: string, name: string, at: string) => ({ id, name, members: [], createdAt: at, lastActiveAt: at });
+    render(<FocusList focuses={[f('a', 'asdf', '2026-03-01'), f('b', 'asdf', '2026-03-02'), f('c', 'other', '2026-03-03')]}
+      activeId="c" badges={new Map([['a', { unread: true }]])} menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>
+      {() => null}
+    </FocusList>);
+    const first = screen.getByRole('button', { name: 'Switch to asdf' });
+    const second = screen.getByRole('button', { name: 'Switch to asdf (2)' });
+    expect(within(second).getByText('2')).toBeInTheDocument();
+    expect(within(first).queryByText('1')).toBeNull();
+    const date = first.querySelector('.font-mono')!;
+    expect(date.className).toMatch(/\bwhitespace-nowrap\b/);
+    expect(date.className.split(/\s+/)).not.toContain('w-7');
+    expect(within(first).getByRole('img', { name: 'new reply from Jarvis' })).toHaveAttribute('title', 'New reply from Jarvis');
+  });
+
+  it('bottom nav: 36px buttons with 18px icons in a 48px bar; Usage is round; the current page is a tab pill', () => {
     render(<SidebarNav selected={{ kind: 'usage' }} onSelect={vi.fn()} onOpenSettings={vi.fn()} />);
     // One glass bar, 48px, like a pane card.
     const nav = screen.getByTestId('sidebar-nav');

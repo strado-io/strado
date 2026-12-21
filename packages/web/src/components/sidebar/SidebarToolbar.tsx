@@ -78,7 +78,7 @@ export function SidebarToolbar({ query, onQuery, onAddProject, onNew, shortcut =
       )}
       <button type="button" aria-label="Add project" title="Add project" className={ICON_BUTTON}
         onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onAddProject({ left: r.left, right: r.right, bottom: r.bottom }); }}><FolderPlusIcon /></button>
-      <button type="button" aria-label="New" title="New (⇧⌘N)" onClick={onNew} className={ICON_BUTTON}><ComposeIcon /></button>
+      <button type="button" aria-label="New focus" title="New focus (⇧⌘N)" onClick={onNew} className={ICON_BUTTON}><ComposeIcon /></button>
     </div>
   );
 }

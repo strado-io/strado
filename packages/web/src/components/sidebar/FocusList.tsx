@@ -83,6 +83,15 @@ export function FocusList({ focuses, activeId, badges, onOpen, menuFor, onRename
   const [renaming, setRenaming] = useState<string | null>(null);
   const sorted = [...focuses].sort(byCreated);
   const shown = filter ? sorted.filter((f) => filter.ids.has(f.id)) : sorted;
+  // Focuses that share a name are told apart by a small number: the second "asdf"
+  // is "asdf 2", in creation order. The first keeps its plain name.
+  const dupNo = new Map<string, number>();
+  const seen = new Map<string, number>();
+  for (const f of sorted) {
+    const k = (seen.get(f.name) ?? 0) + 1;
+    seen.set(f.name, k);
+    if (k > 1) dupNo.set(f.id, k);
+  }
 
   return (
     <section aria-label="Focuses" className="mt-1 flex flex-col">
@@ -91,6 +100,8 @@ export function FocusList({ focuses, activeId, badges, onOpen, menuFor, onRename
           const n = sorted.indexOf(f) + 1;
           const hint = n <= 9 ? ` (⌘${n})` : '';
           const isActive = f.id === activeId;
+          const dup = dupNo.get(f.id);
+          const dupTag = dup ? <span className="shrink-0 text-[11px] font-normal tabular-nums text-zinc-600">{dup}</span> : null;
           const open = expanded.has(f.id) || !!filter?.expand.has(f.id);
           const chevron = (
             <button type="button" aria-label={open ? `Fold ${f.name}` : `Show ${f.name}`} aria-expanded={open}
@@ -119,6 +130,7 @@ export function FocusList({ focuses, activeId, badges, onOpen, menuFor, onRename
                         <button type="button" aria-expanded={open} className="max-w-full truncate text-left">{f.name}</button>
                       </h3>
                     )}
+                    {dupTag}
                     {b.agents}
                     {jarvis?.status}
                     <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-600">{shortRelativeTime(f.lastActiveAt)}</span>
@@ -129,17 +141,18 @@ export function FocusList({ focuses, activeId, badges, onOpen, menuFor, onRename
               ) : (
                 <div className={`${ROW} group`}>
                   {chevron}
-                  <button type="button" onClick={() => onOpen(f.id)} title={`Switch to ${f.name}${hint}`} aria-label={`Switch to ${f.name}`}
+                  <button type="button" onClick={() => onOpen(f.id)} title={`Switch to ${f.name}${hint}`} aria-label={`Switch to ${f.name}${dup ? ` (${dup})` : ''}`}
                     className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left">
                     <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-400">{f.name}</span>
+                    {dupTag}
                     {b.agents}
                     {(b.pendingApprovals ?? 0) > 0 && (
                       <span role="img" aria-label={`${b.pendingApprovals} waiting for approval`} title="Jarvis is waiting for your approval" className="shrink-0 text-[11px] text-amber-400">⚠</span>
                     )}
                     {b.unread && (
-                      <span role="img" aria-label="new reply from Jarvis" title="Jarvis replied" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#e8906f]" />
+                      <span role="img" aria-label="new reply from Jarvis" title="New reply from Jarvis" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#e8906f]" />
                     )}
-                    <span className="w-7 shrink-0 text-right font-mono text-[10px] tabular-nums text-zinc-600">{shortRelativeTime(f.lastActiveAt)}</span>
+                    <span className="min-w-7 shrink-0 whitespace-nowrap text-right font-mono text-[10px] tabular-nums text-zinc-600">{shortRelativeTime(f.lastActiveAt)}</span>
                   </button>
                   {/* On hover, the same ⋯ as the open Focus's; each item switches to this one first. */}
                   <Menu label={`${f.name} actions`}
