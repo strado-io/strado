@@ -417,11 +417,25 @@ export function createQuotaService({
     };
   }
 
+  // agy takes ~7 s: after its first answer the other cards don't wait for it.
+  // A miss serves the last Antigravity card and re-runs agy behind it; a
+  // Refresh waits, joining a run already going instead of starting another.
+  let agyLast: AccountCard | null = null;
+  let agyAnswered = false;
+  let agyRun: Promise<AccountCard | null> | null = null;
+  function runAgy(): Promise<AccountCard | null> {
+    agyRun ??= antigravityCard()
+      .then((card) => { agyLast = card; agyAnswered = true; return card; })
+      .finally(() => { agyRun = null; });
+    return agyRun;
+  }
+
   return {
     async accounts(opts = {}) {
       const maxAge = opts.fresh ? FRESH_MIN_MS : CACHE_MS;
       if (cached && Date.now() - cached.at < maxAge) return cached.cards;
-      const [claude, codex, antigravity] = await Promise.all([claudeCard(), codexCard(), antigravityCard()]);
+      const agy = opts.fresh || !agyAnswered ? runAgy() : (void runAgy(), Promise.resolve(agyLast));
+      const [claude, codex, antigravity] = await Promise.all([claudeCard(), codexCard(), agy]);
       const cards = [claude, codex, antigravity].filter((card): card is AccountCard => card !== null);
       cached = { at: Date.now(), cards };
       return cards;

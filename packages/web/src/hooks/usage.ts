@@ -138,14 +138,19 @@ export function resetQuotaCache(): void {
 }
 
 export function useQuotaAccounts(wsId: string) {
-  const [accounts, setAccounts] = useState<UsageAccount[]>(
-    accountsCache.wsId === wsId ? accountsCache.accounts : [],
-  );
+  return useQuotaAccountsState(wsId).accounts;
+}
+
+/** The accounts plus whether any answer has come yet, so a view can say "loading" rather than "none". */
+export function useQuotaAccountsState(wsId: string) {
+  const warm = accountsCache.wsId === wsId && accountsCache.at > 0;
+  const [accounts, setAccounts] = useState<UsageAccount[]>(warm ? accountsCache.accounts : []);
+  const [loaded, setLoaded] = useState(warm);
 
   useEffect(() => {
     let alive = true;
-    const load = () => loadAccounts(wsId).then((next) => { if (alive) setAccounts(next); });
-    const onRefresh = (w: string, next: UsageAccount[]) => { if (alive && w === wsId) setAccounts(next); };
+    const load = () => loadAccounts(wsId).then((next) => { if (alive) { setAccounts(next); setLoaded(true); } });
+    const onRefresh = (w: string, next: UsageAccount[]) => { if (alive && w === wsId) { setAccounts(next); setLoaded(true); } };
     listeners.add(onRefresh);
     load();
     const timer = setInterval(() => {
@@ -155,5 +160,5 @@ export function useQuotaAccounts(wsId: string) {
     return () => { alive = false; listeners.delete(onRefresh); clearInterval(timer); };
   }, [wsId]);
 
-  return accounts;
+  return { accounts, loaded };
 }

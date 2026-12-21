@@ -88,6 +88,44 @@ describe('SidebarNav usage popover', () => {
     expect(screen.getByText('40% left')).toBeInTheDocument();
   });
 
+  it('keyboard: Tab from Usage moves into the popover to Refresh, and it stays open', async () => {
+    show();
+    await flush();
+    fireEvent.focus(usage());
+    act(() => { vi.advanceTimersByTime(300); });
+    const refresh = screen.getByRole('button', { name: 'Refresh limits' });
+    fireEvent.keyDown(usage(), { key: 'Tab' });
+    expect(document.activeElement).toBe(refresh);
+    fireEvent.blur(usage(), { relatedTarget: refresh });
+    fireEvent.focus(refresh);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(dialog()).not.toBeNull();
+    fireEvent.blur(refresh, { relatedTarget: document.body });
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(dialog()).toBeNull();
+  });
+
+  it('clicking Refresh while Usage still has focus keeps the popover open', async () => {
+    show();
+    await flush();
+    fireEvent.mouseEnter(usage());
+    act(() => { vi.advanceTimersByTime(300); });
+    fireEvent.mouseEnter(dialog()!);
+    const refresh = screen.getByRole('button', { name: 'Refresh limits' });
+    fireEvent.blur(usage(), { relatedTarget: refresh });
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(dialog()).not.toBeNull();
+  });
+
+  it('says it is loading, not that there are no limits, before the first answer', async () => {
+    mocks.accounts.mockReset().mockReturnValue(new Promise(() => {}));
+    show();
+    fireEvent.mouseEnter(usage());
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(screen.getByText('Loading limits…')).toBeInTheDocument();
+    expect(screen.queryByText('No agent limits to show')).toBeNull();
+  });
+
   it('without a workspace there is no popover', async () => {
     render(<SidebarNav selected={null} onSelect={vi.fn()} onOpenSettings={vi.fn()} />);
     await flush();

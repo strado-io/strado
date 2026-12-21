@@ -532,3 +532,30 @@ describe('codex live usage', () => {
     expect(codex.measuredAt).toBe(codexSnapshot.capturedAt);
   });
 });
+
+describe('antigravity does not hold up the other cards', () => {
+  it('after the first answer, a cache miss returns the last Antigravity card while agy re-runs', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = Date.UTC(2026, 11, 21, 12);
+    vi.setSystemTime(t0);
+    let calls = 0;
+    let release: (out: string) => void = () => {};
+    const runAgyUsage = () => {
+      calls++;
+      return calls === 1 ? Promise.resolve(AGY_SAMPLE) : new Promise<string>((r) => { release = r; });
+    };
+    const svc = service({ runAgyUsage });
+    expect((await svc.accounts()).some((c) => c.agent === 'antigravity')).toBe(true);
+    vi.setSystemTime(t0 + 6 * 60_000);
+    const second = await svc.accounts();
+    expect(calls).toBe(2);
+    expect(second.find((c) => c.agent === 'antigravity')!.windows).toHaveLength(4);
+    vi.setSystemTime(t0 + 7 * 60_000);
+    // A Refresh joins the run already going rather than starting another agy.
+    const fresh = svc.accounts({ fresh: true });
+    release(AGY_SAMPLE);
+    expect((await fresh).some((c) => c.agent === 'antigravity')).toBe(true);
+    expect(calls).toBe(2);
+    vi.useRealTimers();
+  });
+});

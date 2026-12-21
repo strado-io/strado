@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { SidebarView } from '../Sidebar';
-import { refreshQuotaAccounts, useQuotaAccounts } from '../../hooks/usage';
+import { refreshQuotaAccounts, useQuotaAccountsState } from '../../hooks/usage';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
 import { UsagePopoverBody } from '../usage/UsagePopover';
 
@@ -53,7 +53,7 @@ const CLOSE_GRACE_MS = 150;
  * the pointer can cross into the popover. A click still opens the Usage page.
  */
 function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; onOpen: () => void }) {
-  const accounts = useQuotaAccounts(wsId);
+  const { accounts, loaded } = useQuotaAccountsState(wsId);
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
@@ -63,6 +63,12 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
   };
   const [anchor, setAnchor] = useState<{ left: number; bottom: number; mid: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const refreshBtn = useRef<HTMLButtonElement>(null);
+  // Focus moving between the button and the popover is not leaving.
+  const inside = (el: EventTarget | null) => el instanceof Node
+    && (btn.current?.contains(el) || panel.current?.contains(el) || false);
+  const onBlurOut = (e: React.FocusEvent) => { if (!inside(e.relatedTarget)) closeSoon(); };
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // A Browser tab's native view paints over the DOM: it steps aside while this shows.
   useRendererOverlay(open);
@@ -94,7 +100,9 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
     <>
       <button ref={btn} type="button" aria-label="Usage" title={open ? undefined : 'Usage'} aria-current={active ? 'page' : undefined}
         aria-haspopup="dialog" aria-expanded={open}
-        onMouseEnter={openSoon} onMouseLeave={closeSoon} onFocus={openSoon} onBlur={closeSoon}
+        onMouseEnter={openSoon} onMouseLeave={closeSoon} onFocus={openSoon} onBlur={onBlurOut}
+        // The popover sits at the end of <body>: Tab steps into it instead of past it.
+        onKeyDown={(e) => { if (open && e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); clear(); refreshBtn.current?.focus(); } }}
         onClick={() => { closeNow(); onOpen(); }}
         className={`flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
           active ? 'tab-pill text-zinc-100' : 'border-transparent text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'}`}>
@@ -102,12 +110,13 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
       </button>
       {open && createPortal(
         // Opaque (menu-solid) and portalled: inside the bar's own glass it would sit under the panes.
-        <div role="dialog" aria-label="Agent usage" onMouseEnter={clear} onMouseLeave={closeSoon}
+        <div ref={panel} role="dialog" aria-label="Agent usage" onMouseEnter={clear} onMouseLeave={closeSoon}
+          onFocus={clear} onBlur={onBlurOut}
           style={anchor ? { left: anchor.left, bottom: anchor.bottom } : undefined}
           className="menu-solid fixed z-[91] w-[360px] rounded-lg p-2 shadow-[0_12px_32px_-8px_rgb(0_0_0/0.6)]">
           <div className="mb-1.5 flex items-baseline justify-between px-1">
             <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Limits left</span>
-            <button type="button" aria-label="Refresh limits" title="Refresh limits" onClick={refresh} disabled={refreshing}
+            <button ref={refreshBtn} type="button" aria-label="Refresh limits" title="Refresh limits" onClick={refresh} disabled={refreshing}
               className="flex h-5 w-5 items-center justify-center rounded text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200 disabled:opacity-60">
               <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden {...stroke} className={refreshing ? 'animate-spin' : undefined}>
                 <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
@@ -115,7 +124,9 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
               </svg>
             </button>
           </div>
-          <UsagePopoverBody accounts={accounts} />
+          {loaded
+            ? <UsagePopoverBody accounts={accounts} />
+            : <div className="px-1 py-1.5 text-[11px] text-zinc-500">Loading limits…</div>}
           <span aria-hidden style={{ left: (anchor?.mid ?? 14) - 5 }}
             className="absolute -bottom-[5px] h-2.5 w-2.5 rotate-45 border-b border-r border-white/[0.09] bg-[rgb(20_21_25)] [:root[data-theme=light]_&]:border-black/[0.12] [:root[data-theme=light]_&]:bg-white" />
         </div>,
