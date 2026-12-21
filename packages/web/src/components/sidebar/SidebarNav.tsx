@@ -63,9 +63,10 @@ function closest(accounts: UsageAccount[], kind: '5h' | 'weekly'): number | null
 }
 
 // Two arcs on one circle, both filling from the left: a short one over the top
-// (120°) for the 5-hour limit, a long one under the bottom (200°) for the
-// weekly limit — the longer window gets the longer arc. pathLength 100 each.
-const ARC_PATH = { '5h': 'M3.77 7.25A9.5 9.5 0 0 1 20.23 7.25', weekly: 'M2.64 10.35A9.5 9.5 0 1 0 21.36 10.35' } as const;
+// (116°) for the 5-hour limit, a long one under the bottom (180°) for the
+// weekly limit — the longer window gets the longer arc — with a clear gap
+// between them on each side. pathLength 100 each.
+const ARC_PATH = { '5h': 'M3.94 6.97A9.5 9.5 0 0 1 20.06 6.97', weekly: 'M2.50 12.00A9.5 9.5 0 1 0 21.50 12.00' } as const;
 
 function RingHalf({ kind, used }: { kind: '5h' | 'weekly'; used: number | null }) {
   const left = used === null ? null : Math.round(100 - used);
