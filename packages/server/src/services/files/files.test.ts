@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { exec } from '../../shell.js';
 import crypto from 'node:crypto';
-import { fileLocksHeld, languageFor, listFiles, parseBlame, parseMarks, readBlame, readFile, readMarks, readTree, safeRel, writeFile } from './files.js';
+import { createFile, fileLocksHeld, languageFor, listFiles, parseBlame, parseMarks, readBlame, readFile, readMarks, readTree, safeRel, writeFile } from './files.js';
 import { FILES_LIMITS } from './types.js';
 
 let tmp: string;
@@ -488,5 +488,69 @@ describe('readBlame', () => {
     await git('add', 'big.txt');
     await git('commit', '-q', '-m', 'big');
     expect(await readBlame(repo, 'big.txt')).toEqual(empty('big.txt'));
+  });
+});
+
+describe('createFile', () => {
+  const sha = (s: string | Buffer) => crypto.createHash('sha256').update(s).digest('hex');
+
+  it('creates a new empty file; the result carries its version, and read sees it untracked', async () => {
+    const r = await createFile(repo, 'notes.md');
+    expect(r).toEqual({ path: 'notes.md', version: sha(''), size: 0 });
+    expect(await fs.readFile(path.join(repo, 'notes.md'), 'utf8')).toBe('');
+    const read = await readFile(repo, 'notes.md');
+    expect(read).toMatchObject({ path: 'notes.md', text: '', version: sha(''), change: '?', language: 'markdown' });
+  });
+
+  it('creates missing folders on the way, and writes the starting text', async () => {
+    const r = await createFile(repo, 'src/new/deeper/x.ts', 'export {};\n');
+    expect(r).toEqual({ path: 'src/new/deeper/x.ts', version: sha('export {};\n'), size: 11 });
+    expect(await fs.readFile(path.join(repo, 'src/new/deeper/x.ts'), 'utf8')).toBe('export {};\n');
+    expect((await readTree(repo, 'src', false)).entries.map((e) => e.path)).toContain('src/new');
+  });
+
+  it('normalizes the path it reports', async () => {
+    expect((await createFile(repo, './docs//b.md')).path).toBe('docs/b.md');
+  });
+
+  it('refuses anything already there (409): a file, a folder, a dangling symlink', async () => {
+    await expect(createFile(repo, 'a.txt', 'x')).rejects.toMatchObject({ httpStatus: 409, code: 'CONFLICT' });
+    expect(await fs.readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    await expect(createFile(repo, 'src')).rejects.toMatchObject({ httpStatus: 409 });
+    await fs.symlink(path.join(tmp, 'nowhere'), path.join(repo, 'dangling'));
+    await expect(createFile(repo, 'dangling')).rejects.toMatchObject({ httpStatus: 409 });
+    await expect(fs.stat(path.join(tmp, 'nowhere'))).rejects.toThrow();
+  });
+
+  it('refuses: empty, .., absolute, .git, a file in the way, a symlinked folder out, binary or too-large text', async () => {
+    await expect(createFile(repo, '')).rejects.toMatchObject({ httpStatus: 400 });
+    await expect(createFile(repo, '../escape.txt')).rejects.toMatchObject({ httpStatus: 400 });
+    await expect(createFile(repo, path.join(tmp, 'abs.txt'))).rejects.toMatchObject({ httpStatus: 400 });
+    await expect(createFile(repo, '.git/hooks/pre-commit')).rejects.toMatchObject({ httpStatus: 400 });
+    await expect(createFile(repo, 'a.txt/inner.txt')).rejects.toMatchObject({ httpStatus: 400, message: 'not a folder' });
+    await fs.mkdir(path.join(tmp, 'outside'));
+    await fs.symlink(path.join(tmp, 'outside'), path.join(repo, 'out'));
+    await expect(createFile(repo, 'out/x.txt')).rejects.toMatchObject({ httpStatus: 403 });
+    await expect(createFile(repo, 'out/deep/x.txt')).rejects.toMatchObject({ httpStatus: 403 });
+    expect(await fs.readdir(path.join(tmp, 'outside'))).toEqual([]);
+    // A link to .git inside the worktree is .git too.
+    await fs.symlink('.git', path.join(repo, 'g'));
+    await expect(createFile(repo, 'g/evil')).rejects.toMatchObject({ httpStatus: 403 });
+    await expect(createFile(repo, 'bin.txt', 'nul\0inside')).rejects.toMatchObject({ httpStatus: 400, message: 'binary text' });
+    await expect(createFile(repo, 'big.txt', 'x'.repeat(FILES_LIMITS.readBytes + 1))).rejects.toMatchObject({ httpStatus: 400, message: 'text too large' });
+    for (const f of ['escape.txt', 'abs.txt', 'bin.txt', 'big.txt']) await expect(fs.stat(path.join(repo, f))).rejects.toThrow();
+    await expect(fs.stat(path.join(tmp, 'escape.txt'))).rejects.toThrow();
+  });
+
+  it('a folder through a symlink that stays inside is fine', async () => {
+    await fs.symlink('src', path.join(repo, 'srclink'));
+    expect((await createFile(repo, 'srclink/via.ts')).path).toBe('srclink/via.ts');
+    expect(await fs.readFile(path.join(repo, 'src/via.ts'), 'utf8')).toBe('');
+  });
+
+  it('two creates of the same path at once: one lands, the other is a conflict', async () => {
+    const results = await Promise.allSettled([createFile(repo, 'race.txt', 'first'), createFile(repo, 'race.txt', 'second')]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: { httpStatus: 409 } });
   });
 });

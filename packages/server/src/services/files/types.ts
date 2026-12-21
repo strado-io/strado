@@ -1,8 +1,8 @@
 // The contract for the Files tab: a light view of a worktree's folders and
 // files, with in-place editing of existing text files (instead of opening VS
-// Code). The only write is `write`: it replaces an existing file's text, never
-// creates, renames or deletes, and refuses when the file changed since it was
-// read (the caller's `version`). Shared by the server routes,
+// Code). Two writes: `write` replaces an existing file's text (refused when the
+// file changed since it was read, the caller's `version`), and `create` makes
+// a new file (refused when anything is already there). Nothing renames or deletes. Shared by the server routes,
 // the web client and the viewer. Every path in and out is RELATIVE to the
 // worktree root, uses '/', and never leaves the root (no '..', no absolute
 // paths, no symlink escape, never inside .git).
@@ -114,7 +114,18 @@ export const FILES_ROUTES = {
    * Behind assertLocalHub. Same path rules as read, plus: the file must exist,
    * be a regular text file within FILES_LIMITS.readBytes, and stay within it. */
   write: '/worktrees/:encodedPath/files/write',
+  /** POST FileCreateBody → FileWriteResult (200) | 409 CONFLICT (something is
+   * already there). Behind assertLocalHub. Same path rules as read; missing
+   * folders on the way are made (inside the worktree only). */
+  create: '/worktrees/:encodedPath/files/create',
 } as const;
+
+export type FileCreateBody = {
+  /** The new file, relative to the worktree root; "a/b/c.ts" also makes a/ and a/b/. */
+  path: string;
+  /** Starting text; empty when left out. */
+  text?: string;
+};
 
 export type FileWriteBody = {
   path: string;

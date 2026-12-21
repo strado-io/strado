@@ -1,12 +1,13 @@
-// The Files tab: GETs over one worktree, and one write that replaces an
-// existing text file (behind assertLocalHub: only a window on this machine).
-// The same routes run on a runner's own server; the laptop reaches the reads
-// through /api/runners/:id/rpc, and the rpc proxy refuses the write.
+// The Files tab: GETs over one worktree, a write that replaces an existing
+// text file, and a create that makes a new one (both behind assertLocalHub:
+// only a window on this machine). The same routes run on a runner's own
+// server; the laptop reaches the reads through /api/runners/:id/rpc, and the
+// rpc proxy refuses the write and the create.
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
 import { assertPathUnder } from '../paths.js';
-import { listFiles, readBlame, readFile, readMarks, readTree, writeFile } from '../services/files/files.js';
+import { createFile, listFiles, readBlame, readFile, readMarks, readTree, writeFile } from '../services/files/files.js';
 import { FILES_LIMITS, FILES_ROUTES } from '../services/files/types.js';
 import { searchFiles } from '../services/files/search.js';
 import type { LspManager } from '../services/lsp/manager.js';
@@ -36,6 +37,10 @@ const WriteBody = z.object({
   text: z.string(),
   baseVersion: z.string().regex(/^[0-9a-f]{64}$/),
   force: z.boolean().optional(),
+}).strict();
+const CreateBody = z.object({
+  path: z.string().min(1).max(4096),
+  text: z.string().optional(),
 }).strict();
 /** The largest file as JSON: every byte escaped (up to 6), plus room for the rest. */
 const WRITE_BODY_LIMIT = FILES_LIMITS.readBytes * 6 + 64 * 1024;
@@ -73,6 +78,15 @@ export async function registerFilesRoutes(app: FastifyInstance, lsp?: Pick<LspMa
     // Diagnostics and definitions follow the edit; the save never waits on it.
     void lsp?.fileWritten(root, out.result.path);
     return out.result;
+  });
+
+  app.post<{ Params: Params }>(FILES_ROUTES.create, { bodyLimit: WRITE_BODY_LIMIT }, async (req) => {
+    assertLocalHub(req.headers);
+    const body = CreateBody.parse(req.body);
+    const root = await resolveTarget(req);
+    const out = await createFile(root, body.path, body.text ?? '');
+    void lsp?.fileWritten(root, out.path);
+    return out;
   });
 
   app.get<{ Params: Params }>(FILES_ROUTES.marks, async (req) => {

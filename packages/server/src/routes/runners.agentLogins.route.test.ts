@@ -133,6 +133,9 @@ describe('/api/runners/:id/rpc denylist', () => {
     `/api/w/default/worktrees/${encodeURIComponent('/home/strado/wt')}/FILES/Write/`,
     `/api/w/default/worktrees/x/files%2Fwrite`,
     `/api/w/default/worktrees/x/files/%77rite`,
+    `/api/w/default/worktrees/${encodeURIComponent('/home/strado/wt')}/files/create`,
+    `/api/w/default/worktrees/x/FILES/Create/`,
+    `/api/w/default/worktrees/x/files%2F%63reate`,
   ])("a runner's files are read-only through rpc: %s → 403 (GET and POST)", async (p) => {
     const calls = stubRunner();
     const url = `/api/runners/runner-1/rpc?path=${encodeURIComponent(p)}`;

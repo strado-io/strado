@@ -1,7 +1,7 @@
 // The Files tab's server side: a view of one worktree, and in-place edits of
 // its existing text files. Every path in and out is relative to the worktree
 // root; nothing is read or written outside the root (symlinks included) or
-// inside .git. The only write replaces an existing file's text.
+// inside .git. Writes replace an existing file's text, or create a new file.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -370,6 +370,47 @@ async function replaceText(real: string, rel: string, text: string, baseVersion:
     throw new AppError('VALIDATION', 'could not write the file');
   }
   return { ok: true, result: { path: rel, version: versionOf(data), size: data.length }, real };
+}
+
+/** Creates a new regular file (and any missing folders on the way) holding
+ *  `text`. Refused when anything at all is already at the path (409, a
+ *  dangling symlink included), and wherever a read would be: the deepest
+ *  folder that exists must resolve inside the worktree and outside .git, and
+ *  everything below it is made fresh, so no symlink is followed out. */
+export async function createFile(root: string, relIn: string, text = ''): Promise<FileWriteResult> {
+  const rel = safeRel(relIn);
+  if (!rel) throw new AppError('VALIDATION', 'path is required');
+  const data = Buffer.from(text, 'utf8');
+  if (data.length > FILES_LIMITS.readBytes) throw new AppError('VALIDATION', 'text too large');
+  if (data.includes(0)) throw new AppError('VALIDATION', 'binary text');
+  const parts = rel.split('/');
+  // The deepest existing folder above the file; the rest is made below it.
+  let have = parts.length - 1;
+  while (have > 0 && !(await fs.lstat(path.join(root, ...parts.slice(0, have))).catch(() => null))) have--;
+  const { real: base } = await resolveInside(root, parts.slice(0, have).join('/'));
+  if (!(await fs.stat(base)).isDirectory()) throw new AppError('VALIDATION', 'not a folder');
+  const dir = path.join(base, ...parts.slice(have, -1));
+  try {
+    await fs.mkdir(dir, { recursive: true });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST' || code === 'ENOTDIR') throw new AppError('VALIDATION', 'not a folder');
+    throw new AppError('VALIDATION', 'could not create the folder');
+  }
+  // Made fresh, or already a folder? Re-checked: something may have appeared
+  // between the look above and the mkdir.
+  await resolveInside(root, parts.slice(0, -1).join('/'));
+  if (!(await fs.stat(dir)).isDirectory()) throw new AppError('VALIDATION', 'not a folder');
+  try {
+    // 'wx' is O_CREAT|O_EXCL: it never follows a symlink and never replaces anything.
+    await fs.writeFile(path.join(dir, parts[parts.length - 1]!), data, { flag: 'wx' });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST') throw new AppError('CONFLICT', 'already exists');
+    if (code === 'EISDIR') throw new AppError('CONFLICT', 'already exists');
+    throw new AppError('VALIDATION', 'could not create the file');
+  }
+  return { path: rel, version: versionOf(data), size: data.length };
 }
 
 /** `git diff -U0` output → line marks in the new file. */
