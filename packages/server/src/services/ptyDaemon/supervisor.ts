@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { encodeFrame, FrameDecoder, PROTOCOL_VERSION } from '@strado/ptyd/protocol';
 import { bootoutLaunchdJob, bootstrapLaunchdJob, launchdEnabled, writeLaunchdPlist } from './launchd.js';
@@ -154,6 +155,21 @@ export function daemonBinaryReplaced(
 }
 
 const HELPER_NODE = /^(.*\/[^/]+\.app)\/Contents\/MacOS\/node$/;
+
+const INSTALLED_HELPERS = ['/Applications', path.join(os.homedir(), 'Applications')]
+  .map((d) => path.join(d, 'Strado.app', 'Contents', 'Helpers', 'Strado Terminals.app', 'Contents', 'MacOS', 'node'));
+
+/**
+ * The node whose helper bundle daemons run from. The dev app runs on a plain
+ * node, which has no microphone description or entitlement, so macOS gives
+ * the agents in its terminals silence (voice calls, dictation). It borrows
+ * the installed app's signed helper when there is one.
+ */
+export function helperSource(nodeSource: string, env: NodeJS.ProcessEnv = process.env, installed: string[] = INSTALLED_HELPERS): string {
+  if (env.STRADO_PROFILE !== 'dev') return nodeSource;
+  try { if (HELPER_NODE.test(fs.realpathSync(nodeSource))) return nodeSource; } catch { /* fall through */ }
+  return installed.find((p) => fs.existsSync(p)) ?? nodeSource;
+}
 
 /**
  * macOS: run daemons from a copy of the signed helper app, one per build, under
@@ -511,7 +527,7 @@ export async function ensurePtyDaemon(opts: {
     fs.existsSync(path.join(binDir, 'node_modules', 'node-pty', 'package.json'));
   const installed = cachedIsComplete && cached ? cached : installPtydRuntime(opts);
   installedOnce.set(memoKey, installed);
-  const runtime = stableHelperRuntime(installed.execPath, opts.stateDir);
+  const runtime = stableHelperRuntime(helperSource(installed.execPath), opts.stateDir);
   const execPath = runtime?.node ?? installed.execPath;
 
   // Adopt: manifest + answering socket = live daemon, reuse it.
