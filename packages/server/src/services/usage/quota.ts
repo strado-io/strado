@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { isRecord } from './claudeLogs.js';
-import type { RateLimitSnapshot } from './codexLogs.js';
+import { windowLabel, type RateLimitSnapshot } from './codexLogs.js';
 
 const run = promisify(execFile);
 
@@ -59,6 +59,25 @@ export type QuotaServiceOptions = {
   runAgyUsage?: () => Promise<string>;
   fetchImpl?: typeof fetch;
 };
+
+/** What the ChatGPT app and Codex's /status read: the account's live limits. */
+const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
+
+/** `wham/usage` → windows, labelled as the CLI snapshot labels them. Empty when the shape is not there. */
+function parseCodexUsage(payload: unknown): QuotaWindow[] {
+  if (!isRecord(payload) || !isRecord(payload.rate_limit)) return [];
+  const windows: QuotaWindow[] = [];
+  for (const key of ['primary_window', 'secondary_window']) {
+    const w = payload.rate_limit[key];
+    if (!isRecord(w) || typeof w.used_percent !== 'number' || typeof w.limit_window_seconds !== 'number') continue;
+    windows.push({
+      label: windowLabel(Math.round(w.limit_window_seconds / 60)),
+      usedPercent: asPercent(w.used_percent),
+      resetsAt: typeof w.reset_at === 'number' ? w.reset_at * 1000 : null,
+    });
+  }
+  return windows;
+}
 
 const AGY_TIMEOUT_MS = 15_000;
 /** Antigravity's group names, shortened for a narrow row. */
@@ -360,6 +379,19 @@ export function createQuotaService({
     }
   }
 
+  async function codexLive(tokens: Record<string, unknown>): Promise<QuotaWindow[]> {
+    if (typeof tokens.access_token !== 'string' || !tokens.access_token) return [];
+    const headers: Record<string, string> = { authorization: `Bearer ${tokens.access_token}`, accept: 'application/json' };
+    if (typeof tokens.account_id === 'string') headers['chatgpt-account-id'] = tokens.account_id;
+    try {
+      const res = await fetchImpl(CODEX_USAGE_URL, { headers, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) return [];
+      return parseCodexUsage(await res.json());
+    } catch {
+      return [];
+    }
+  }
+
   async function codexCard(): Promise<AccountCard | null> {
     let tokens: Record<string, unknown> | null = null;
     try {
@@ -370,11 +402,13 @@ export function createQuotaService({
     }
     if (!tokens) return null;
     const claims = typeof tokens.id_token === 'string' ? decodeJwtClaims(tokens.id_token) : null;
-    const snapshot = await codexRateLimits();
-    const windows = dropRolledOverWindows(snapshot?.windows ?? []);
+    // Live first, as the ChatGPT app shows it; the CLI's last snapshot when that fails.
+    const live = await codexLive(tokens);
+    const snapshot = live.length ? null : await codexRateLimits();
+    const windows = live.length ? live : dropRolledOverWindows(snapshot?.windows ?? []);
     return {
       agent: 'codex',
-      measuredAt: snapshot?.capturedAt ?? null,
+      measuredAt: live.length ? Date.now() : snapshot?.capturedAt ?? null,
       accountLabel: typeof claims?.email === 'string' ? claims.email : 'Codex account',
       plan: codexPlan(claims),
       credentialSource: '~/.codex',

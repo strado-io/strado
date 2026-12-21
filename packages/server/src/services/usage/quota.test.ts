@@ -483,3 +483,52 @@ describe('refresh', () => {
     expect(calls).toBe(2);
   });
 });
+
+describe('codex live usage', () => {
+  const writeLiveAuth = async () => {
+    await writeCodexAuth();
+    const file = path.join(home, '.codex', 'auth.json');
+    const auth = JSON.parse(await fsp.readFile(file, 'utf8'));
+    auth.tokens.access_token = 'codex-access';
+    auth.tokens.account_id = 'acct-1';
+    await fsp.writeFile(file, JSON.stringify(auth), 'utf8');
+  };
+  const WHAM = {
+    plan_type: 'plus',
+    rate_limit: {
+      primary_window: { used_percent: 12, limit_window_seconds: 18_000, reset_at: 1_797_891_285 },
+      secondary_window: { used_percent: 15, limit_window_seconds: 604_800, reset_at: 1_798_345_415 },
+    },
+  };
+
+  it('reads the live numbers ChatGPT shows, ahead of the CLI snapshot', async () => {
+    await writeLiveAuth();
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      seen.push({ url: String(url), headers: init?.headers as Record<string, string> });
+      if (String(url).includes('chatgpt.com')) return new Response(JSON.stringify(WHAM), { status: 200 });
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const before = Date.now();
+    const codex = (await service({ fetchImpl }).accounts()).find((c) => c.agent === 'codex')!;
+    expect(codex.windows).toEqual([
+      { label: 'Session (5h)', usedPercent: 12, resetsAt: 1_797_891_285_000 },
+      { label: 'Weekly', usedPercent: 15, resetsAt: 1_798_345_415_000 },
+    ]);
+    expect(codex.measuredAt).toBeGreaterThanOrEqual(before);
+    const call = seen.find((s) => s.url.includes('chatgpt.com'))!;
+    expect(call.url).toBe('https://chatgpt.com/backend-api/wham/usage');
+    expect(call.headers.authorization).toBe('Bearer codex-access');
+    expect(call.headers['chatgpt-account-id']).toBe('acct-1');
+  });
+
+  it('falls back to the CLI snapshot when the live call fails', async () => {
+    await writeLiveAuth();
+    const fetchImpl = (async (url: string) => (String(url).includes('chatgpt.com')
+      ? new Response('nope', { status: 401 })
+      : new Response('{}', { status: 200 }))) as unknown as typeof fetch;
+    const codex = (await service({ fetchImpl }).accounts()).find((c) => c.agent === 'codex')!;
+    expect(codex.windows).toEqual(codexSnapshot.windows);
+    expect(codex.measuredAt).toBe(codexSnapshot.capturedAt);
+  });
+});
