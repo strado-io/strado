@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createQuotaService, dropRolledOverWindows, parseClaudeLimits } from './quota.js';
+import { createQuotaService, dropRolledOverWindows, parseAgyUsage, parseClaudeLimits } from './quota.js';
 import type { RateLimitSnapshot } from './codexLogs.js';
 
 let home = '';
@@ -64,6 +64,8 @@ const service = (over: Partial<Parameters<typeof createQuotaService>[0]> = {}) =
     five_hour: { utilization: 2, resets_at: '2026-09-01T18:00:00Z' },
     seven_day: { utilization: 0, resets_at: '2026-09-07T18:00:00Z' },
   }), { status: 200 })) as typeof fetch,
+  // Never the real agy on the machine running the tests.
+  runAgyUsage: async () => { throw Object.assign(new Error('spawn agy ENOENT'), { code: 'ENOENT' }); },
   ...over,
 });
 
@@ -396,5 +398,164 @@ describe('caching', () => {
     await quota.accounts();
 
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
+// `agy usage --json` as captured on 2026-12-21.
+const AGY_SAMPLE = JSON.stringify({
+  conversation_id: '', status: 'SUCCESS', response: '…',
+  command: { name: 'usage', data: { description: '…', groups: [
+    { name: 'Gemini Models', description: '…', buckets: [
+      { id: 'gemini-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.6807975172996521, reset_time: '2026-12-24T19:00:04Z' },
+      { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.978313148021698, reset_time: '2026-12-21T20:27:17Z' },
+    ] },
+    { name: 'Claude and GPT models', description: '…', buckets: [
+      { id: '3p-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 1 },
+      { id: '3p-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 1 },
+    ] },
+  ] } },
+});
+
+describe('antigravity', () => {
+  it('parseAgyUsage: a 5h and a weekly window per group, as used percent', () => {
+    const w = parseAgyUsage(AGY_SAMPLE)!;
+    expect(w.map((x) => x.label)).toEqual(['Gemini · 5h', 'Gemini · Weekly', 'Claude & GPT · 5h', 'Claude & GPT · Weekly']);
+    expect(w[0]).toEqual({ label: 'Gemini · 5h', usedPercent: 2.2, resetsAt: Date.parse('2026-12-21T20:27:17Z') });
+    expect(w[1]!.usedPercent).toBe(31.9);
+    expect(w[2]).toEqual({ label: 'Claude & GPT · 5h', usedPercent: 0, resetsAt: null });
+  });
+
+  it.each([
+    ['a failed status', JSON.stringify({ status: 'ERROR', command: { data: { groups: [] } } })],
+    ['no groups', JSON.stringify({ status: 'SUCCESS', command: { data: {} } })],
+    ['not JSON', 'Please sign in with agy login'],
+  ])('parseAgyUsage: %s → null', (_name, out) => {
+    expect(parseAgyUsage(out)).toBeNull();
+  });
+
+  it('accounts() adds the Antigravity card after Claude and Codex', async () => {
+    const cards = await service({ runAgyUsage: async () => AGY_SAMPLE }).accounts();
+    const ag = cards.find((c) => c.agent === 'antigravity')!;
+    expect(cards.at(-1)).toBe(ag);
+    expect(ag).toMatchObject({ accountLabel: 'Antigravity', plan: null, credentialSource: 'agy', quotaStatus: 'official' });
+    expect(ag.windows).toHaveLength(4);
+  });
+
+  it('accounts() without a working agy has no Antigravity card and keeps the others', async () => {
+    const cards = await service().accounts();
+    expect(cards.some((c) => c.agent === 'antigravity')).toBe(false);
+    const hung = await service({ runAgyUsage: async () => { throw new Error('timed out'); } }).accounts();
+    expect(hung.some((c) => c.agent === 'antigravity')).toBe(false);
+  });
+
+  it('finds agy in ~/.local/bin when it is not on PATH', async () => {
+    const bin = path.join(home, '.local', 'bin');
+    await fsp.mkdir(bin, { recursive: true });
+    const sample = path.join(home, 'sample.json');
+    await fsp.writeFile(sample, AGY_SAMPLE);
+    await fsp.writeFile(path.join(bin, 'agy'), `#!/bin/sh\ncat '${sample}'\n`, { mode: 0o755 });
+    const oldPath = process.env.PATH;
+    process.env.PATH = '/usr/bin:/bin';
+    try {
+      const cards = await service({ runAgyUsage: undefined }).accounts();
+      expect(cards.find((c) => c.agent === 'antigravity')?.windows).toHaveLength(4);
+    } finally {
+      process.env.PATH = oldPath;
+    }
+  });
+});
+
+describe('refresh', () => {
+  it('accounts({ fresh: true }) skips the 5-minute cache, but not more than every 10 s', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = Date.UTC(2026, 11, 21, 12);
+    vi.setSystemTime(t0);
+    let calls = 0;
+    const svc = service({ runAgyUsage: async () => { calls++; return AGY_SAMPLE; } });
+    await svc.accounts();
+    await svc.accounts();
+    expect(calls).toBe(1);
+    vi.setSystemTime(t0 + 5_000);
+    await svc.accounts({ fresh: true });
+    expect(calls).toBe(1);
+    vi.setSystemTime(t0 + 11_000);
+    await svc.accounts({ fresh: true });
+    expect(calls).toBe(2);
+  });
+});
+
+describe('codex live usage', () => {
+  const writeLiveAuth = async () => {
+    await writeCodexAuth();
+    const file = path.join(home, '.codex', 'auth.json');
+    const auth = JSON.parse(await fsp.readFile(file, 'utf8'));
+    auth.tokens.access_token = 'codex-access';
+    auth.tokens.account_id = 'acct-1';
+    await fsp.writeFile(file, JSON.stringify(auth), 'utf8');
+  };
+  const WHAM = {
+    plan_type: 'plus',
+    rate_limit: {
+      primary_window: { used_percent: 12, limit_window_seconds: 18_000, reset_at: 1_797_891_285 },
+      secondary_window: { used_percent: 15, limit_window_seconds: 604_800, reset_at: 1_798_345_415 },
+    },
+  };
+
+  it('reads the live numbers ChatGPT shows, ahead of the CLI snapshot', async () => {
+    await writeLiveAuth();
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      seen.push({ url: String(url), headers: init?.headers as Record<string, string> });
+      if (String(url).includes('chatgpt.com')) return new Response(JSON.stringify(WHAM), { status: 200 });
+      return new Response('{}', { status: 200 });
+    }) as unknown as typeof fetch;
+    const before = Date.now();
+    const codex = (await service({ fetchImpl }).accounts()).find((c) => c.agent === 'codex')!;
+    expect(codex.windows).toEqual([
+      { label: 'Session (5h)', usedPercent: 12, resetsAt: 1_797_891_285_000 },
+      { label: 'Weekly', usedPercent: 15, resetsAt: 1_798_345_415_000 },
+    ]);
+    expect(codex.measuredAt).toBeGreaterThanOrEqual(before);
+    const call = seen.find((s) => s.url.includes('chatgpt.com'))!;
+    expect(call.url).toBe('https://chatgpt.com/backend-api/wham/usage');
+    expect(call.headers.authorization).toBe('Bearer codex-access');
+    expect(call.headers['chatgpt-account-id']).toBe('acct-1');
+  });
+
+  it('falls back to the CLI snapshot when the live call fails', async () => {
+    await writeLiveAuth();
+    const fetchImpl = (async (url: string) => (String(url).includes('chatgpt.com')
+      ? new Response('nope', { status: 401 })
+      : new Response('{}', { status: 200 }))) as unknown as typeof fetch;
+    const codex = (await service({ fetchImpl }).accounts()).find((c) => c.agent === 'codex')!;
+    expect(codex.windows).toEqual(codexSnapshot.windows);
+    expect(codex.measuredAt).toBe(codexSnapshot.capturedAt);
+  });
+});
+
+describe('antigravity does not hold up the other cards', () => {
+  it('after the first answer, a cache miss returns the last Antigravity card while agy re-runs', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = Date.UTC(2026, 11, 21, 12);
+    vi.setSystemTime(t0);
+    let calls = 0;
+    let release: (out: string) => void = () => {};
+    const runAgyUsage = () => {
+      calls++;
+      return calls === 1 ? Promise.resolve(AGY_SAMPLE) : new Promise<string>((r) => { release = r; });
+    };
+    const svc = service({ runAgyUsage });
+    expect((await svc.accounts()).some((c) => c.agent === 'antigravity')).toBe(true);
+    vi.setSystemTime(t0 + 6 * 60_000);
+    const second = await svc.accounts();
+    expect(calls).toBe(2);
+    expect(second.find((c) => c.agent === 'antigravity')!.windows).toHaveLength(4);
+    vi.setSystemTime(t0 + 7 * 60_000);
+    // A Refresh joins the run already going rather than starting another agy.
+    const fresh = svc.accounts({ fresh: true });
+    release(AGY_SAMPLE);
+    expect((await fresh).some((c) => c.agent === 'antigravity')).toBe(true);
+    expect(calls).toBe(2);
+    vi.useRealTimers();
   });
 });

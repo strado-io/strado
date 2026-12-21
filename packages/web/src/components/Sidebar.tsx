@@ -12,7 +12,6 @@ import { SpaceCarousel, type CarouselPane, type SpaceCarouselHandle } from './si
 import { SpaceDots } from './sidebar/SpaceDots';
 import { SidebarNav } from './sidebar/SidebarNav';
 import { UpdateFooter, type UpdateFooterProps } from './UpdateFooter';
-import type { FocusJarvisHeader } from './sidebar/FocusList';
 
 export type AddRepoAnchor = { left: number; right: number; bottom: number };
 
@@ -56,12 +55,6 @@ export type Props = {
   onOpenRemoteWorktree?: (w: RemoteWorktree, mode?: 'files') => void;
   onDeleteRemoteWorktree?: (w: RemoteWorktree) => void;
   onRebuildSandbox?: (w: RemoteWorktree) => void;
-  /** The open Focus's Jarvis, for its header (this space's pane only). */
-  jarvis?: FocusJarvisHeader;
-  /** Each Focus's Jarvis badges for its collapsed row (this space's pane only). */
-  jarvisBadges?: Map<string, { pendingApprovals: number; unread: boolean }>;
-  /** A collapsed Focus was clicked, before it is activated. */
-  onOpenFocus?: (id: string) => void;
   /** A workspace switch the server refused — shown on the dashboard's banner. */
   onSwitchError?: (message: string) => void;
 };
@@ -182,9 +175,6 @@ export function Sidebar({
   onOpenMr,
   onOpenDiff,
   onSwitchError,
-  jarvis,
-  jarvisBadges,
-  onOpenFocus,
 }: Props) {
   const { workspace, allWorkspaces, switchTo } = useWorkspace();
   // Drag the right edge to resize; pointer capture keeps the drag alive over
@@ -237,9 +227,6 @@ export function Sidebar({
         onOpenRemoteWorktree={onOpenRemoteWorktree}
         onDeleteRemoteWorktree={onDeleteRemoteWorktree}
         onRebuildSandbox={onRebuildSandbox}
-        jarvis={jarvis}
-        jarvisBadges={jarvisBadges}
-        onOpenFocus={onOpenFocus}
       />
     ),
   });
@@ -316,7 +303,7 @@ export function Sidebar({
       {/* The page icons in one glass bar, its bottom on the Dock's line. */}
       <div className="flex flex-col gap-1.5 px-2 pb-2 pt-1.5">
         <UpdateFooter {...update} />
-        <SidebarNav selected={selected} onSelect={onSelect} onOpenSettings={onOpenSettings} running={running} />
+        <SidebarNav selected={selected} onSelect={onSelect} onOpenSettings={onOpenSettings} running={running} wsId={workspace?.id} />
       </div>
     </aside>
   );

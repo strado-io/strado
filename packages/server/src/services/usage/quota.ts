@@ -3,14 +3,14 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { isRecord } from './claudeLogs.js';
-import type { RateLimitSnapshot } from './codexLogs.js';
+import { windowLabel, type RateLimitSnapshot } from './codexLogs.js';
 
 const run = promisify(execFile);
 
 export type QuotaWindow = { label: string; usedPercent: number; resetsAt: number | null };
 
 export type AccountCard = {
-  agent: 'claude' | 'codex';
+  agent: 'claude' | 'codex' | 'antigravity';
   /**
    * When these numbers were measured. Live for Claude (an API call per refresh);
    * for Codex it is the last snapshot its CLI wrote, which only happens while a
@@ -55,10 +55,87 @@ export type QuotaServiceOptions = {
   codexRateLimits: () => Promise<RateLimitSnapshot | null>;
   /** Overridden in tests; by default the Keychain or the credentials file. */
   readClaudeToken?: () => Promise<string>;
+  /** stdout of `agy usage --json`; overridden in tests. */
+  runAgyUsage?: () => Promise<string>;
   fetchImpl?: typeof fetch;
 };
 
-export type QuotaService = { accounts(): Promise<AccountCard[]> };
+/** What the ChatGPT app and Codex's /status read: the account's live limits. */
+const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
+
+/** `wham/usage` → windows, labelled as the CLI snapshot labels them. Empty when the shape is not there. */
+function parseCodexUsage(payload: unknown): QuotaWindow[] {
+  if (!isRecord(payload) || !isRecord(payload.rate_limit)) return [];
+  const windows: QuotaWindow[] = [];
+  for (const key of ['primary_window', 'secondary_window']) {
+    const w = payload.rate_limit[key];
+    if (!isRecord(w) || typeof w.used_percent !== 'number' || typeof w.limit_window_seconds !== 'number') continue;
+    windows.push({
+      label: windowLabel(Math.round(w.limit_window_seconds / 60)),
+      usedPercent: asPercent(w.used_percent),
+      resetsAt: typeof w.reset_at === 'number' ? w.reset_at * 1000 : null,
+    });
+  }
+  return windows;
+}
+
+const AGY_TIMEOUT_MS = 15_000;
+/** Antigravity's group names, shortened for a narrow row. */
+const AGY_GROUP_LABEL: Record<string, string> = {
+  'Gemini Models': 'Gemini',
+  'Claude and GPT models': 'Claude & GPT',
+};
+const AGY_WINDOW_LABEL: Record<string, string> = { '5h': '5h', weekly: 'Weekly' };
+
+/**
+ * `agy usage --json` → one window per bucket, 5h before Weekly within a group.
+ * The CLI reports what is LEFT (remaining_fraction); windows carry what is used.
+ * null when the CLI did not answer with usage (signed out, an error, not JSON).
+ */
+export function parseAgyUsage(stdout: string): QuotaWindow[] | null {
+  let parsed: unknown;
+  try { parsed = JSON.parse(stdout); } catch { return null; }
+  if (!isRecord(parsed) || parsed.status !== 'SUCCESS') return null;
+  const command = parsed.command;
+  const data = isRecord(command) ? command.data : undefined;
+  const groups = isRecord(data) ? data.groups : undefined;
+  if (!Array.isArray(groups)) return null;
+  const windows: QuotaWindow[] = [];
+  for (const group of groups) {
+    if (!isRecord(group) || !Array.isArray(group.buckets)) continue;
+    const name = typeof group.name === 'string' ? group.name : 'Models';
+    const groupLabel = AGY_GROUP_LABEL[name] ?? name;
+    const buckets = group.buckets.filter(isRecord)
+      .filter((b) => typeof b.remaining_fraction === 'number' && Number.isFinite(b.remaining_fraction))
+      .sort((a, b) => (a.window === '5h' ? 0 : 1) - (b.window === '5h' ? 0 : 1));
+    for (const b of buckets) {
+      const win = typeof b.window === 'string' ? b.window : '';
+      const used = Math.round((1 - (b.remaining_fraction as number)) * 1000) / 10;
+      windows.push({
+        label: `${groupLabel} · ${AGY_WINDOW_LABEL[win] ?? win}`,
+        usedPercent: Math.min(100, Math.max(0, used)),
+        resetsAt: asTimestamp(b.reset_time),
+      });
+    }
+  }
+  return windows;
+}
+
+/** `agy` from PATH, else where its installer puts it (~/.local/bin). */
+async function defaultAgyUsage(agentHomeDir: string): Promise<string> {
+  const opts = { timeout: AGY_TIMEOUT_MS, maxBuffer: 1024 * 1024 };
+  try {
+    return (await run('agy', ['usage', '--json'], opts)).stdout;
+  } catch (err) {
+    if ((err as { code?: unknown }).code !== 'ENOENT') throw err;
+    return (await run(path.join(agentHomeDir, '.local', 'bin', 'agy'), ['usage', '--json'], opts)).stdout;
+  }
+}
+
+/** A fresh read (the popover's Refresh) still waits this long between vendor calls. */
+const FRESH_MIN_MS = 10_000;
+
+export type QuotaService = { accounts(opts?: { fresh?: boolean }): Promise<AccountCard[]> };
 
 const asPercent = (value: unknown): number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
@@ -213,6 +290,7 @@ export function createQuotaService({
   codexRateLimits,
   readClaudeToken,
   fetchImpl = fetch,
+  runAgyUsage,
 }: QuotaServiceOptions): QuotaService {
   const readToken = readClaudeToken
     ?? (async () => (process.platform === 'darwin' ? keychainToken() : fileToken(agentHomeDir)));
@@ -281,6 +359,39 @@ export function createQuotaService({
     };
   }
 
+  async function antigravityCard(): Promise<AccountCard | null> {
+    try {
+      const out = await (runAgyUsage ?? (() => defaultAgyUsage(agentHomeDir)))();
+      const windows = parseAgyUsage(out);
+      if (!windows?.length) return null;
+      return {
+        agent: 'antigravity',
+        measuredAt: Date.now(),
+        accountLabel: 'Antigravity',
+        plan: null,
+        credentialSource: 'agy',
+        windows,
+        quotaStatus: 'official',
+      };
+    } catch {
+      // Not installed, signed out, or too slow: no card rather than a guess.
+      return null;
+    }
+  }
+
+  async function codexLive(tokens: Record<string, unknown>): Promise<QuotaWindow[]> {
+    if (typeof tokens.access_token !== 'string' || !tokens.access_token) return [];
+    const headers: Record<string, string> = { authorization: `Bearer ${tokens.access_token}`, accept: 'application/json' };
+    if (typeof tokens.account_id === 'string') headers['chatgpt-account-id'] = tokens.account_id;
+    try {
+      const res = await fetchImpl(CODEX_USAGE_URL, { headers, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) return [];
+      return parseCodexUsage(await res.json());
+    } catch {
+      return [];
+    }
+  }
+
   async function codexCard(): Promise<AccountCard | null> {
     let tokens: Record<string, unknown> | null = null;
     try {
@@ -291,11 +402,13 @@ export function createQuotaService({
     }
     if (!tokens) return null;
     const claims = typeof tokens.id_token === 'string' ? decodeJwtClaims(tokens.id_token) : null;
-    const snapshot = await codexRateLimits();
-    const windows = dropRolledOverWindows(snapshot?.windows ?? []);
+    // Live first, as the ChatGPT app shows it; the CLI's last snapshot when that fails.
+    const live = await codexLive(tokens);
+    const snapshot = live.length ? null : await codexRateLimits();
+    const windows = live.length ? live : dropRolledOverWindows(snapshot?.windows ?? []);
     return {
       agent: 'codex',
-      measuredAt: snapshot?.capturedAt ?? null,
+      measuredAt: live.length ? Date.now() : snapshot?.capturedAt ?? null,
       accountLabel: typeof claims?.email === 'string' ? claims.email : 'Codex account',
       plan: codexPlan(claims),
       credentialSource: '~/.codex',
@@ -304,11 +417,26 @@ export function createQuotaService({
     };
   }
 
+  // agy takes ~7 s: after its first answer the other cards don't wait for it.
+  // A miss serves the last Antigravity card and re-runs agy behind it; a
+  // Refresh waits, joining a run already going instead of starting another.
+  let agyLast: AccountCard | null = null;
+  let agyAnswered = false;
+  let agyRun: Promise<AccountCard | null> | null = null;
+  function runAgy(): Promise<AccountCard | null> {
+    agyRun ??= antigravityCard()
+      .then((card) => { agyLast = card; agyAnswered = true; return card; })
+      .finally(() => { agyRun = null; });
+    return agyRun;
+  }
+
   return {
-    async accounts() {
-      if (cached && Date.now() - cached.at < CACHE_MS) return cached.cards;
-      const [claude, codex] = await Promise.all([claudeCard(), codexCard()]);
-      const cards = [claude, codex].filter((card): card is AccountCard => card !== null);
+    async accounts(opts = {}) {
+      const maxAge = opts.fresh ? FRESH_MIN_MS : CACHE_MS;
+      if (cached && Date.now() - cached.at < maxAge) return cached.cards;
+      const agy = opts.fresh || !agyAnswered ? runAgy() : (void runAgy(), Promise.resolve(agyLast));
+      const [claude, codex, antigravity] = await Promise.all([claudeCard(), codexCard(), agy]);
+      const cards = [claude, codex, antigravity].filter((card): card is AccountCard => card !== null);
       cached = { at: Date.now(), cards };
       return cards;
     },

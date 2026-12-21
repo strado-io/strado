@@ -7,7 +7,10 @@ import type { JarvisHubPort } from '../lib/jarvis/execute';
 import type { TabInfo, TabRef } from '../lib/jarvis/types';
 import { JARVIS_UI_OP, type JarvisUiActionArgs, type JarvisUiActionResult } from '../types';
 
-/** Runs a Focus Jarvis action in this window (FocusJarvisProvider registers it). */
+/** Runs an agent's `app.action` in this window, the way the ⌘K box would (JarvisPaletteHost registers it). */
+export type AppActionHandler = (args: { action: string; args: Record<string, unknown>; confirm: boolean }) => Promise<{ ok: boolean; text: string; opened?: TabRef }>;
+
+/** Runs a server `jarvis.action` in this window (FocusJarvisProvider registers it). */
 export type JarvisActionHandler = (args: JarvisUiActionArgs) => Promise<JarvisUiActionResult>;
 
 /** What the mounted hub exposes to app control: the worktree it shows, the
@@ -28,8 +31,10 @@ export type UiHubBridge = {
 
 type Registry = {
   register(bridge: UiHubBridge): () => void; notify(): void; hub(): UiHubBridge | null;
-  /** The window's Focus Jarvis action runner; the latest registration wins. */
+  /** The window's `jarvis.action` runner; the latest registration wins. */
   setJarvisAction(handler: JarvisActionHandler): () => void;
+  /** The window's `app.action` runner; the latest registration wins. */
+  setAppAction(handler: AppActionHandler): () => void;
 };
 const UiControlContext = createContext<Registry | null>(null);
 
@@ -55,6 +60,11 @@ export function UiControlProvider({ wsId, openWorktree, children }: {
   const setJarvisAction = useCallback((handler: JarvisActionHandler) => {
     jarvisRef.current = handler;
     return () => { if (jarvisRef.current === handler) jarvisRef.current = null; };
+  }, []);
+  const appRef = useRef<AppActionHandler | null>(null);
+  const setAppAction = useCallback((handler: AppActionHandler) => {
+    appRef.current = handler;
+    return () => { if (appRef.current === handler) appRef.current = null; };
   }, []);
   const waiters = useRef(new Set<() => void>());
   const handleRef = useRef<UiControlHandle | null>(null);
@@ -82,7 +92,7 @@ export function UiControlProvider({ wsId, openWorktree, children }: {
   });
 
   const onCommand = async (raw: UiCommand): Promise<UiCommandAck> => {
-    // A Focus Jarvis action does real work under the server's own, longer
+    // A `jarvis.action` does real work under the server's own, longer
     // wait, in the background: it never needs the hub on screen.
     if (raw.op === JARVIS_UI_OP) {
       const run = jarvisRef.current;
@@ -95,6 +105,14 @@ export function UiControlProvider({ wsId, openWorktree, children }: {
       const t = a.target as { worktreePath?: unknown; tab?: unknown } | undefined;
       if (t !== undefined && (!t || typeof t !== 'object' || typeof t.worktreePath !== 'string' || typeof t.tab !== 'string')) return { applied: false, reason: 'bad_args' };
       return { applied: true, result: await run({ action: a.action, args: a.args as Record<string, unknown>, scope: a.scope, focusId: a.focusId, ...(a.target ? { target: a.target } : {}) }) };
+    }
+    // An agent driving the app: one action, run like the ⌘K box runs it.
+    if (raw.op === 'app.action') {
+      const run = appRef.current;
+      if (!run) return { applied: false, reason: 'no_runner' };
+      const a = raw.args as { action?: unknown; args?: unknown; confirm?: unknown };
+      if (typeof a.action !== 'string' || !a.args || typeof a.args !== 'object' || Array.isArray(a.args)) return { applied: false, reason: 'bad_args' };
+      return { applied: true, result: await run({ action: a.action, args: a.args as Record<string, unknown>, confirm: a.confirm === true }) };
     }
     const deadline = Date.now() + UI_COMMAND_BUDGET_MS;
     const parsed = parseUiCommand(raw);
@@ -133,7 +151,7 @@ export function UiControlProvider({ wsId, openWorktree, children }: {
     return () => { handle(); handleRef.current = null; };
   }, [wsId]);
 
-  const value = useRef<Registry>({ register, notify, hub: () => bridgeRef.current, setJarvisAction }).current;
+  const value = useRef<Registry>({ register, notify, hub: () => bridgeRef.current, setJarvisAction, setAppAction }).current;
   return <UiControlContext.Provider value={value}>{children}</UiControlContext.Provider>;
 }
 
@@ -160,12 +178,20 @@ export function useUiHubBridge(bridge: UiHubBridge | null): () => void {
 }
 const noop = () => undefined;
 
-/** Registers this window's Focus Jarvis action runner while mounted (read at call time, so it may change every render). */
+/** Registers this window's `jarvis.action` runner while mounted (read at call time, so it may change every render). */
 export function useJarvisActionHandler(handler: JarvisActionHandler): void {
   const ctx = useContext(UiControlContext);
   const ref = useRef(handler);
   ref.current = handler;
   useEffect(() => ctx?.setJarvisAction((args) => ref.current(args)), [ctx]);
+}
+
+/** Registers this window's `app.action` runner while mounted (read at call time). */
+export function useAppActionHandler(handler: AppActionHandler): void {
+  const ctx = useContext(UiControlContext);
+  const ref = useRef(handler);
+  ref.current = handler;
+  useEffect(() => ctx?.setAppAction((args) => ref.current(args)), [ctx]);
 }
 
 /** The hub currently registered in this window (for the ⌘K box), read at call time. */

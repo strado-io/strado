@@ -53,7 +53,6 @@ const fakeFocuses = vi.hoisted(() => {
 });
 vi.mock('../api', () => ({
   api: {
-    focusJarvis: { log: vi.fn(async () => ({ entries: [], meta: null })), send: vi.fn(), stop: vi.fn(), approve: vi.fn(), setAgent: vi.fn(), streamUrl: () => '/jarvis/events' },
     focuses: fakeFocuses.api,
     repos: { list: vi.fn().mockResolvedValue([{ id: 'r1', name: 'Repo One', path: '/repos/one', defaultPort: 3000 }]), patch: vi.fn().mockResolvedValue({}) },
     worktrees: { list: vi.fn().mockResolvedValue([
@@ -194,8 +193,8 @@ const repoRow = () => {
   return screen.getAllByText('Repo One')[0]!;
 };
 // Home with nothing open: the start screen's question means the tree has loaded.
-// The start view: with a Focus active, its Jarvis chat (the global home is only for no active Focus).
-const home = () => screen.findByRole('region', { name: 'Jarvis' });
+// The start view: home, with or without an active Focus.
+const home = () => screen.findByRole('heading', { name: 'What do you want to do?' });
 const globalHome = () => screen.findByRole('heading', { name: 'What do you want to do?' });
 /** No Focus active on this device: the global home. */
 const noActiveFocus = () => localStorage.removeItem('strado:active-focus-by-ws');
@@ -227,7 +226,7 @@ async function say(text: string) {
 const plan = (...steps: { action: string; args: Record<string, unknown> }[]) => ({ kind: 'plan' as const, steps, model: 'typesafe/jev-1.14', ms: 300 });
 async function openFd9FromHome() {
   await home();
-  fireEvent.click(within(await screen.findByRole('list', { name: 'Recent in this Focus' })).getByRole('button', { name: /FD-9/ }));
+  fireEvent.click(within(await screen.findByRole('list', { name: 'Recent' })).getByRole('button', { name: /FD-9/ }));
   await screen.findByTestId('inline-hub');
 }
 
@@ -311,7 +310,7 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
     localStorage.setItem('strado:show-dock', 'false');
     askModel.mockResolvedValueOnce(plan({ action: 'settings.open', args: { section: 'profile' } }));
     renderDashboard();
-    await home();
+    await openFd9FromHome();
     await say('open my profile settings');
     expect(await screen.findByTestId('settings-page')).toBeInTheDocument();
     const bar = screen.getByTestId('settings-command-bar');
@@ -462,15 +461,15 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
       expect(screen.getAllByLabelText('Global search')).toHaveLength(1);
     });
 
-    it('a Focus\'s chat has the Dock and its bar; a worktree keeps it; Back lands on the chat again', async () => {
+    it('home with a Focus active: no Dock, one box; a worktree has the Dock and its bar; Back lands home again', async () => {
       renderDashboard();
       await home();
-      expect(within(screen.getByTestId('dock')).getByLabelText('Global search')).toBeInTheDocument();
+      expect(screen.queryByTestId('dock')).toBeNull();
+      expect(screen.getAllByLabelText('Global search')).toHaveLength(1);
       await openFd9FromHome();
       expect(within(screen.getByTestId('dock')).getByLabelText('Global search')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '‹ Back' }));
       await home();
-      expect(screen.queryByRole('heading', { name: 'What do you want to do?' })).toBeNull();
     });
 
     it('home: "⚑ 1 waiting" selects the agent that needs you (no Dock strip comes with it)', async () => {
@@ -547,19 +546,18 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
       expect(within(nav()).queryAllByRole('button', { current: 'page' })).toHaveLength(0);
     });
 
-    it('app start with a Focus active and no saved view: its Jarvis chat, the header selected, never the global home', async () => {
+    it('app start with a Focus active and no saved view: home, with that Focus\'s recent worktrees', async () => {
       localStorage.setItem('strado:sidebar-collapsed:v2', '0');
       renderDashboard();
-      expect(await home()).toHaveTextContent(/what should we do in working on/i);
-      expect(screen.queryByRole('heading', { name: 'What do you want to do?' })).toBeNull();
-      await waitFor(() => expect(screen.getByTestId('focus-header')).toHaveAttribute('data-selected', 'true'));
+      expect(await home()).toBeInTheDocument();
+      expect(within(await screen.findByRole('list', { name: 'Recent' })).getByRole('button', { name: /FD-9/ })).toBeInTheDocument();
+      expect(screen.getByTestId('focus-header')).not.toHaveAttribute('data-selected');
     });
 
     it('app start with no Focus active: the global home', async () => {
       noActiveFocus();
       renderDashboard();
       expect(await globalHome()).toBeInTheDocument();
-      expect(screen.queryByRole('region', { name: 'Jarvis' })).toBeNull();
     });
 
     it('"go home" from another page shows home', async () => {

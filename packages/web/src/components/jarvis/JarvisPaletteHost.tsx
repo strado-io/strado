@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ComponentProps, type MutableRefObject } from 'react';
 import { CommandPalette, type JarvisPaletteProps } from '../CommandPalette';
 import { api } from '../../api';
-import { useUiHub } from '../../contexts/UiControlContext';
+import { useAppActionHandler, useUiHub } from '../../contexts/UiControlContext';
+import { runAppAction } from '../../lib/jarvis/appAction';
 import { useIntercom } from '../../contexts/IntercomContext';
 import { parse } from '../../lib/jarvis/parse';
 import { jarvisServerPort } from '../../lib/jarvis/serverPort';
@@ -126,6 +127,8 @@ export function JarvisPaletteHost({ wsId, nav, app, lastActedOn, onRan, onOpenCo
       onOpenSettings: onOpenCommandSettings,
     },
   };
+  // Any agent driving the app over MCP (app_action): the same context and ports as this box.
+  useAppActionHandler((a) => runAppAction(a, { context, ports: jarvis.ports, isBusy: jarvis.isBusy }));
   // An agent's own tab: focus it (opening its worktree first), else just its worktree.
   const openAgent = (agentId: string) => {
     const ctx = context();

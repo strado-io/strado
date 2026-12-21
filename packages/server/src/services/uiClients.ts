@@ -12,8 +12,10 @@ export const UI_ACK_TIMEOUT_MS = 3000;
  * stream is open), but loses every focus tie-break to one that has. */
 export const UI_STATE_STALE_MS = 60_000;
 
-/** `jarvis.action`: a Focus Jarvis action ({ action, args }), run by the window's own executor. */
-export type UiOp = 'place' | 'browser.open' | 'jarvis.action';
+/** `jarvis.action`: a registry action ({ action, args }), run by the window's own executor (services/windowActions.ts). */
+/** `app.action`: one action from services/actions.ts ({ action, args, confirm }),
+ * run by the window the way its ⌘K box runs it — any agent driving the app over MCP. */
+export type UiOp = 'place' | 'browser.open' | 'jarvis.action' | 'app.action';
 
 export type UiCommand = { id: string; op: UiOp; args: Record<string, unknown> };
 

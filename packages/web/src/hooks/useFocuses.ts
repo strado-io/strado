@@ -98,7 +98,7 @@ export function activeFocusOf(wsId: string): Focus | null {
   return (id && snapshots.get(wsId)?.focuses.find((f) => f.id === id)) || null;
 }
 
-/** Refetch the list now: a change made on the server (Focus Jarvis adding a worktree) has no push. */
+/** Refetch the list now: a change made on the server (an action adding a worktree) has no push. */
 export function refreshFocuses(wsId: string): Promise<void> {
   return load(wsId, true);
 }

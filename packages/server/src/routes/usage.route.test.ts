@@ -13,6 +13,7 @@ let home: string;
 let agentHome: string;
 let prevHome: string | undefined;
 let prevLicense: string | undefined;
+let prevPath: string | undefined;
 let app: Awaited<ReturnType<typeof buildApp>>;
 
 const DAY = 86_400_000;
@@ -45,6 +46,9 @@ beforeEach(async () => {
   process.env.STRADO_HOME = home;
   prevLicense = process.env.STRADO_LICENSE_REQUIRED;
   delete process.env.STRADO_LICENSE_REQUIRED;
+  // A machine with Antigravity installed would add its real card: no agy here.
+  prevPath = process.env.PATH;
+  process.env.PATH = '/usr/bin:/bin';
   const deps = await buildDeps({
     configDir: path.join(tmp, 'config'),
     homeStateDir: path.join(tmp, 'state'),
@@ -55,6 +59,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close();
+  process.env.PATH = prevPath;
   if (prevHome === undefined) delete process.env.STRADO_HOME;
   else process.env.STRADO_HOME = prevHome;
   if (prevLicense === undefined) delete process.env.STRADO_LICENSE_REQUIRED;
@@ -178,5 +183,10 @@ describe('GET /api/w/:ws/usage/machine', () => {
     const body = res.json();
     expect(body.memTotalBytes).toBeGreaterThan(0);
     expect(body.cpuCount).toBeGreaterThan(0);
+  });
+  it('accepts ?fresh=1', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/w/default/usage/accounts?fresh=1' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ accounts: [] });
   });
 });

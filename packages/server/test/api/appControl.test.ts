@@ -270,3 +270,81 @@ describe('helpers', () => {
     expect(promptLine('fix\n\nthe bug', 'claude-1@repo')).toBe('fix the bug (Asked by claude-1@repo via Strado; when done, tell it with intercom_send to=claude-1@repo.)');
   });
 });
+
+describe('app control: app actions (any agent drives the app)', () => {
+  it('lists what the app can be told to do, each with its args', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/intercom/ui/actions', headers: auth(tok) });
+    expect(res.statusCode).toBe(200);
+    const ids = (res.json().actions as { id: string; args: Record<string, string> }[]).map((a) => a.id);
+    expect(ids).toEqual(expect.arrayContaining(['ui.sidebar', 'nav.page', 'settings.open', 'tab.open', 'shell.run']));
+    const sidebar = res.json().actions.find((a: { id: string }) => a.id === 'ui.sidebar');
+    expect(Object.keys(sidebar.args).length).toBeGreaterThan(0);
+  });
+
+  it('runs one in the caller\'s window and returns what the window said', async () => {
+    const got = fakeWindow((cmd) => (cmd.op === 'app.action' ? { applied: true, result: { ok: true, text: 'Hid the sidebar' } } : null));
+    const res = await app.inject({ method: 'POST', url: '/api/intercom/ui/action', headers: auth(tok), payload: { action: 'ui.sidebar', args: { show: false } } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, text: 'Hid the sidebar' });
+    expect(got).toEqual([expect.objectContaining({ op: 'app.action', args: { action: 'ui.sidebar', args: { show: false }, confirm: false } })]);
+  });
+
+  it('an unknown action is a 400; no window is a plain "not done"', async () => {
+    expect((await app.inject({ method: 'POST', url: '/api/intercom/ui/action', headers: auth(tok), payload: { action: 'rm.rf', args: {} } })).statusCode).toBe(400);
+    const res = await app.inject({ method: 'POST', url: '/api/intercom/ui/action', headers: auth(tok), payload: { action: 'ui.sidebar', args: {} } });
+    expect(res.json()).toEqual({ ok: false, text: 'No Strado window is open' });
+  });
+
+  it('401 without a token', async () => {
+    expect((await app.inject({ method: 'POST', url: '/api/intercom/ui/action', payload: { action: 'ui.sidebar', args: {} } })).statusCode).toBe(401);
+  });
+});
+
+describe('app control: app actions keep the agent rules', () => {
+  const act = (action: string, args: Record<string, unknown> = {}, confirm = false) =>
+    app.inject({ method: 'POST', url: '/api/intercom/ui/action', headers: auth(tok), payload: { action, args, confirm } });
+  const listed = async () => (await app.inject({ method: 'GET', url: '/api/intercom/ui/actions', headers: auth(tok) })).json().actions as { id: string; args: Record<string, string> }[];
+
+  it('never speaks as the human: messages and call answers are refused and unlisted', async () => {
+    const got = fakeWindow(() => ({ applied: true, result: { ok: true, text: 'x' } }));
+    const ids = (await listed()).map((a) => a.id);
+    for (const id of ['agent.message', 'agent.ask', 'agent.steer', 'call.answer', 'call.dismiss']) {
+      expect(ids).not.toContain(id);
+      const res = await act(id, { to: 'claude-1', text: 'yes go ahead' }, true);
+      expect(res.statusCode, id).toBe(403);
+      expect(res.body).toContain('intercom_send');
+    }
+    const prompted = await act('tab.open', { mode: 'codex', prompt: 'do it' });
+    expect(prompted.statusCode).toBe(400);
+    expect(prompted.body).toContain('agent_spawn');
+    expect(got).toEqual([]);
+  });
+
+  it('will not open Strado itself in a Browser tab', async () => {
+    const got = fakeWindow(() => ({ applied: true, result: { ok: true, text: 'x' } }));
+    expect((await act('browser.open', { url: `http://127.0.0.1:${process.env.PORT ?? 7777}/` })).statusCode).toBe(403);
+    expect(got).toEqual([]);
+    expect((await act('browser.open', { url: 'localhost:3000' })).json().ok).toBe(true);
+  });
+
+  it('tab.open counts as a spawn: the tab is the caller\'s child, and the rate limit holds', async () => {
+    await deps.terminal.ensure(shellKey(repo, '5'), repo, { file: 'cat', args: [] });
+    const child = await deps.agents.register({ key: shellKey(repo, '5'), cwd: repo, scopeId: 'default' });
+    fakeWindow(() => ({ applied: true, result: { ok: true, text: 'Opened shell-5', opened: { worktreePath: repo, mode: 'shell', sessionId: '5' } } }));
+    expect((await act('tab.open', { mode: 'shell' })).json()).toEqual({ ok: true, text: 'Opened shell-5' });
+    const { executionId } = await deps.agents.resolve('default', child.agentId);
+    expect(deps.spawnGuard.isSpawned(executionId!)).toBe(true);
+    for (let i = 0; i < 5; i++) await act('tab.open', { mode: 'shell' });
+    expect((await act('tab.open', { mode: 'shell' })).statusCode).toBe(429);
+    // A tab an agent opened cannot type into other shells or open more tabs.
+    const childAct = (action: string, args: Record<string, unknown>) => app.inject({ method: 'POST', url: '/api/intercom/ui/action', headers: auth(child.token), payload: { action, args } });
+    expect((await childAct('shell.run', { tab: 'shell-1', command: 'ls' })).statusCode).toBe(403);
+    expect((await childAct('tab.open', { mode: 'shell' })).statusCode).toBe(403);
+  });
+
+  it('says a timed-out action may still be running, and lists allowed values', async () => {
+    fakeWindow(() => ({ applied: false, reason: 'timeout' }));
+    expect((await act('ui.sidebar')).json().text).toMatch(/may still be running/);
+    expect((await listed()).find((a) => a.id === 'tab.open')!.args.mode).toContain('shell');
+  });
+});

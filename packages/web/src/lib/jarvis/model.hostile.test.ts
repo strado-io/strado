@@ -104,6 +104,11 @@ describe('planFromModel: hostile and malformed model output is refused', () => {
     expect(planFromModel([{ action: 'settings.set', args: { setting: 'commandbox.wakeWord', value: 'on' } }], ctx()).steps).toHaveLength(0);
   });
 
+  it('turning "Local only" off from the model needs the user\'s confirm; on does not', () => {
+    const set = (value: string) => planFromModel([{ action: 'settings.set', args: { setting: 'commandbox.localOnly', value } }], ctx()).steps[0]!;
+    expect(set('off')).toMatchObject({ needsConfirm: true, confirmReason: expect.stringMatching(/local only/i) });
+    expect(set('on').needsConfirm).toBe(false);
+  });
   it('turning telemetry on from the model needs the user\'s confirm; other plain settings do not', () => {
     const on = planFromModel([{ action: 'settings.set', args: { setting: 'privacy.telemetry', value: 'on' } }], ctx()).steps[0]!;
     expect(on).toMatchObject({ needsConfirm: true, confirmReason: expect.stringMatching(/telemetry/i) });

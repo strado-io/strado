@@ -1,15 +1,17 @@
 import { QuotaBar } from './QuotaBar';
 import { measurementAge } from './format';
-import type { UsageAccount } from '../../types';
+import type { QuotaAgent, UsageAccount } from '../../types';
 
-const AGENT_NAME: Record<'claude' | 'codex', string> = {
+const AGENT_NAME: Record<QuotaAgent, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
+  antigravity: 'Antigravity',
 };
 
-const AGENT_DOT: Record<'claude' | 'codex', string> = {
+const AGENT_DOT: Record<QuotaAgent, string> = {
   claude: 'bg-sky-500',
   codex: 'bg-blue-400',
+  antigravity: 'bg-violet-400',
 };
 
 /** Masks the local part of an email: `k•••@fleetx.io`. */
@@ -63,4 +65,4 @@ export function AccountCard({ account, hideEmails }: { account: UsageAccount; hi
   );
 }
 
-export { AGENT_NAME };
+export { AGENT_NAME, AGENT_DOT };

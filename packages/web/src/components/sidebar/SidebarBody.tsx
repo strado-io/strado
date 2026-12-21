@@ -1,5 +1,5 @@
 // One space's sidebar pane: every Focus as an accordion (FocusList), the
-// active one open with its ✦ Jarvis card and worktree cards. Nothing else: a
+// active one open with its worktree cards. Nothing else: a
 // Focus is one task's set of worktrees, and everything else is a ⌘K or a
 // Focus switch away.
 import { useEffect, useRef, useState } from 'react';
@@ -20,7 +20,7 @@ import { WorktreeRowItem, type OpenWorktree } from './WorktreeRowItem';
 import { HoverActions, Menu, MenuPopover, MergeRequestBadge, agentWaiting, agentWorking, diffBadge, isRunning, type MenuItem } from './rowBits';
 import { useFocuses } from '../../hooks/useFocuses';
 import { NEW_FOCUS_EVENT } from '../../hooks/focusShortcut';
-import { FocusList, type FocusBadges, type FocusFilter, type FocusJarvisHeader } from './FocusList';
+import { FocusList, type FocusFilter } from './FocusList';
 import { SidebarToolbar } from './SidebarToolbar';
 import { PlusIcon } from '../hub/icons';
 import { FocusComposer, type AgentMode } from '../focus/FocusComposer';
@@ -60,12 +60,6 @@ export type SidebarBodyProps = {
   onError?: (message: string) => void;
   /** False for a neighbour space's pane in the carousel: it shows, but does not answer global events. */
   isActivePane?: boolean;
-  /** The open Focus's Jarvis, for its header (Jarvis is the Focus: no card of its own). */
-  jarvis?: FocusJarvisHeader;
-  /** Each Focus's Jarvis badges for its collapsed row (approvals waiting, an unread reply). */
-  jarvisBadges?: Map<string, { pendingApprovals: number; unread: boolean }>;
-  /** A collapsed Focus was clicked: called before it is activated (the Dashboard opens its Jarvis chat). */
-  onOpenFocus?: (id: string) => void;
 };
 
 /**
@@ -174,7 +168,7 @@ export function SidebarBody({
   onAddRepo, onOpenWorktree, activeWorktreePath,
   onOpenMr, onOpenDiff, onNewWorktree, onWorktreeSettings, onProjectSettings, onDeleteWorktree,
   onOpenRemoteWorktree, onDeleteRemoteWorktree, onRebuildSandbox,
-  remoteLoading = false, onError, isActivePane = true, jarvis, jarvisBadges, onOpenFocus,
+  remoteLoading = false, onError, isActivePane = true,
 }: SidebarBodyProps) {
   const mrByPath = useMrSummaries(wsId, worktrees.map((w) => w.path));
   const { focuses, active, activeId, activate, create, rename, remove, setMembership, addMembers } = useFocuses(wsId);
@@ -185,8 +179,8 @@ export function SidebarBody({
   const [composer, setComposer] = useState<{ seedPinId: string | null } | null>(null);
   const [addingMembers, setAddingMembers] = useState(false);
   const openComposer = (seedPinId: string | null = null) => { setComposer({ seedPinId }); };
-  // The composer's agent: started with the task as its first prompt (as Jarvis
-  // does), then its tab opened — a new worktree may take a moment to be listed.
+  // The composer's agent: started with the task as its first prompt, then
+  // its tab opened — a new worktree may take a moment to be listed.
   const worktreesRef = useRef(worktrees);
   worktreesRef.current = worktrees;
   const startAgent = (worktreePath: string, mode: AgentMode, prompt: string) => {
@@ -350,15 +344,6 @@ export function SidebarBody({
     )];
   });
 
-  // A Focus's row: only its Jarvis's own badges. Agent faces belong to the
-  // worktree cards, not the Focus.
-  const badges = new Map<string, FocusBadges>(focuses.map((f) => {
-    const j = jarvisBadges?.get(f.id);
-    return [f.id, {
-      pendingApprovals: j?.pendingApprovals ?? 0,
-      unread: j?.unread ?? false,
-    }];
-  }));
   const deleteFocus = (f: Focus) => {
     const n = f.members.length;
     if (n === 0 || confirm(`Delete "${f.name}"? Its ${n} worktree${n === 1 ? '' : 's'} stay where they are.`)) void remove(f.id).catch(report('Could not delete focus'));
@@ -379,10 +364,10 @@ export function SidebarBody({
       <SidebarToolbar query={query} onQuery={setQuery} onAddProject={onAddRepo} onNew={() => openComposer()} shortcut={isActivePane} />
       {/* No menu on blank space: the Focus's ⋯ has New worktree and Add worktrees. */}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2" onContextMenu={(e) => e.preventDefault()}>
-        <FocusList focuses={focuses} activeId={active?.id ?? null} badges={badges} menuFor={menuFor}
-          onOpen={(id) => { onOpenFocus?.(id); activate(id); }}
+        <FocusList focuses={focuses} activeId={active?.id ?? null} menuFor={menuFor}
+          onOpen={(id) => activate(id)}
           onRename={(id, name) => void rename(id, name).catch(report('Could not rename focus'))}
-          jarvis={jarvis} filter={filter}>
+          filter={filter}>
           {(f) => {
             const rows = rowsOf(f);
             return (

@@ -5,19 +5,18 @@ import { storedHubPort } from './storedHub';
 import type { ParseContext, Plan, Step, TabRef } from '../../lib/jarvis/types';
 import type { JarvisUiActionArgs, JarvisUiActionResult, TabCardRef } from '../../types';
 
-/** Jarvis's tools never move the window: no navigation, pages or settings. */
+/** Server actions never move the window: no navigation, pages or settings. */
 const WINDOW_ONLY = /^(nav|settings|ui)\./;
 /** Actions that take a `worktree` arg and, without one, mean the one on screen. */
 const IN_A_WORKTREE = new Set(['tab.open', 'browser.open', 'server.start', 'server.stop']);
-/** Fixed words: what Jarvis is told when a step reaches outside its Focus. */
+/** Fixed words: what the caller is told when a step reaches outside its Focus. */
 export const OUT_OF_SCOPE = "That worktree isn't in this Focus.";
 export const OTHER_FOCUS = "That Focus isn't this one.";
 export const TAB_GONE = "That tab isn't open any more.";
 
 export const WRONG_KIND = "That tab can't do that.";
 
-/** Tab actions built straight from the server's `target` (its resolution of
- * "this"/"it" to the chat's newest fitting card). */
+/** Tab actions built straight from the server's `target` (an exact tab it resolved). */
 const DIRECT = { 'tab.close': 'close', 'tab.focus': 'focus', 'tab.interrupt': 'interrupt' } as const;
 /** Actions whose tab arg is rewritten to the target's exact name, then checked. */
 const NAMED_TAB = new Set(['tab.rename', 'tab.place', 'shell.run']);
@@ -100,14 +99,14 @@ function confine(plan: Plan, ctx: ParseContext, scope: Set<string>, focusId: str
   return { plan: { ...plan, steps } };
 }
 
-/** One Focus Jarvis action, run in this window the way the ⌘K box runs a
+/** One server action (`jarvis.action`), run in this window the way the ⌘K box runs a
  * model plan (model args → Step → runPlan), in the background: a step for a
  * worktree no hub shows works on its stored layout (storedHubPort), never by
  * showing it. Every step must stay inside the Focus (`scope`, see confine).
  * With no worktree named and none of the Focus's on screen, its only worktree
- * is meant; with several, Jarvis is asked which. The ack says what happened
+ * is meant; with several, the caller is asked which. The ack says what happened
  * with real tab names, the tab it opened as a card, and agent.ask's question id. */
-/** W2: what Jarvis hears when the window itself failed, never the error's own text. */
+/** W2: what the caller hears when the window itself failed, never the error's own text. */
 export const WINDOW_FAILED = "The Strado window couldn't do that.";
 
 export async function runJarvisAction(input: JarvisUiActionArgs, deps: ActionDeps): Promise<JarvisUiActionResult> {
@@ -182,7 +181,7 @@ async function runAction(
   };
 }
 
-/** describeRun's line as the chat says it: "Ran: added main to Demo" → "Added main to Demo". */
+/** describeRun's line as the ack says it: "Ran: added main to Demo" → "Added main to Demo". */
 const said = (line: string): string => {
   const t = line.replace(/^Ran: /, '');
   return t.charAt(0).toUpperCase() + t.slice(1);

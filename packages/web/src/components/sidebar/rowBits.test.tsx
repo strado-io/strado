@@ -36,8 +36,8 @@ describe('WorktreeRowItem: each row is a glass card', () => {
     expect(on).toHaveAttribute('data-active', 'true');
     expect(on.querySelector('[data-testid="card-accent"]')).toBeNull();
     // …and it reads at a glance: a lighter sheet and edge than a resting card.
-    expect(on.className).toContain('!bg-[rgb(var(--pane-edge)/0.08)]');
-    expect(on.className).toContain('!border-[rgb(var(--pane-edge)/0.22)]');
+    expect(on.className).toContain('!bg-[rgb(var(--pane-edge)/0.12)]');
+    expect(on.className).toContain('!border-[rgb(var(--pane-edge)/0.34)]');
   });
 
   it('a waiting card keeps its normal edge (the amber is on its agent ring)', () => {

@@ -21,7 +21,7 @@ export function recentWorktrees(worktrees: Worktree[], repos: RepoConfig[], lru:
     });
 }
 
-/** A Focus's own (local) worktrees for its Jarvis's empty chat: most recently
+/** A Focus's own (local) worktrees for home while it is active: most recently
  * opened first, the never-opened ones after them in member order. */
 export function recentInFocus(members: string[], worktrees: Worktree[], repos: RepoConfig[], lru: Record<string, number>, limit = 5): RecentWorktree[] {
   const byPin = new Map(worktrees.map((w) => [`local:${w.path}`, w]));

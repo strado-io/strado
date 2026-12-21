@@ -79,7 +79,7 @@ export function WorktreeRowItem({
   const look = active === undefined ? ''
     : `rounded-xl border transition-colors ${active
       // The open card has to read at a glance: a clearly lighter sheet and edge (theme-aware via --pane-edge).
-      ? 'glass-pill !border-[rgb(var(--pane-edge)/0.22)] !bg-[rgb(var(--pane-edge)/0.08)]'
+      ? 'glass-pill !border-[rgb(var(--pane-edge)/0.34)] !bg-[rgb(var(--pane-edge)/0.12)]'
       : 'glass pane-card hover:border-[rgb(var(--pane-edge)/0.12)]'} `;
   const hover = useRowHoverCard();
   const dismiss = useMemo(() => ({ close: hover.close }), [hover.close]);

@@ -15,6 +15,14 @@ import { cleanLine, createTabOps, type CommandResult } from '../services/tabOps.
 // window's, reached through uiClients as a best-effort command.
 
 export const APP_CONTROL_ENV = 'STRADO_MCP_APP_CONTROL';
+/** An app action may open an agent and type into it; leave room for that. */
+export const APP_ACTION_TIMEOUT_MS = 35_000;
+const APP_ACTION_REASONS: Record<string, string> = {
+  no_window: 'No Strado window is open',
+  window_closed: 'The Strado window closed',
+  timeout: 'The Strado window has not answered yet; it may still be running. Check (ui_state) before you try again',
+  no_runner: 'This Strado window is too old to take app actions — rebuild and reload it',
+};
 export const PROMPT_MAX = 8 * 1024;
 export { SPAWN_COMMAND_TIMEOUT_MS, SHELL_SETTLE_QUIET_MS, SHELL_SETTLE_MAX_MS, PROMPT_DELIVERY_WINDOW_MS, PROMPT_DELIVERY_RETRY_MS, PROMPT_CONFIRM_MS } from '../services/tabOps.js';
 
@@ -72,6 +80,7 @@ const EventsQuery = z.object({
 export { refKey, type TabRef } from '../services/tabOps.js';
 import { keyOfRef, refKey, refOf, refOfKey, type TabRef } from '../services/tabOps.js';
 import { HUMAN_AGENT_ID } from '../services/intercomSchema.js';
+import { ACTIONS } from '../services/actions.js';
 
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
@@ -247,6 +256,76 @@ export async function registerAppControlRoutes(app: FastifyInstance): Promise<vo
     const r = await app.deps.uiClients.dispatch(ex.scopeId, 'browser.open', { worktreePath, url, ...(placeArg ? { place: placeArg } : {}) }, anchorKey, worktreePath);
     const tabId = typeof r.result?.tabId === 'string' ? r.result.tabId : undefined;
     return { applied: r.applied, ...(r.reason ? { reason: r.reason } : {}), url, ...(tabId ? { tabId } : {}) };
+  });
+
+  // Any agent drives the app: the actions the window's ⌘K box runs (sidebar,
+  // pages, settings, tabs, shells, Focuses…), listed with their args, and run
+  // one at a time in the caller's window. The window decides how to do it and
+  // asks for `confirm` before anything its own box would confirm.
+  //
+  // Not for agents: these speak as the human (a message to an agent that has
+  // an open question for the human answers it), so an agent uses the intercom.
+  const AS_HUMAN = new Set(['agent.message', 'agent.ask', 'agent.steer', 'call.answer', 'call.dismiss']);
+  const appActions = ACTIONS.filter((a) => a.model && !AS_HUMAN.has(a.id));
+  const argHint = (v: unknown): string => {
+    const p = v as { description?: unknown; enum?: unknown };
+    const allowed = Array.isArray(p.enum) ? `one of: ${p.enum.join(', ')}` : '';
+    return [typeof p.description === 'string' ? p.description : '', allowed].filter(Boolean).join('; ');
+  };
+  const appActionIds = new Set(appActions.map((a) => a.id));
+  const ActionBody = z.object({
+    action: z.string().min(1).max(100),
+    args: z.record(z.unknown()).default({}),
+    confirm: z.boolean().default(false),
+  }).strict();
+
+  app.get('/api/intercom/ui/actions', async (req) => {
+    requireAgent(app, req); assertEnabled();
+    return {
+      actions: appActions.map((a) => ({
+        id: a.id,
+        risk: a.risk,
+        description: a.model!.description,
+        args: Object.fromEntries(Object.entries(a.model!.properties).map(([k, v]) => [k, argHint(v)])),
+      })),
+    };
+  });
+
+  app.post('/api/intercom/ui/action', { bodyLimit: 64 * 1024 }, async (req) => {
+    const ex = requireAgent(app, req); assertEnabled();
+    if (isSandboxed(ex)) throw new AppError('FORBIDDEN', 'App actions are not available inside a sandbox');
+    const b = ActionBody.parse(req.body);
+    if (AS_HUMAN.has(b.action)) throw new AppError('FORBIDDEN', `${b.action} speaks as the user; talk to agents with intercom_send or intercom_ask`);
+    if (!appActionIds.has(b.action)) throw new AppError('VALIDATION', `unknown action "${b.action}" — see ui/actions`);
+    // The same limits the dedicated tools keep (preview_open, run_in_shell, agent_spawn).
+    const args = { ...b.args };
+    if (b.action === 'browser.open' && typeof args.url === 'string') args.url = normaliseUrl(args.url, ownPorts());
+    if (b.action === 'shell.run' && app.deps.spawnGuard.isSpawned(ex.executionId)) {
+      throw new AppError('FORBIDDEN', 'a tab opened by agent_spawn cannot type into other shells', { reason: 'spawn_depth' });
+    }
+    if (b.action === 'tab.open' && args.prompt != null && args.prompt !== '') {
+      throw new AppError('VALIDATION', 'tab.open takes no prompt from an agent; open the tab with agent_spawn and its prompt');
+    }
+    const spawn = b.action === 'tab.open' ? await app.deps.spawnGuard.admit(ex.scopeId, ex.executionId) : null;
+    let r;
+    try {
+      r = await app.deps.uiClients.dispatch(ex.scopeId, 'app.action', { action: b.action, args, confirm: b.confirm },
+        refKey(refOfKey(ex.key)), null, { timeoutMs: APP_ACTION_TIMEOUT_MS });
+      // The tab it opened is this caller's child, as with agent_spawn.
+      const opened = spawn ? TabRefSchema.safeParse(r.result?.opened) : null;
+      if (spawn && opened?.success) {
+        const key = refKey(opened.data);
+        const child = (await app.deps.agents.list(ex.scopeId)).find((a) => a.live && refKey(refOf(a)) === key);
+        if (child?.executionId) spawn.commit(child.executionId);
+      }
+    } finally {
+      spawn?.release();
+    }
+    if (!r.applied) return { ok: false, text: APP_ACTION_REASONS[r.reason ?? ''] ?? 'The Strado window could not do it' };
+    const res = r.result as { ok?: unknown; text?: unknown } | undefined;
+    return typeof res?.ok === 'boolean' && typeof res.text === 'string'
+      ? { ok: res.ok, text: res.text.slice(0, 4000) }
+      : { ok: false, text: 'The Strado window could not do it' };
   });
 
   app.get('/api/intercom/ui/state', async (req) => {

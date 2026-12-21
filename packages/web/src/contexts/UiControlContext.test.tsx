@@ -11,7 +11,12 @@ vi.mock('../lib/uiControl', () => ({
 }));
 
 import { readPaneLayouts } from '../hooks/paneLayout';
-import { UI_COMMAND_BUDGET_MS, UiControlProvider, useJarvisActionHandler, useUiHubBridge, type JarvisActionHandler, type UiHubBridge } from './UiControlContext';
+import { UI_COMMAND_BUDGET_MS, UiControlProvider, useAppActionHandler, useJarvisActionHandler, useUiHubBridge, type AppActionHandler, type JarvisActionHandler, type UiHubBridge } from './UiControlContext';
+
+function AppHandler({ run }: { run: AppActionHandler }) {
+  useAppActionHandler(run);
+  return null;
+}
 
 function JarvisHandler({ run }: { run: JarvisActionHandler }) {
   useJarvisActionHandler(run);
@@ -113,5 +118,16 @@ describe('UiControlProvider', () => {
     // No scope, no run: the window never guesses what Jarvis may touch.
     await expect(ctl.opts!.onCommand({ id: 'J3', op: 'jarvis.action', args: { action: 'tab.open', args: {} } })).resolves.toEqual({ applied: false, reason: 'bad_args' });
     await expect(ctl.opts!.onCommand({ id: 'J2', op: 'jarvis.action', args: { action: 7 } })).resolves.toEqual({ applied: false, reason: 'bad_args' });
+  });
+
+  it('app.action (an agent driving the app) runs in the registered app runner; none registered says so', async () => {
+    const cmd: UiCommand = { id: 'A', op: 'app.action', args: { action: 'ui.sidebar', args: { show: false }, confirm: false } };
+    const r = render(<UiControlProvider wsId="ws1" openWorktree={() => true}><Hub bridge={null} /></UiControlProvider>);
+    await expect(ctl.opts!.onCommand(cmd)).resolves.toEqual({ applied: false, reason: 'no_runner' });
+    const run = vi.fn(async () => ({ ok: true, text: 'Hid the sidebar' }));
+    r.rerender(<UiControlProvider wsId="ws1" openWorktree={() => true}><AppHandler run={run} /></UiControlProvider>);
+    await expect(ctl.opts!.onCommand(cmd)).resolves.toEqual({ applied: true, result: { ok: true, text: 'Hid the sidebar' } });
+    expect(run).toHaveBeenCalledWith({ action: 'ui.sidebar', args: { show: false }, confirm: false });
+    await expect(ctl.opts!.onCommand({ id: 'A2', op: 'app.action', args: { action: 7, args: {} } })).resolves.toEqual({ applied: false, reason: 'bad_args' });
   });
 });

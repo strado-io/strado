@@ -25,7 +25,7 @@ export type CodexSessionState = { cwd?: string; model?: string };
  * uses get the names its CLI shows; anything else is labelled by its length so
  * a new window never renders as a blank row.
  */
-function windowLabel(minutes: number): string {
+export function windowLabel(minutes: number): string {
   if (minutes === 300) return 'Session (5h)';
   if (minutes === 10_080) return 'Weekly';
   if (minutes % 1440 === 0) return `${minutes / 1440}d`;

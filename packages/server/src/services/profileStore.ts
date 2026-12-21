@@ -13,17 +13,11 @@ const ProfileSchema = z.object({
   telemetryOptOut: z.boolean().default(false),
   // Jarvis: never send command-box text to a model (enforced by /jarvis/plan).
   jarvisLocalOnly: z.boolean().default(false),
-  // Focus Jarvis speaks up (a short wake turn) when an agent it started finishes.
-  jarvisWakes: z.boolean().default(true),
-  // Focus Jarvis asks before running a shell line, closing a tab, stopping a
-  // server or widening the Focus. Off: it just does them (a destructive
-  // command still asks).
-  jarvisAsk: z.boolean().default(false),
 });
 
 export type Profile = z.infer<typeof ProfileSchema>;
 
-const DEFAULTS: Profile = { fullName: '', callMe: '', telemetryOptOut: false, jarvisLocalOnly: false, jarvisWakes: true, jarvisAsk: false };
+const DEFAULTS: Profile = { fullName: '', callMe: '', telemetryOptOut: false, jarvisLocalOnly: false };
 
 export function profilePath(): string {
   const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');

@@ -51,7 +51,6 @@ const fakeFocuses = vi.hoisted(() => {
 });
 vi.mock('../api', () => ({
   api: {
-    focusJarvis: { log: vi.fn(async () => ({ entries: [], meta: null })), send: vi.fn(), stop: vi.fn(), approve: vi.fn(), setAgent: vi.fn(), streamUrl: () => '/jarvis/events' },
     focuses: fakeFocuses.api,
     repos: { list: vi.fn().mockResolvedValue([{ id: 'r1', name: 'Repo One' }]) },
     worktrees: { list: vi.fn().mockResolvedValue([
@@ -151,8 +150,8 @@ const repoRow = () => {
   if (!screen.queryByRole('region', { name: 'Focuses' })) fireEvent.keyDown(window, { key: 'b', metaKey: true });
   return screen.getAllByText('Repo One')[0]!;
 };
-// With a Focus active and nothing open, the main area is its Jarvis chat.
-const chat = () => screen.findByRole('region', { name: 'Jarvis' });
+// With a Focus active and nothing open, the main area is home too.
+const focusHome = () => screen.findByRole('heading', { name: 'What do you want to do?' });
 // No Focus active: the global home; its question means the tree has loaded.
 const home = () => screen.findByRole('heading', { name: 'What do you want to do?' });
 /** No Focus active on this device: the global home. */
@@ -220,14 +219,14 @@ describe('Dashboard inline hub', () => {
     expect(askModel).toHaveBeenCalledWith('default', expect.objectContaining({ text: 'add repo /code/x' }), expect.anything());
   });
 
-  it('from the Focus\'s chat: a plan for a worktree opens it first, then its new tab appears there; the box stays in the Dock', async () => {
+  it('from a Focus\'s home: a plan for a worktree opens it first, then its new tab appears there; the box moves to the Dock', async () => {
     spawn.mockResolvedValue({ tab: { worktreePath: '/wt/FD-9', mode: 'claude', sessionId: '3' } });
     hubPlace.mockResolvedValue({ ok: true });
     askModel.mockResolvedValueOnce({ kind: 'plan', steps: [{ action: 'tab.open', args: { mode: 'claude', worktree: 'FD-9', place: { split: 'right' } } }], model: 'm', ms: 1 });
     renderDashboard();
-    await chat();
+    await focusHome();
     const box = screen.getByLabelText('Global search');
-    act(() => box.focus()); // the Dock's box: the chat's composer has the keyboard until ⌘K or a click
+    act(() => box.focus());
     fireEvent.change(box, { target: { value: 'open claude in FD-9' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(await screen.findByTestId('inline-hub')).toHaveTextContent('hub:/wt/FD-9');
@@ -259,7 +258,7 @@ describe('Dashboard inline hub', () => {
     expect(await screen.findByRole('region', { name: 'Focuses' })).toBeInTheDocument();
   });
 
-  it('a sidebar Focus switch to a blank Focus lands on its Jarvis, the sidebar kept', async () => {
+  it('a sidebar Focus switch to a blank Focus lands on home, the sidebar kept', async () => {
     fakeFocuses.reset([
       { id: 'f1', name: 'Working on', members: ['local:/wt/FD-9'], createdAt: 't', lastActiveAt: '2026-02-01' },
       { id: 'f2', name: 'Perf', members: [], createdAt: 't', lastActiveAt: '2026-01-01' },
@@ -270,19 +269,18 @@ describe('Dashboard inline hub', () => {
     // From the sidebar's Focus list: the hub closes, the sidebar stays under the hand.
     fireEvent.pointerDown(focusRow('Perf'));
     fireEvent.click(focusRow('Perf'));
-    expect(await screen.findByRole('region', { name: 'Jarvis' })).toHaveTextContent(/what should we do in perf/i);
+    await focusHome();
     expect(screen.queryByTestId('inline-hub')).toBeNull();
     expect(screen.getByRole('region', { name: 'Focus' })).toBeInTheDocument();
   });
 
-  it('Back from the hub lands on the Focus\'s chat with the sidebar as it was (open stays open)', async () => {
+  it('Back from the hub lands on home with the sidebar as it was (open stays open)', async () => {
     renderDashboard();
     fireEvent.click(await sidebarRow());
     await screen.findByTestId('inline-hub');
     fireEvent.pointerDown(screen.getByRole('button', { name: '‹ Back' }));
     fireEvent.click(screen.getByRole('button', { name: '‹ Back' }));
-    await chat();
-    expect(screen.queryByRole('heading', { name: 'What do you want to do?' })).toBeNull();
+    await focusHome();
     expect(screen.getByRole('region', { name: 'Focuses' })).toBeInTheDocument();
   });
 
@@ -307,8 +305,9 @@ describe('Dashboard inline hub', () => {
 
   it('the Dock follows the open worktree: its location names it (with its project)', async () => {
     renderDashboard();
-    await chat();
-    expect(await screen.findByLabelText('No worktree open')).toBeInTheDocument();
+    await focusHome();
+    // Home has no Dock location.
+    expect(screen.queryByLabelText('No worktree open')).not.toBeInTheDocument();
     fireEvent.click(await sidebarRow());
     await screen.findByTestId('inline-hub');
     expect(screen.getByLabelText('Worktree: Repo One / FD-9 · fd-9')).toBeInTheDocument();
@@ -352,7 +351,7 @@ describe('Dashboard inline hub', () => {
 
   it('opens the workspace-level code reviews page from the sidebar', async () => {
     renderDashboard();
-    await chat();
+    await focusHome();
     await waitFor(() => expect(repoRow()).toBeInTheDocument());
     // No intercom drawer: Mission Control (the strip and the box) is where an agent asks for you.
     expect(screen.queryByRole('button', { name: /open intercom/i })).not.toBeInTheDocument();
@@ -416,7 +415,7 @@ describe('Dashboard inline hub', () => {
     fakeFocuses.reset([{ id: 'f1', name: 'Billing', members: [], createdAt: 't', lastActiveAt: 't' }]);
     localStorage.setItem('strado:active-focus-by-ws', JSON.stringify({ default: 'f1' }));
     renderDashboard();
-    await chat();
+    await focusHome();
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
     fireEvent.change(screen.getByLabelText('Global search'), { target: { value: 'FD-9' } });
     fireEvent.keyDown(screen.getByLabelText('Global search'), { key: 'Enter' });
@@ -430,7 +429,9 @@ describe('Dashboard inline hub', () => {
     renderDashboard();
     await waitFor(() => expect(repoRow()).toBeInTheDocument());
     const usage = () => screen.getByRole('button', { name: 'Usage' });
+    // The icon shows the limits popover; the page opens from "Open usage details".
     fireEvent.click(usage());
+    fireEvent.click(screen.getByRole('button', { name: 'Open usage details' }));
     expect(usage()).toHaveAttribute('aria-current', 'page');
     fireEvent.click(await sidebarRow());
     await screen.findByTestId('inline-hub');
@@ -459,7 +460,7 @@ describe('Dashboard inline hub', () => {
     localStorage.setItem('strado:active-focus-by-ws', JSON.stringify({ default: 'f1' }));
     localStorage.setItem('strado:selected-by-focus', JSON.stringify({ f1: '/wt/FD-9' }));
     renderDashboard();
-    await chat();
+    await focusHome();
     await waitFor(() => focusPill('Billing'));
     expect(screen.queryByTestId('inline-hub')).toBeNull();
     expect(JSON.parse(localStorage.getItem('strado:selected-by-focus')!)).toEqual({ f1: '/wt/FD-9' });
@@ -479,7 +480,22 @@ describe('Dashboard inline hub', () => {
     expect(focusPill('Perf')).toBeInTheDocument();
   });
 
-  it('switching back by ⌘ number reopens the worktree it had open; by its row, its Jarvis', async () => {
+  it('from the Usage page, a click on a Focus with nothing saved leaves the page for home', async () => {
+    fakeFocuses.reset([
+      { id: 'f1', name: 'Working on', members: ['local:/wt/FD-9'], createdAt: 't', lastActiveAt: '2026-02-01' },
+      { id: 'f2', name: 'Perf', members: [], createdAt: 't', lastActiveAt: '2026-01-01' },
+    ]);
+    renderDashboard();
+    await waitFor(() => expect(repoRow()).toBeInTheDocument());
+    const usage = () => screen.getByRole('button', { name: 'Usage' });
+    fireEvent.click(usage());
+    fireEvent.click(screen.getByRole('button', { name: 'Open usage details' }));
+    expect(usage()).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(focusRow('Perf'));
+    await waitFor(() => expect(usage()).not.toHaveAttribute('aria-current'));
+  });
+
+  it('switching back, by ⌘ number or by its row, reopens the worktree it had open', async () => {
     fakeFocuses.reset([
       { id: 'f1', name: 'Working on', members: ['local:/wt/FD-9'], createdAt: 't', lastActiveAt: '2026-02-01' },
       { id: 'f2', name: 'Perf', members: [], createdAt: 't', lastActiveAt: '2026-01-01' },
@@ -495,12 +511,11 @@ describe('Dashboard inline hub', () => {
     fireEvent.keyDown(window, { key: n, metaKey: true });
     expect(await screen.findByTestId('inline-hub')).toHaveTextContent('hub:/wt/FD-9');
     expect(JSON.parse(localStorage.getItem('strado:selected-by-focus')!)).toEqual({ f1: '/wt/FD-9' });
-    // Its row instead: its Jarvis chat.
+    // Its row: the same.
     fireEvent.click(focusRow('Perf'));
     await waitFor(() => expect(screen.queryByTestId('inline-hub')).toBeNull());
     fireEvent.click(focusRow('Working on'));
-    expect(await screen.findByRole('region', { name: 'Jarvis' })).toHaveTextContent(/what should we do in working on|Jarvis/i);
-    expect(screen.queryByTestId('inline-hub')).toBeNull();
+    expect(await screen.findByTestId('inline-hub')).toHaveTextContent('hub:/wt/FD-9');
   });
 });
 
