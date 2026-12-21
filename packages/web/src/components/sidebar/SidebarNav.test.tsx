@@ -59,14 +59,21 @@ describe('SidebarNav usage popover', () => {
     expect(mocks.overlay).toHaveBeenLastCalledWith(false);
   });
 
-  it('a click still opens the Usage page and closes the popover; Escape closes it', async () => {
+  it('a click opens the popover, not the Usage page; Escape closes it', async () => {
     const onSelect = show();
     await flush();
     fireEvent.mouseEnter(usage());
     act(() => { vi.advanceTimersByTime(300); });
     fireEvent.click(usage());
-    expect(onSelect).toHaveBeenCalledWith({ kind: 'usage' });
+    // The icon no longer navigates: "Open usage details" in the popover does.
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(dialog()).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
     expect(dialog()).toBeNull();
+    // A click opens it at once, no hover pause (touchpads, keyboard Enter).
+    fireEvent.click(usage());
+    expect(dialog()).not.toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.focus(usage());
     act(() => { vi.advanceTimersByTime(300); });
     expect(dialog()).not.toBeNull();

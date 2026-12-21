@@ -140,7 +140,9 @@ describe('Sidebar tree', () => {
     const onOpenSettings = vi.fn();
     wrap(<Sidebar {...base} onSelect={onSelect} onOpenSettings={onOpenSettings} />);
     const nav = screen.getByRole('navigation', { name: 'Pages' });
+    // Usage opens its popover; the page is reached from "Open usage details" inside it.
     fireEvent.click(within(nav).getByRole('button', { name: 'Usage' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open usage details' }));
     expect(onSelect).toHaveBeenCalledWith({ kind: 'usage' });
     fireEvent.click(within(nav).getByRole('button', { name: 'Open settings' }));
     expect(onOpenSettings).toHaveBeenCalled();

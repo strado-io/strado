@@ -74,16 +74,18 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
   useRendererOverlay(open);
 
   const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
-  const openSoon = () => {
+  const openNow = () => {
     clear();
-    if (open) return;
-    timer.current = setTimeout(() => {
-      const r = btn.current?.getBoundingClientRect();
+    const r = btn.current?.getBoundingClientRect();
       // Above the sidebar's bottom bar, from its left edge (the bar is the button's positioned parent).
       const bar = btn.current?.closest('nav')?.getBoundingClientRect();
       if (r) setAnchor({ left: bar?.left ?? r.left, bottom: window.innerHeight - (bar?.top ?? r.top) + 8, mid: r.left - (bar?.left ?? r.left) + r.width / 2 });
-      setOpen(true);
-    }, OPEN_DELAY_MS);
+    setOpen(true);
+  };
+  const openSoon = () => {
+    clear();
+    if (open) return;
+    timer.current = setTimeout(openNow, OPEN_DELAY_MS);
   };
   const closeSoon = () => { clear(); timer.current = setTimeout(() => setOpen(false), CLOSE_GRACE_MS); };
   const closeNow = () => { clear(); setOpen(false); };
@@ -103,7 +105,8 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
         onMouseEnter={openSoon} onMouseLeave={closeSoon} onFocus={openSoon} onBlur={onBlurOut}
         // The popover sits at the end of <body>: Tab steps into it instead of past it.
         onKeyDown={(e) => { if (open && e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); clear(); refreshBtn.current?.focus(); } }}
-        onClick={() => { closeNow(); onOpen(); }}
+        // The icon only shows the popover; "Open usage details" inside it opens the page.
+        onClick={openNow}
         className={`flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
           active ? 'tab-pill text-zinc-100' : 'border-transparent text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'}`}>
         {usageIcon}
