@@ -17,6 +17,12 @@ export type ClaudeStatusStore = {
   active(path: string, sessionId: string): boolean;
   /** When this session's last turn ended (ms epoch), or null when none has here. */
   finishedAt(path: string, sessionId: string): number | null;
+  /** Every known session, to save across a restart. */
+  entries(): { path: string; session: string; status: ClaudeStatus; finishedAt: number | null }[];
+  /** Put a saved session back (status null: only when it finished). */
+  restore(path: string, sessionId: string, status: ClaudeStatus | null, finishedAt: number | null): void;
+  /** Its status is still the restored one: nothing has reported since. */
+  isRestored(path: string, sessionId: string): boolean;
   /** `working` sessions whose tab printed nothing for `quietMs` are at their
    * prompt (Esc, a slash command: no hook says so) → idle, not "finished".
    * `quiet`: ms since that session's tab last printed. */
@@ -36,6 +42,7 @@ export function createAgentStatusStore(
   const map = new Map<string, Map<string, ClaudeStatus>>();
   const finished = new Map<string, number>(); // path\0session → when its last turn ended
   const workingSince = new Map<string, number>();
+  const restored = new Set<string>();
   const k = (path: string, sessionId: string) => `${path}\0${sessionId}`;
 
   function aggregate(sessions: Map<string, ClaudeStatus> | undefined): ClaudeStatus {
@@ -64,6 +71,7 @@ export function createAgentStatusStore(
     set(path, status, sessionId = '1', opts = {}) {
       const sessions = map.get(path) ?? new Map<string, ClaudeStatus>();
       const before = sessions.get(sessionId);
+      restored.delete(k(path, sessionId));
       if (status === 'idle' && (opts.finished ?? (before === 'working' || before === 'waiting'))) finished.set(k(path, sessionId), now());
       if (status === 'working') workingSince.set(k(path, sessionId), now()); else workingSince.delete(k(path, sessionId));
       sessions.set(sessionId, status);
@@ -86,6 +94,23 @@ export function createAgentStatusStore(
     finishedAt(path, sessionId) {
       return finished.get(k(path, sessionId)) ?? null;
     },
+    entries() {
+      return [...map].flatMap(([path, sessions]) => [...sessions].map(([session, status]) => ({
+        path, session, status, finishedAt: finished.get(k(path, session)) ?? null,
+      })));
+    },
+    restore(path, sessionId, status, at) {
+      if (at !== null) finished.set(k(path, sessionId), at);
+      if (status === null) return;
+      const sessions = map.get(path) ?? new Map<string, ClaudeStatus>();
+      sessions.set(sessionId, status);
+      map.set(path, sessions);
+      if (status === 'working') workingSince.set(k(path, sessionId), now());
+      restored.add(k(path, sessionId));
+    },
+    isRestored(path, sessionId) {
+      return restored.has(k(path, sessionId));
+    },
     settleStale(quietMs, quiet) {
       for (const [path, sessions] of map) {
         let changed = false;
@@ -101,6 +126,7 @@ export function createAgentStatusStore(
     remove(path, sessionId) {
       finished.delete(k(path, sessionId));
       workingSince.delete(k(path, sessionId));
+      restored.delete(k(path, sessionId));
       const sessions = map.get(path);
       if (!sessions?.delete(sessionId)) return;
       emit(path);

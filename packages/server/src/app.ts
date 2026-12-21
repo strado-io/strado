@@ -15,6 +15,7 @@ import { createTerminalManager, isRunKey, isSetupKey, parseSessionKey, sessionKe
 import { createDaemonTerminalManager } from './services/ptyDaemon/manager.js';
 import { createGitStatusService, GitStatusService } from './services/gitStatus.js';
 import { createAgentStatusStore, ClaudeStatusStore } from './services/claudeStatusStore.js';
+import { createStatusKeeper, type StatusKeeper } from './services/statusKeeper.js';
 import { createGitChangesService, GitChangesService } from './services/gitChanges.js';
 import { createLspManager, type LspManager } from './services/lsp/manager.js';
 import { createDetect } from './services/lsp/detect.js';
@@ -105,6 +106,8 @@ export type Deps = {
   lsp?: LspManager;
   /** Open in editor; built in buildApp unless a test injects one. */
   editors?: Editors;
+  /** Agent statuses across a server restart. */
+  statusKeeper: StatusKeeper;
   activity: ActivityTracker;
   activityWatch: WorktreeWatcher;
   // Worktree-list diff badges, cached on file/git changes (see diffStatsCache).
@@ -397,6 +400,20 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     bus,
     log: (message, err) => debugLog.log('intercom', `${message}: ${err instanceof Error ? err.message : String(err)}`),
   });
+  const statusKeeper = createStatusKeeper({
+    file: path.join(homeStateDir, 'agent-statuses.json'),
+    stores: { claude: claudeStatus, codex: codexStatus, opencode: opencodeStatus, pi: piStatus },
+    bus,
+    liveKeys: () => liveTerminal.liveSessions().map((s) => sessionKeyFor(s.mode, s.path, s.id)),
+    snapshot: (key) => liveTerminal.snapshot(key),
+    quiet: (key) => ptyActivity.quiet(key).output,
+    onIdle: (key) => {
+      const ex = agents.byKey(key);
+      if (ex) void intercomPush.consider(ex.scopeId, ex.agentId, 'stop');
+    },
+    log: (message) => debugLog.log('server', message),
+  });
+  statusKeeper.restore();
   // Arrival trigger: a message queued for an idle Claude tab is pushed at once.
   bus.on(INTERCOM_CHANNEL, (evt) => {
     if (evt.type !== 'message.queued') return;
@@ -450,6 +467,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     }),
     agentHomeDir,
     gitChanges,
+    statusKeeper,
     activity,
     activityWatch,
     diffStats: createDiffStatsCache({
@@ -572,6 +590,7 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   // say so: a tab that stopped printing is at its prompt. Claude has its own
   // recovery (the idle_prompt Notification).
   const settleTimer = setInterval(() => {
+    deps.statusKeeper.tick();
     for (const [mode, store] of [['codex', deps.codexStatus], ['opencode', deps.opencodeStatus], ['pi', deps.piStatus]] as const) {
       store.settleStale(WORKING_STALE_OUTPUT_MS, (p, id) => deps.ptyActivity.quiet(
         id.startsWith('shell:') ? sessionKeyFor('shell', p, id.slice('shell:'.length)) : sessionKeyFor(mode, p, id),
@@ -584,6 +603,7 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   // any activity accrued since the last debounced write.
   app.addHook('onClose', async () => {
     clearInterval(settleTimer);
+    deps.statusKeeper.flush();
     await lsp.closeAll();
     stopParkSweep?.();
     claudeParkSweep?.stop();
