@@ -143,8 +143,10 @@ export function FocusList({ focuses, activeId, badges, onOpen, menuFor, onRename
                   {chevron}
                   <button type="button" onClick={() => onOpen(f.id)} title={`Switch to ${f.name}${hint}`} aria-label={`Switch to ${f.name}${dup ? ` (${dup})` : ''}`}
                     className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left">
-                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-400">{f.name}</span>
-                    {dupTag}
+                    <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                      <span className="min-w-0 truncate text-[13px] font-medium text-zinc-400">{f.name}</span>
+                      {dupTag}
+                    </span>
                     {b.agents}
                     {(b.pendingApprovals ?? 0) > 0 && (
                       <span role="img" aria-label={`${b.pendingApprovals} waiting for approval`} title="Jarvis is waiting for your approval" className="shrink-0 text-[11px] text-amber-400">⚠</span>
