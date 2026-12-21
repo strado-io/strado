@@ -62,29 +62,27 @@ function closest(accounts: UsageAccount[], kind: '5h' | 'weekly'): number | null
   return used;
 }
 
-// Each half is a semicircle from the left edge (9 o'clock) to the right, over
-// the top or under the bottom; pathLength 100 with a small gap at both ends.
-const HALF_PATH = { '5h': 'M2 8A6 6 0 0 1 14 8', weekly: 'M2 8A6 6 0 0 0 14 8' } as const;
-const GAP = 12;
+// Two arcs on one circle, both filling from the left: a short one over the top
+// (120°) for the 5-hour limit, a long one under the bottom (200°) for the
+// weekly limit — the longer window gets the longer arc. pathLength 100 each.
+const ARC_PATH = { '5h': 'M3.50 6.25A7.5 7.5 0 0 1 16.50 6.25', weekly: 'M2.61 8.70A7.5 7.5 0 1 0 17.39 8.70' } as const;
 
 function RingHalf({ kind, used }: { kind: '5h' | 'weekly'; used: number | null }) {
-  const span = 100 - 2 * GAP;
   const left = used === null ? null : Math.round(100 - used);
   return (
     <g data-ring-half={kind} data-left={left ?? undefined} className={used === null ? 'text-zinc-600' : ringTone(used)}>
-      <path d={HALF_PATH[kind]} pathLength={100} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.6"
-        strokeDasharray={`${span} 100`} strokeDashoffset={-GAP} />
+      <path d={ARC_PATH[kind]} pathLength={100} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2.4" strokeLinecap="round" />
       {left !== null && left > 0 && (
-        <path d={HALF_PATH[kind]} pathLength={100} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"
-          strokeDasharray={`${(span * left) / 100} 100`} strokeDashoffset={-GAP} />
+        <path d={ARC_PATH[kind]} pathLength={100} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"
+          strokeDasharray={`${left} 100`} />
       )}
     </g>
   );
 }
 
 /**
- * The Usage icon as ChatGPT draws it: a ring in two halves, the top for the
- * closest 5-hour limit and the bottom for the closest weekly one (any agent),
+ * The Usage icon as ChatGPT draws it: a ring in two arcs, the short top one for
+ * the closest 5-hour limit and the long bottom one for the closest weekly (any agent),
  * each emptying as it is used; amber, then red. The plain gauge until numbers arrive.
  */
 function UsageRing({ accounts }: { accounts: UsageAccount[] }) {
@@ -92,10 +90,10 @@ function UsageRing({ accounts }: { accounts: UsageAccount[] }) {
   const week = closest(accounts, 'weekly');
   if (five === null && week === null) return usageIcon;
   return (
-    <svg data-usage-ring width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+    <svg data-usage-ring width="20" height="20" viewBox="0 0 20 20" aria-hidden>
       <RingHalf kind="5h" used={five} />
       <RingHalf kind="weekly" used={week} />
-      <rect x="6.3" y="6.3" width="3.4" height="3.4" rx="0.6" fill="currentColor" className="text-zinc-400" transform="rotate(45 8 8)" />
+      <rect x="8" y="8" width="4" height="4" rx="0.8" fill="currentColor" className="text-zinc-400" transform="rotate(45 10 10)" />
     </svg>
   );
 }
