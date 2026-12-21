@@ -316,7 +316,7 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
   const aliasFor = (scopeId: string, key: string): string | null =>
     names.aliases.find((a) => a.scopeId === scopeId && a.key === key)?.alias ?? null;
 
-  // See the AgentLifecycle doc comment: only Claude's `waiting` is a prompt.
+  // `waiting` is always a prompt: the status routes store a finished turn as idle.
   // `working` on a hook-less harness is set by a prompt-submit post (OpenCode,
   // Pi) or by the Enter heuristic in the terminal route (Codex) and cleared
   // only by turn-complete; a slash command or an Esc mid-turn produces no
@@ -325,7 +325,7 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
   // WORKING_STALE_OUTPUT_MS is a tab at its prompt. Claude keeps its own
   // recovery (the idle_prompt Notification) and is left alone.
   const lifecycleFor = (harness: 'claude' | 'codex' | 'opencode' | 'pi', st: 'idle' | 'working' | 'waiting', key: string): AgentLifecycle => {
-    if (st === 'waiting') return harness === 'claude' ? 'needs_input' : 'idle';
+    if (st === 'waiting') return 'needs_input';
     if (st === 'working' && harness !== 'claude' && deps.quiet && deps.quiet(key).output >= WORKING_STALE_OUTPUT_MS) return 'idle';
     return st;
   };

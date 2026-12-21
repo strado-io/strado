@@ -16,6 +16,7 @@ const Body = z.object({
 export async function registerOpencodeStatusRoutes(app: FastifyInstance) {
   app.post('/api/opencode/status', async (req) => {
     const { cwd, status, sessionId, providerSessionId } = Body.parse(req.body);
+    const turnDone = status === 'waiting';
 
     // Same lexical-ownership check as /api/codex/status: cwd must be a repo
     // root or live under a repo's worktrees dir in some workspace.
@@ -49,6 +50,9 @@ export async function registerOpencodeStatusRoutes(app: FastifyInstance) {
     // 'closed' means the agent process is gone, which is not the same as an
     // idle one: the session leaves the map so a Shell tab stops claiming it.
     if (status === 'closed') app.deps.opencodeStatus.remove(cwd, sessionId ?? '1');
+    // A finished turn is posted as `waiting`; the person sees `waiting` as
+    // "needs you", so it is stored as idle.
+    else if (turnDone) app.deps.opencodeStatus.set(cwd, 'idle', sessionId ?? '1', { finished: true });
     else app.deps.opencodeStatus.set(cwd, status, sessionId ?? '1');
     // Push delivery (step 5b): `waiting` is this harness's turn-complete — its
     // Stop. It both ends the idle period (a nudge-started turn never posts
@@ -58,7 +62,7 @@ export async function registerOpencodeStatusRoutes(app: FastifyInstance) {
     const ex = app.deps.agents.byKey(key);
     if (ex) {
       if (status === 'working') app.deps.intercomPush.turnStarted(key);
-      else if (status === 'waiting') {
+      else if (turnDone) {
         app.deps.intercomPush.turnStarted(key);
         void app.deps.intercomPush.consider(ex.scopeId, ex.agentId, 'stop');
       }

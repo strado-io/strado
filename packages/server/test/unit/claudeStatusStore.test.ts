@@ -114,4 +114,25 @@ describe('createAgentStatusStore', () => {
     });
     expect(store.get('/w')).toBe('working');
   });
+
+  it('finishedAt: a turn that ends (working or waiting → idle), never an idle start or a settle', () => {
+    let t = 1000;
+    const store = createAgentStatusStore(createEventBus(), 'codexStatus', () => t);
+    store.set('/wt/a', 'idle');
+    expect(store.finishedAt('/wt/a', '1')).toBeNull();
+    store.set('/wt/a', 'working');
+    t = 2000;
+    store.set('/wt/a', 'idle');
+    expect(store.finishedAt('/wt/a', '1')).toBe(2000);
+    t = 3000;
+    store.set('/wt/a', 'working');
+    store.settleStale(20_000, () => Infinity);
+    expect(store.get('/wt/a')).toBe('working'); // only just started
+    t = 24_000;
+    store.settleStale(20_000, () => 5_000);
+    expect(store.get('/wt/a')).toBe('working'); // still printing
+    store.settleStale(20_000, () => 21_000);
+    expect(store.get('/wt/a')).toBe('idle');
+    expect(store.finishedAt('/wt/a', '1')).toBe(2000);
+  });
 });

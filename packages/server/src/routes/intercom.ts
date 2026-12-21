@@ -2,7 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import { requireAgent } from '../hooks/requireAgent.js';
-import { describeTool } from '../services/agentControl.js';
+import { APPROVAL_WAIT_MS, describeTool } from '../services/agentControl.js';
 import { hideSecrets } from './jarvis.js';
 import { assertHubRequest } from './appControl.js';
 import { AppError } from '../errors.js';
@@ -289,7 +289,11 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     // fires once it is read, so watch the response instead.
     const closed = new AbortController();
     reply.raw.on('close', () => { if (!reply.raw.writableFinished) closed.abort(); });
+    const askedAt = Date.now();
     const decision = await app.deps.agentControl.request(ex.scopeId, ex.agentId, { kind: ask.kind, title: ask.title, detail: ask.detail }, closed.signal);
+    // Answered (here, or in the tab: Claude cancels the hook) → it works again.
+    // Nobody answered before the wait ran out → its dialog is still up.
+    if (decision !== null || Date.now() - askedAt < APPROVAL_WAIT_MS - 5_000) resumeClaude(app, ex);
     return { decision };
   });
 
@@ -300,12 +304,24 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     if (b.phase === 'tool') {
       const { line } = describeTool(b.tool_name ?? 'tool', b.tool_input, worktreeOf(ex.key), hideSecrets);
       app.deps.agentControl.toolStarted(ex.scopeId, ex.agentId, line);
+      resumeClaude(app, ex);
     } else {
       const text = b.message?.trim() ? hideSecrets(b.message.trim()).slice(0, LAST_RESULT_MAX) : null;
       app.deps.agentControl.turnEnded(ex.scopeId, ex.agentId, text);
     }
     return { ok: true };
   });
+}
+
+/** A Claude marked `waiting` (its Notification hook) that was answered: no hook
+ * says "going on", so its answered request or its next tool does. */
+function resumeClaude(app: FastifyInstance, ex: { key: string; scopeId: string; agentId: string }): void {
+  const { path: wt, mode, id } = parseSessionKey(ex.key);
+  if (mode !== 'claude' && mode !== 'shell') return;
+  const session = mode === 'shell' ? `shell:${id}` : id;
+  if (app.deps.claudeStatus.sessions(wt)[session] !== 'waiting') return;
+  if (app.deps.agentControl.approvals(ex.scopeId, ex.agentId).length > 0) return;
+  app.deps.claudeStatus.set(wt, 'working', session);
 }
 
 const LAST_RESULT_MAX = 300;

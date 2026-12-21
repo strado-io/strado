@@ -11,7 +11,7 @@ import { createNodeModulesLinkService, NodeModulesLinkService } from './services
 import { createProcessManager, ProcessManager } from './services/processManager.js';
 import { createDevProxy, type DevProxy } from './services/devProxy.js';
 import { createDebugLog, DebugLog } from './services/debugLog.js';
-import { createTerminalManager, isRunKey, isSetupKey, parseSessionKey, sessionsPayload, TerminalManager } from './services/terminalManager.js';
+import { createTerminalManager, isRunKey, isSetupKey, parseSessionKey, sessionKeyFor, sessionsPayload, TerminalManager } from './services/terminalManager.js';
 import { createDaemonTerminalManager } from './services/ptyDaemon/manager.js';
 import { createGitStatusService, GitStatusService } from './services/gitStatus.js';
 import { createAgentStatusStore, ClaudeStatusStore } from './services/claudeStatusStore.js';
@@ -48,7 +48,7 @@ import { createUiClients, type UiClients } from './services/uiClients.js';
 import { createSpawnGuard, type SpawnGuard } from './services/spawnGuard.js';
 import { createJarvisModel, type JarvisModel } from './services/jarvisModel.js';
 import { createJevRouter, type JevRouter } from './services/jevRouter.js';
-import { PUSH_ENV } from './services/intercomSchema.js';
+import { PUSH_ENV, WORKING_STALE_OUTPUT_MS } from './services/intercomSchema.js';
 import { claudeProjectDir, createParkStore, hasBackgroundJobs, noTranscriptSince, parkMinutesFromEnv, processStartMs, startClaudeParkSweep, type ParkStore } from './services/claudePark.js';
 
 export type Deps = {
@@ -568,9 +568,22 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     deps.lsp ?? createLspManager({ detect, store: createLspEnabledStore(), log: (line) => app.log.warn(line) });
   const editors = deps.editors ?? createEditors({ detect, store: createEditorStore() });
 
+  // Esc or a slash command ends a Codex, OpenCode or Pi turn with no hook to
+  // say so: a tab that stopped printing is at its prompt. Claude has its own
+  // recovery (the idle_prompt Notification).
+  const settleTimer = setInterval(() => {
+    for (const [mode, store] of [['codex', deps.codexStatus], ['opencode', deps.opencodeStatus], ['pi', deps.piStatus]] as const) {
+      store.settleStale(WORKING_STALE_OUTPUT_MS, (p, id) => deps.ptyActivity.quiet(
+        id.startsWith('shell:') ? sessionKeyFor('shell', p, id.slice('shell:'.length)) : sessionKeyFor(mode, p, id),
+      ).output);
+    }
+  }, 5_000);
+  settleTimer.unref();
+
   // FSWatchers keep the event loop alive; close them with the app and flush
   // any activity accrued since the last debounced write.
   app.addHook('onClose', async () => {
+    clearInterval(settleTimer);
     await lsp.closeAll();
     stopParkSweep?.();
     claudeParkSweep?.stop();
@@ -752,6 +765,8 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   const { registerSshSetupTerminalRoutes } = await import('./routes/sshSetupTerminal.js');
   await registerSshSetupTerminalRoutes(app, {});
 
+  const { registerAttentionRoutes } = await import('./routes/attention.js');
+  await registerAttentionRoutes(app);
   const { registerClaudeStatusRoutes } = await import('./routes/claudeStatus.js');
   await registerClaudeStatusRoutes(app);
   const { registerActivityRoutes } = await import('./routes/activity.js');

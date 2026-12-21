@@ -64,7 +64,7 @@ describe('Shell agent launchers', () => {
     const result = await run(agent);
     expect(result.code).toBe(0);
     expect(result.hits).toEqual([
-      { url: `/api/${agent}/status`, body: { cwd: '/tmp/wt-a', status: 'waiting', sessionId: 'shell:2' } },
+      { url: `/api/${agent}/status`, body: { cwd: '/tmp/wt-a', status: 'idle', sessionId: 'shell:2' } },
       { url: `/api/${agent}/status`, body: { cwd: '/tmp/wt-a', status: 'closed', sessionId: 'shell:2' } },
     ]);
     expect(result.capture.argv).toEqual(['--flag', 'value']);
@@ -75,7 +75,7 @@ describe('Shell agent launchers', () => {
     const result = await run('pi');
     expect(result.code).toBe(0);
     expect(result.hits).toEqual([
-      { url: '/api/pi/status', body: { cwd: '/tmp/wt-a', status: 'waiting', sessionId: 'shell:2' } },
+      { url: '/api/pi/status', body: { cwd: '/tmp/wt-a', status: 'idle', sessionId: 'shell:2' } },
       { url: '/api/pi/status', body: { cwd: '/tmp/wt-a', status: 'closed', sessionId: 'shell:2' } },
     ]);
     expect(result.capture.argv[0]).toBe('-e');
@@ -95,7 +95,7 @@ describe('Shell agent launchers', () => {
   it('injects the completion hook when Codex is launched from Shell', async () => {
     const result = await run('codex');
     expect(result.code).toBe(0);
-    expect(result.hits.map((h: any) => h.body.status)).toEqual(['waiting', 'closed']);
+    expect(result.hits.map((h: any) => h.body.status)).toEqual(['idle', 'closed']);
     expect(result.capture.argv[0]).toBe('-c');
     expect(result.capture.argv[1]).toContain('codex-notify-hook.mjs');
     expect(result.capture.argv.slice(2)).toEqual(['--flag', 'value']);

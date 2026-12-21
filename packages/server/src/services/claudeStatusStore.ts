@@ -4,7 +4,7 @@ export type ClaudeStatus = 'idle' | 'working' | 'waiting';
 
 export type ClaudeStatusStore = {
   /** sessionId defaults to '1' — the only session pre-multi-Claude */
-  set(path: string, status: ClaudeStatus, sessionId?: string): void;
+  set(path: string, status: ClaudeStatus, sessionId?: string, opts?: { finished?: boolean }): void;
   /** worktree-level aggregate: any working → working, else any waiting → waiting */
   get(path: string): ClaudeStatus | undefined;
   /** reset one session (sessionId given) or every session of the path */
@@ -15,6 +15,12 @@ export type ClaudeStatusStore = {
   sessions(path: string): Record<string, ClaudeStatus>;
   /** True while a namespaced Shell launcher has an agent process open. */
   active(path: string, sessionId: string): boolean;
+  /** When this session's last turn ended (ms epoch), or null when none has here. */
+  finishedAt(path: string, sessionId: string): number | null;
+  /** `working` sessions whose tab printed nothing for `quietMs` are at their
+   * prompt (Esc, a slash command: no hook says so) → idle, not "finished".
+   * `quiet`: ms since that session's tab last printed. */
+  settleStale(quietMs: number, quiet: (path: string, sessionId: string) => number): void;
 };
 
 // One store per agent kind; `field` names the property carried on
@@ -25,8 +31,12 @@ export type ClaudeStatusStore = {
 export function createAgentStatusStore(
   bus: EventBus,
   field: 'claudeStatus' | 'codexStatus' | 'opencodeStatus' | 'piStatus',
+  now: () => number = Date.now,
 ): ClaudeStatusStore {
   const map = new Map<string, Map<string, ClaudeStatus>>();
+  const finished = new Map<string, number>(); // path\0session → when its last turn ended
+  const workingSince = new Map<string, number>();
+  const k = (path: string, sessionId: string) => `${path}\0${sessionId}`;
 
   function aggregate(sessions: Map<string, ClaudeStatus> | undefined): ClaudeStatus {
     if (!sessions) return 'idle';
@@ -51,8 +61,11 @@ export function createAgentStatusStore(
   }
 
   return {
-    set(path, status, sessionId = '1') {
+    set(path, status, sessionId = '1', opts = {}) {
       const sessions = map.get(path) ?? new Map<string, ClaudeStatus>();
+      const before = sessions.get(sessionId);
+      if (status === 'idle' && (opts.finished ?? (before === 'working' || before === 'waiting'))) finished.set(k(path, sessionId), now());
+      if (status === 'working') workingSince.set(k(path, sessionId), now()); else workingSince.delete(k(path, sessionId));
       sessions.set(sessionId, status);
       map.set(path, sessions);
       emit(path);
@@ -70,7 +83,24 @@ export function createAgentStatusStore(
     active(path, sessionId) {
       return map.get(path)?.has(sessionId) ?? false;
     },
+    finishedAt(path, sessionId) {
+      return finished.get(k(path, sessionId)) ?? null;
+    },
+    settleStale(quietMs, quiet) {
+      for (const [path, sessions] of map) {
+        let changed = false;
+        for (const [id, st] of sessions) {
+          if (st !== 'working' || now() - (workingSince.get(k(path, id)) ?? 0) < quietMs || quiet(path, id) < quietMs) continue;
+          sessions.set(id, 'idle');
+          workingSince.delete(k(path, id));
+          changed = true;
+        }
+        if (changed) emit(path);
+      }
+    },
     remove(path, sessionId) {
+      finished.delete(k(path, sessionId));
+      workingSince.delete(k(path, sessionId));
       const sessions = map.get(path);
       if (!sessions?.delete(sessionId)) return;
       emit(path);
