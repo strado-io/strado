@@ -143,6 +143,18 @@ describe('SidebarNav usage popover', () => {
     expect(dialog()).toBeNull();
   });
 
+  it('the icon is a ring of what is left of the closest limit, amber when low', async () => {
+    mocks.accounts.mockReset().mockResolvedValue([
+      account('claude'),
+      { ...account('antigravity'), windows: [{ label: 'Gemini · 5h', usedPercent: 75, resetsAt: null }] },
+    ]);
+    show();
+    await flush();
+    const ring = usage().querySelector('[data-usage-ring]')!;
+    expect(ring).toHaveAttribute('data-left', '25');
+    expect(ring.getAttribute('class')).toContain('text-amber-400');
+  });
+
   it('without a workspace there is no popover', async () => {
     render(<SidebarNav selected={null} onSelect={vi.fn()} onOpenSettings={vi.fn()} />);
     await flush();

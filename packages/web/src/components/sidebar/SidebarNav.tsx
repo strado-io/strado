@@ -8,6 +8,8 @@ import type { SidebarView } from '../Sidebar';
 import { refreshQuotaAccounts, useQuotaAccountsState } from '../../hooks/usage';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
 import { UsagePopoverBody } from '../usage/UsagePopover';
+import { ringTone, tightestWindow } from '../usage/QuotaCircle';
+import type { UsageAccount } from '../../types';
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
 
@@ -41,6 +43,28 @@ function NavButton({ label, icon, active = false, onClick }: {
         active ? 'tab-pill text-zinc-100' : 'border-transparent text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'}`}>
       {icon}
     </button>
+  );
+}
+
+/**
+ * The Usage icon as a ring of what is left of the closest limit (any agent),
+ * like ChatGPT's: full when fresh, emptying as it is used; amber, then red.
+ * The plain gauge until the first numbers arrive.
+ */
+function UsageRing({ accounts }: { accounts: UsageAccount[] }) {
+  const tight = tightestWindow(accounts);
+  if (!tight) return usageIcon;
+  const used = Math.max(0, Math.min(100, tight.window.usedPercent));
+  const left = Math.round(100 - used);
+  const r = 6;
+  const c = 2 * Math.PI * r;
+  return (
+    <svg data-usage-ring data-left={left} width="16" height="16" viewBox="0 0 16 16" aria-hidden className={ringTone(used)}>
+      <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.6" />
+      <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"
+        strokeDasharray={`${(c * left) / 100} ${c}`} transform="rotate(-90 8 8)" />
+      <rect x="6.3" y="6.3" width="3.4" height="3.4" rx="0.6" fill="currentColor" transform="rotate(45 8 8)" />
+    </svg>
   );
 }
 
@@ -109,7 +133,7 @@ function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; 
         onClick={openNow}
         className={`flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
           active ? 'tab-pill text-zinc-100' : 'border-transparent text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'}`}>
-        {usageIcon}
+        <UsageRing accounts={accounts} />
       </button>
       {open && createPortal(
         // Opaque (menu-solid) and portalled: inside the bar's own glass it would sit under the panes.
