@@ -1,5 +1,5 @@
 import type { RepoConfig, Worktree, ProcInfo, Workspace, WorkflowStatus, MergeRequest, MergeRequestChange, ReviewDiscussion, ReviewCommit, CodeReview, CodeReviewCounts, CodeReviewRepository, MachineSample, UsageAccount, UsageSummary } from './types';
-import type { RunCommand, SessionMetrics, AgentConnection, ConnectionAgent, HostInfo, SandboxList, SandboxAction, LogPage, LogQuery, FileTreePage, FileList, FileContent, FileMarks, FileBlame, FileWriteBody, FileWriteResult, NavAnswer, HoverAnswer, OutlineAnswer, SearchQuery, SearchAnswer, LspServerId, LspServerStatus, EditorId, EditorsAnswer, OpenInEditorBody, ChatEntry, JarvisMeta, JarvisAgent, JarvisSettings } from './types';
+import type { RunCommand, SessionMetrics, AgentConnection, ConnectionAgent, HostInfo, SandboxList, SandboxAction, LogPage, LogQuery, FileTreePage, FileList, FileContent, FileMarks, FileBlame, FileWriteBody, FileWriteResult, FileCreateBody, NavAnswer, HoverAnswer, OutlineAnswer, SearchQuery, SearchAnswer, LspServerId, LspServerStatus, EditorId, EditorsAnswer, OpenInEditorBody, ChatEntry, JarvisMeta, JarvisAgent, JarvisSettings } from './types';
 
 /** Per-worktree outcome of a merge-request lookup, as the batch route reports it. */
 export type WorktreeMergeRequests =
@@ -778,6 +778,10 @@ export const api = {
      * since `baseVersion` throws ApiClientError 'CONFLICT' with details { version }. */
     write: (wsId: string, worktreePath: string, body: FileWriteBody) =>
       request<FileWriteResult>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(worktreePath)}/files/write`, { method: 'POST', body: JSON.stringify(body) }),
+    /** Make a new file, and any missing folders on its path (this machine only).
+     * Anything already there throws ApiClientError 'CONFLICT'. */
+    create: (wsId: string, worktreePath: string, body: FileCreateBody) =>
+      request<FileWriteResult>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(worktreePath)}/files/create`, { method: 'POST', body: JSON.stringify(body) }),
     /** ⌘⇧F, and the guess behind a navigation with no language server. */
     search: (wsId: string, worktreePath: string, q: SearchQuery, remote?: RemoteFilesTarget, signal?: AbortSignal) =>
       filesGet<SearchAnswer>(wsId, worktreePath, 'files/search', {

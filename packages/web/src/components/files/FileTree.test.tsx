@@ -167,4 +167,93 @@ describe('FileTree', () => {
     await flush();
     expect(screen.getByText('Showing the first 2,000 entries.')).toBeInTheDocument();
   });
+
+  describe('new file', () => {
+    const nameBox = () => screen.getByRole('textbox', { name: 'New file name' });
+
+    it('a request opens a name box in that folder; Enter creates there and re-lists the folder', async () => {
+      const load = loader();
+      const onCreate = vi.fn(async () => {});
+      const { rerender } = render(<FileTree load={load} changedOnly={false} selected={null} onSelect={vi.fn()} onCreate={onCreate} />);
+      await flush();
+      expect(screen.queryByRole('textbox')).toBeNull();
+      rerender(<FileTree load={load} changedOnly={false} selected={null} onSelect={vi.fn()} onCreate={onCreate} newFile={{ dir: '', nonce: 1 }} />);
+      expect(document.activeElement).toBe(nameBox());
+      load.mockClear();
+      fireEvent.change(nameBox(), { target: { value: 'notes.md' } });
+      fireEvent.keyDown(nameBox(), { key: 'Enter' });
+      await flush();
+      expect(onCreate).toHaveBeenCalledWith('notes.md');
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(load).toHaveBeenCalledWith('');
+    });
+
+    it('a folder row offers "New file" (opening it); slashes in the name make folders under it', async () => {
+      const load = loader();
+      const onCreate = vi.fn(async () => {});
+      render(<FileTree load={load} changedOnly={false} selected={null} onSelect={vi.fn()} onCreate={onCreate} />);
+      await flush();
+      expect(within(item('README.md')).queryByRole('button')).toBeNull();
+      fireEvent.click(within(item('src')).getByRole('button', { name: 'New file in src' }));
+      await flush();
+      expect(item('src')).toHaveAttribute('aria-expanded', 'true');
+      const box = nameBox();
+      // Inside the src folder: right after its row.
+      expect(box.closest('[data-new-file-in]')).toHaveAttribute('data-new-file-in', 'src');
+      // Typing never drives the tree (space, arrows).
+      fireEvent.keyDown(box, { key: ' ' });
+      fireEvent.keyDown(box, { key: 'ArrowDown' });
+      expect(item('src')).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.change(box, { target: { value: 'lib/deep/x.ts' } });
+      load.mockClear();
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await flush();
+      expect(onCreate).toHaveBeenCalledWith('src/lib/deep/x.ts');
+      // The folder it went in is listed again, and the new file's folders open.
+      expect(load.mock.calls.map((c) => c[0]).sort()).toEqual(['src', 'src/lib', 'src/lib/deep']);
+      expect(item('src/lib')).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('a refused create says why under the box and keeps the name; Escape cancels', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const onCreate = vi.fn(async () => { throw Object.assign(new Error('already exists'), { code: 'CONFLICT' }); });
+      render(<FileTree load={loader()} changedOnly={false} selected={null} onSelect={vi.fn()} onCreate={onCreate} newFile={{ dir: '', nonce: 1 }} />);
+      await flush();
+      fireEvent.change(nameBox(), { target: { value: 'README.md' } });
+      fireEvent.keyDown(nameBox(), { key: 'Enter' });
+      await flush();
+      expect(screen.getByRole('alert')).toHaveTextContent('“README.md” already exists.');
+      expect(nameBox()).toHaveValue('README.md');
+      expect(nameBox()).toHaveAttribute('aria-invalid', 'true');
+      fireEvent.change(nameBox(), { target: { value: 'README2.md' } });
+      expect(screen.queryByRole('alert')).toBeNull();
+      fireEvent.keyDown(nameBox(), { key: 'Escape' });
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(onCreate).toHaveBeenCalledTimes(1);
+      warn.mockRestore();
+    });
+
+    it('an empty or blank name does nothing; a bad one is refused before asking', async () => {
+      const onCreate = vi.fn(async () => {});
+      render(<FileTree load={loader()} changedOnly={false} selected={null} onSelect={vi.fn()} onCreate={onCreate} newFile={{ dir: '', nonce: 1 }} />);
+      await flush();
+      fireEvent.change(nameBox(), { target: { value: '   ' } });
+      fireEvent.keyDown(nameBox(), { key: 'Enter' });
+      fireEvent.change(nameBox(), { target: { value: '../x' } });
+      fireEvent.keyDown(nameBox(), { key: 'Enter' });
+      await flush();
+      expect(screen.getByRole('alert')).toHaveTextContent('That name isn’t allowed here.');
+      fireEvent.change(nameBox(), { target: { value: 'dir/' } });
+      fireEvent.keyDown(nameBox(), { key: 'Enter' });
+      await flush();
+      expect(onCreate).not.toHaveBeenCalled();
+    });
+
+    it('read-only (no onCreate): no New file on folder rows', async () => {
+      render(<FileTree load={loader()} changedOnly={false} selected={null} onSelect={vi.fn()} newFile={{ dir: '', nonce: 1 }} />);
+      await flush();
+      expect(within(item('src')).queryByRole('button')).toBeNull();
+      expect(screen.queryByRole('textbox')).toBeNull();
+    });
+  });
 });

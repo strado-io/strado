@@ -449,6 +449,8 @@ export type FileContent = {
 /** The Files tab's one write: replace an existing text file (mirrors server/src/services/files/types.ts). */
 export type FileWriteBody = { path: string; text: string; baseVersion: string; force?: boolean };
 export type FileWriteResult = { path: string; version: string; size: number };
+/** The Files tab's create: a new file (and its missing folders); 409 CONFLICT when anything is there. */
+export type FileCreateBody = { path: string; text?: string };
 /** 1-based lines in the current file where it differs from HEAD. */
 export type FileMarks = {
   path: string;

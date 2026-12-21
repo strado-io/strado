@@ -18,3 +18,14 @@ export function filesError(err: unknown, what: 'file' | 'folder' | 'search' | 'n
   if (code === 'PATH_FORBIDDEN' || code === 'FORBIDDEN' || code === 'VALIDATION') return 'Outside this worktree.';
   return what === 'file' ? 'Couldn’t read this file.' : 'Couldn’t list this folder.';
 }
+
+/** Why a new file wasn't made, in fixed words (`name` is what the person typed). */
+export function createError(err: unknown, name: string): string {
+  console.warn(`[files] couldn't create a file:`, err);
+  const code = (err as { code?: unknown })?.code;
+  if (code === 'CONFLICT') return `“${name}” already exists.`;
+  if (code === 'VALIDATION') return 'That name isn’t allowed here.';
+  if (code === 'PATH_FORBIDDEN') return 'Outside this worktree.';
+  if (code === 'FORBIDDEN') return 'Files can only be made from this machine.';
+  return 'Couldn’t create the file.';
+}

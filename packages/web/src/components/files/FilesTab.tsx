@@ -15,7 +15,7 @@ import { discardBuffer, getBuffer, isDirty, reloadBuffer, saveAll, saveBuffer, u
 import { replaceInFiles } from './replaceInFiles';
 import { SavePromptHost, askSaveChanges, useOwnSavePromptHost } from './savePrompt';
 import { requestRunInShell } from '../../lib/runInShell';
-import { FileTree } from './FileTree';
+import { FilePlusIcon, FileTree } from './FileTree';
 import { FileViewer, type FileAt } from './FileViewer';
 import { NavPanel, navTitle, type NavKind } from './NavPanel';
 import { SearchPanel } from './SearchPanel';
@@ -255,6 +255,17 @@ export function FilesTab({ wsId, worktreePath, remote, openPath, searchRequest =
   const blame = useCallback((p: string) => api.files.blame(wsId, worktreePath, p, where), [wsId, worktreePath, runnerId, remoteWsId]);
   // Editing is this machine's only: a runner's files are read-only here.
   const write = useCallback((body: FileWriteBody) => api.files.write(wsId, worktreePath, body), [wsId, worktreePath]);
+  // New file (this machine only): named in the tree, in the open file's folder;
+  // made, then opened in a kept tab, ready to type in.
+  const [newFile, setNewFile] = useState<{ dir: string; nonce: number } | null>(null);
+  const startNewFile = () => {
+    if (searching) closeSearch(); // the name box lives in the tree
+    setNewFile({ dir: selected?.includes('/') ? selected.slice(0, selected.lastIndexOf('/')) : '', nonce: ++seq.current });
+  };
+  const create = useCallback(async (p: string) => {
+    const made = await api.files.create(wsId, worktreePath, { path: p });
+    jump(selected ? here.current : null, { path: made.path }, 'permanent');
+  }, [wsId, worktreePath, selected, jump]);
   const dirty = useDirtyFiles(where ? '' : worktreePath);
   const ownPromptHost = useOwnSavePromptHost();
   // An edited preview tab is kept (VS Code's rule): the next tree click must not replace it.
@@ -450,6 +461,10 @@ export function FilesTab({ wsId, worktreePath, remote, openPath, searchRequest =
           <span className="flex-1" />
           <button type="button" onClick={() => (searching ? closeSearch() : openSearch())} aria-pressed={searching} aria-label="Search files" title="Search files (⌘⇧F)"
             className={`${iconBtn} ${searching ? 'glass-pill text-zinc-100' : 'text-zinc-400'}`}><SearchIcon /></button>
+          {!where && (
+            <button type="button" onClick={startNewFile} aria-label="New file" title="New file"
+              className={`${iconBtn} text-zinc-400`}><FilePlusIcon /></button>
+          )}
           <button type="button" onClick={() => setReloadKey((k) => k + 1)} aria-label="Refresh files" title="Refresh"
             className={`${iconBtn} text-zinc-400`}><RefreshIcon /></button>
         </div>
@@ -457,6 +472,7 @@ export function FilesTab({ wsId, worktreePath, remote, openPath, searchRequest =
           <SearchPanel search={search} replace={where ? undefined : replace} seed={searchSeed} onClose={closeSearch} onPick={(h, side, query) => { setSearchMarks(query); pickHit(h, fromHere(), side); }} />
         ) : (
           <FileTree load={loadDir} changedOnly={changedOnly} selected={selected} reloadKey={reloadKey} reveal={reveal}
+            onCreate={where ? undefined : create} newFile={newFile}
             onSelect={(p) => jump(fromHere(), { path: p }, 'preview')}
             onPin={(p) => dispatch({ type: 'pin', pane: tabsRef.current.focus, path: p })} />
         )}

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const files = vi.hoisted(() => ({ tree: vi.fn(), read: vi.fn(), marks: vi.fn(), list: vi.fn(), search: vi.fn(), write: vi.fn() }));
+const files = vi.hoisted(() => ({ tree: vi.fn(), read: vi.fn(), marks: vi.fn(), list: vi.fn(), search: vi.fn(), write: vi.fn(), create: vi.fn() }));
 const lsp = vi.hoisted(() => ({ definition: vi.fn(), references: vi.fn(), hover: vi.fn(), outline: vi.fn() }));
 const lspServers = vi.hoisted(() => ({ list: vi.fn() }));
 const runners = vi.hoisted(() => ({ rpc: vi.fn() }));
@@ -847,5 +847,47 @@ describe('FilesTab', () => {
       expect(screen.getByRole('separator', { name: 'Resize explorer' })).toHaveAttribute('aria-valuenow', '256');
     });
   });
+  });
+
+  describe('new file', () => {
+    it('"New file" in the header: name it, Enter creates it on this machine, and it opens for editing', async () => {
+      files.create.mockResolvedValue({ path: 'src/n.ts', version: 'v', size: 0 });
+      render(<FilesTab wsId="ws1" worktreePath="/wt" />);
+      await flush();
+      fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+      const box = screen.getByRole('textbox', { name: 'New file name' });
+      fireEvent.change(box, { target: { value: 'src/n.ts' } });
+      files.tree.mockClear();
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await flush();
+      expect(files.create).toHaveBeenCalledWith('ws1', '/wt', { path: 'src/n.ts' });
+      expect(screen.getByTestId('viewer')).toHaveAttribute('data-path', 'src/n.ts');
+      expect(screen.getByTestId('viewer')).toHaveAttribute('data-editable', 'true');
+      // A kept tab, not the preview one: a new file is one you're about to write.
+      expect(screen.getByRole('tab', { name: /n\.ts/ }).className).not.toMatch(/italic/);
+      expect(files.tree).toHaveBeenCalledWith('ws1', '/wt', '', { ignored: false }, undefined);
+      expect(screen.queryByRole('textbox', { name: 'New file name' })).toBeNull();
+    });
+
+    it('goes in the open file\'s folder', async () => {
+      files.tree.mockImplementation(async (_ws: string, _wt: string, dir: string) => ({ dir, truncated: false,
+        entries: dir === '' ? [{ name: 'src', path: 'src', kind: 'dir' }] : dir === 'src' ? [{ name: 'a.ts', path: 'src/a.ts', kind: 'file' }] : [] }));
+      files.create.mockResolvedValue({ path: 'src/b.ts', version: 'v', size: 0 });
+      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'src/a.ts', nonce: 1 }} />);
+      await flush();
+      fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+      const box = screen.getByRole('textbox', { name: 'New file name' });
+      expect(box.closest('[data-new-file-in]')).toHaveAttribute('data-new-file-in', 'src');
+      fireEvent.change(box, { target: { value: 'b.ts' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await flush();
+      expect(files.create).toHaveBeenCalledWith('ws1', '/wt', { path: 'src/b.ts' });
+    });
+
+    it('a runner\'s worktree is read-only: no New file', async () => {
+      render(<FilesTab wsId="ws1" worktreePath="/home/u/wt" remote={{ runnerId: 'r1', remoteWsId: 'default' }} />);
+      await flush();
+      expect(screen.queryByRole('button', { name: 'New file' })).toBeNull();
+    });
   });
 });
