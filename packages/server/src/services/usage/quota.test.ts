@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createQuotaService, dropRolledOverWindows, parseClaudeLimits } from './quota.js';
+import { createQuotaService, dropRolledOverWindows, parseAgyUsage, parseClaudeLimits } from './quota.js';
 import type { RateLimitSnapshot } from './codexLogs.js';
 
 let home = '';
@@ -64,6 +64,8 @@ const service = (over: Partial<Parameters<typeof createQuotaService>[0]> = {}) =
     five_hour: { utilization: 2, resets_at: '2026-09-01T18:00:00Z' },
     seven_day: { utilization: 0, resets_at: '2026-09-07T18:00:00Z' },
   }), { status: 200 })) as typeof fetch,
+  // Never the real agy on the machine running the tests.
+  runAgyUsage: async () => { throw Object.assign(new Error('spawn agy ENOENT'), { code: 'ENOENT' }); },
   ...over,
 });
 
@@ -396,5 +398,69 @@ describe('caching', () => {
     await quota.accounts();
 
     expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
+// `agy usage --json` as captured on 2026-12-21.
+const AGY_SAMPLE = JSON.stringify({
+  conversation_id: '', status: 'SUCCESS', response: '…',
+  command: { name: 'usage', data: { description: '…', groups: [
+    { name: 'Gemini Models', description: '…', buckets: [
+      { id: 'gemini-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 0.6807975172996521, reset_time: '2026-12-24T19:00:04Z' },
+      { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.978313148021698, reset_time: '2026-12-21T20:27:17Z' },
+    ] },
+    { name: 'Claude and GPT models', description: '…', buckets: [
+      { id: '3p-weekly', name: 'Weekly Limit Remaining', window: 'weekly', remaining_fraction: 1 },
+      { id: '3p-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 1 },
+    ] },
+  ] } },
+});
+
+describe('antigravity', () => {
+  it('parseAgyUsage: a 5h and a weekly window per group, as used percent', () => {
+    const w = parseAgyUsage(AGY_SAMPLE)!;
+    expect(w.map((x) => x.label)).toEqual(['Gemini · 5h', 'Gemini · Weekly', 'Claude & GPT · 5h', 'Claude & GPT · Weekly']);
+    expect(w[0]).toEqual({ label: 'Gemini · 5h', usedPercent: 2.2, resetsAt: Date.parse('2026-12-21T20:27:17Z') });
+    expect(w[1]!.usedPercent).toBe(31.9);
+    expect(w[2]).toEqual({ label: 'Claude & GPT · 5h', usedPercent: 0, resetsAt: null });
+  });
+
+  it.each([
+    ['a failed status', JSON.stringify({ status: 'ERROR', command: { data: { groups: [] } } })],
+    ['no groups', JSON.stringify({ status: 'SUCCESS', command: { data: {} } })],
+    ['not JSON', 'Please sign in with agy login'],
+  ])('parseAgyUsage: %s → null', (_name, out) => {
+    expect(parseAgyUsage(out)).toBeNull();
+  });
+
+  it('accounts() adds the Antigravity card after Claude and Codex', async () => {
+    const cards = await service({ runAgyUsage: async () => AGY_SAMPLE }).accounts();
+    const ag = cards.find((c) => c.agent === 'antigravity')!;
+    expect(cards.at(-1)).toBe(ag);
+    expect(ag).toMatchObject({ accountLabel: 'Antigravity', plan: null, credentialSource: 'agy', quotaStatus: 'official' });
+    expect(ag.windows).toHaveLength(4);
+  });
+
+  it('accounts() without a working agy has no Antigravity card and keeps the others', async () => {
+    const cards = await service().accounts();
+    expect(cards.some((c) => c.agent === 'antigravity')).toBe(false);
+    const hung = await service({ runAgyUsage: async () => { throw new Error('timed out'); } }).accounts();
+    expect(hung.some((c) => c.agent === 'antigravity')).toBe(false);
+  });
+
+  it('finds agy in ~/.local/bin when it is not on PATH', async () => {
+    const bin = path.join(home, '.local', 'bin');
+    await fsp.mkdir(bin, { recursive: true });
+    const sample = path.join(home, 'sample.json');
+    await fsp.writeFile(sample, AGY_SAMPLE);
+    await fsp.writeFile(path.join(bin, 'agy'), `#!/bin/sh\ncat '${sample}'\n`, { mode: 0o755 });
+    const oldPath = process.env.PATH;
+    process.env.PATH = '/usr/bin:/bin';
+    try {
+      const cards = await service({ runAgyUsage: undefined }).accounts();
+      expect(cards.find((c) => c.agent === 'antigravity')?.windows).toHaveLength(4);
+    } finally {
+      process.env.PATH = oldPath;
+    }
   });
 });
