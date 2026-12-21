@@ -174,6 +174,11 @@ export type StationDto = {
   /** Permission prompts the box can answer too; the tab's own dialog stays, and the first answer wins. */
   approvals?: StationApprovalDto[];
 };
+type AttentionAgent = { agentId: string; name: string; mode: string; sessionId: string; worktreePath: string; worktreeName: string };
+/** An agent blocked on you: it asked, holds a permission request, or sits at a prompt. */
+export type AttentionNeed = AttentionAgent & { id: string; kind: 'call' | 'permission' | 'input'; title: string };
+/** `finished`: when each live agent's last turn ended (ms epoch). */
+export type WorkspaceAttention = { id: string; name: string; needs: AttentionNeed[]; finished: (AttentionAgent & { at: number })[] };
 /** An open call to the human whose asker has no station (its tab closed): answer or dismiss by id. */
 export type OrphanCallDto = { id: string; from: string; name: string; title: string; body: string; createdAt: number };
 export type StationApprovalDto = { id: string; kind: 'command' | 'file-change' | 'file-read' | 'web' | 'tool'; title: string; detail: string; createdAt: number };
@@ -340,6 +345,8 @@ export const api = {
     ack: (wsId: string, clientId: string, commandId: string, ack: UiCommandAck) =>
       request<void>(`${wsBase(wsId)}/ui/commands/${encodeURIComponent(commandId)}/ack`, { method: 'POST', headers: { 'x-strado-ui-client': clientId }, body: JSON.stringify(ack) }),
   },
+  /** Who needs you in every workspace; absent (404) on an older server. */
+  attention: () => request<{ workspaces: WorkspaceAttention[] }>('/api/attention'),
   intercom: {
     peers: (wsId: string) => request<{ peers: PeerDto[] }>(`${wsBase(wsId)}/intercom/peers`).then((b) => b.peers),
     /** orphanCalls: absent from an older server. */

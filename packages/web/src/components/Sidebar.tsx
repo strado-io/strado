@@ -1,6 +1,7 @@
 import { SidebarToggleButton, TITLE_BAR_HEIGHT, TrafficLightsSpacer, useInsetTitleBar } from './SidebarToggle';
 import { useEffect, useRef, useState } from 'react';
-import type { FocusTicket, RemoteWorktree, RunnerStatus } from '../api';
+import type { AttentionNeed, FocusTicket, RemoteWorktree, RunnerStatus, WorkspaceAttention } from '../api';
+import { needCount, needText } from '../hooks/needsYou';
 import type { MergeRequest, RepoConfig, Workspace, Worktree } from '../types';
 import { useResizableWidth } from '../hooks/resizableWidth';
 import { useSpaceNeighbors } from '../hooks/spaceNeighbors';
@@ -57,13 +58,27 @@ export type Props = {
   onRebuildSandbox?: (w: RemoteWorktree) => void;
   /** A workspace switch the server refused — shown on the dashboard's banner. */
   onSwitchError?: (message: string) => void;
+  /** Who needs you in every workspace: the switcher's counts and list. */
+  attention?: WorkspaceAttention[];
+  onOpenNeed?: (wsId: string, need: AttentionNeed) => void;
 };
+
+/** How many agents need you, in the amber every "needs you" mark uses. */
+function NeedCount({ n }: { n: number }) {
+  return (
+    <span aria-hidden className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-amber-400/15 px-1 text-[11px] font-medium tabular-nums text-amber-400">{n}</span>
+  );
+}
 
 function WorkspaceSwitcher({
   active,
   workspaces,
   onSelect,
+  attention = [],
+  onOpenNeed,
 }: {
+  attention?: WorkspaceAttention[];
+  onOpenNeed?: (wsId: string, need: AttentionNeed) => void;
   active: Workspace;
   workspaces: Workspace[];
   /** A pick from the list or the dots: the dots slide the carousel to a neighbour. */
@@ -71,6 +86,8 @@ function WorkspaceSwitcher({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const needsIn = (id: string) => attention.find((a) => a.id === id)?.needs.length ?? 0;
+  const needs = attention.flatMap((ws) => ws.needs.map((need) => ({ ws, need })));
 
   useEffect(() => {
     if (!open) return;
@@ -92,7 +109,7 @@ function WorkspaceSwitcher({
     <div ref={ref} className="relative flex min-w-0 items-center">
       <button
         type="button"
-        aria-label={`Switch workspace, current: ${active.name}`}
+        aria-label={`Switch workspace, current: ${active.name}${needs.length ? `, ${needCount(needs.length)}` : ''}`}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -109,6 +126,7 @@ function WorkspaceSwitcher({
         <span data-testid="space-name" className="truncate text-[14px] font-medium text-zinc-100">
           {active.name}
         </span>
+        {needs.length > 0 && <NeedCount n={needs.length} />}
         {/* One dropdown button: the chevron sits inside it, next to the name. */}
         <span aria-hidden data-testid="space-chevron"
           className={`flex h-5 w-4 shrink-0 items-center justify-center text-zinc-500 transition-transform group-hover:text-zinc-300 ${open ? 'rotate-180' : ''}`}>
@@ -124,7 +142,26 @@ function WorkspaceSwitcher({
           aria-label="Workspaces"
           className="surface-pop absolute left-0 top-full z-40 mt-1 w-64 rounded-[13px] p-1"
         >
+          {needs.length > 0 && (
+            <div role="group" aria-label="Needs you" className="mb-1 max-h-60 overflow-y-auto border-b border-zinc-800 pb-1">
+              <div aria-hidden className="px-2 pb-0.5 pt-1 text-[11px] text-zinc-500">Needs you</div>
+              {needs.map(({ ws, need }) => (
+                <button
+                  key={`${ws.id}:${need.agentId}`}
+                  type="button"
+                  role="menuitem"
+                  title={`${need.name} ${needText(need)}`}
+                  onClick={() => { setOpen(false); onOpenNeed?.(ws.id, need); }}
+                  className="flex w-full flex-col rounded-[10px] px-2 py-1 text-left hover:bg-white/[0.04]"
+                >
+                  <span className="w-full truncate text-[13px] text-zinc-200">{ws.name} · {need.worktreeName}</span>
+                  <span className="w-full truncate text-[11px] text-amber-400/90">{need.name} {needText(need)}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {workspaces.map((workspace) => {
+            const waiting = needsIn(workspace.id);
             const selected = workspace.id === active.id;
             return (
               <button
@@ -132,6 +169,7 @@ function WorkspaceSwitcher({
                 type="button"
                 role="menuitem"
                 aria-current={selected ? 'true' : undefined}
+                aria-label={waiting ? `${workspace.name}, ${needCount(waiting)}` : undefined}
                 onClick={() => {
                   setOpen(false);
                   onSelect(workspace.id);
@@ -148,6 +186,7 @@ function WorkspaceSwitcher({
                   {workspace.icon.slice(0, 2)}
                 </span>
                 <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+                {waiting > 0 && <NeedCount n={waiting} />}
                 {selected && <span className="text-xs text-emerald-400">✓</span>}
               </button>
             );
@@ -175,6 +214,8 @@ export function Sidebar({
   onOpenMr,
   onOpenDiff,
   onSwitchError,
+  attention,
+  onOpenNeed,
 }: Props) {
   const { workspace, allWorkspaces, switchTo } = useWorkspace();
   // Drag the right edge to resize; pointer capture keeps the drag alive over
@@ -279,7 +320,7 @@ export function Sidebar({
           style={{ height: TITLE_BAR_HEIGHT }}>
           <TrafficLightsSpacer />
           <div className="min-w-0 flex-1 [&>div>button]:w-auto [&>div>button]:max-w-full">
-            <WorkspaceSwitcher active={workspace} workspaces={allWorkspaces} onSelect={selectSpace} />
+            <WorkspaceSwitcher active={workspace} workspaces={allWorkspaces} onSelect={selectSpace} attention={attention} onOpenNeed={onOpenNeed} />
           </div>
           <SidebarToggleButton open onClick={onCollapse} />
         </div>
@@ -287,7 +328,7 @@ export function Sidebar({
         // One row at the tab bar's height, so the two headers line up.
         <div className="flex shrink-0 items-center gap-1 pl-2 pr-3" style={{ height: TITLE_BAR_HEIGHT }}>
           <div className="min-w-0 flex-1">
-            <WorkspaceSwitcher active={workspace} workspaces={allWorkspaces} onSelect={selectSpace} />
+            <WorkspaceSwitcher active={workspace} workspaces={allWorkspaces} onSelect={selectSpace} attention={attention} onOpenNeed={onOpenNeed} />
           </div>
           <SidebarToggleButton open onClick={onCollapse} />
         </div>
