@@ -1,3 +1,4 @@
+import { appendTail } from './outputTail.js';
 import * as pty from 'node-pty';
 import type { IPty } from 'node-pty';
 import { EventEmitter } from 'node:events';
@@ -220,7 +221,6 @@ export function spawnEnv(key: string, cwd: string, extraEnv?: ExtraEnv, env?: Re
   return { ...sessionEnv(key, cwd), ...(extraEnv?.(key, cwd) ?? {}), ...(env ?? {}) };
 }
 
-const MAX_BUFFER = 2 * 1024 * 1024;
 
 const defaultBuildSpec: BuildSpec = () => ({
   file: defaultShell(),
@@ -289,10 +289,7 @@ export function createTerminalManager(
     };
     session.emitter.setMaxListeners(0);
     term.onData((data) => {
-      session.buffer += data;
-      if (session.buffer.length > MAX_BUFFER) {
-        session.buffer = session.buffer.slice(session.buffer.length - MAX_BUFFER);
-      }
+      session.buffer = appendTail(session.buffer, data);
       session.emitter.emit('data', data);
       onData?.(key);
     });

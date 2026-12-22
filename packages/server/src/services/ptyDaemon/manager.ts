@@ -22,6 +22,7 @@ import {
   type TerminalManager,
 } from '../terminalManager.js';
 import { createDaemonClient, type DaemonClient } from './client.js';
+import { appendTail } from '../outputTail.js';
 import { daemonBinaryReplaced, daemonExecPath, processStartedAt, pruneHelperCopies, type HelperRuntime, ensurePtyDaemon, probeDaemon, readExpectedDaemonVersion, readManifest, versionLess } from './supervisor.js';
 import { defaultShell } from '../platform.js';
 // CJS packages: named imports fail under Node ESM (the runtime lexer doesn't
@@ -34,7 +35,6 @@ const SerializeAddon = serializePkg.SerializeAddon;
 type HeadlessTerm = InstanceType<typeof HeadlessTerminal>;
 type Serialize = InstanceType<typeof SerializeAddon>;
 
-const MAX_MIRROR = 2 * 1024 * 1024; // chars, same cap as ptyd's buffer
 /** Lines the headless mirror keeps; matches the window's xterm. */
 const TERMINAL_SCROLLBACK = 10_000;
 
@@ -180,8 +180,7 @@ export async function createDaemonTerminalManager(
     const m = mirror(key);
     const text = m.decoder.write(chunk);
     if (!text) return;
-    m.buffer += text;
-    if (m.buffer.length > MAX_MIRROR) m.buffer = m.buffer.slice(m.buffer.length - MAX_MIRROR);
+    m.buffer = appendTail(m.buffer, text);
     // A stale emulator catches up from `buffer` on demand; feeding it now
     // would just double the work.
     if (!m.emuStale) m.emu.write(text); // keep the screen emulator current for snapshot()
