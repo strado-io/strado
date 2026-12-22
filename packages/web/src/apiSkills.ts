@@ -59,6 +59,16 @@ export type AgentHook = {
   /** The plugin's name. */
   from?: string;
   file: string;
+  /** Which of the common moments it is, when it is one. */
+  moment?: HookMoment;
+  /** Which tools it is for, when that is one of ours. */
+  tools?: HookTools;
+  /** The person's own, so it can be changed and removed here. */
+  editable?: true;
+  /** Part of `command` is hidden, so it can be copied and removed but not rewritten. */
+  masked?: true;
+  /** The agent skips it until the person does this ("Type /hooks in Codex to approve it."). */
+  waiting?: string;
 };
 
 export type AgentPlugin = {
@@ -72,10 +82,28 @@ export type AgentPlugin = {
   enabled: boolean;
   /** What it brings, by count. */
   brings: { skills: number; hooks: number; commands: number; mcp: number };
+  canToggle?: true;
+  canRemove?: true;
 };
 
-/** `problems`: files that could not be read, in plain words. */
-export type ExtrasList = { hooks: AgentHook[]; plugins: AgentPlugin[]; problems: string[] };
+/** `problems`: files that could not be read, in plain words. `moments`: which agents can run a hook at each. */
+export type ExtrasList = { hooks: AgentHook[]; plugins: AgentPlugin[]; problems: string[]; moments?: Partial<Record<HookMoment, SkillAgentId[]>> };
+
+/** The moments offered when adding a hook, in the order they happen in a session. */
+export type HookMoment = 'start' | 'message' | 'before-tool' | 'permission' | 'after-tool' | 'finish' | 'end';
+export type HookTools = 'any' | 'edit' | 'shell';
+/** `copy`: the id of a hook whose command to use, for one with a hidden part. */
+export type NewHook = { moment: HookMoment; tools?: HookTools; agents: SkillAgentId[] } & ({ command: string } | { copy: string });
+export type HookEdit = { command: string; tools?: HookTools };
+/** Each agent has its own file, so each one can fail by itself. */
+export type ExtraResult = { agent: SkillAgentId; ok: boolean; error?: string; note?: string };
+export type ExtraChange = { results: ExtraResult[] };
+
+/** One plugin that can be installed. `ref` goes back to install it. */
+export type CatalogPlugin = { ref: string; name: string; description: string; from: string; installed?: true };
+/** `total`: how many match, when `plugins` is only the first of them. `free`: any package or address can be typed instead, like this example. */
+export type PluginCatalog = { plugins: CatalogPlugin[]; total: number; free?: string };
+export type NewPlugin = { agent: SkillAgentId; ref: string };
 
 const query = (o: { worktree?: string; host?: string }): string => {
   const parts = [
@@ -100,6 +128,17 @@ export const skillsApi = {
   /** Moves it to a backup folder; `backup` says where. */
   remove: (id: string, where: Where = {}) => request<{ backup: string }>(`${one(id)}${query(where)}`, { method: 'DELETE' }),
 };
+const send = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
+const hook = (id: string) => `/api/agent-hooks/${encodeURIComponent(id)}`;
+const plugin = (id: string) => `/api/agent-plugins/${encodeURIComponent(id)}`;
 export const extrasApi = {
   list: (where: Where = {}) => request<ExtrasList>(`/api/agent-extras${query(where)}`),
+  addHook: (body: NewHook, host?: string) => request<ExtraChange>(`/api/agent-hooks${query({ host })}`, send('POST', body)),
+  editHook: (id: string, body: HookEdit, host?: string) => request<ExtraChange>(`${hook(id)}${query({ host })}`, send('PUT', body)),
+  removeHook: (id: string, host?: string) => request<ExtraChange>(`${hook(id)}${query({ host })}`, { method: 'DELETE' }),
+  catalog: (agent: SkillAgentId, search: string, host?: string) =>
+    request<PluginCatalog>(`/api/agent-plugins/catalog?agent=${agent}&search=${encodeURIComponent(search)}${query({ host }).replace('?', '&')}`),
+  addPlugin: (body: NewPlugin, host?: string) => request<ExtraChange>(`/api/agent-plugins${query({ host })}`, send('POST', body)),
+  switchPlugin: (id: string, on: boolean, host?: string) => request<ExtraChange>(`${plugin(id)}${query({ host })}`, send('PUT', { on })),
+  removePlugin: (id: string, host?: string) => request<ExtraChange>(`${plugin(id)}${query({ host })}`, { method: 'DELETE' }),
 };
