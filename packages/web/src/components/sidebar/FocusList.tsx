@@ -21,8 +21,8 @@ const EXPANDED_FOR_KEY = 'strado:focus-expanded-for';
 const ROW = 'flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 hover:bg-[rgb(var(--pane-edge)/0.05)]';
 // The open Focus's header: the same row, one line.
 const HEADER = 'flex min-w-0 flex-col rounded-md px-2 py-1';
-// The line drops from the chevron, as under a repo (LooseWorktrees).
-const GROUP = 'ml-[13px] border-l border-[rgb(var(--pane-edge)/0.1)] pl-2';
+// The line drops from the name's start, as under a repo (LooseWorktrees).
+const GROUP = 'ml-[11px] border-l border-[rgb(var(--pane-edge)/0.1)] pl-2';
 
 const icon = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 const Chevron = ({ open }: { open: boolean }) => (
@@ -73,7 +73,7 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
           const chevron = (
             <button type="button" aria-label={open ? `Fold ${f.name}` : `Show ${f.name}`} aria-expanded={open}
               onClick={(e) => { e.stopPropagation(); toggle(f.id); }}
-              className="-ml-0.5 flex h-5 w-4 shrink-0 items-center justify-center text-zinc-500 hover:text-zinc-200"><Chevron open={open} /></button>
+              className="flex h-5 w-4 shrink-0 items-center justify-center text-zinc-500 hover:text-zinc-200"><Chevron open={open} /></button>
           );
           return (
             // Its spacing is the same folded or not: the panel carries its own gaps, so
@@ -86,26 +86,26 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
                   onClick={renaming !== f.id ? () => toggle(f.id) : undefined}
                   className={`${HEADER} group cursor-pointer hover:bg-[rgb(var(--pane-edge)/0.05)]`}>
                   <div className="flex h-6 min-w-0 items-center gap-1.5">
-                    {chevron}
                     {renaming === f.id ? (
                       <RenameField name={f.name} onDone={(name) => { setRenaming(null); if (name && name !== f.name) onRename(f.id, name); }} />
                     ) : (
-                      <h3 aria-current="true" title={`${f.name}${hint}`} className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-100">
+                      <h3 aria-current="true" title={`${f.name}${hint}`} className="min-w-0 truncate text-[13px] font-medium text-zinc-100">
                         {/* The row's keyboard handle: Enter/Space click it, and the click is the row's. */}
                         <button type="button" aria-expanded={open} className="max-w-full truncate text-left">{f.name}</button>
                       </h3>
                     )}
+                    {renaming !== f.id && <>{chevron}<span className="flex-1" /></>}
                     <Menu label={`${f.name} actions`} alwaysVisible
                       items={[{ text: 'Rename', onClick: () => setRenaming(f.id) }, ...menuFor(f)]} />
                   </div>
                 </div>
               ) : (
-                <div className={`${ROW} group`}>
+                <div className={`${ROW} group cursor-pointer`} onClick={() => onOpen(f.id)}>
+                  {/* The row's keyboard handle; the click is the row's. */}
+                  <button type="button" title={`Switch to ${f.name}${hint}`} aria-label={`Switch to ${f.name}`}
+                    className="min-w-0 truncate text-left text-[13px] font-medium text-zinc-400">{f.name}</button>
                   {chevron}
-                  <button type="button" onClick={() => onOpen(f.id)} title={`Switch to ${f.name}${hint}`} aria-label={`Switch to ${f.name}`}
-                    className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left">
-                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-400">{f.name}</span>
-                  </button>
+                  <span className="flex-1" />
                   {/* On hover, the same ⋯ as the open Focus's; each item switches to this one first. */}
                   <Menu label={`${f.name} actions`}
                     items={[{ text: 'Rename', onClick: () => { onOpen(f.id); setRenaming(f.id); } }, ...menuFor(f)]} />

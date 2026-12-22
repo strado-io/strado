@@ -110,6 +110,10 @@ describe('sidebar chrome', () => {
     expect(more.className).toMatch(/opacity-0.*group-hover:opacity-100/);
     expect(row.className.split(/\s+/)).toContain('group');
     expect(within(row).getByText('Other').className).toMatch(/text-\[13px\].*font-medium/);
+    // The chevron follows the name, on every row.
+    for (const [name, chevron] of [['Switch to Other', 'Show Other'], ['Open one', 'Fold Open one']] as const) {
+      expect(screen.getByRole('button', { name }).compareDocumentPosition(screen.getByRole('button', { name: chevron })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
     // The open Focus's header uses the same row; its contents are grouped.
     const header = screen.getByTestId('focus-header');
     expect(header).toContainElement(screen.getByRole('heading', { name: 'Open one' }));
