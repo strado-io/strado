@@ -1,3 +1,4 @@
+import { useId } from 'react';
 // Brand/action glyphs used by the terminal hub menus.
 
 export function ClaudeIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
@@ -34,13 +35,17 @@ export function PiIcon({ className = '', size = 14 }: { className?: string; size
   );
 }
 
-/** Antigravity: our own mark, a weight that floats over its shadow. */
+const ANTIGRAVITY_COLOURS = 'data:image/png;base64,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';
+
+/** Antigravity's own logo: its colours (a small picture) cut to its arch. */
 export function AntigravityIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
+  const clip = useId(); // several are on screen at once
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width={size} height={size} className={`fill-current ${className}`} aria-hidden="true">
-      <circle cx="12" cy="7.5" r="5.5" />
-      <rect x="4" y="16" width="16" height="2.4" rx="1.2" />
-      <rect x="8" y="20.4" width="8" height="2.4" rx="1.2" opacity="0.45" />
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="10 10 92 92" width={size} height={size} className={className} aria-hidden="true">
+      <clipPath id={clip}>
+        <path d="M89.754 92.75c4.667 3.5 11.667 1.167 5.25-5.25-19.25-18.667-15.167-70-39.083-70-23.917 0-19.834 51.333-39.084 70-7 7 .584 8.75 5.25 5.25C40.171 80.5 39.004 58.917 55.921 58.917c16.916 0 15.75 21.583 33.833 33.833Z" />
+      </clipPath>
+      <image x="14" y="17" width="84" height="78" preserveAspectRatio="none" clipPath={`url(#${clip})`} href={ANTIGRAVITY_COLOURS} />
     </svg>
   );
 }
