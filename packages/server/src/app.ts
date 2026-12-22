@@ -810,6 +810,10 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   // remote host, rather than building a second relay client.
   const { registerAgentConfigRoutes } = await import('./routes/agentConfig.js');
   await registerAgentConfigRoutes(app, { runnerFetch });
+  const { registerAgentSkillsRoutes } = await import('./routes/agentSkills.js');
+  await registerAgentSkillsRoutes(app, { runnerFetch });
+  const { registerAgentExtrasRoutes } = await import('./routes/agentExtras.js');
+  await registerAgentExtrasRoutes(app, { runnerFetch });
   const { registerCodexStatusRoutes } = await import('./routes/codexStatus.js');
   await registerCodexStatusRoutes(app);
   const { registerOpencodeStatusRoutes } = await import('./routes/opencodeStatus.js');

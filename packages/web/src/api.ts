@@ -31,7 +31,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 /** Opt out with `timeoutMs: 0` for calls that are legitimately unbounded (git clone). */
 type RequestOpts = { timeoutMs?: number };
 
-async function request<T>(url: string, init?: RequestInit, opts?: RequestOpts): Promise<T> {
+export async function request<T>(url: string, init?: RequestInit, opts?: RequestOpts): Promise<T> {
   const headers: Record<string, string> = { ...((init?.headers as Record<string, string>) ?? {}) };
   if (init?.body != null) headers['content-type'] = 'application/json';
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;

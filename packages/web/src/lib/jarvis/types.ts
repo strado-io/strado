@@ -36,7 +36,7 @@ export const ACTION_IDS = [
 export const APP_PAGES = ['home', 'reviews', 'usage'] as const;
 export type AppPage = (typeof APP_PAGES)[number];
 /** Settings sections (SettingsPage's SettingsSection). */
-export const SETTINGS_SECTIONS = ['profile', 'organization', 'appearance', 'workspaces', 'projects', 'agents', 'runners', 'integrations', 'jira', 'linear', 'gitlab', 'github', 'privacy', 'commandbox'] as const;
+export const SETTINGS_SECTIONS = ['profile', 'organization', 'appearance', 'workspaces', 'projects', 'agents', 'skills', 'runners', 'integrations', 'jira', 'linear', 'gitlab', 'github', 'privacy', 'commandbox'] as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number];
 /** The plain settings the box may change, and the values each takes (null = free text). */
 export const SETTINGS: Record<string, { section: SettingsSectionId; label: string; values: readonly string[] | null; max?: number }> = {

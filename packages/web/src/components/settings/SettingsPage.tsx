@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AccountSection } from './AccountSection';
 import { AgentsSection } from './agents/AgentsSection';
+import { SkillsSection } from './skills/SkillsSection';
 import { AppearanceSection } from './AppearanceSection';
 import { IntegrationsSection, type IntegrationId } from './IntegrationsSection';
 import { OrganizationSection } from './OrganizationSection';
@@ -16,7 +17,7 @@ import type { HostTab } from '../hosts/HostDetails';
 import { useEntitlements } from '../../hooks/entitlements';
 import type { Feature } from '../../api';
 
-export type SettingsSection = 'profile' | 'organization' | 'appearance' | 'workspaces' | 'projects' | 'agents' | 'editor' | 'languageServers' | 'runners' | 'integrations' | IntegrationId | 'privacy' | 'commandbox';
+export type SettingsSection = 'profile' | 'organization' | 'appearance' | 'workspaces' | 'projects' | 'agents' | 'skills' | 'editor' | 'languageServers' | 'runners' | 'integrations' | IntegrationId | 'privacy' | 'commandbox';
 
 type NavItem = { id: SettingsSection; label: string };
 type NavGroup = { title: string; items: NavItem[] };
@@ -71,6 +72,9 @@ function SettingsNavIcon({ id }: { id: SettingsSection | 'feedback' }) {
   if (id === 'agents') {
     return <svg {...props}><rect x="4" y="7" width="16" height="13" rx="3" /><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6" /></svg>;
   }
+  if (id === 'skills') {
+    return <svg {...props}><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3ZM19 16v5M16.5 18.5h5" /></svg>;
+  }
   if (id === 'editor') {
     return <svg {...props}><path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z" /></svg>;
   }
@@ -119,7 +123,7 @@ const GROUPS: NavGroup[] = [
     title: 'Workspace',
     items: [{ id: 'workspaces', label: 'Workspaces' }, { id: 'projects', label: 'Projects' }],
   },
-  { title: 'Agents', items: [{ id: 'agents', label: 'Coding agents' }] },
+  { title: 'Agents', items: [{ id: 'agents', label: 'Coding agents' }, { id: 'skills', label: 'Skills' }] },
   { title: 'Files', items: [{ id: 'editor', label: 'Editor' }, { id: 'languageServers', label: 'Language servers' }] },
   { title: 'Infrastructure', items: [{ id: 'runners', label: 'Runners' }] },
   { title: 'Connections', items: [{ id: 'integrations', label: 'Integrations' }] },
@@ -203,6 +207,7 @@ export function SettingsPage({
   const query = search.trim().toLowerCase();
   const keywords: Partial<Record<SettingsSection, string>> = {
     agents: 'mcp skills plugins permissions hooks models coding agents',
+    skills: 'hooks plugins slash commands coding agents claude codex opencode pi',
     integrations: 'github gitlab jira linear connections',
     appearance: 'theme font colors',
     profile: 'account name license',
@@ -310,6 +315,7 @@ export function SettingsPage({
             {active === 'workspaces' && <WorkspaceManagementSection />}
             {active === 'projects' && (projects ? <ProjectsSection {...projects} initial={project} /> : <p className="text-sm text-zinc-500">No workspace open.</p>)}
             {active === 'agents' && <AgentsSection />}
+            {active === 'skills' && <SkillsSection />}
             {active === 'editor' && <EditorSection />}
             {active === 'languageServers' && <LanguageServersSection install={lspInstall} />}
             {active === 'runners' && (locked('runners') ? <ProUpsell name="Runners" /> : <RunnersPanel initialHost={host} />)}
