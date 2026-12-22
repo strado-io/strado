@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { editFileGuarded } from '../../src/services/agentConfig/engine';
 import { claudeMcpEntry, installClaudeMcp } from '../../src/services/claudeMcp';
 
 let tmp: string; let file: string;
@@ -72,6 +73,17 @@ describe('installClaudeMcp', () => {
     await Promise.all([installClaudeMcp('/w/a', { file }), installClaudeMcp('/w/b', { file }), installClaudeMcp('/w/c', { file })]);
     const after = await read();
     expect(Object.keys(after.projects).sort()).toEqual(['/w/a', '/w/b', '/w/c', '/w/one']);
+  });
+
+  it('takes turns with a change made in Settings, so neither is lost', async () => {
+    await fs.writeFile(file, '{}');
+    await Promise.all(Array.from({ length: 8 }, (_, i) => [
+      installClaudeMcp(`/w/${i}`, { file }),
+      editFileGuarded(file, (text) => { const j = JSON.parse(text!); j.mcpServers = { ...j.mcpServers, [`s${i}`]: { command: 'x' } }; return JSON.stringify(j); }),
+    ]).flat());
+    const after = await read();
+    expect(Object.keys(after.projects)).toHaveLength(8);
+    expect(Object.keys(after.mcpServers)).toHaveLength(8);
   });
 
   it('honours STRADO_CLAUDE_JSON when no file option is given', async () => {

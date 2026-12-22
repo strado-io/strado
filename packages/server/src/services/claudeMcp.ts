@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { resolveWriteTarget, withFileLock } from './agentConfig/engine.js';
 import { hooksDir } from './claudeHooks.js';
 
 /** The one MCP server Strado registers for Claude: `strado`, spawned from the
@@ -23,8 +24,8 @@ function defaultFile(): string {
 }
 
 // ~/.claude.json is one shared file: two tabs opening at once must not
-// interleave their read-modify-write. A module-level chain serialises them.
-let chain: Promise<unknown> = Promise.resolve();
+// interleave their read-modify-write, nor may a change made in Settings, so
+// they take turns on the lock Settings writes it under.
 
 /** Register the `strado` MCP server for `worktreePath` in Claude Code's
  * project-local scope, and drop Strado's old global `strado-preview` entry
@@ -47,9 +48,9 @@ export function installClaudeMcp(worktreePath: string, opts: { file?: string } =
 
 /** One serialized read-modify-write of ~/.claude.json: `mutate` edits the
  * parsed root in place; nothing else in the file changes. */
-function editClaudeJson(mutate: (root: Json) => void, opts: { file?: string }): Promise<'written' | 'unchanged' | 'skipped'> {
+async function editClaudeJson(mutate: (root: Json) => void, opts: { file?: string }): Promise<'written' | 'unchanged' | 'skipped'> {
+  const file = opts.file ?? defaultFile();
   const run = async (): Promise<'written' | 'unchanged' | 'skipped'> => {
-    const file = opts.file ?? defaultFile();
     let raw: string | null = null;
     try { raw = await fsp.readFile(file, 'utf8'); } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; }
     let root: Json;
@@ -94,7 +95,5 @@ function editClaudeJson(mutate: (root: Json) => void, opts: { file?: string }): 
     }
     return 'written';
   };
-  const next = chain.then(run, run);
-  chain = next.catch(() => undefined);
-  return next;
+  return withFileLock(await resolveWriteTarget(file).catch(() => file), run);
 }

@@ -110,7 +110,8 @@ export async function readSurfaces(
 // text, and the second write would drop the first one's key.
 const locks = new Map<string, Promise<unknown>>();
 
-function withFileLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
+/** For a writer with its own way of writing (claudeMcp.ts). `file` comes from `resolveWriteTarget`. */
+export function withFileLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
   const prev = locks.get(file) ?? Promise.resolve();
   const next = prev.then(fn, fn);
   locks.set(file, next.catch(() => undefined));
