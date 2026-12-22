@@ -13,10 +13,9 @@ import type { AddRepoAnchor } from '../Sidebar';
 import { cardLines, worktreeLabel } from './labels';
 import { WorktreeCard } from './WorktreeCard';
 import { SessionAvatarStack } from './sessionAvatars';
-import { readWorktreeLru } from '../../lib/worktreeLru';
 import { ticketRef, useTickets } from '../../hooks/tickets';
 import { WorktreeRowItem, type OpenWorktree, type WorktreeRowItemProps } from './WorktreeRowItem';
-import { HoverActions, Menu, MenuPopover, MergeRequestBadge, agentWaiting, agentWorking, diffBadge, isRunning, type MenuItem } from './rowBits';
+import { HoverActions, Menu, MenuPopover, MergeRequestBadge, agentWaiting, agentWorking, isRunning, type MenuItem } from './rowBits';
 import { useFocuses } from '../../hooks/useFocuses';
 import { NEW_FOCUS_EVENT } from '../../hooks/focusShortcut';
 import { FocusList, type FocusFilter } from './FocusList';
@@ -29,7 +28,6 @@ import { createJarvisServerPort } from '../../lib/jarvis/serverPort';
 import { AddWorktreesDialog } from '../focus/AddWorktreesDialog';
 import { AddToFocusDialog } from '../focus/AddToFocusDialog';
 export { BranchIcon, RepoIcon, type MenuItem } from './rowBits';
-import { shortRelativeTime } from '../../lib/relativeTime';
 import { localPinId, remotePinId } from './pinIds';
 
 /** Waiting outranks working: it is the one that needs the person. */
@@ -139,8 +137,6 @@ rowProps: DragProps;
       <WorktreeCard
         repo={repoName ? { id: w.localRepoId ?? repoName, name: repoName } : null}
         title={label}
-        subtitle={w.name !== label ? w.name : ''}
-        time={shortRelativeTime(readWorktreeLru()[w.path])}
         active={activeRow}
         muted={!reachable}
         onOpen={open}
@@ -235,8 +231,6 @@ export function SidebarBody({
     e.stopPropagation(); // a row's menu, not the blank-space one below
     setContextMenu({ x: e.clientX, y: e.clientY, items });
   };
-  // Last-opened times for the cards; the same map ⌘K ranks by.
-  const lru = readWorktreeLru();
   // Ticket summaries the Dashboard polls for every row: a card with no name of its own borrows its ticket's.
   const tickets = useTickets();
   const browserTabs = useBrowserTabs();
@@ -334,7 +328,7 @@ export function SidebarBody({
     ];
     const ticketId = w.meta?.ticketId?.trim();
     const issue = ticketId ? tickets.issues[ticketRef(w.meta?.ticketProvider, ticketId)] : undefined;
-    const { title, subtitle } = cardLines(w, repoName, { ticketSummary: issue?.summary, prTitle: mr?.title });
+    const { title } = cardLines(w, repoName, { ticketSummary: issue?.summary, prTitle: mr?.title });
     const repo = repos.find((r) => r.id === w.repoId);
     return (
       <SidebarRow
@@ -357,8 +351,6 @@ export function SidebarBody({
         <WorktreeCard
           repo={f && repo ? { id: repo.id, name: repo.name } : null}
           title={title}
-          subtitle={subtitle}
-          time={shortRelativeTime(lru[w.path])}
           active={activeRow}
           onOpen={() => open(w)}
           label={worktreeLabel(w)}
@@ -367,7 +359,6 @@ export function SidebarBody({
           meta={(
             <>
               {mr && <MergeRequestBadge worktree={w} mr={mr} onOpen={onOpenMr} testIdSuffix={testIdSuffix} showNumber />}
-              {diffBadge(w, testIdSuffix)}
               {isRunning(w) && (
                 <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center" title="running">
                   <span
@@ -501,7 +492,7 @@ export function SidebarBody({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-1.5">{rows}</div>
+                  <div className="flex flex-col gap-px">{rows}</div>
                 )}
               </section>
             );

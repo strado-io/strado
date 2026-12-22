@@ -125,15 +125,6 @@ describe('SidebarBody: the active Focus', () => {
     expect(within(screen.getByRole('region', { name: 'Focus' })).getByRole('button', { name: 'fx-412' })).toBeInTheDocument();
   });
 
-  it('dates a card by when it was last opened here', () => {
-    localStorage.setItem('strado:worktree-lru', JSON.stringify({ '/r2/other': Date.now() - 2 * 60 * 60 * 1000 }));
-    withFocus('local:/r2/other');
-    render(<SidebarBody {...props()} />);
-    const card = inFocusCards().getByRole('button', { name: 'fx-412' }).closest('.group') as HTMLElement;
-    expect(within(card).getByText('2h')).toBeInTheDocument();
-    expect(within(card).getAllByText('fx-412')).toHaveLength(1); // the branch line repeating the title is hidden
-  });
-
   it('titles a card from its ticket summary, else its PR title, when the worktree has no title of its own', () => {
     const ticketed = { ...wt('/r2/other', 'r2'), branch: 'FD-9-login', meta: { ticketId: 'FD-9', ticketProvider: 'jira' } } as Worktree;
     const pr = { ...wt('/r1/wt', 'r1'), branch: 'feat/x' } as Worktree;
@@ -561,6 +552,14 @@ describe('SidebarBody: worktrees in no Focus', () => {
     expect(focusMock.activate).not.toHaveBeenCalled();
   });
 
+  it('one kind of row everywhere, on a line under its heading; the repo is named only in a Focus', () => {
+    withFocus('local:/r1/wt');
+    render(<SidebarBody {...props({ worktrees: three })} />);
+    expect(row('feat/a').closest('[data-testid="loose-rows"]')).toHaveClass('border-l');
+    expect(row('feat/a')).toHaveTextContent(/^feat\/a$/);
+    expect(row('fx-412')).toHaveTextContent(/^fx-412api$/);
+  });
+
   it('with Focuses, only what none of them holds is listed below, under its repo; a repo with nothing left is not', () => {
     withFocus('local:/r1/wt', 'local:/r2/wt');
     render(<SidebarBody {...props({ worktrees: three })} />);
@@ -570,18 +569,18 @@ describe('SidebarBody: worktrees in no Focus', () => {
     expect(within(loose()).queryByRole('button', { name: 'feat/a' })).toBeNull();
   });
 
-  it('a repo folds and stays folded; many rows start folded with their count, but the open worktree\'s repo', () => {
+  it('a repo folds and stays folded; many rows start folded, but the open worktree\'s repo', () => {
     const { unmount } = render(<SidebarBody {...props({ worktrees: three })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Fold web' }));
     unmount();
     const again = render(<SidebarBody {...props({ worktrees: three })} />);
     expect(screen.queryByRole('button', { name: 'feat/a' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Show web' })).toHaveTextContent('2');
+    expect(screen.getByRole('button', { name: 'Show web' })).toHaveTextContent(/^web$/);
     again.unmount();
     localStorage.clear();
     const many = [...Array.from({ length: 13 }, (_, i) => ({ ...wt(`/r2/m${i}`, 'r2'), branch: `m${i}` }) as Worktree), wt('/r1/wt', 'r1')];
     render(<SidebarBody {...props({ worktrees: many, activeWorktreePath: '/r1/wt' })} />);
-    expect(screen.getByRole('button', { name: 'Show web' })).toHaveTextContent('13');
+    expect(screen.getByRole('button', { name: 'Show web' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: 'fx-412' })).toBeInTheDocument();
   });
 

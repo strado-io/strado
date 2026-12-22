@@ -16,12 +16,13 @@ const EXPANDED_KEY = 'strado:focus-expanded';
 const EXPANDED_FOR_KEY = 'strado:focus-expanded-for';
 
 // A Focus row is a heading: flat, a hover tint only (the theme's edge colour,
-// so white on dark and black on light). The open Focus's contents sit in one
-// very quiet panel under it.
+// so white on dark and black on light). Its worktrees hang
+// under it on a line.
 const ROW = 'flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 hover:bg-[rgb(var(--pane-edge)/0.05)]';
 // The open Focus's header: the same row, one line.
 const HEADER = 'flex min-w-0 flex-col rounded-md px-2 py-1';
-const GROUP = 'flex flex-col gap-1.5 rounded-xl bg-[rgb(var(--pane-edge)/0.02)] p-1.5 ring-1 ring-[rgb(var(--pane-edge)/0.05)]';
+// The line drops from the chevron, as under a repo (LooseWorktrees).
+const GROUP = 'ml-[13px] border-l border-[rgb(var(--pane-edge)/0.1)] pl-2';
 
 const icon = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 const Chevron = ({ open }: { open: boolean }) => (

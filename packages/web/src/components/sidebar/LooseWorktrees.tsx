@@ -5,7 +5,6 @@ import { useState } from 'react';
 import type { RepoConfig } from '../../types';
 import { PlusIcon } from '../hub/icons';
 import { Menu, type MenuItem } from './rowBits';
-import { repoAccent } from './WorktreeCard';
 
 const OPEN_KEY = 'strado:loose-repos-open';
 /** More loose rows than this in the space: repos start folded. */
@@ -49,9 +48,7 @@ export function LooseWorktrees({ groups, heading, forceOpen, onNewWorktree, menu
                 className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-zinc-500">
                 <svg viewBox="0 0 24 24" width={12} height={12} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden
                   className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}><path d="m9 18 6-6-6-6" /></svg>
-                <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full opacity-80 ${repoAccent(g.id)}`} />
-                <span className={`min-w-0 truncate text-[13px] font-medium ${g.hasActive ? 'text-zinc-200' : 'text-zinc-400'}`}>{g.name}</span>
-                {!open && g.rows.length > 0 && <span className="shrink-0 text-[11px] tabular-nums text-zinc-600">{g.rows.length}</span>}
+                <span className={`min-w-0 truncate text-[13px] font-medium text-zinc-200`}>{g.name}</span>
               </button>
               {g.repo && (
                 <>
@@ -63,7 +60,10 @@ export function LooseWorktrees({ groups, heading, forceOpen, onNewWorktree, menu
                 </>
               )}
             </div>
-            {open && g.rows.length > 0 && <div className="flex flex-col gap-1.5 px-px pb-2 pt-0.5">{g.rows}</div>}
+            {open && g.rows.length > 0 && (
+              // The line drops from the chevron: these belong to that repo.
+              <div data-testid="loose-rows" className="mb-2 ml-[13px] flex flex-col gap-px border-l border-[rgb(var(--pane-edge)/0.1)] pl-2">{g.rows}</div>
+            )}
           </div>
         );
       })}

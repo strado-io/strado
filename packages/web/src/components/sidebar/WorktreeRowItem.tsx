@@ -63,9 +63,7 @@ export type WorktreeRowItemProps = {
   runnerName?: string;
   /** Right-click on the row; the hover card closes first. */
   onContextMenu?: (e: React.MouseEvent) => void;
-  /** Given, the row draws itself as a glass card: resting cards are the pane
-   * glass (solid pane fill, hairline edge, top highlight), the open one the
-   * raised .glass-pill (like the active tab). */
+  /** Given, the row tints itself: on hover, and clearly while it is the open one. */
   active?: boolean;
   /** Picked with ⌘-click, to act on several at once. */
   picked?: boolean;
@@ -82,13 +80,9 @@ export type WorktreeRowItemProps = {
 export function WorktreeRowItem({
   worktree, chips, mr, onOpen, onOpenMr, onOpenDiff, onOpenInEditor, editorLabel, onSettings, children, className, runnerName, onContextMenu, active, waiting, picked, onPick, drag, drop,
 }: WorktreeRowItemProps) {
-  // Theme colours only: the pane glass and the edge colour (--pane-edge) both
-  // have light-theme values, so the card holds on every preset.
+  // Theme colours only (--pane-edge has a light-theme value), so the row holds on every preset.
   const look = active === undefined ? ''
-    : `rounded-xl border transition-colors ${active
-      // The open card has to read at a glance: a clearly lighter sheet and edge (theme-aware via --pane-edge).
-      ? 'glass-pill !border-[rgb(var(--pane-edge)/0.34)] !bg-[rgb(var(--pane-edge)/0.12)]'
-      : 'glass pane-card hover:border-[rgb(var(--pane-edge)/0.12)]'} `;
+    : `rounded-md transition-colors ${active ? 'bg-[rgb(var(--pane-edge)/0.12)]' : 'hover:bg-[rgb(var(--pane-edge)/0.05)]'} `;
   const hover = useRowHoverCard();
   const dismiss = useMemo(() => ({ close: hover.close }), [hover.close]);
   // The card floats over the hub, where a native Browser view would otherwise

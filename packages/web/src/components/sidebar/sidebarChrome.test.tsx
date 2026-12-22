@@ -95,7 +95,7 @@ describe('sidebar chrome', () => {
     expect(screen.getByRole('heading', { name: 'test 2' })).toBeInTheDocument();
   });
 
-  it('Focus rows are headings, not cards: flat with a theme-aware hover tint; the open one\'s contents sit in one quiet group', () => {
+  it('Focus rows are headings, not cards: flat with a theme-aware hover tint; the open one\'s contents hang under it on a line', () => {
     const f = (id: string, name: string, at: string) => ({ id, name, members: [], createdAt: 't', lastActiveAt: at });
     sessionStorage.setItem('strado:focus-expanded', JSON.stringify(['a']));
     render(<FocusList focuses={[f('a', 'Open one', '2026-03-01'), f('b', 'Other', '2026-02-01')]} activeId="a" menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>
@@ -110,14 +110,15 @@ describe('sidebar chrome', () => {
     expect(more.className).toMatch(/opacity-0.*group-hover:opacity-100/);
     expect(row.className.split(/\s+/)).toContain('group');
     expect(within(row).getByText('Other').className).toMatch(/text-\[13px\].*font-medium/);
-    // The open Focus's header uses the same row; its contents are grouped, no accent line.
+    // The open Focus's header uses the same row; its contents are grouped.
     const header = screen.getByTestId('focus-header');
     expect(header).toContainElement(screen.getByRole('heading', { name: 'Open one' }));
     expect(header.className.split(/\s+/)).toEqual(expect.arrayContaining(['px-2', 'rounded-md']));
     const group = screen.getByTestId('focus-group');
     expect(group).toContainElement(screen.getByTestId('cards'));
-    for (const cls of ['rounded-xl', 'p-1.5', 'gap-1.5', 'ring-1', 'bg-[rgb(var(--pane-edge)/0.02)]', 'ring-[rgb(var(--pane-edge)/0.05)]']) expect(group.className.split(/\s+/)).toContain(cls);
-    expect(group.className).not.toMatch(/border-l/);
+    // Hanging on a line under the heading, as worktrees do under a repo; no box.
+    expect(group.className.split(/\s+/)).toEqual(expect.arrayContaining(['border-l', 'pl-2']));
+    expect(group.className).not.toMatch(/ring-|bg-/);
     // A gap between the open group and the rows below, inside the panel; the rows stack tightly.
     expect(group.parentElement!.className.split(/\s+/)).toContain('pb-2');
     expect(row.parentElement!.parentElement!.className.split(/\s+/)).toContain('gap-0.5');
