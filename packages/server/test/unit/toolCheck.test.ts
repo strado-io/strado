@@ -46,6 +46,13 @@ describe('checkTools', () => {
     expect(pi!.label).toBe('Pi');
   });
 
+  it('Antigravity is looked for where its installer puts it, and the hint is Google’s own command', async () => {
+    withShell((await fakeShell('case "$3" in *.local/bin/agy*) echo 1.6.2;; *) exit 1;; esac')).shell);
+    expect(await checkTool('antigravity')).toMatchObject({ label: 'Antigravity', found: true, version: '1.6.2', optional: true, installable: false, hint: null });
+    withShell((await fakeShell('exit 1')).shell);
+    expect((await checkTool('antigravity'))!.hint).toBe('Antigravity needs to be installed to use: curl -fsSL https://antigravity.google/cli/install.sh | bash');
+  });
+
   // The probe has to measure the same shell the terminal routes launch agents
   // in (`defaultShell() -l -c`). A plain `-c` reads a different profile, which
   // is how a working pi ended up reported as missing.

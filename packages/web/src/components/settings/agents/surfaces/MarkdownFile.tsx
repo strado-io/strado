@@ -29,7 +29,7 @@ export function MarkdownFile({ surface, onStage }: SurfaceProps) {
         must set to something). Offering a Reset button that always fails on
         Save is exactly the "always-400s" anti-pattern this same review pass
         fixed for the Skills panel — so only "Override here" applies here;
-        "set here" still shows, just without a Reset action beside it.
+        no Reset action shows.
       */}
       <InheritedBadge surface={surface} overridden={overridden} onOverride={activate} />
       <textarea

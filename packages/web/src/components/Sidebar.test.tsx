@@ -196,7 +196,7 @@ describe('Sidebar tree', () => {
     expect(screen.queryByRole('status', { name: 'agent working' })).toBeNull();
   });
 
-  it('the selected row is the raised glass pill; cards carry their own session faces, not the board\'s stack', () => {
+  it('the selected row is tinted; what is open in a worktree is not on its row', () => {
     const withSession = { ...wt('/r1/FD-1', 'FD-1'), hasShellSession: true };
     const withoutSession = wt('/r1/FD-2', 'FD-2');
     wrap(
@@ -207,10 +207,9 @@ describe('Sidebar tree', () => {
     expect(screen.queryByTestId(`session-stack-${withSession.path}`)).toBeNull();
     expect(screen.queryByTestId(`session-stack-${withoutSession.path}`)).toBeNull();
     const selectedRow = screen.getByRole('button', { name: 'FD-1' }).closest('.group');
-    expect(selectedRow).toHaveClass('glass-pill');
+    expect(selectedRow).toHaveClass('bg-[rgb(var(--pane-edge)/0.12)]');
     expect(selectedRow).not.toHaveClass('ring-1');
-    expect(screen.getByTestId(`card-sessions-${withSession.path}`)).toBeInTheDocument();
-    expect(screen.queryByTestId(`card-sessions-${withoutSession.path}`)).toBeNull();
+    expect(document.querySelector('[data-session-avatar]')).toBeNull();
   });
 
   it('shows worktree children with a running dot when the repo is expanded', () => {
@@ -228,20 +227,13 @@ describe('Sidebar tree', () => {
     expect(screen.getByTestId('run-dot-/r1/FD-1')).toBeInTheDocument();
   });
 
-  it('shows +adds −dels on a worktree row with uncommitted changes', () => {
-    const dirty = wt('/r1/FD-1', 'FD-1', 'idle', { additions: 42, deletions: 7, files: 3 });
-    wrap(<Sidebar {...base} worktrees={[dirty, wt('/r1/FD-2', 'FD-2')]} />);
-    const badge = screen.getByTestId('diff-/r1/FD-1');
-    expect(badge).toHaveTextContent('+42');
-    expect(badge).toHaveTextContent('-7');
-    // a clean worktree stays quiet
+  it('a row shows its uncommitted changes; a clean one stays quiet', () => {
+    wrap(<Sidebar {...base} worktrees={[
+      wt('/r1/FD-1', 'FD-1', 'idle', { additions: 42, deletions: 7, files: 3 }),
+      wt('/r1/FD-2', 'FD-2', 'idle', { additions: 0, deletions: 0, files: 0 }),
+    ]} />);
+    expect(screen.getByTestId('diff-/r1/FD-1')).toHaveTextContent('+42-7');
     expect(screen.queryByTestId('diff-/r1/FD-2')).toBeNull();
-  });
-
-  it('shows no diff badge when the worktree has stats but nothing changed', () => {
-    const clean = wt('/r1/FD-1', 'FD-1', 'idle', { additions: 0, deletions: 0, files: 0 });
-    wrap(<Sidebar {...base} worktrees={[clean]} />);
-    expect(screen.queryByTestId('diff-/r1/FD-1')).toBeNull();
   });
 
   it('uses the PR state as the leading worktree icon and keeps checks in its hover card', () => {
@@ -265,7 +257,6 @@ describe('Sidebar tree', () => {
     ]]));
     wrap(<Sidebar {...base} worktrees={[dirty]}
       onOpenMr={onOpenMr} onOpenWorktree={onOpenWorktree} />);
-    expect(screen.getByTestId(`diff-${dirty.path}`)).toHaveTextContent('+12-3');
     const badge = screen.getByTestId(`pr-status-${dirty.path}`);
     expect(badge).not.toHaveTextContent('PR Open');
     expect(badge).not.toHaveTextContent('✓');
@@ -283,15 +274,11 @@ describe('Sidebar tree', () => {
     expect(onOpenWorktree).not.toHaveBeenCalled();
   });
 
-  it('lays a worktree out as a card: name, then repo · branch, no PR icon without a PR', () => {
+  it('in a Focus a row names its repo, with no PR icon without a PR', () => {
     wrap(<Sidebar {...base} worktrees={[wt('/r1/FD-1', 'FD-1')]} />);
-    const card = screen.getByRole('button', { name: 'FD-1' }).closest('.group') as HTMLElement;
-    expect(within(card).getByText('Repo One')).toBeInTheDocument();
-    // At rest the name is zinc-200; the open worktree's is brighter still.
-    expect(within(card).getByRole('button', { name: 'FD-1' })).toHaveClass('text-zinc-200');
-    expect(within(card).getByText('feat/x')).toHaveClass('font-mono');
-    expect(card.querySelector('[data-testid^="pr-status-"]')).toBeNull();
-    expect(card.querySelector('[data-worktree-icon="branch"]')).toBeNull();
+    const row = screen.getByRole('button', { name: 'FD-1' }).closest('.group') as HTMLElement;
+    expect(within(row).getByText('Repo One')).toBeInTheDocument();
+    expect(row.querySelector('[data-testid^="pr-status-"]')).toBeNull();
   });
 
   it('uses the merge icon for a merged PR', () => {

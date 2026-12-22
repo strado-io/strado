@@ -28,6 +28,7 @@ const PROBES: Record<string, string | undefined> = {
   '/api/codex/': '/api/codex/status',
   '/api/opencode/': '/api/opencode/status',
   '/api/pi/': '/api/pi/status',
+  '/api/antigravity/': '/api/antigravity/status',
   '/api/intercom/hook': '/api/intercom/hook',
   '/api/intercom/hook/confirm': '/api/intercom/hook/confirm',
   '/api/intercom/hook/permission': '/api/intercom/hook/permission',

@@ -63,7 +63,7 @@ export function appTools(env = process.env) {
       inputSchema: {
         type: 'object',
         properties: {
-          mode: { type: 'string', enum: ['shell', 'claude', 'codex', 'opencode', 'pi'] },
+          mode: { type: 'string', enum: ['shell', 'claude', 'codex', 'opencode', 'pi', 'antigravity'] },
           command: { type: 'string', description: 'shell only: one line to run once the shell is ready' },
           prompt: { type: 'string', description: 'agent only: first prompt, typed into the new agent once it is ready' },
           worktree: { type: 'string', description: 'absolute worktree path; default: your worktree' },

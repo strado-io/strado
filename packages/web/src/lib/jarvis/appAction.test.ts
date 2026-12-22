@@ -85,4 +85,11 @@ describe('runAppAction: one action from an agent, run like the ⌘K box runs it'
     expect(r).toEqual({ ok: true, text: 'Close Settings' });
     expect(closeSettings).toHaveBeenCalled();
   });
+
+  it('a tab it opens is marked as an agent’s, so it starts without the person’s launch flags', async () => {
+    const spawn = vi.fn(async (_input: unknown) => ({ tab: { worktreePath: '/w/fix', mode: 'claude' as const, sessionId: '2' } }));
+    const c = { ...ctx, currentWorktree: '/w/fix', worktrees: [{ path: '/w/fix', name: 'fix' }] } as unknown as ParseContext;
+    await runAppAction({ action: 'tab.open', args: { mode: 'claude' }, confirm: true }, { context: () => c, ports: () => ({ ...ports(), server: { spawn } as unknown as JarvisPorts['server'] }) });
+    expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ mode: 'claude', worktreePath: '/w/fix', byAgent: true }));
+  });
 });

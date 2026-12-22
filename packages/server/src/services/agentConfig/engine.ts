@@ -110,7 +110,8 @@ export async function readSurfaces(
 // text, and the second write would drop the first one's key.
 const locks = new Map<string, Promise<unknown>>();
 
-function withFileLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
+/** For a writer with its own way of writing (claudeMcp.ts). `file` comes from `resolveWriteTarget`. */
+export function withFileLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
   const prev = locks.get(file) ?? Promise.resolve();
   const next = prev.then(fn, fn);
   locks.set(file, next.catch(() => undefined));
@@ -286,6 +287,29 @@ async function commitWrite(file: string, text: string, worktree?: string): Promi
 // this is the one callers outside this module should reach for.
 export async function writeFileGuarded(file: string, text: string, worktree?: string): Promise<void> {
   return withFileLock(file, () => commitWrite(file, text, worktree));
+}
+
+// Read, edit and write one file under its lock, so a write that lands between
+// a caller's read and its own write is not lost. `file` comes from
+// `resolveWriteTarget`: the lock is by path. `edit` gets null for a missing
+// file and returns the new text, or null to leave it alone; if it throws,
+// nothing is written. Answers whether the file changed.
+export async function editFileGuarded(
+  file: string,
+  edit: (text: string | null) => string | null,
+  worktree?: string,
+): Promise<boolean> {
+  return withFileLock(file, async () => {
+    // Only "missing" reads as null: an unreadable file must not be replaced by a new one.
+    const text = await fsp.readFile(file, 'utf8').catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT') return null;
+      throw err;
+    });
+    const next = edit(text);
+    if (next === null || next === text) return false;
+    await commitWrite(file, next, worktree);
+    return true;
+  });
 }
 
 async function writeAtomic(file: string, text: string, mode: number): Promise<void> {

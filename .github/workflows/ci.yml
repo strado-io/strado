@@ -4,23 +4,44 @@ on:
   pull_request:
 
 jobs:
+  # On Linux: GitHub often has no Mac free, and a job that waits 15 minutes for
+  # one is cancelled, which reads as a failed test. package-mac still builds and
+  # starts the app on a Mac.
+  # In eight parts at once, about as long as the other jobs then take: the server's files run one by one (they start real
+  # daemons and servers), about 12 minutes in a single job.
   test:
-    runs-on: macos-15
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix: { part: [1, 2, 3, 4, 5, 6, 7, 8] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
+      # A user's shell can be zsh; the run-command tests use it.
+      - run: sudo apt-get update -q && sudo apt-get install -yq zsh
       - run: npm install
       - run: npm run build
       - run: npm run test -w packages/ptyd
+        if: matrix.part == 1
       - run: npm run test -w packages/relay
+        if: matrix.part == 1
       - run: npm run test -w packages/runner
+        if: matrix.part == 1
       # terminal.test.ts passes, then node-pty's native teardown aborts the
       # whole run (Napi::Error, exit 134) on GitHub's macOS runners — 4/4
       # crashes right after this file across runs. CI skips it; it runs in
       # every local suite, and packages/ptyd's own tests cover the pty core
       # here. Tracked in the node-pty teardown issue.
-      - run: npm run test -w packages/server -- --fileParallelism=false --exclude "**/terminal.test.ts"
+      - run: npm run test -w packages/server -- --fileParallelism=false --exclude "**/terminal.test.ts" --shard=${{ matrix.part }}/8
+
+  test-web:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install
       # Forks pool = a fresh process per test file. The web suite wedges when
       # a worker is reused across files (state accumulates — the stall point
       # moves with the pooling mode), so isolation is the fix, not ordering.

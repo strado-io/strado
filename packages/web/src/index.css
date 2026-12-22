@@ -430,6 +430,19 @@ body {
 }
 @media (prefers-reduced-motion: reduce) { .focus-panel, .focus-panel > * > * { transition: none; } }
 
+/* Worktrees under their Focus or repo, drawn as a tree: a line down from the
+   heading's chevron that curves off to each row and ends at the last. Each
+   row's piece of it is one shape (a mask, tinted once), so the line and its
+   curve join with no seam. Rows are its direct children, 28px tall, 1px apart. */
+.tree-rows { display: flex; flex-direction: column; gap: 1px; margin-left: 12px; padding-left: 16px; }
+.tree-rows > * { position: relative; }
+.tree-rows > *::before {
+  content: ''; position: absolute; pointer-events: none; left: -16px; top: -1px; width: 14px; height: 29px;
+  background: rgb(var(--pane-edge) / 0.3);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='29' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M.75 0V8.5A6.5 6.5 0 0 0 7.25 15H13M.75 0V29'/%3E%3C/svg%3E") no-repeat;
+}
+.tree-rows > *:last-child::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='29' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M.75 0V8.5A6.5 6.5 0 0 0 7.25 15H13'/%3E%3C/svg%3E"); }
+
 /* Electron: a top bar that moves the window (like a native title bar). Its
    controls must stay clickable, so everything you can press inside is carved
    out; the empty space between them is what you grab. */

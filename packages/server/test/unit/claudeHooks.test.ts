@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -32,10 +32,52 @@ describe('piExtensionPath', () => {
 
 describe('installOpencodePlugin', () => {
   it('writes the plugin into <worktree>/.opencode/plugin', async () => {
-    await installOpencodePlugin(dir);
+    await installOpencodePlugin(dir, false);
     const p = path.join(dir, '.opencode', 'plugin', 'strado-opencode-status.js');
     expect(fs.existsSync(p)).toBe(true);
     const body = await fsp.readFile(p, 'utf8');
     expect(body).toContain('/api/opencode/status');
+  });
+
+  it('gives OpenCode 1 functions only (it calls every export) and OpenCode 2 its default object', async () => {
+    const load = async (v2: boolean) => {
+      const at = path.join(dir, String(v2));
+      await installOpencodePlugin(at, v2);
+      const copy = path.join(at, 'plugin.mjs');
+      await fsp.copyFile(path.join(at, '.opencode', 'plugin', 'strado-opencode-status.js'), copy);
+      return await import(copy) as Record<string, unknown>;
+    };
+    const v1 = await load(false);
+    expect(Object.keys(v1)).toEqual(['StradoStatus']);
+    expect(typeof v1.StradoStatus).toBe('function');
+    expect((await load(true)).default).toEqual({ id: 'strado-status', setup: expect.any(Function) });
+  });
+
+  it('OpenCode 2: works from the first turn started to the last one ended, subagents included, as the first session', async () => {
+    const { default: plugin } = await import('../../hooks/strado-opencode-status.js');
+    const posts: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => { posts.push(JSON.parse(init.body)); }));
+    vi.stubEnv('STRADO_STATUS_PORT', '1'); vi.stubEnv('STRADO_WORKTREE', '/w'); vi.stubEnv('STRADO_SESSION_ID', '2');
+    vi.stubEnv('STRADO_SESSION_MODE', ''); vi.stubEnv('STRADO_SERVER_SOCKET', '');
+    try {
+      const at = (name: string, sessionID: string) => ({ type: `session.${name}`, data: { sessionID } });
+      const seen: number[] = [];
+      let finished = () => {};
+      const all = new Promise<void>((r) => { finished = r; });
+      const events = [
+        { type: 'agent.updated', data: {} }, { type: 'location.shutdown' },
+        at('execution.started', 'main'), at('execution.started', 'helper'), at('execution.succeeded', 'helper'), at('execution.interrupted', 'main'),
+        at('execution.succeeded', 'main'), // a second end is not a second turn
+        at('execution.started', 'main'), at('execution.failed', 'main'),
+      ];
+      await plugin.setup({ event: { subscribe: () => (async function* () {
+        for (const e of events) { yield e; seen.push(posts.length); }
+        finished();
+      })() } });
+      await all;
+      const post = (status: string) => ({ cwd: '/w', status, sessionId: '2', providerSessionId: 'main' });
+      expect(posts).toEqual([post('working'), post('waiting'), post('working'), post('waiting')]);
+      expect(seen).toEqual([0, 0, 1, 1, 1, 2, 2, 3, 4]);
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
   });
 });

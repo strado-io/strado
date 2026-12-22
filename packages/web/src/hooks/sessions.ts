@@ -3,7 +3,7 @@ import { agentTabStatus, shellHostedAgent } from './agentTabStatus';
 
 export type SessionChip = {
   path: string;
-  mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'browser';
+  mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'browser';
   sessionId: string;
   modeLabel: string;
   label: string;
@@ -12,8 +12,9 @@ export type SessionChip = {
   codexStatus?: 'idle' | 'working' | 'waiting';
   opencodeStatus?: 'idle' | 'working' | 'waiting';
   piStatus?: 'idle' | 'working' | 'waiting';
+  antigravityStatus?: 'idle' | 'working' | 'waiting';
   /** For a shell chip: the agent launched by hand inside that tab, if any. */
-  hostedAgent?: 'claude' | 'codex' | 'opencode' | 'pi';
+  hostedAgent?: 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity';
 };
 
 function label(w: Worktree): string {
@@ -27,7 +28,7 @@ function title(w: Worktree): string | null {
 
 export function hasSession(w: Worktree, browserTabs?: Set<string>): boolean {
   return !!(
-    w.hasClaudeSession || w.hasCodexSession || w.hasOpencodeSession || w.hasPiSession || w.hasShellSession ||
+    w.hasClaudeSession || w.hasCodexSession || w.hasOpencodeSession || w.hasPiSession || w.hasAntigravitySession || w.hasShellSession ||
     browserTabs?.has(w.path)
   );
 }
@@ -79,6 +80,15 @@ export function sessionChips(worktrees: Worktree[], browserTabs?: Set<string>): 
         piStatus: agentTabStatus(id, w.piStatusById, w.piStatus),
       });
     }
+    const antigravityIds = w.antigravitySessions?.length ? w.antigravitySessions : (w.hasAntigravitySession ? ['1'] : []);
+    for (const id of antigravityIds) {
+      chips.push({
+        path: w.path, mode: 'antigravity', sessionId: id,
+        modeLabel: id === '1' ? 'antigravity' : `antigravity ${id}`,
+        label: label(w), title: title(w),
+        antigravityStatus: agentTabStatus(id, w.antigravityStatusById, w.antigravityStatus),
+      });
+    }
     const shellIds = w.shellSessions ?? (w.hasShellSession ? ['1'] : []);
     for (const id of shellIds) {
       // A Shell tab carries the status of whatever agent was launched by hand
@@ -86,7 +96,7 @@ export function sessionChips(worktrees: Worktree[], browserTabs?: Set<string>): 
       // shell of a worktree whose Claude tab is working.
       const hosted = shellHostedAgent(id, {
         claude: w.claudeStatusById, codex: w.codexStatusById,
-        opencode: w.opencodeStatusById, pi: w.piStatusById,
+        opencode: w.opencodeStatusById, pi: w.piStatusById, antigravity: w.antigravityStatusById,
       });
       chips.push({
         path: w.path, mode: 'shell', sessionId: id, modeLabel: id === '1' ? 'shell' : `shell ${id}`,
@@ -120,11 +130,12 @@ export function chipStatus(c: SessionChip): 'idle' | 'working' | 'waiting' | und
   if (mode === 'codex') return c.codexStatus;
   if (mode === 'opencode') return c.opencodeStatus;
   if (mode === 'pi') return c.piStatus;
+  if (mode === 'antigravity') return c.antigravityStatus;
   return undefined;
 }
 
 const DISPLAY_BASE: Record<SessionChip['mode'], string> = {
-  claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi',
+  claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity',
   shell: 'Shell', browser: 'Browser',
 };
 

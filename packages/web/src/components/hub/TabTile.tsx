@@ -6,9 +6,10 @@ const TILE: Record<string, string> = {
   codex: 'bg-white/10 ring-white/25',
   opencode: 'bg-lime-400/15 ring-lime-400/30',
   pi: 'bg-fuchsia-400/15 ring-fuchsia-400/30',
+  antigravity: 'bg-indigo-400/15 ring-indigo-400/30',
   // One clear hue per kind, none shared: orange Claude, white Codex, lime
-  // OpenCode, fuchsia Pi, green Shell, blue Browser, purple KB, yellow
-  // Changes, pink Files.
+  // OpenCode, fuchsia Pi, indigo Antigravity, green Shell, blue Browser,
+  // purple KB, yellow Changes, pink Files.
   shell: 'bg-emerald-400/15 ring-emerald-400/30',
   browser: 'bg-sky-400/15 ring-sky-400/30',
   kb: 'bg-violet-400/15 ring-violet-400/30',
@@ -16,11 +17,12 @@ const TILE: Record<string, string> = {
   files: 'bg-rose-400/15 ring-rose-400/30',
 };
 /** A kind's icon colour at rest, matching its tile. An agent's working/waiting status colour replaces it while it runs. */
-export const KIND_ICON: Record<'claude' | 'codex' | 'opencode' | 'pi' | 'shell' | 'browser' | 'kb' | 'diff' | 'files', string> = {
+export const KIND_ICON: Record<'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'shell' | 'browser' | 'kb' | 'diff' | 'files', string> = {
   claude: 'text-[#e8906f]',
   codex: 'text-zinc-100',
   opencode: 'text-lime-300',
   pi: 'text-fuchsia-300',
+  antigravity: 'text-indigo-300',
   shell: 'text-emerald-300',
   browser: 'text-sky-300',
   kb: 'text-violet-300',
@@ -38,7 +40,7 @@ export function TabTile({ mode, icon }: { mode: string; icon: React.ReactNode })
 
 // The edge a member behind the front tile shows: its kind's colour, solid.
 const EDGE: Record<string, string> = {
-  claude: '#b8644a', codex: '#a1a1aa', opencode: '#65a30d', pi: '#c026d3', shell: '#2f8f6a', browser: '#2b7fb3', kb: '#7457c2', diff: '#a8782f', files: '#c2536a',
+  claude: '#b8644a', codex: '#a1a1aa', opencode: '#65a30d', pi: '#c026d3', antigravity: '#5b63d3', shell: '#2f8f6a', browser: '#2b7fb3', kb: '#7457c2', diff: '#a8782f', files: '#c2536a',
 };
 
 /** A group's members as a deck, like Rex: the first member's tile in front,

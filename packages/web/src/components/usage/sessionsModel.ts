@@ -6,22 +6,22 @@ import type { LanguageServerMetric, LspServerId, RepoConfig, SessionMetric, Sess
 export const MB = 1024 * 1024;
 
 /** What a row is, for icon, colour and the memory-map legend. */
-export type Kind = 'claude' | 'codex' | 'opencode' | 'pi' | 'shell' | 'lsp' | 'browser' | 'server' | 'app';
+export type Kind = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'shell' | 'lsp' | 'browser' | 'server' | 'app';
 
 export const KIND_LABEL: Record<Kind, string> = {
-  claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', shell: 'Shell',
+  claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity', shell: 'Shell',
   lsp: 'Language servers', browser: 'Browser', server: 'Dev servers', app: 'Strado app',
 };
 // Same hues as the tab strip and sidebar avatars (sessionAvatars.tsx).
 export const KIND_TEXT: Record<Kind, string> = {
-  claude: 'text-amber-300', codex: 'text-sky-300', opencode: 'text-violet-300', pi: 'text-rose-300',
+  claude: 'text-amber-300', codex: 'text-sky-300', opencode: 'text-violet-300', pi: 'text-rose-300', antigravity: 'text-fuchsia-300',
   shell: 'text-zinc-300', lsp: 'text-indigo-300', browser: 'text-emerald-400', server: 'text-teal-300', app: 'text-zinc-400',
 };
 export const KIND_BG: Record<Kind, string> = {
-  claude: 'bg-amber-300', codex: 'bg-sky-300', opencode: 'bg-violet-300', pi: 'bg-rose-300',
+  claude: 'bg-amber-300', codex: 'bg-sky-300', opencode: 'bg-violet-300', pi: 'bg-rose-300', antigravity: 'bg-fuchsia-300',
   shell: 'bg-zinc-400', lsp: 'bg-indigo-400', browser: 'bg-emerald-400', server: 'bg-teal-400', app: 'bg-zinc-600',
 };
-export const KIND_ORDER: Kind[] = ['server', 'claude', 'codex', 'opencode', 'pi', 'lsp', 'browser', 'shell', 'app'];
+export const KIND_ORDER: Kind[] = ['server', 'claude', 'codex', 'opencode', 'pi', 'antigravity', 'lsp', 'browser', 'shell', 'app'];
 
 export type Usage = { cpu: number; rssBytes: number };
 export type AppMetric = { pid: number; type: string; name?: string; cpu: number; memoryKb: number; preview?: string };

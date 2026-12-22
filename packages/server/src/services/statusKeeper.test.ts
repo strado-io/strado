@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEventBus } from '../events/bus.js';
 import { createAgentStatusStore } from './claudeStatusStore.js';
 import { claudeAtEmptyPrompt, createStatusKeeper } from './statusKeeper.js';
-import { claudeKey, codexKey, shellKey } from './terminalManager.js';
+import { antigravityKey, claudeKey, codexKey, shellKey } from './terminalManager.js';
 
 const RULE = '\x1b[38;5;244m' + '─'.repeat(60);
 const screen = (box: string, footer = '  Opus · repo\r\n  ⏵⏵ auto mode on (shift+tab to cycle)') =>
@@ -32,7 +32,7 @@ describe('statusKeeper: statuses survive a server restart', () => {
     const now = () => t;
     const stores = {
       claude: createAgentStatusStore(bus, 'claudeStatus', now), codex: createAgentStatusStore(bus, 'codexStatus', now),
-      opencode: createAgentStatusStore(bus, 'opencodeStatus', now), pi: createAgentStatusStore(bus, 'piStatus', now),
+      opencode: createAgentStatusStore(bus, 'opencodeStatus', now), pi: createAgentStatusStore(bus, 'piStatus', now), antigravity: createAgentStatusStore(bus, 'antigravityStatus', now),
     };
     const keeper = createStatusKeeper({ file: path.join(dir, 's.json'), stores, bus, now, liveKeys: () => [...live], snapshot: (k) => screens.get(k) ?? '', quiet: () => quiet, onIdle });
     keeper.restore();
@@ -57,6 +57,20 @@ describe('statusKeeper: statuses survive a server restart', () => {
     expect(b.stores.claude.sessions('/w')).toEqual({ '1': 'working', '2': 'waiting', 'shell:3': 'idle' });
     expect(b.stores.codex.sessions('/w')).toEqual({ '1': 'idle' });
     expect(b.stores.codex.finishedAt('/w', '1')).toBe(1_000_000);
+  });
+
+  it('what a tab has already said since the restart is newer than the file; when it last finished still comes back', () => {
+    live.add(antigravityKey('/w', '1'));
+    const a = boot();
+    a.stores.antigravity.set('/w', 'working', '1'); a.stores.antigravity.set('/w', 'idle', '1'); a.stores.antigravity.set('/w', 'working', '1');
+    a.keeper.flush();
+    const bus = createEventBus();
+    const store = () => createAgentStatusStore(bus, 'antigravityStatus', () => t);
+    const stores = { claude: store(), codex: store(), opencode: store(), pi: store(), antigravity: store() };
+    stores.antigravity.set('/w', 'waiting', '1');
+    createStatusKeeper({ file: path.join(dir, 's.json'), stores, bus, liveKeys: () => [...live], snapshot: () => '', quiet: () => quiet, onIdle }).restore();
+    expect(stores.antigravity.sessions('/w')).toEqual({ '1': 'waiting' });
+    expect(stores.antigravity.finishedAt('/w', '1')).toBe(1_000_000);
   });
 
   it('a Claude is called free only once its screen shows an empty prompt', () => {

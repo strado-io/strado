@@ -1,18 +1,21 @@
+import os from 'node:os';
 import path from 'node:path';
 import type { EventBus } from '../events/bus.js';
 import type { AgentRegistry, Execution } from './agentRegistry.js';
 import { codexNotifyScriptPath, hooksDir, installClaudeHooks, installOpencodePlugin, piExtensionPath } from './claudeHooks.js';
 import { installClaudeMcp } from './claudeMcp.js';
+import { refreshHookPlugin } from './extras/hookPlugin.js';
 import { opencodeStandaloneKnown, probeOpencodeStandalone } from './opencodeLaunch.js';
+import { antigravityCommand, prepareAntigravity, type AntigravityLaunch } from './antigravityLaunch.js';
 import { defaultShell } from './platform.js';
-import { sessionKeyFor, sessionsPayload, type LiveSession, type SpawnSpec, type TerminalManager } from './terminalManager.js';
+import { sessionKeyFor, sessionsPayload, type AgentMode, type LiveSession, type SpawnSpec, type TerminalManager } from './terminalManager.js';
 
 // The agent-tab spawn the terminal WebSocket route has always done, lifted
 // out of the route so agent_spawn can open a tab with no client attached.
 // The route still owns the socket, the handoff branch and the reattach path;
 // everything here is what BOTH callers need to agree on, byte for byte.
 
-export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi';
+export type { AgentMode } from './terminalManager.js';
 
 /** The tab-environment names Codex must forward to the `strado` MCP server.
  * Codex spawns stdio MCP servers with a minimal allowlist (HOME, PATH, USER…),
@@ -40,17 +43,19 @@ export function codexConfigFlags(worktreePath: string): string {
 
 /** The command a harness tab runs. `handoff` prompts belong to the route (and
  * to the branch that deletes them), so this is the plain-launch form only.
- * `codexFlags` is the full `-c …` override string from `codexConfigFlags`. */
-export function agentLaunchCommand(mode: AgentMode, sessionId: string, codexFlags: string): string {
+ * `codexFlags` is the full `-c …` override string from `codexConfigFlags`;
+ * `flags` the person's own, from `launchFlagsFor` (quoted, with a leading space);
+ * `agy` what `prepareAntigravity` found, for an Antigravity tab. */
+export function agentLaunchCommand(mode: AgentMode, sessionId: string, codexFlags: string, flags = '', agy: AntigravityLaunch = {}): string {
   if (mode === 'codex') {
     return sessionId === '1'
-      ? `codex ${codexFlags} resume --last || codex ${codexFlags}`
-      : `codex ${codexFlags}`;
+      ? `codex ${codexFlags}${flags} resume --last || codex ${codexFlags}${flags}`
+      : `codex ${codexFlags}${flags}`;
   }
   if (mode === 'opencode') {
     // A private server per tab (see opencodeLaunch.ts), so MCP and plugins
     // get this tab's identity rather than the shared service's.
-    const oc = opencodeStandaloneKnown() ? 'opencode --standalone' : 'opencode';
+    const oc = `${opencodeStandaloneKnown() ? 'opencode --standalone' : 'opencode'}${flags}`;
     return sessionId === '1' ? `${oc} --continue || ${oc}` : oc;
   }
   if (mode === 'pi') {
@@ -58,10 +63,11 @@ export function agentLaunchCommand(mode: AgentMode, sessionId: string, codexFlag
     // by path, so every launch carries `-e`. Same primary-session rule.
     const piExtension = piExtensionPath();
     return sessionId === '1'
-      ? `pi -c -e "${piExtension}" || pi -e "${piExtension}"`
-      : `pi -e "${piExtension}"`;
+      ? `pi -c -e "${piExtension}"${flags} || pi -e "${piExtension}"${flags}`
+      : `pi -e "${piExtension}"${flags}`;
   }
-  return 'claude';
+  if (mode === 'antigravity') return antigravityCommand(agy, flags);
+  return `claude${flags}`;
 }
 
 // Start a login shell first, then let the bootstrap load the interactive
@@ -70,12 +76,12 @@ export function agentLaunchCommand(mode: AgentMode, sessionId: string, codexFlag
 // Sandboxes override the inner shell to bash.
 const SHELL_BOOTSTRAP = 'exec "$STRADO_SHELL_BOOTSTRAP"';
 
-/** The pty spec for a tab, or `undefined` for a bare `claude` — the terminal
+/** The pty spec for a tab, or `undefined` for a bare `claude` (no flags) — the terminal
  * manager's own default spec is what a Claude tab has always spawned. */
-export function agentSpawnSpec(mode: AgentMode | 'shell', sessionId: string, worktreePath: string): SpawnSpec | undefined {
+export function agentSpawnSpec(mode: AgentMode | 'shell', sessionId: string, worktreePath: string, flags = '', agy?: AntigravityLaunch): SpawnSpec | undefined {
   if (mode === 'shell') return { file: defaultShell(), args: ['-l', '-c', SHELL_BOOTSTRAP] };
-  if (mode === 'claude') return undefined;
-  return { file: defaultShell(), args: ['-l', '-c', agentLaunchCommand(mode, sessionId, codexConfigFlags(worktreePath))] };
+  if (mode === 'claude' && !flags) return undefined;
+  return { file: defaultShell(), args: ['-l', '-c', agentLaunchCommand(mode, sessionId, mode === 'codex' ? codexConfigFlags(worktreePath) : '', flags, agy)] };
 }
 
 /** The lowest free tab number for a (worktree, mode) pair — `max + 1`, never
@@ -106,8 +112,18 @@ export async function agentSpawnInstallers(
       installClaudeHooks(worktreePath).catch(() => undefined),
       installClaudeMcp(worktreePath).catch((err) => { log(`claude MCP registration failed for ${worktreePath}`, err); }),
     ] : []),
-    ...(mode === 'opencode' || mode === 'shell' ? [installOpencodePlugin(worktreePath).catch(() => undefined)] : []),
+    ...(mode === 'opencode' || mode === 'shell' ? [installOpencodeStatus(mode, worktreePath).catch(() => undefined)] : []),
+    ...(mode === 'opencode' || mode === 'pi' ? [refreshHookPlugin(os.homedir(), mode, probeOpencodeStandalone).catch(() => undefined)] : []),
   ]);
+}
+
+/** The status plugin for the OpenCode that is installed. A shell doesn't wait
+ * for the version check (a login shell): it gets what is known, then the answer. */
+async function installOpencodeStatus(mode: 'opencode' | 'shell', worktreePath: string): Promise<void> {
+  if (mode === 'opencode') return installOpencodePlugin(worktreePath, await probeOpencodeStandalone());
+  const known = opencodeStandaloneKnown();
+  await installOpencodePlugin(worktreePath, known);
+  if (!known) void probeOpencodeStandalone().then((v2) => (v2 ? installOpencodePlugin(worktreePath, true) : undefined)).catch(() => undefined);
 }
 
 export type SpawnAgentTabDeps = {
@@ -116,6 +132,8 @@ export type SpawnAgentTabDeps = {
   bus: EventBus;
   /** Overrides the default best-effort installs for this spawn. */
   installers?: () => Promise<void>;
+  /** Strado's own folder and the agents' home, for an Antigravity tab. */
+  homes?: { homeStateDir: string; home: string };
 };
 
 export type SpawnAgentTabInput = {
@@ -124,6 +142,8 @@ export type SpawnAgentTabInput = {
   mode: AgentMode | 'shell';
   worktreePath: string;
   size?: { cols: number; rows: number };
+  /** The person's launch flags (`launchFlagsFor`). Left out when an agent opens the tab: "skip all permissions" is not its to pass on. */
+  flags?: string;
 };
 
 export type SpawnAgentTabResult = { key: string; sessionId: string; execution: Execution };
@@ -160,7 +180,8 @@ export async function spawnAgentTab(deps: SpawnAgentTabDeps, input: SpawnAgentTa
     if (input.mode === 'opencode') await probeOpencodeStandalone();
     const sessionId = nextSessionId(deps.terminal.liveSessions(), input.mode, input.worktreePath);
     const key = sessionKeyFor(input.mode, input.worktreePath, sessionId);
-    const spec = agentSpawnSpec(input.mode, sessionId, input.worktreePath);
+    const agy = input.mode === 'antigravity' && deps.homes ? await prepareAntigravity({ ...deps.homes, worktreePath: input.worktreePath, sessionId }) : undefined;
+    const spec = agentSpawnSpec(input.mode, sessionId, input.worktreePath, input.flags, agy);
 
     // Register before spawn so extraEnv reads this execution's credentials.
     const execution = await deps.agents.register({ key, cwd: input.worktreePath, scopeId: input.wsId });

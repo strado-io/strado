@@ -98,15 +98,13 @@ export function activeFocusOf(wsId: string): Focus | null {
   return (id && snapshots.get(wsId)?.focuses.find((f) => f.id === id)) || null;
 }
 
-/** Before opening a member from outside its Focus: activates a Focus that holds
- * it, unless the active one already does. True when the active Focus changed. */
-export async function activateFocusHolding(wsId: string, memberId: string): Promise<boolean> {
-  await ensureFocusesLoaded(wsId);
-  if (activeFocusOf(wsId)?.members.includes(memberId)) return false;
-  const holder = snapshots.get(wsId)?.focuses.find((f) => f.members.includes(memberId));
-  if (!holder) return false;
-  writeActive(wsId, holder.id);
-  return true;
+/** The Focus an opened worktree is seen in: the active one if it holds it, else
+ * the most recently used one that does, else null (it is in no Focus). */
+export function focusHolding(wsId: string, memberId: string): Focus | null {
+  const active = activeFocusOf(wsId);
+  if (active?.members.includes(memberId)) return active;
+  const holders = (snapshots.get(wsId)?.focuses ?? []).filter((f) => f.members.includes(memberId));
+  return holders.reduce<Focus | null>((best, f) => (!best || f.lastActiveAt > best.lastActiveAt ? f : best), null);
 }
 
 /** Refetch the list now: a change made on the server (an action adding a worktree) has no push. */

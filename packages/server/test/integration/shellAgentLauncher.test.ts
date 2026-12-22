@@ -30,7 +30,7 @@ async function listen(hits: any[]): Promise<number> {
   return (server.address() as { port: number }).port;
 }
 
-async function run(agent: 'claude' | 'codex' | 'opencode' | 'pi', args = ['--flag', 'value']) {
+async function run(agent: 'claude' | 'codex' | 'opencode' | 'pi' | 'agy', args = ['--flag', 'value']) {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'shell-agent-'));
   const fakeBin = path.join(tmp, 'bin');
   const capture = path.join(tmp, 'capture.json');
@@ -90,6 +90,20 @@ describe('Shell agent launchers', () => {
     expect(result.capture.argv).toEqual(['update', 'self']);
     expect(result.hits).toEqual([]);
     expect(result.capture.path.split(path.delimiter)).not.toContain(path.join(HOOKS, 'bin'));
+  });
+
+  it('an agy typed in a Shell is registered as Antigravity and starts as typed; its own commands are not a session', async () => {
+    const result = await run('agy');
+    expect(result.code).toBe(0);
+    expect(result.hits).toEqual([
+      { url: '/api/antigravity/status', body: { cwd: '/tmp/wt-a', status: 'idle', sessionId: 'shell:2' } },
+      { url: '/api/antigravity/status', body: { cwd: '/tmp/wt-a', status: 'closed', sessionId: 'shell:2' } },
+    ]);
+    expect(result.capture.argv).toEqual(['--flag', 'value']);
+    await new Promise<void>((resolve) => server!.close(() => resolve()));
+    const own = await run('agy', ['mcp', 'list']);
+    expect(own.capture.argv).toEqual(['mcp', 'list']);
+    expect(own.hits).toEqual([]);
   });
 
   it('injects the completion hook when Codex is launched from Shell', async () => {

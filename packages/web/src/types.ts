@@ -95,6 +95,7 @@ export type Worktree = {
   codexStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
   opencodeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
   piStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
+  antigravityStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
   hasClaudeSession?: boolean;
   hasCodexSession?: boolean;
   hasShellSession?: boolean;
@@ -107,8 +108,11 @@ export type Worktree = {
   opencodeStatus?: 'idle' | 'working' | 'waiting';
   hasOpencodeSession?: boolean;
   piSessions?: string[];
+  antigravitySessions?: string[];
   piStatus?: 'idle' | 'working' | 'waiting';
+  antigravityStatus?: 'idle' | 'working' | 'waiting';
   hasPiSession?: boolean;
+  hasAntigravitySession?: boolean;
   diffStats?: { additions: number; deletions: number; files: number } | null;
   activitySeconds?: number;
 };
@@ -303,7 +307,7 @@ export type SessionMetric = {
   /** TerminalManager key; what DELETE /api/sessions/:key takes. */
   key: string;
   path: string;
-  mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi';
+  mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'antigravity';
   id: string;
   pid: number | null;
   cpu: number;
@@ -509,7 +513,7 @@ export type OpenInEditorBody = { worktreePath: string; path?: string; line?: num
 
 // A `jarvis.action` ui command: one action from the server, run by this
 // window's action engine. Mirrors the server's ui command args.
-export type JarvisCardKind = 'claude' | 'codex' | 'opencode' | 'pi' | 'shell' | 'run' | 'browser';
+export type JarvisCardKind = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'shell' | 'run' | 'browser';
 /** A tab an action opened or names: `tab` is its session name ("claude-1"), `worktree` the
  * worktree's name, `worktreePath` its exact path (older refs lack it). */
 export type TabCardRef = { kind: JarvisCardKind; worktree: string; worktreePath?: string; tab: string; label?: string; url?: string };

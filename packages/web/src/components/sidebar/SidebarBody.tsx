@@ -1,7 +1,6 @@
-// One space's sidebar pane: every Focus as an accordion (FocusList), the
-// active one open with its worktree cards. Nothing else: a
-// Focus is one task's set of worktrees, and everything else is a ⌘K or a
-// Focus switch away.
+// One space's sidebar pane: every Focus as an accordion (FocusList), then the
+// worktrees in no Focus under their repo (LooseWorktrees). A Focus is an
+// optional folder: with none, the pane is just the repos.
 import { useEffect, useRef, useState } from 'react';
 import type { Focus, FocusTicket, RemoteWorktree, RunnerStatus } from '../../api';
 import type { MergeRequest, RepoConfig, Worktree } from '../../types';
@@ -13,25 +12,22 @@ import { openInEditor, useEditors } from '../../hooks/editors';
 import type { AddRepoAnchor } from '../Sidebar';
 import { cardLines, worktreeLabel } from './labels';
 import { WorktreeCard } from './WorktreeCard';
-import { SessionAvatarStack } from './sessionAvatars';
-import { readWorktreeLru } from '../../lib/worktreeLru';
 import { ticketRef, useTickets } from '../../hooks/tickets';
-import { WorktreeRowItem, type OpenWorktree } from './WorktreeRowItem';
-import { HoverActions, Menu, MenuPopover, MergeRequestBadge, agentWaiting, agentWorking, diffBadge, isRunning, type MenuItem } from './rowBits';
+import { WorktreeRowItem, type OpenWorktree, type WorktreeRowItemProps } from './WorktreeRowItem';
+import { HoverActions, Menu, MenuPopover, MergeRequestBadge, agentMark, agentWaiting, diffBadge, isRunning, type MenuItem } from './rowBits';
 import { useFocuses } from '../../hooks/useFocuses';
 import { NEW_FOCUS_EVENT } from '../../hooks/focusShortcut';
 import { FocusList, type FocusFilter } from './FocusList';
+import { LooseWorktrees, type LooseGroup } from './LooseWorktrees';
 import { SidebarToolbar } from './SidebarToolbar';
+import { dragSource, useDropTarget, type WorktreeDrag } from './worktreeDrag';
 import { PlusIcon } from '../hub/icons';
 import { FocusComposer, type AgentMode } from '../focus/FocusComposer';
 import { createJarvisServerPort } from '../../lib/jarvis/serverPort';
 import { AddWorktreesDialog } from '../focus/AddWorktreesDialog';
+import { AddToFocusDialog } from '../focus/AddToFocusDialog';
 export { BranchIcon, RepoIcon, type MenuItem } from './rowBits';
-import { shortRelativeTime } from '../../lib/relativeTime';
 import { localPinId, remotePinId } from './pinIds';
-
-/** Waiting outranks working: it is the one that needs the person. */
-const agentState = (w: Worktree) => (agentWaiting(w) ? 'waiting' : agentWorking(w) ? 'working' : null);
 
 export type SidebarBodyProps = {
   wsId: string;
@@ -47,6 +43,8 @@ export type SidebarBodyProps = {
   activeWorktreePath: string | null;
   /** New worktree with the repo still to pick (toolbar and blank-space menu); the empty Focus passes its ticket. */
   onNewWorktree: (ticket?: FocusTicket) => void;
+  /** New worktree in this repo, in no Focus (a repo heading's +). */
+  onNewWorktreeIn?: (repoId: string) => void;
   onWorktreeSettings: (w: Worktree) => void;
   /** Settings › Projects › the worktree's project (a repo id). */
   onProjectSettings?: (repoId: string) => void;
@@ -64,12 +62,23 @@ export type SidebarBodyProps = {
   isCurrent?: boolean;
 };
 
+type DragProps = Pick<WorktreeRowItemProps, 'picked' | 'onPick'> & {
+  drag: () => WorktreeDrag;
+  accepts: (d: WorktreeDrag) => boolean;
+  onDropped: (d: WorktreeDrag) => void;
+};
+/** A card you can pick, drag, and (loose) drop another card on. */
+function SidebarRow({ drag, accepts, onDropped, ...row }: Omit<WorktreeRowItemProps, 'drag' | 'drop'> & DragProps) {
+  const drop = useDropTarget(accepts, onDropped);
+  return <WorktreeRowItem {...row} drag={dragSource(drag)} drop={drop} />;
+}
+
 /**
  * A worktree on a runner. Rendered in the same list as local ones because
  * that adjacency is the point — but always badged with the machine, because
  * where it runs decides what it can see.
  */
-function RemoteRow({ w, repoName, reachable, activeRow, onRemove, removeLabel = 'Remove from focus', onOpenRemoteWorktree, onDeleteRemoteWorktree, onRebuildSandbox, onContextMenu }: {
+function RemoteRow({ w, repoName, reachable, activeRow, onRemove, removeLabel = 'Remove from focus', onOpenRemoteWorktree, onDeleteRemoteWorktree, onRebuildSandbox, onContextMenu, extraItems = [], extraOnly = false, rowProps }: {
 w: RemoteWorktree;
 /** The repo it belongs to, for the card's first line. */
 repoName?: string;
@@ -84,6 +93,12 @@ onDeleteRemoteWorktree?: (w: RemoteWorktree) => void;
 onRebuildSandbox?: (w: RemoteWorktree) => void;
 /** Right-click: the row's menu at the cursor. */
 onContextMenu?: (e: React.MouseEvent, items: MenuItem[]) => void;
+/** Put it in a Focus: first in its menu. */
+extraItems?: MenuItem[];
+/** Several cards are picked: the menu is only what acts on all of them. */
+extraOnly?: boolean;
+/** Picking and dragging. */
+rowProps: DragProps;
 }) {
   const chips = sessionChips([w as unknown as Worktree]);
   // A worktree appears once, so a loose row keeps the plain id; a member is prefixed.
@@ -92,7 +107,8 @@ onContextMenu?: (e: React.MouseEvent, items: MenuItem[]) => void;
   // The one state worth flagging: this runner isolates worktrees, this one
   // isn't — its agents run straight on the box. Silent fallback was the bug.
   const unsandboxed = w.sandbox === 'fallback';
-  const menuItems: MenuItem[] = [
+  const menuItems: MenuItem[] = rowProps.picked && extraOnly ? extraItems : [
+    ...extraItems,
     ...(onRemove ? [{ text: removeLabel, onClick: onRemove }] : []),
     ...(unsandboxed && onRebuildSandbox ? [{ text: 'Rebuild sandbox', onClick: () => onRebuildSandbox(w) }] : []),
     ...(!w.isRepoRoot && onDeleteRemoteWorktree
@@ -102,7 +118,8 @@ onContextMenu?: (e: React.MouseEvent, items: MenuItem[]) => void;
   // The hover card's Files button is the one tab a runner row opens by name.
   const open = (_w?: Worktree, mode?: string) => (mode === 'files' ? onOpenRemoteWorktree?.(w, 'files') : onOpenRemoteWorktree?.(w));
   return (
-    <WorktreeRowItem
+    <SidebarRow
+      {...rowProps}
       worktree={w as unknown as Worktree}
       chips={chips}
       mr={null}
@@ -116,14 +133,11 @@ onContextMenu?: (e: React.MouseEvent, items: MenuItem[]) => void;
       <WorktreeCard
         repo={repoName ? { id: w.localRepoId ?? repoName, name: repoName } : null}
         title={label}
-        subtitle={w.name !== label ? w.name : ''}
-        time={shortRelativeTime(readWorktreeLru()[w.path])}
         active={activeRow}
         muted={!reachable}
         onOpen={open}
         label={`${label} on ${w.runnerName}${reachable ? '' : ' (offline — the worktree is safe there)'}`}
-        agents={<SessionAvatarStack chips={chips} testId={`card-sessions-${testIdSuffix}`} tinted />}
-        agentState={agentState(w as unknown as Worktree)}
+        agent={agentMark(w as unknown as Worktree)}
         meta={(
           <>
             {unsandboxed && (
@@ -161,19 +175,19 @@ onContextMenu?: (e: React.MouseEvent, items: MenuItem[]) => void;
           />
         )}
       </HoverActions>
-    </WorktreeRowItem>
+    </SidebarRow>
   );
 }
 
 export function SidebarBody({
   wsId, repos, worktrees, remoteWorktrees, runnerStatuses,
   onAddRepo, onOpenWorktree, activeWorktreePath,
-  onOpenMr, onOpenDiff, onNewWorktree, onWorktreeSettings, onProjectSettings, onDeleteWorktree,
+  onOpenMr, onOpenDiff, onNewWorktree, onNewWorktreeIn, onWorktreeSettings, onProjectSettings, onDeleteWorktree,
   onOpenRemoteWorktree, onDeleteRemoteWorktree, onRebuildSandbox,
   remoteLoading = false, onError, isActivePane = true, isCurrent = isActivePane,
 }: SidebarBodyProps) {
   const mrByPath = useMrSummaries(wsId, worktrees.map((w) => w.path));
-  const { focuses, active, activeId, activate, create, rename, remove, setMembership, addMembers } = useFocuses(wsId);
+  const { focuses, loaded, active, activeId, activate, create, rename, remove, setMembership, addMembers } = useFocuses(wsId);
   const report = (what: string) => (err: unknown) => onError?.(`${what}: ${(err as Error).message}`);
   // The composer (New focus, from the list's +, the empty state, the
   // blank-space menu, ⇧⌘N and the hub gate, which seeds it with the worktree
@@ -212,8 +226,6 @@ export function SidebarBody({
     e.stopPropagation(); // a row's menu, not the blank-space one below
     setContextMenu({ x: e.clientX, y: e.clientY, items });
   };
-  // Last-opened times for the cards; the same map ⌘K ranks by.
-  const lru = readWorktreeLru();
   // Ticket summaries the Dashboard polls for every row: a card with no name of its own borrows its ticket's.
   const tickets = useTickets();
   const browserTabs = useBrowserTabs();
@@ -242,26 +254,81 @@ export function SidebarBody({
       }
     : undefined;
 
-  const localRow = (f: Focus, w: Worktree, repoName: string) => {
-    const open: OpenWorktree = inFocus(f, onOpenWorktree);
+  // ⌘-click picks cards; dragging or right-clicking a picked one acts on all of them.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const togglePicked = (pinId: string) => setPicked((cur) => {
+    const next = new Set(cur);
+    if (!next.delete(pinId)) next.add(pinId);
+    return next;
+  });
+  useEffect(() => {
+    if (picked.size === 0) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPicked(new Set()); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [picked]);
+  // What an action on this card means: every picked one when it is among them.
+  const actOn = (pinId: string) => (picked.has(pinId) ? [...picked] : [pinId]);
+  const [placing, setPlacing] = useState<string[] | null>(null);
+  const newFocusWith = (pinIds: string[]) => { setPicked(new Set()); setPlacing(null); openComposer({ pinIds }); };
+  const addTo = (f: Focus, pinIds: string[]) => {
+    setPicked(new Set());
+    setPlacing(null);
+    void addMembers(f.id, pinIds.filter((id) => !f.members.includes(id))).catch(report(`Could not add to ${f.name}`));
+  };
+  // Dropped on a Focus: it moves there from the one it was dragged out of (⌥ keeps it in both).
+  const dropOn = (f: Focus, d: WorktreeDrag, copy: boolean) => {
+    setPicked(new Set());
+    void (async () => {
+      await addMembers(f.id, d.pinIds.filter((id) => !f.members.includes(id)));
+      if (d.fromFocus && !copy) for (const id of d.pinIds) await setMembership(d.fromFocus, id, false);
+    })().catch(report(`Could not move to ${f.name}`));
+  };
+  const focusItems = (pinId: string): MenuItem[] => {
+    const ids = actOn(pinId);
+    return [
+      ...(focuses.some((f) => ids.some((id) => !f.members.includes(id))) ? [{ text: 'Add to focus…', onClick: () => setPlacing(ids) }] : []),
+      { text: ids.length > 1 ? `New focus with ${ids.length} worktrees…` : 'New focus with this…', onClick: () => newFocusWith(ids) },
+    ];
+  };
+  const rowProps = (f: Focus | null, pinId: string) => ({
+    picked: picked.has(pinId),
+    onPick: () => togglePicked(pinId),
+    // Several cards may come from several places: only one Focus's own card moves out of it.
+    drag: () => ({ wsId, pinIds: actOn(pinId), fromFocus: actOn(pinId).length === 1 ? f?.id ?? null : null }),
+    // Card onto card, both loose: a Focus with the two, like a folder on a phone.
+    accepts: (d: WorktreeDrag) => !f && d.wsId === wsId && !d.fromFocus && !d.pinIds.includes(pinId),
+    onDropped: (d: WorktreeDrag) => newFocusWith([pinId, ...d.pinIds]),
+  });
+  // Dropped on the loose part: it leaves the Focus it came from.
+  const looseDrop = useDropTarget(
+    (d) => d.wsId === wsId && !!d.fromFocus,
+    (d) => { for (const id of d.pinIds) void setMembership(d.fromFocus!, id, false).catch(report('Could not remove from focus')); },
+  );
+
+  /** `f`: the Focus this card sits in; null when it is loose, under its repo. */
+  const localRow = (f: Focus | null, w: Worktree, repoName: string) => {
+    const open: OpenWorktree = f ? inFocus(f, onOpenWorktree) : onOpenWorktree;
     const activeRow = w.path === activeWorktreePath;
     const chips = sessionChips([w], browserTabs);
     const mr = mrByPath.get(w.path);
     const testIdSuffix = w.path;
     const pinId = localPinId(w);
-    const menuItems: MenuItem[] = [
+    const menuItems: MenuItem[] = actOn(pinId).length > 1 ? focusItems(pinId) : [
       { text: 'Settings', onClick: () => onWorktreeSettings(w) },
       ...(onProjectSettings && w.repoId ? [{ text: 'Project settings', onClick: () => onProjectSettings(w.repoId!) }] : []),
-      { text: `Remove from ${f.name}`, onClick: () => removeFromFocus(f, pinId) },
+      ...focusItems(pinId),
+      ...(f ? [{ text: `Remove from ${f.name}`, onClick: () => removeFromFocus(f, pinId) }] : []),
       { text: 'Delete worktree', danger: true, onClick: () => onDeleteWorktree(w) },
     ];
     const ticketId = w.meta?.ticketId?.trim();
     const issue = ticketId ? tickets.issues[ticketRef(w.meta?.ticketProvider, ticketId)] : undefined;
-    const { title, subtitle } = cardLines(w, repoName, { ticketSummary: issue?.summary, prTitle: mr?.title });
+    const { title } = cardLines(w, repoName, { ticketSummary: issue?.summary, prTitle: mr?.title });
     const repo = repos.find((r) => r.id === w.repoId);
     return (
-      <WorktreeRowItem
+      <SidebarRow
         key={w.path}
+        {...rowProps(f, pinId)}
         worktree={w}
         chips={chips}
         mr={mr}
@@ -277,15 +344,12 @@ export function SidebarBody({
         className="group relative flex items-stretch"
       >
         <WorktreeCard
-          repo={repo ? { id: repo.id, name: repo.name } : null}
+          repo={f && repo ? { id: repo.id, name: repo.name } : null}
           title={title}
-          subtitle={subtitle}
-          time={shortRelativeTime(lru[w.path])}
           active={activeRow}
           onOpen={() => open(w)}
           label={worktreeLabel(w)}
-          agents={<SessionAvatarStack chips={chips} testId={`card-sessions-${testIdSuffix}`} tinted />}
-          agentState={agentState(w)}
+          agent={agentMark(w)}
           meta={(
             <>
               {mr && <MergeRequestBadge worktree={w} mr={mr} onOpen={onOpenMr} testIdSuffix={testIdSuffix} showNumber />}
@@ -306,7 +370,7 @@ export function SidebarBody({
         <HoverActions active={activeRow}>
           <Menu label={`${worktreeLabel(w)} actions`} items={menuItems} />
         </HoverActions>
-      </WorktreeRowItem>
+      </SidebarRow>
     );
   };
 
@@ -319,6 +383,12 @@ export function SidebarBody({
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const hit = (...names: Array<string | null | undefined>) => names.some((n) => !!n && n.toLowerCase().includes(q));
+  const nameOf = (pinId: string) => {
+    const local = localByPinId.get(pinId);
+    if (local) return worktreeLabel(local);
+    const remote = remoteByPinId.get(pinId);
+    return remote?.branch ?? remote?.name ?? 'worktree';
+  };
   const memberHit = (pinId: string) => {
     const local = localByPinId.get(pinId);
     if (local) return hit(worktreeLabel(local), local.branch);
@@ -333,18 +403,44 @@ export function SidebarBody({
     }
     return { ids, expand };
   })() : null;
+  const remoteRow = (f: Focus | null, w: RemoteWorktree) => {
+    const pinId = remotePinId(w);
+    return (
+      <RemoteRow key={pinId} w={w} repoName={f ? repos.find((r) => r.id === w.localRepoId)?.name ?? w.remoteRepoName ?? '' : undefined}
+        reachable={runnerOnline(w.runnerId)} activeRow={w.path === activeWorktreePath}
+        extraItems={focusItems(pinId)} extraOnly={picked.size > 1} rowProps={rowProps(f, pinId)}
+        onRemove={f ? () => removeFromFocus(f, pinId) : undefined} removeLabel={f ? `Remove from ${f.name}` : undefined}
+        onContextMenu={openContextMenu} onOpenRemoteWorktree={onOpenRemoteWorktree && (f ? inFocus(f, onOpenRemoteWorktree) : onOpenRemoteWorktree)} onDeleteRemoteWorktree={onDeleteRemoteWorktree} onRebuildSandbox={onRebuildSandbox} />
+    );
+  };
   const membersShown = (f: Focus) => (q && !hit(f.name) ? f.members.filter(memberHit) : f.members);
   const rowsOf = (f: Focus) => membersShown(f).flatMap((pinId) => {
     const local = localByPinId.get(pinId);
     if (local) return [localRow(f, local, repos.find((r) => r.id === local.repoId)?.name ?? '')];
     const remote = remoteByPinId.get(pinId);
-    if (!remote) return [];
-    return [(
-      <RemoteRow key={pinId} w={remote} repoName={repos.find((r) => r.id === remote.localRepoId)?.name ?? remote.remoteRepoName ?? ''}
-        reachable={runnerOnline(remote.runnerId)} activeRow={remote.path === activeWorktreePath}
-        onRemove={() => removeFromFocus(f, pinId)} removeLabel={`Remove from ${f.name}`}
-        onContextMenu={openContextMenu} onOpenRemoteWorktree={onOpenRemoteWorktree && inFocus(f, onOpenRemoteWorktree)} onDeleteRemoteWorktree={onDeleteRemoteWorktree} onRebuildSandbox={onRebuildSandbox} />
-    )];
+    return remote ? [remoteRow(f, remote)] : [];
+  });
+
+  // In no Focus: under their repo, a runner's under the repo it was made from.
+  const held = new Set(focuses.flatMap((f) => f.members));
+  // Until the Focuses are known nothing is loose: rows must not jump into them a beat later.
+  const looseGroups: LooseGroup[] = !loaded ? [] : [
+    ...repos.map((r) => ({ id: r.id, name: r.name, repo: r as RepoConfig | null })),
+    ...[...new Set(remoteWorktrees.filter((w) => !repos.some((r) => r.id === w.localRepoId)).map((w) => w.remoteRepoName ?? 'Other'))]
+      .map((name) => ({ id: `remote:${name}`, name, repo: null })),
+  ].flatMap((g) => {
+    const local = g.repo ? worktrees.filter((w) => w.repoId === g.id) : [];
+    const remote = remoteWorktrees.filter((w) => (g.repo ? w.localRepoId === g.id : !repos.some((r) => r.id === w.localRepoId) && (w.remoteRepoName ?? 'Other') === g.name));
+    const wanted = (pinId: string) => !held.has(pinId) && (!q || hit(g.name) || memberHit(pinId));
+    const l = local.filter((w) => wanted(localPinId(w)));
+    const r = remote.filter((w) => wanted(remotePinId(w)));
+    // A repo whose worktrees are all in Focuses says nothing here; one with none at all keeps its +.
+    if (l.length + r.length === 0 && (q ? !hit(g.name) : local.length + remote.length > 0)) return [];
+    return [{
+      ...g,
+      rows: [...l.map((w) => localRow(null, w, g.name)), ...r.map((w) => remoteRow(null, w))],
+      hasActive: [...l, ...r].some((w) => w.path === activeWorktreePath),
+    }];
   });
 
   const deleteFocus = (f: Focus) => {
@@ -370,14 +466,16 @@ export function SidebarBody({
         <FocusList focuses={focuses} activeId={active?.id ?? null} menuFor={menuFor}
           onOpen={(id) => activate(id)}
           onRename={(id, name) => void rename(id, name).catch(report('Could not rename focus'))}
-          filter={filter}>
+          filter={filter}
+          accepts={(f, d) => d.wsId === wsId && d.fromFocus !== f.id && d.pinIds.some((id) => !f.members.includes(id) || !!d.fromFocus)}
+          onDropWorktrees={dropOn}>
           {(f) => {
             const rows = rowsOf(f);
             return (
               <section aria-label={f.id === activeId ? 'Focus' : f.name}>
                 {rows.length === 0 ? (
                   // Empty: one quiet line and two small actions, not two big dashed boxes.
-                  <div className="flex flex-col gap-1.5 px-1 py-0.5">
+                  <div className="flex flex-col gap-1.5 py-0.5 pl-6 pr-1">
                     <p className="px-1 text-[11px] text-zinc-600">No worktrees yet</p>
                     <div className="flex gap-1.5">
                       <button type="button" onClick={() => { if (f.id !== activeId) activate(f.id); onNewWorktree(f.ticket); }} className={emptyAction}>
@@ -389,12 +487,19 @@ export function SidebarBody({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-1.5">{rows}</div>
+                  <div className="tree-rows">{rows}</div>
                 )}
               </section>
             );
           }}
         </FocusList>
+        {/* At least a card tall, so a card can always be dragged out of a Focus. */}
+        <div data-testid="loose" {...looseDrop.props} className={`min-h-16 rounded-xl ${looseDrop.over ? 'bg-sky-500/10 ring-1 ring-sky-500/70' : ''}`}>
+          <LooseWorktrees groups={looseGroups} heading={focuses.length > 0} forceOpen={!!q}
+            onNewWorktree={(repoId) => onNewWorktreeIn?.(repoId)}
+            menuFor={(r) => (onProjectSettings ? [{ text: 'Project settings', onClick: () => onProjectSettings(r.id) }] : [])} />
+          {filter && loaded && filter.ids.size === 0 && looseGroups.length === 0 && <p className="flex h-8 items-center px-2 text-[12px] text-zinc-500">No match</p>}
+        </div>
         {/* First runner fetch still in flight: say so, quietly. Runner rows
             appearing a beat after the local ones otherwise looks like a bug. */}
         {remoteLoading && (
@@ -419,6 +524,12 @@ export function SidebarBody({
         <AddWorktreesDialog focus={active} repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees}
           onAdd={(ids) => void addMembers(active.id, ids).catch(report(`Could not add to ${active.name}`))}
           onClose={() => setAddingMembers(false)} />
+      )}
+
+      {placing && (
+        <AddToFocusDialog what={placing.length === 1 ? nameOf(placing[0]!) : `${placing.length} worktrees`}
+          focuses={focuses.filter((f) => placing.some((id) => !f.members.includes(id)))}
+          onPick={(f) => addTo(f, placing)} onNew={() => newFocusWith(placing)} onClose={() => setPlacing(null)} />
       )}
 
       {contextMenu && (

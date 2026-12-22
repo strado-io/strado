@@ -259,7 +259,7 @@ const RECAP_QUESTION_MAX = 2000;
 /** Per Focus in the model context, and agents a Focus-wide recap covers. */
 const FOCUS_MEMBERS_MAX = 30;
 const RECAP_AGENTS_MAX = 20;
-const OPEN_MODES: (AgentMode | 'shell')[] = ['shell', 'claude', 'codex', 'opencode', 'pi'];
+const OPEN_MODES: (AgentMode | 'shell')[] = ['shell', 'claude', 'codex', 'opencode', 'pi', 'antigravity'];
 
 const squash = (s: string): string => s.trim().replace(/\s+/g, ' ');
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -62,7 +62,7 @@ export const claudeDescriptor: AgentDescriptor = {
       global: { file: SETTINGS, path: ['enabledPlugins'], format: 'json' },
     },
     {
-      id: 'marketplaces', label: 'Plugin marketplaces', group: 'Plugins', kind: 'raw',
+      id: 'marketplaces', label: 'Plugin marketplaces', group: 'Plugin sources', kind: 'raw',
       global: { file: SETTINGS, path: ['extraKnownMarketplaces'], format: 'json' },
     },
     {

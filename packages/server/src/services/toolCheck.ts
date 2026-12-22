@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { ANTIGRAVITY_INSTALL } from './antigravityLaunch.js';
 import { defaultShell } from './platform.js';
 
 export type ToolStatus = {
@@ -71,6 +72,15 @@ const TOOLS: ToolSpec[] = [
     // `--ignore-scripts` is what pi's own quick start recommends: it needs no
     // dependency lifecycle scripts for a normal npm install.
     install: { file: 'npm', args: ['install', '-g', '--ignore-scripts', '@earendil-works/pi-coding-agent'] },
+  },
+  {
+    id: 'antigravity',
+    label: 'Antigravity',
+    // Its installer puts it in ~/.local/bin, which may not be on PATH.
+    commands: ['agy --version', '"$HOME/.local/bin/agy" --version'],
+    optional: true,
+    // Google's installer is a script piped to a shell: shown to run yourself, never run by Strado.
+    hint: `Antigravity needs to be installed to use: ${ANTIGRAVITY_INSTALL}`,
   },
 ];
 

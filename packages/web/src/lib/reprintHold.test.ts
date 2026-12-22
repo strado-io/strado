@@ -175,6 +175,23 @@ describe('reprintHold after a resize: a very large chat', () => {
     expect(wrote).toEqual([]);
   });
 
+  it('a size the pane was holding lands with the reprint, not on the wipe before it', () => {
+    const { term, wrote } = fake(5_000);
+    const order: string[] = [];
+    const h = reprintHold(term, () => order.push(`size after ${wrote.length}`));
+    h.write('spinner');
+    h.resized();
+    h.write('\x1b[30A\x1b[0J'); // Antigravity wipes, goes silent, then prints the chat
+    expect(h.holding()).toBe(true);
+    vi.advanceTimersByTime(300);
+    h.write(`\x1b[3J${'x'.repeat(30_000)}`);
+    expect(order).toEqual(['size after 0']);
+    vi.advanceTimersByTime(REPRINT_SETTLE_MS * 3);
+    expect(h.holding()).toBe(false);
+    expect(order).toEqual(['size after 0', 'size after 1']); // once, right before the whole picture
+    expect(wrote[1]!.startsWith(HOLD_PAINT)).toBe(true);
+  });
+
   it('one resize is answered once: later clears are the program’s own', () => {
     const { term, wrote } = fake(9_000, 9_000);
     const h = reprintHold(term);

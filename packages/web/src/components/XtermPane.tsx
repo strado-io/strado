@@ -16,7 +16,7 @@ import { isLayoutJump, isLayoutMoving, onLayoutSettled } from '../lib/layoutMoti
 import { findFileLinks } from '../lib/fileLinks';
 import { SearchAddon } from '@xterm/addon-search';
 import { TerminalSearchBar, filePickerKey, filesSearchKey, searchKey, type SearchPort } from './TerminalSearchBar';
-import { ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon, ShellIcon } from './hub/icons';
+import { AntigravityIcon, ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon, ShellIcon } from './hub/icons';
 
 const TRUE_BLACK_TERMINAL_THEME: ITheme = {
   background: '#000000', foreground: '#e5e5e5', cursor: '#f97f1b', cursorAccent: '#000000',
@@ -160,7 +160,7 @@ export type RemoteTarget = {
 
 export type PtyTab = {
   path: string;
-  mode: 'claude' | 'codex' | 'opencode' | 'pi' | 'shell';
+  mode: 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'shell';
   id: string;
   remote?: RemoteTarget | null;
 };
@@ -469,7 +469,9 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
     };
 
     buildTerm();
-    const output = reprintHold(term);
+    // A held size (holdForRedraw) lands with the output that follows it.
+    let tookHeld = false;
+    const output = reprintHold(term, () => { if (takeHeld()) tookHeld = true; });
     outputRef.current = output;
     if (container.clientWidth > 0 && container.clientHeight > 0) fit.fit();
     // no lone blinking cursor while the pty starts; settled() shows it again
@@ -535,7 +537,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
       if (ws && ws.readyState === WebSocket.OPEN) sendSize(ws, term);
     };
 
-    // An agent (Claude, Codex, pi, opencode) draws its UI in place, so the
+    // An agent (Claude, Codex, pi, opencode, Antigravity) draws its UI in place, so the
     // instant the width changes xterm re-wraps the old frame and its boxes
     // look shredded until the agent redraws. On a layout jump the pane
     // instead tells the pty the new size at once but keeps showing the old
@@ -564,7 +566,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
       held = { cols: dims.cols, rows: dims.rows };
       sendSize(ws, term, dims.cols, dims.rows);
       if (heldTimer) clearTimeout(heldTimer);
-      heldTimer = setTimeout(() => { if (takeHeld()) paintNow(); }, HOLD_MS);
+      heldTimer = setTimeout(() => { if (!output.holding() && takeHeld()) paintNow(); }, HOLD_MS);
       return true;
     };
 
@@ -606,9 +608,9 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
         }
         if (typeof ev.data === 'string') {
           // A held size lands with the output that follows it (the agent's
-          // redraw), and both paint in this task: no shredded frame between.
-          const took = takeHeld();
-          const after = took ? paintNow : undefined;
+          // redraw), and both paint in this task: no shredded frame between. An
+          // agent that reprints its chat gets it when the reprint is written.
+          const after = held ? () => { if (tookHeld) { tookHeld = false; paintNow(); } } : undefined;
           // opencode/opentui only: rewrite its OSC 66 cell-measurement probe
           // into plain text so the cursor advances and it reads a real cell
           // width, and answer the capability probes it blocks on. Other modes
@@ -833,6 +835,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
             : connecting === 'codex' ? <CodexIcon size={36} />
             : connecting === 'opencode' ? <OpencodeIcon size={36} />
             : connecting === 'pi' ? <PiIcon size={36} />
+            : connecting === 'antigravity' ? <AntigravityIcon size={36} />
             : <ShellIcon size={36} />}
           </span>
           <span className="text-sm text-zinc-500">
@@ -840,6 +843,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
             : connecting === 'codex' ? 'Starting Codex…'
             : connecting === 'opencode' ? 'Starting OpenCode…'
             : connecting === 'pi' ? 'Starting Pi…'
+            : connecting === 'antigravity' ? 'Starting Antigravity…'
             : 'Starting zsh…'}
           </span>
         </div>

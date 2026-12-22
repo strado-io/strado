@@ -44,6 +44,14 @@ describe('runnerFetch — far-side error code propagation', () => {
     });
   });
 
+  it('propagates CONFLICT, so the Skills page can say the file changed', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ error: { code: 'CONFLICT', message: 'the file changed' } }),
+      { status: 409, headers: { 'content-type': 'application/json' } },
+    )));
+    await expect(makeRunnerFetch().fetch('runner-1', '/api/agent-skills/x')).rejects.toMatchObject({ code: 'CONFLICT', httpStatus: 409 });
+  });
+
   it('still falls back to VALIDATION for a body with no code (the prior, existing behavior)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(
       JSON.stringify({ error: { message: 'no such session' } }),

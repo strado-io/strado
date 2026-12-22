@@ -4,20 +4,31 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createProcessManager, type ProcessManager, type ProcInfo } from '../../src/services/processManager.js';
 import { createEventBus } from '../../src/events/bus.js';
 
+// Not the port the system hands out (listen(0)): between closing it here and the
+// child binding it, any other test's connection can be given the same one. These
+// sit below both macOS's and Linux's automatic ranges, so nothing takes them by chance.
 async function freePort(): Promise<number> {
-  const srv = net.createServer();
-  srv.listen(0, '127.0.0.1');
-  await once(srv, 'listening');
-  const port = (srv.address() as net.AddressInfo).port;
-  srv.close();
-  await once(srv, 'close');
-  return port;
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 10_000);
+    const srv = net.createServer();
+    const free = await new Promise<boolean>((resolve) => {
+      srv.once('error', () => resolve(false));
+      srv.listen(port, () => resolve(true));
+    });
+    if (!free) continue;
+    srv.close();
+    await once(srv, 'close');
+    return port;
+  }
 }
 
-async function until(cond: () => boolean, ms = 10_000): Promise<void> {
+/** Waits for a status; a timeout says where the process was stuck and what it printed. */
+async function untilStatus(proc: ProcessManager, key: string, status: ProcInfo['status'], ms = 20_000): Promise<void> {
   const deadline = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > deadline) throw new Error('condition not met in time');
+  while (proc.status(key).status !== status) {
+    if (Date.now() > deadline) {
+      throw new Error(`${key} never became ${status}: ${JSON.stringify(proc.status(key))}\n${proc.snapshot(key).join('\n')}`);
+    }
     await new Promise((r) => setTimeout(r, 50));
   }
 }
@@ -55,11 +66,11 @@ describe('processManager lifecycle', () => {
     await sleep(300);
     expect(proc.status('/wt/slow').status).toBe('starting');
 
-    await until(() => proc!.status('/wt/slow').status === 'running');
+    await untilStatus(proc, '/wt/slow', 'running');
     expect(proc.status('/wt/slow').port).toBe(realPort);
     expect(seen).toContain('starting');
     expect(seen[seen.length - 1]).toBe('running');
-  }, 15_000);
+  }, 30_000);
 
   it('keeps the configured port when the child listens on it', async () => {
     proc = createProcessManager(createEventBus());
@@ -70,9 +81,9 @@ describe('processManager lifecycle', () => {
       key: '/wt/env', cwd: process.cwd(), command: process.execPath,
       args: ['-e', script], env: {}, port,
     });
-    await until(() => proc!.status('/wt/env').status === 'running');
+    await untilStatus(proc, '/wt/env', 'running');
     expect(proc.status('/wt/env').port).toBe(port);
-  }, 15_000);
+  }, 30_000);
 
   it('reports "stopping" from the stop request until the child has exited', async () => {
     const bus = createEventBus();
@@ -90,7 +101,7 @@ describe('processManager lifecycle', () => {
       key: '/wt/lazy', cwd: process.cwd(), command: process.execPath,
       args: ['-e', script], env: {}, port,
     });
-    await until(() => proc!.status('/wt/lazy').status === 'running');
+    await untilStatus(proc, '/wt/lazy', 'running');
 
     const stopping = proc.stop('/wt/lazy');
     await sleep(100);
@@ -104,7 +115,7 @@ describe('processManager lifecycle', () => {
     expect(proc.status('/wt/lazy').pid).toBeNull();
     expect(seen).toContain('stopping');
     expect(seen[seen.length - 1]).toBe('stopped');
-  }, 15_000);
+  }, 30_000);
 
   it('refuses a second start while the first is still stopping', async () => {
     proc = createProcessManager(createEventBus());
@@ -117,12 +128,12 @@ describe('processManager lifecycle', () => {
     };
     keys.push('/wt/again');
     await proc.start(opts);
-    await until(() => proc!.status('/wt/again').status === 'running');
+    await untilStatus(proc, '/wt/again', 'running');
     const stopping = proc.stop('/wt/again');
     await sleep(100);
     await expect(proc.start(opts)).rejects.toThrow(/already running/);
     await stopping;
-  }, 15_000);
+  }, 30_000);
 
   it('a child that exits on its own while starting is a crash, not a stop', async () => {
     proc = createProcessManager(createEventBus());
@@ -132,7 +143,7 @@ describe('processManager lifecycle', () => {
       key: '/wt/boom', cwd: process.cwd(), command: process.execPath,
       args: ['-e', 'process.exit(3)'], env: {}, port,
     });
-    await until(() => proc!.status('/wt/boom').status === 'crashed');
+    await untilStatus(proc, '/wt/boom', 'crashed');
     expect(proc.status('/wt/boom').exitCode).toBe(3);
-  }, 15_000);
+  }, 30_000);
 });

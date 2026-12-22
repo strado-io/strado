@@ -10,17 +10,17 @@ import { useEffect, useRef, useState } from 'react';
 import type { Focus } from '../../api';
 import { byCreated } from './FocusSwitcher';
 import { Menu, type MenuItem } from './rowBits';
+import { useDropTarget, type WorktreeDrag } from './worktreeDrag';
 
 const EXPANDED_KEY = 'strado:focus-expanded';
 const EXPANDED_FOR_KEY = 'strado:focus-expanded-for';
 
 // A Focus row is a heading: flat, a hover tint only (the theme's edge colour,
-// so white on dark and black on light). The open Focus's contents sit in one
-// very quiet panel under it.
+// so white on dark and black on light). Its worktrees hang
+// under it as a tree (.tree-rows), as under a repo.
 const ROW = 'flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 hover:bg-[rgb(var(--pane-edge)/0.05)]';
 // The open Focus's header: the same row, one line.
 const HEADER = 'flex min-w-0 flex-col rounded-md px-2 py-1';
-const GROUP = 'flex flex-col gap-1.5 rounded-xl bg-[rgb(var(--pane-edge)/0.02)] p-1.5 ring-1 ring-[rgb(var(--pane-edge)/0.05)]';
 
 const icon = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 const Chevron = ({ open }: { open: boolean }) => (
@@ -30,7 +30,7 @@ const Chevron = ({ open }: { open: boolean }) => (
 /** The sidebar's search: the Focuses that match, and those to show expanded (a worktree in them matched). */
 export type FocusFilter = { ids: ReadonlySet<string>; expand: ReadonlySet<string> };
 
-export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter, children }: {
+export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter, accepts, onDropWorktrees, children }: {
   focuses: Focus[];
   activeId: string | null;
   /** An inactive row was clicked: make that Focus the active one. */
@@ -40,6 +40,9 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
   onRename: (id: string, name: string) => void;
   /** While searching: only these, uncapped. */
   filter?: FocusFilter | null;
+  /** Worktree cards dragged onto a Focus (its heading or its panel): wanted there, and dropped. */
+  accepts?: (f: Focus, d: WorktreeDrag) => boolean;
+  onDropWorktrees?: (f: Focus, d: WorktreeDrag, copy: boolean) => void;
   /** An expanded Focus's contents: its worktree cards (or a blank Focus's Add/New rows). */
   children: (f: Focus) => React.ReactNode;
 }) {
@@ -73,8 +76,8 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
           return (
             // Its spacing is the same folded or not: the panel carries its own gaps, so
             // expanding never moves this row or any above it.
-            <div key={f.id} data-testid={isActive ? 'focus-open' : 'focus-row'} data-focus-item data-expanded={open || undefined}
-              className="flex flex-col">
+            <DropBox key={f.id} data-testid={isActive ? 'focus-open' : 'focus-row'} data-focus-item data-expanded={open || undefined}
+              accepts={(d) => !!accepts?.(f, d)} onDropped={(d, copy) => onDropWorktrees?.(f, d, copy)}>
               {isActive ? (
                 // The active Focus's header: a click anywhere on it (but ⋯) folds or expands it.
                 <div data-testid="focus-header"
@@ -108,16 +111,25 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
               )}
               {/* What belongs to this Focus, grouped under its heading (no accent line). */}
               <FocusPanel open={open} last={i === shown.length - 1}>{() => children(f)}</FocusPanel>
-            </div>
+            </DropBox>
           );
         })}
-        {filter && shown.length === 0 && <p className="flex h-8 items-center px-2 text-[12px] text-zinc-500">No match</p>}
       </div>
     </section>
   );
 }
 
-// A Focus's panel, under its heading. It grows open and shrinks shut (grid rows
+/** One Focus, heading and panel, as a place to drop worktree cards. */
+function DropBox({ accepts, onDropped, children, ...rest }: {
+  accepts: (d: WorktreeDrag) => boolean;
+  onDropped: (d: WorktreeDrag, copy: boolean) => void;
+  children: React.ReactNode;
+} & { [data: `data-${string}`]: string | boolean | undefined }) {
+  const drop = useDropTarget(accepts, onDropped);
+  return <div {...rest} {...drop.props} data-drop-over={drop.over || undefined} className={`flex flex-col rounded-xl ${drop.over ? 'bg-sky-500/10 ring-1 ring-sky-500/70' : ''}`}>{children}</div>;
+}
+
+// A Focus's (or a repo's) panel, under its heading. It grows open and shrinks shut (grid rows
 // 0fr↔1fr, .focus-panel in index.css: no measuring); shutting, it stays drawn,
 // hidden from clicks, until the shrink ends. Its gaps sit inside the part that grows, so only
 // the panel's own height changes. It grows in only right after it was toggled
@@ -125,7 +137,7 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
 // which hides the app) must not replay the grow.
 const SHUT_MS = 220;
 const OPEN_MS = 280;
-function FocusPanel({ open, last, children }: { open: boolean; last: boolean; children: () => React.ReactNode }) {
+export function FocusPanel({ open, last, testId = 'focus-group', children }: { open: boolean; last: boolean; testId?: string; children: () => React.ReactNode }) {
   const [wasOpen, setWasOpen] = useState(open);
   const [shutting, setShutting] = useState(false);
   const [entering, setEntering] = useState(false);
@@ -151,8 +163,8 @@ function FocusPanel({ open, last, children }: { open: boolean; last: boolean; ch
           vertical gaps sit inside the clip, so it can shut all the way to 0. */}
       <div className="min-h-0 overflow-hidden px-px">
         <div className={`pt-0.5 ${last ? 'pb-px' : 'pb-2'}`}>
-          <div data-testid={open ? 'focus-group' : undefined} aria-hidden={!open || undefined}
-            className={`${GROUP} ${open ? '' : 'pointer-events-none'}`}>{children()}</div>
+          <div data-testid={open ? testId : undefined} aria-hidden={!open || undefined}
+            className={open ? undefined : 'pointer-events-none'}>{children()}</div>
         </div>
       </div>
     </div>

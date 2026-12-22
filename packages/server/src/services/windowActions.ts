@@ -9,7 +9,7 @@ import type { UiClients } from './uiClients.js';
 /** The ui command op the window runs through its action executor. */
 export const JARVIS_UI_OP = 'jarvis.action';
 
-export type CardKind = 'claude' | 'codex' | 'opencode' | 'pi' | 'shell' | 'run' | 'browser';
+export type CardKind = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'shell' | 'run' | 'browser';
 /** A tab an action opened or acted on. `tab` is its session name ("claude-1");
  * `worktree` the display name; `worktreePath` the absolute path. */
 export type TabCardRef = { kind: CardKind; worktree: string; worktreePath?: string; tab: string; label?: string; url?: string };
@@ -48,7 +48,7 @@ const WINDOW_REASONS: Record<string, string> = {
   window_closed: 'The Strado window that sent this has closed',
   timeout: 'The Strado window did not finish in time',
 };
-const CARD_KINDS = new Set(['claude', 'codex', 'opencode', 'pi', 'shell', 'run', 'browser']);
+const CARD_KINDS = new Set(['claude', 'codex', 'opencode', 'pi', 'antigravity', 'shell', 'run', 'browser']);
 
 /** The window's ack, kept to its declared shape: an odd field is dropped, not trusted. */
 export function resultOf(raw: unknown): JarvisUiActionResult | null {

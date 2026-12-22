@@ -2,8 +2,10 @@ import { FastifyInstance } from 'fastify';
 import { assertPathUnder } from '../paths.js';
 import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
 import { agentSpawnInstallers, agentSpawnSpec, withAgentSpawnLock } from '../services/agentSpawn.js';
+import { prepareAntigravity } from '../services/antigravityLaunch.js';
+import { launchFlagsFor } from '../services/launchFlags.js';
 import { probeOpencodeStandalone } from '../services/opencodeLaunch.js';
-import { claudeKey, codexKey, opencodeKey, piKey, runKey, sessionsPayload, shellKey } from '../services/terminalManager.js';
+import { runKey, sessionKeyFor, sessionsPayload, tabModeOf } from '../services/terminalManager.js';
 import { peekLines } from '../services/terminalText.js';
 import { defaultShell } from '../services/platform.js';
 import { PARK_BANNER } from '../services/claudePark.js';
@@ -125,12 +127,8 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
     async (req) => {
       const target = req.query.path ?? '';
       const wsId = req.query.ws ?? '';
-      const mode =
-        req.query.mode === 'shell' ? 'shell'
-        : req.query.mode === 'codex' ? 'codex'
-        : req.query.mode === 'opencode' ? 'opencode'
-        : req.query.mode === 'pi' ? 'pi'
-        : 'claude';
+      const mode = tabModeOf(req.query.mode);
+      if (!mode) return { lines: [] };
       const sessionId = /^\d+$/.test(req.query.session ?? '') ? req.query.session! : '1';
       const stores = await app.deps.registry.get(wsId);
       const wsMeta = await app.deps.workspaces.get(wsId);
@@ -142,12 +140,7 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       } catch {
         return { lines: [] };
       }
-      const sessionKey =
-        mode === 'shell' ? shellKey(target, sessionId)
-        : mode === 'codex' ? codexKey(target, sessionId)
-        : mode === 'opencode' ? opencodeKey(target, sessionId)
-        : mode === 'pi' ? piKey(target, sessionId)
-        : claudeKey(target, sessionId);
+      const sessionKey = sessionKeyFor(mode, target, sessionId);
       try {
         return { lines: peekLines(app.deps.terminal.snapshotTail(sessionKey, 96), 24) };
       } catch {
@@ -162,12 +155,7 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       const socket = connection.socket;
       const wsId = req.query.ws;
       const target = req.query.path;
-      const mode =
-        req.query.mode === 'shell' ? 'shell'
-        : req.query.mode === 'codex' ? 'codex'
-        : req.query.mode === 'opencode' ? 'opencode'
-        : req.query.mode === 'pi' ? 'pi'
-        : 'claude';
+      const mode = tabModeOf(req.query.mode);
       const sessionId = /^\d+$/.test(req.query.session ?? '') ? req.query.session! : '1';
       // Spawn-time size: resize messages sent while this handler is still in
       // async setup are LOST (no listener attached yet at the ws layer), so
@@ -193,6 +181,7 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       };
 
       if (!wsId || !target) return fail('missing ws or path');
+      if (!mode) return fail(`This version of Strado can't open a "${req.query.mode}" tab. Update it and try again.`);
 
       const meta = await app.deps.workspaces.get(wsId);
       if (!meta) return fail(`workspace ${wsId} not found`);
@@ -219,13 +208,8 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       // under `<path>\0codex` — resume the most recent conversation for this
       // directory, or start fresh. OpenCode runs under `<path>\0opencode` —
       // continue the last session, or start fresh. Pi runs under `<path>\0pi`
-      // on the same rule.
-      const sessionKey =
-        mode === 'shell' ? shellKey(target, sessionId)
-        : mode === 'codex' ? codexKey(target, sessionId)
-        : mode === 'opencode' ? opencodeKey(target, sessionId)
-        : mode === 'pi' ? piKey(target, sessionId)
-        : claudeKey(target, sessionId);
+      // and Antigravity under `<path>\0antigravity` on the same rule.
+      const sessionKey = sessionKeyFor(mode, target, sessionId);
       // Only the primary session resumes the directory's last conversation —
       // a second tab resuming the SAME conversation as the first would have
       // both sessions fighting over one thread, so extras start fresh. That
@@ -251,9 +235,13 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       // No conversation id: it was parked before anything was typed, so
       // waking it is just a fresh Claude (the default spec).
       if (mode === 'opencode') await probeOpencodeStandalone();
+      const agy = mode === 'antigravity' && app.deps.terminal.status(sessionKey).status !== 'running'
+        ? await prepareAntigravity({ homeStateDir: app.deps.homeStateDir, home: app.deps.agentHomeDir, worktreePath: target, sessionId })
+        : undefined;
+      const flags = await launchFlagsFor(app.deps.homeStateDir, mode);
       const spec = parkedEntry?.providerSessionId
-        ? { file: defaultShell(), args: ['-l', '-c', `claude --resume ${shellQuote(parkedEntry.providerSessionId)}`] }
-        : agentSpawnSpec(mode, sessionId, target);
+        ? { file: defaultShell(), args: ['-l', '-c', `claude${flags} --resume ${shellQuote(parkedEntry.providerSessionId)}`] }
+        : agentSpawnSpec(mode, sessionId, target, flags, agy);
 
       const installed = agentSpawnInstallers(mode, target, (message, err) => {
         app.deps.debugLog.log('mcp', `${message}: ${err instanceof Error ? err.message : String(err)}`);
@@ -312,6 +300,7 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
           app.deps.codexStatus.remove(target, shellAgentId);
           app.deps.opencodeStatus.remove(target, shellAgentId);
           app.deps.piStatus.remove(target, shellAgentId);
+          app.deps.antigravityStatus.remove(target, shellAgentId);
         }
         emitSessions();
         if (socket.readyState === socket.OPEN) {

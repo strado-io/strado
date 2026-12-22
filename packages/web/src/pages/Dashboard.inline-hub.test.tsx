@@ -181,7 +181,7 @@ describe('Dashboard inline hub', () => {
     seedFocus();
   });
 
-  it('home (no Focus active): one question and the big command box, no Dock strip; Recent opens a worktree (into a Focus), and the box goes back to the Dock', async () => {
+  it('home (no Focus active): one question and the big command box, no Dock strip; Recent opens a worktree (no Focus needed), and the box goes back to the Dock', async () => {
     localStorage.setItem('strado:worktree-lru', JSON.stringify({ '/wt/FD-9': Date.now() - 60_000 }));
     noActiveFocus();
     renderDashboard();
@@ -191,8 +191,6 @@ describe('Dashboard inline hub', () => {
     expect(boxes[0]).toHaveAttribute('placeholder', 'Tell Strado…  e.g. open master and run dev   ⌘K');
     expect(screen.queryByTestId('dock')).not.toBeInTheDocument(); // one command area on home
     fireEvent.click(within(screen.getByRole('list', { name: 'Recent' })).getByRole('button', { name: /FD-9/ }));
-    // No Focus active: the open asks for one first.
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'New focus' })).getByRole('button', { name: 'Create focus' }));
     await screen.findByTestId('inline-hub');
     expect(screen.queryByRole('heading', { name: 'What do you want to do?' })).not.toBeInTheDocument();
     expect(within(screen.getByTestId('dock')).getByLabelText('Global search')).toHaveAttribute('placeholder', 'Tell Strado what to do…  ⌘K');
@@ -389,40 +387,57 @@ describe('Dashboard inline hub', () => {
     expect(noop).toHaveBeenCalledWith('r1');
   });
 
-  it('with no Focus, opening a worktree asks for one first, then opens into the new Focus', async () => {
+  it('with no Focus, a worktree just opens: none is asked for or made, and it is back on the next launch', async () => {
     fakeFocuses.reset([]);
-    localStorage.removeItem('strado:active-focus-by-ws');
-    renderDashboard();
+    noActiveFocus();
+    const { unmount } = renderDashboard();
     await home();
-    await waitFor(() => expect(focusPill('none')).toBeInTheDocument());
-    fireEvent.keyDown(window, { key: 'k', metaKey: true });
-    fireEvent.change(screen.getByLabelText('Global search'), { target: { value: 'FD-9' } });
-    fireEvent.keyDown(screen.getByLabelText('Global search'), { key: 'Enter' });
-    // No hub; the composer is up, seeded with the worktree being opened.
-    const dialog = await screen.findByRole('dialog', { name: 'New focus' });
-    expect(screen.queryByTestId('inline-hub')).toBeNull();
-    expect(fakeFocuses.api.create).not.toHaveBeenCalled();
-    expect(within(dialog).getByLabelText('What are you working on?')).toHaveValue('FD-9');
-    fireEvent.change(within(dialog).getByLabelText('What are you working on?'), { target: { value: 'Billing' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create focus' }));
+    fireEvent.click(await within(await screen.findByRole('region', { name: 'Worktrees' })).findByText('FD-9'));
     expect(await screen.findByTestId('inline-hub')).toHaveTextContent('hub:/wt/FD-9');
-    await waitFor(() => expect(fakeFocuses.api.create).toHaveBeenCalledWith('default', { name: 'Billing', members: ['local:/wt/FD-9'], ticket: { provider: 'jira', key: 'FD-9' } }));
-    await waitFor(() => expect(focusPill('Billing')).toBeInTheDocument());
-    expect(await sidebarRow()).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'New focus' })).toBeNull();
+    expect(fakeFocuses.state.focuses).toEqual([]);
+    unmount();
+    __resetFocuses();
+    renderDashboard();
+    expect(await screen.findByTestId('inline-hub')).toHaveTextContent('hub:/wt/FD-9');
   });
 
-  it('opening a worktree that is not in the active Focus adds it there', async () => {
-    fakeFocuses.reset([{ id: 'f1', name: 'Billing', members: [], createdAt: 't', lastActiveAt: 't' }]);
-    localStorage.setItem('strado:active-focus-by-ws', JSON.stringify({ default: 'f1' }));
+  it('opening a worktree that is in no Focus adds it to none: the active one steps aside', async () => {
+    fakeFocuses.reset([{ id: 'f1', name: 'Working on', members: [], createdAt: 't', lastActiveAt: 't' }]);
     renderDashboard();
     await focusHome();
-    fireEvent.keyDown(window, { key: 'k', metaKey: true });
-    fireEvent.change(screen.getByLabelText('Global search'), { target: { value: 'FD-9' } });
-    fireEvent.keyDown(screen.getByLabelText('Global search'), { key: 'Enter' });
+    fireEvent.click(await within(await screen.findByRole('region', { name: 'Worktrees' })).findByText('FD-9'));
+    expect(await screen.findByTestId('inline-hub')).toHaveTextContent('hub:/wt/FD-9');
+    expect(fakeFocuses.state.focuses[0]!.members).toEqual([]);
+    expect(screen.queryByTestId('focus-open')).toBeNull();
+    // Opened again, then a switch to the Focus: still its own (empty) view.
+    fireEvent.click(within(screen.getByRole('region', { name: 'Worktrees' })).getByText('FD-9'));
+    fireEvent.click(focusRow('Working on'));
+    await focusHome();
+    expect(screen.queryByTestId('inline-hub')).toBeNull();
+  });
+
+  it('taking the open worktree out of its Focus keeps it open', async () => {
+    renderDashboard();
+    fireEvent.click(await sidebarRow());
     await screen.findByTestId('inline-hub');
-    await waitFor(() => expect(fakeFocuses.api.update).toHaveBeenCalledWith('default', 'f1', { addMembers: ['local:/wt/FD-9'] }));
-    expect(await sidebarRow()).toBeInTheDocument();
-    expect(fakeFocuses.api.create).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'FD-9 actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from Working on' }));
+    await waitFor(() => expect(screen.queryByTestId('focus-open')).toBeNull());
+    expect(screen.getByTestId('inline-hub')).toHaveTextContent('hub:/wt/FD-9');
+    expect(within(screen.getByRole('region', { name: 'Worktrees' })).getByText('FD-9')).toBeInTheDocument();
+  });
+
+  it('deleting the open worktree\'s Focus keeps the worktree open', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderDashboard();
+    fireEvent.click(await sidebarRow());
+    await screen.findByTestId('inline-hub');
+    fireEvent.click(screen.getByRole('button', { name: 'Working on actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete focus' }));
+    await waitFor(() => expect(fakeFocuses.state.focuses).toEqual([]));
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Worktrees' })).toBeInTheDocument());
+    expect(screen.getByTestId('inline-hub')).toHaveTextContent('hub:/wt/FD-9');
   });
 
   it('opening a worktree leaves the Usage page, so its icon is no longer marked current', async () => {

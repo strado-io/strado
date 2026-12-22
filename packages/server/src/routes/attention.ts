@@ -15,8 +15,8 @@ type AttentionAgent = { agentId: string; name: string; mode: string; sessionId: 
  */
 export async function registerAttentionRoutes(app: FastifyInstance): Promise<void> {
   const finishedAt = (a: AgentSummary): number | null => {
-    const { claudeStatus, codexStatus, opencodeStatus, piStatus } = app.deps;
-    const stores = { claude: claudeStatus, codex: codexStatus, opencode: opencodeStatus, pi: piStatus };
+    const { claudeStatus, codexStatus, opencodeStatus, piStatus, antigravityStatus } = app.deps;
+    const stores = { claude: claudeStatus, codex: codexStatus, opencode: opencodeStatus, pi: piStatus, antigravity: antigravityStatus };
     if (a.mode !== 'shell') return stores[a.mode].finishedAt(a.worktreePath, a.sessionId);
     const at = Object.values(stores).map((s) => s.finishedAt(a.worktreePath, `shell:${a.sessionId}`)).filter((t): t is number => t !== null);
     return at.length ? Math.max(...at) : null;

@@ -318,6 +318,43 @@ describe('TerminalView', () => {
     expect(item).toHaveAttribute('title', 'OpenCode needs to be installed to use');
   });
 
+  describe('Antigravity tabs', () => {
+    const agyTabs = (extra: Partial<Worktree>) => render(<TerminalView worktree={{ ...worktree, ...extra } as Worktree} onClose={() => {}} />);
+    const open = async () => {
+      fireEvent.click(screen.getByLabelText('New session'));
+      const item = await screen.findByRole('menuitem', { name: 'Antigravity' });
+      await vi.waitFor(() => expect(item).not.toBeDisabled());
+      fireEvent.click(item);
+    };
+
+    it('the first opens the primary tab, the next a second one', async () => {
+      envCheck.mockResolvedValue([{ id: 'antigravity', found: true, hint: null }]);
+      agyTabs({});
+      await open();
+      expect(lastWsUrl()).toContain('mode=antigravity');
+      expect(lastWsUrl()).toContain('session=1');
+      await open();
+      expect(lastWsUrl()).toContain('session=2');
+    });
+
+    it('closing one that is working asks first, and ends that one', async () => {
+      const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      agyTabs({ hasAntigravitySession: true, antigravitySessions: ['1', '2'], antigravityStatusById: { '1': 'idle', '2': 'working' } });
+      fireEvent.click(screen.getByLabelText('Close Antigravity 2 session'));
+      expect(ask).toHaveBeenCalledWith('Antigravity is still working. Close it anyway?');
+      await vi.waitFor(() => expect(killSession).toHaveBeenCalledWith(expect.anything(), worktree.path, 'antigravity', '2'));
+      ask.mockRestore();
+    });
+
+    it('is greyed out when agy is not installed', async () => {
+      envCheck.mockResolvedValue([{ id: 'antigravity', found: false, hint: 'x' }]);
+      agyTabs({});
+      fireEvent.click(screen.getByLabelText('New session'));
+      const item = await screen.findByRole('menuitem', { name: 'Antigravity' });
+      await vi.waitFor(() => expect(item).toBeDisabled());
+      expect(item).toHaveAttribute('title', 'Antigravity needs to be installed to use');
+    });
+  });
 
   it('opens a Knowledge Base tab from the new-session menu, and it is the actual visible panel', async () => {
     // Fake timers must be installed BEFORE mount: the KB panel arms its
@@ -857,7 +894,7 @@ describe('TerminalView', () => {
       expect(second).toContainElement(surface());
       expect(surface()).toHaveFocus();
       const rows = within(surface()).getAllByRole('menuitem');
-      expect(rows.map((r) => r.getAttribute('data-label')).slice(0, 5)).toEqual(['Claude', 'Codex', 'OpenCode', 'Pi', 'Shell']);
+      expect(rows.map((r) => r.getAttribute('data-label')).slice(0, 6)).toEqual(['Claude', 'Codex', 'OpenCode', 'Pi', 'Antigravity', 'Shell']);
       // Nothing was opened yet: no new session, no new tab.
       expect(screen.queryByTestId('tab-group')).not.toBeInTheDocument();
       expect(localStorage.getItem('strado.paneLayout') ?? '').not.toContain('claude');
@@ -2098,6 +2135,23 @@ describe('TerminalView', () => {
       // The local server has never heard of this path; asking it would be a
       // guaranteed miss dressed up as "no sessions".
       expect(worktreesList).not.toHaveBeenCalled();
+    });
+
+    it('offers Antigravity only on a runner that knows it: an older one would open Claude', async () => {
+      envCheck.mockResolvedValue([{ id: 'antigravity', found: true, hint: null }]);
+      const view = await openRemoteHub(); // its rows say nothing about Antigravity
+      fireEvent.click(screen.getByLabelText('New session'));
+      const old = await screen.findByRole('menuitem', { name: /^Antigravity/ });
+      expect(old).toBeDisabled();
+      expect(old).toHaveAttribute('title', 'Update Strado on runner-dev to use Antigravity there');
+      view.unmount();
+      runnerRpc.mockReset().mockImplementation(async (_id: string, url: string) => (url.endsWith('/repos') ? { repos: [] } : {
+        worktrees: [{ path: remoteWorktree.path, repoId: null, branch: 'main', head: 'abc', shellSessions: ['1'], hasAntigravitySession: false, process: { status: 'idle' } }],
+      }));
+      render(<TerminalView worktree={remoteWorktree} onClose={() => {}} mode="shell" />);
+      await act(async () => {});
+      fireEvent.click(screen.getByLabelText('New session'));
+      await vi.waitFor(async () => expect(await screen.findByRole('menuitem', { name: 'Antigravity' })).not.toBeDisabled());
     });
 
     it('opens its terminals on the runner', async () => {

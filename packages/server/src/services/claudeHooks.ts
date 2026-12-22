@@ -41,15 +41,18 @@ export function piExtensionPath(): string {
 // OpenCode auto-loads plugins from `.opencode/plugin/` in the project dir.
 // Copy our status plugin there so opencode picks it up; git-exclude `.opencode`
 // so it never shows up in the user's `git status`. Best-effort.
+// `v2`: OpenCode 2 is installed; an OpenCode 1 may not even start on the whole file.
+const OPENCODE_2_PART = '// ==== OPENCODE 2 ====';
 async function writeIfChanged(file: string, contents: string): Promise<void> {
   if (await fsp.readFile(file, 'utf8').catch(() => null) !== contents) await fsp.writeFile(file, contents);
 }
 
-export async function installOpencodePlugin(worktreePath: string): Promise<void> {
+export async function installOpencodePlugin(worktreePath: string, v2: boolean): Promise<void> {
   const src = opencodePluginSourcePath();
   const pluginDir = path.join(worktreePath, '.opencode', 'plugin');
   await fsp.mkdir(pluginDir, { recursive: true });
-  const contents = await fsp.readFile(src, 'utf8');
+  const both = await fsp.readFile(src, 'utf8');
+  const contents = v2 ? both : both.split(OPENCODE_2_PART)[0]!;
   await writeIfChanged(path.join(pluginDir, 'strado-opencode-status.js'), contents);
   await addGitExclude(worktreePath, '.opencode/');
 }

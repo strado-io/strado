@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { EventBus } from '../events/bus.js';
 import type { ClaudeStatus, ClaudeStatusStore } from './claudeStatusStore.js';
 import { WORKING_STALE_OUTPUT_MS } from './intercomSchema.js';
-import { parseSessionKey } from './terminalManager.js';
+import { AGENT_MODES, parseSessionKey, type AgentMode } from './terminalManager.js';
 import { stripAnsi } from './terminalText.js';
 
 // Agents outlive the server (strado-ptyd keeps their tabs), but their status
@@ -16,9 +16,7 @@ import { stripAnsi } from './terminalText.js';
 // while the server was down. So after a restart a Claude is idle only when its
 // own screen shows an empty prompt, never because the file says so.
 
-type Mode = 'claude' | 'codex' | 'opencode' | 'pi';
-const MODES: Mode[] = ['claude', 'codex', 'opencode', 'pi'];
-type Saved = { mode: Mode; path: string; session: string; status: ClaudeStatus; finishedAt: number | null };
+type Saved = { mode: AgentMode; path: string; session: string; status: ClaudeStatus; finishedAt: number | null };
 const SAVE_DELAY_MS = 500;
 
 /** Claude's input box, empty, at the bottom of the screen, with no turn
@@ -42,7 +40,7 @@ export type StatusKeeper = {
 
 export function createStatusKeeper(deps: {
   file: string;
-  stores: Record<Mode, ClaudeStatusStore>;
+  stores: Record<AgentMode, ClaudeStatusStore>;
   bus: EventBus;
   liveKeys: () => string[];
   snapshot: (key: string) => string;
@@ -60,7 +58,7 @@ export function createStatusKeeper(deps: {
 
   const flush = (): void => {
     if (timer) { clearTimeout(timer); timer = null; }
-    const statuses: Saved[] = MODES.flatMap((mode) => deps.stores[mode].entries().map((e) => ({ mode, ...e })));
+    const statuses: Saved[] = AGENT_MODES.flatMap((mode) => deps.stores[mode].entries().map((e) => ({ mode, ...e })));
     try {
       fs.mkdirSync(path.dirname(deps.file), { recursive: true });
       const tmp = `${deps.file}.${process.pid}.tmp`;
@@ -74,7 +72,7 @@ export function createStatusKeeper(deps: {
   const read = (): Saved[] => {
     try {
       const raw = JSON.parse(fs.readFileSync(deps.file, 'utf8')) as { statuses?: Saved[] };
-      return (Array.isArray(raw.statuses) ? raw.statuses : []).filter((s) => MODES.includes(s?.mode)
+      return (Array.isArray(raw.statuses) ? raw.statuses : []).filter((s) => AGENT_MODES.includes(s?.mode)
         && typeof s.path === 'string' && typeof s.session === 'string' && ['idle', 'working', 'waiting'].includes(s.status));
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') deps.log?.(`agent statuses unreadable, starting empty: ${(err as Error).message}`);
@@ -96,7 +94,9 @@ export function createStatusKeeper(deps: {
         const tab = hosted ? `shell\0${s.path}\0${s.session.slice('shell:'.length)}` : `${s.mode}\0${s.path}\0${s.session}`;
         if (!tabs.has(tab)) continue;
         const untrusted = s.mode === 'claude' && !hosted && s.status === 'idle';
-        deps.stores[s.mode].restore(s.path, s.session, untrusted ? null : s.status, typeof s.finishedAt === 'number' ? s.finishedAt : null);
+        // Antigravity's tab may already have said, from the output replayed at boot: newer than the file.
+        const said = deps.stores[s.mode].active(s.path, s.session);
+        deps.stores[s.mode].restore(s.path, s.session, untrusted || said ? null : s.status, typeof s.finishedAt === 'number' ? s.finishedAt : null);
       }
       deps.bus.on('worktrees', (evt) => {
         const data = evt.data as Record<string, unknown> | undefined;

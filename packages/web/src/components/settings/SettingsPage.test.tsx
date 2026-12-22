@@ -16,6 +16,8 @@ vi.mock('../../api', () => ({
     sessions: { metrics: vi.fn().mockResolvedValue({ sampledAt: 0, app: { server: { pid: 1, cpu: 0, rssBytes: 0 }, daemon: null }, sessions: [] }), kill: vi.fn() },
     worktrees: { list: vi.fn().mockResolvedValue([]) },
     repos: { list: vi.fn().mockResolvedValue([]) },
+    runners: { list: vi.fn().mockResolvedValue({ runners: [] }) },
+    agentConfig: { agents: vi.fn().mockResolvedValue({ agents: [] }), launchFlags: vi.fn().mockResolvedValue({ flags: {} }) },
   },
 }));
 
@@ -35,8 +37,17 @@ describe('SettingsPage', () => {
     expect(screen.getByTestId('integration-pane')).toHaveAttribute('data-integration', 'jira');
   });
 
+  it('opens Coding agents at its Skills tab when asked for skills', () => {
+    render(<SettingsPage section="skills" onClose={() => {}} />);
+    expect(screen.getByTestId('settings-pane')).toHaveAttribute('data-section', 'agents');
+    expect(screen.getByRole('button', { name: 'Coding agents' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('tab', { name: 'Skills' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('filters navigation by feature keywords without changing the current section', () => {
     render(<SettingsPage onClose={() => {}} />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search settings' }), { target: { value: 'launch flags' } });
+    expect(screen.getByRole('button', { name: 'Coding agents' })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Search settings' }), { target: { value: 'mcp' } });
     expect(screen.getByRole('button', { name: 'Coding agents' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Appearance' })).not.toBeInTheDocument();

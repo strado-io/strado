@@ -20,7 +20,7 @@ import { track } from '../telemetry';
 import { api, type StationDto, type UiCommandAck, type UiTabRef } from '../api';
 import { subscribeWorktrees } from '../eventStream';
 import { useCapabilities } from '../hooks/capabilities';
-import { readClosedAgents, rememberClosedAgent } from '../hooks/agentTabs';
+import { readClosedAgents, rememberClosedAgent, type AgentPaths } from '../hooks/agentTabs';
 import { readDiffTabs, rememberDiffTab } from '../hooks/diffTabs';
 import { migrateEditorTabs, readFilesTabs, rememberFilesTab } from '../hooks/filesTabs';
 import {
@@ -48,7 +48,7 @@ import { formatActiveTime } from '../components/WorktreeRow';
 import { KnowledgeBasePanel } from '../components/KnowledgeBasePanel';
 import {
   ArrowLeftIcon, ArrowRightIcon, BookIcon, CameraIcon, ClaudeIcon, ClockIcon,
-  CodexIcon, CopyIcon, ExternalIcon, FolderIcon, GitIcon, GlobeIcon, OpencodeIcon, PiIcon,
+  CodexIcon, CopyIcon, ExternalIcon, FolderIcon, GitIcon, GlobeIcon, OpencodeIcon, PiIcon, AntigravityIcon,
   PlayIcon, PlusIcon, ReloadIcon, ScreenIcon, ShellIcon, StopIcon, TrashIcon,
 } from '../components/hub/icons';
 import { PROC_COLOR, type ProcState } from '../components/hub/shared';
@@ -84,7 +84,7 @@ const isMacPlatform = () => window.strado?.platform === 'darwin' || /Mac/i.test(
 
 type Tab = {
   path: string;
-  mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'browser' | 'kb' | 'diff' | 'files';
+  mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'browser' | 'kb' | 'diff' | 'files';
   id: string;
   /** Set when this session's pty lives on a runner rather than this machine. */
   remote?: RemoteTarget | null;
@@ -117,6 +117,7 @@ type Group = {
   codexOpen: boolean;
   opencodeOpen: boolean;
   piOpen: boolean;
+  antigravityOpen: boolean;
   // Electron-only embedded preview (webview) of the worktree's dev server.
   browserOpen: boolean;
   // Extra Browser tabs beyond 1 (client-side, persisted in localStorage).
@@ -143,7 +144,9 @@ type Group = {
   opencodeStatus?: 'idle' | 'working' | 'waiting';
   opencodeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
   piStatus?: 'idle' | 'working' | 'waiting';
+  antigravityStatus?: 'idle' | 'working' | 'waiting';
   piStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
+  antigravityStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
   serverShellIds: string[];
   // Tabs the user opened locally that the server may not report live yet.
   localShellIds: string[];
@@ -156,7 +159,9 @@ type Group = {
   serverOpencodeIds: string[];
   localOpencodeIds: string[];
   serverPiIds: string[];
+  serverAntigravityIds: string[];
   localPiIds: string[];
+  localAntigravityIds: string[];
   /** Set when this group's sessions live on a runner. */
   remote?: RemoteTarget | null;
 };
@@ -173,8 +178,8 @@ const IDLE_ICON = 'text-zinc-500';
 migrateEditorTabs();
 // An agent command may not move or split a pane the human touched this recently.
 const HUMAN_ACTIVE_MS = 5_000;
-const SHELL_HOST_ICON = { claude: ClaudeIcon, codex: CodexIcon, opencode: OpencodeIcon, pi: PiIcon };
-const SHELL_HOST_LABEL = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' };
+const SHELL_HOST_ICON = { claude: ClaudeIcon, codex: CodexIcon, opencode: OpencodeIcon, pi: PiIcon, antigravity: AntigravityIcon };
+const SHELL_HOST_LABEL = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity' };
 
 // Parked: no process behind the tab, so dimmer than idle.
 const PARKED_ICON = 'text-zinc-500 opacity-40';
@@ -240,7 +245,7 @@ function groupTabs(
 ): { tab: Tab; label: string; icon: React.ReactNode; hint?: string }[] {
   // saved drag order applies at the end, so every consumer (strip, switcher,
   // hotkeys) sees the same sequence
-  const agentTabs = <M extends 'claude' | 'codex' | 'opencode' | 'pi'>(
+  const agentTabs = <M extends 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity'>(
     mode: M,
     open: boolean,
     server: string[],
@@ -268,13 +273,14 @@ function groupTabs(
     ...agentTabs('codex', g.codexOpen, g.serverCodexIds, g.localCodexIds, 'Codex', g.codexStatusById, g.codexStatus, CodexIcon),
     ...agentTabs('opencode', g.opencodeOpen, g.serverOpencodeIds, g.localOpencodeIds, 'OpenCode', g.opencodeStatusById, g.opencodeStatus, OpencodeIcon),
     ...agentTabs('pi', g.piOpen, g.serverPiIds, g.localPiIds, 'Pi', g.piStatusById, g.piStatus, PiIcon),
+    ...agentTabs('antigravity', g.antigravityOpen, g.serverAntigravityIds, g.localAntigravityIds, 'Antigravity', g.antigravityStatusById, g.antigravityStatus, AntigravityIcon),
     ...sortIds([...g.serverShellIds, ...g.localShellIds]).map((id) => {
       // An agent typed by hand inside a Shell tab takes the tab's icon over
       // for as long as it runs, so the strip says WHICH tab is busy — the
       // plain terminal glyph comes back when the agent exits.
       const hosted = shellHostedAgent(id, {
         claude: g.claudeStatusById, codex: g.codexStatusById,
-        opencode: g.opencodeStatusById, pi: g.piStatusById,
+        opencode: g.opencodeStatusById, pi: g.piStatusById, antigravity: g.antigravityStatusById,
       });
       const Icon = hosted ? SHELL_HOST_ICON[hosted.mode] : ShellIcon;
       return {
@@ -697,7 +703,7 @@ export function TerminalView({
   onClose: () => void;
   /** undefined = a generic open (sidebar row, palette) — restore the tab the
    *  user was on last time; an explicit mode always wins */
-  mode?: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'browser' | 'kb' | 'diff' | 'files';
+  mode?: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'browser' | 'kb' | 'diff' | 'files';
   sessionId?: string;
   /** Bumps on every explicit open request from the parent (for example, a
    *  notification). `mode`/`sessionId` are read once at mount, so this is what
@@ -763,6 +769,7 @@ export function TerminalView({
     if (t.mode === 'codex') return (t.id === '1' ? !!w.hasCodexSession : (w.codexSessions ?? []).includes(t.id)) && !closed.codex.has(w.path);
     if (t.mode === 'opencode') return (t.id === '1' ? !!w.hasOpencodeSession : (w.opencodeSessions ?? []).includes(t.id)) && !closed.opencode.has(w.path);
     if (t.mode === 'pi') return (t.id === '1' ? !!w.hasPiSession : (w.piSessions ?? []).includes(t.id)) && !closed.pi.has(w.path);
+    if (t.mode === 'antigravity') return (t.id === '1' ? !!w.hasAntigravitySession : (w.antigravitySessions ?? []).includes(t.id)) && !closed.antigravity.has(w.path);
     if (t.mode === 'shell') return t.id === '1' || (w.shellSessions ?? []).includes(t.id);
     if (t.mode === 'kb') {
       return t.id === '1'
@@ -862,7 +869,7 @@ export function TerminalView({
   // written through to) localStorage so the close survives a reload; cleared
   // when the user opens the agent again (openMode / openInlineHub). Declared
   // before `groups` so the initial-state seed below can read it.
-  const closedAgentsRef = useRef<{ claude: Set<string>; codex: Set<string>; opencode: Set<string>; pi: Set<string> } | null>(null);
+  const closedAgentsRef = useRef<AgentPaths | null>(null);
   if (!closedAgentsRef.current) closedAgentsRef.current = readClosedAgents();
   // Remote sessions the user closed from THIS hub. A remote hub has no SSE —
   // its session lists come from a 5s poll whose merge is additive — so a
@@ -888,6 +895,7 @@ export function TerminalView({
     codexOpen: (mode === 'codex' || !!worktree.hasCodexSession) && !closedAgentsRef.current!.codex.has(worktree.path),
     opencodeOpen: (mode === 'opencode' || !!worktree.hasOpencodeSession) && !closedAgentsRef.current!.opencode.has(worktree.path),
     piOpen: (mode === 'pi' || !!worktree.hasPiSession) && !closedAgentsRef.current!.pi.has(worktree.path),
+    antigravityOpen: (mode === 'antigravity' || !!worktree.hasAntigravitySession) && !closedAgentsRef.current!.antigravity.has(worktree.path),
     browserOpen: isElectron && readBrowserTabs().has(worktree.path),
     browserIds: isElectron ? readBrowserTabIds()[worktree.path] ?? [] : [],
     kbOpen: (mode === 'kb' && sessionId === '1') || readKbTabs().has(worktree.path),
@@ -905,7 +913,9 @@ export function TerminalView({
     opencodeStatus: worktree.opencodeStatus,
     opencodeStatusById: worktree.opencodeStatusById,
     piStatus: worktree.piStatus,
+    antigravityStatus: worktree.antigravityStatus,
     piStatusById: worktree.piStatusById,
+    antigravityStatusById: worktree.antigravityStatusById,
     serverShellIds: worktree.shellSessions ?? (worktree.hasShellSession ? ['1'] : []),
     localShellIds: mode === 'shell' ? [sessionId] : [],
     serverClaudeIds: extraIds(worktree.claudeSessions),
@@ -915,23 +925,26 @@ export function TerminalView({
     serverOpencodeIds: extraIds(worktree.opencodeSessions),
     localOpencodeIds: mode === 'opencode' && sessionId !== '1' ? [sessionId] : [],
     serverPiIds: extraIds(worktree.piSessions),
+    serverAntigravityIds: extraIds(worktree.antigravitySessions),
     localPiIds: mode === 'pi' && sessionId !== '1' ? [sessionId] : [],
+    localAntigravityIds: mode === 'antigravity' && sessionId !== '1' ? [sessionId] : [],
   }]);
 
   // Agent sessions the server has confirmed live at least once. A
-  // hasClaudeSession/hasCodexSession/hasOpencodeSession/hasPiSession:false SSE event only closes a tab that
+  // has…Session:false SSE event only closes a tab that
   // was previously confirmed — a false that lands before a just-spawned pty
   // registers (common when a brand-new worktree is opened straight into
   // Claude) is a pre-spawn snapshot, not a real close. Honoring it would wipe
   // the only tab and close the hub, which for new users looked like the panel
   // flashing open then falling back to the empty board.
-  const confirmedRef = useRef<{ claude: Set<string>; codex: Set<string>; opencode: Set<string>; pi: Set<string> } | null>(null);
+  const confirmedRef = useRef<AgentPaths | null>(null);
   if (!confirmedRef.current) {
     confirmedRef.current = {
       claude: new Set(worktree.hasClaudeSession ? [worktree.path] : []),
       codex: new Set(worktree.hasCodexSession ? [worktree.path] : []),
       opencode: new Set(worktree.hasOpencodeSession ? [worktree.path] : []),
       pi: new Set(worktree.hasPiSession ? [worktree.path] : []),
+      antigravity: new Set(worktree.hasAntigravitySession ? [worktree.path] : []),
     };
   }
 
@@ -1235,11 +1248,12 @@ export function TerminalView({
   const addMenuRef = useRef(false);
   addMenuRef.current = addMenu !== null;
   // "More" menu popover holding the per-worktree header controls.
-  // OpenCode and Pi are the add-menu rows gated on the binary actually being
+  // OpenCode, Pi and Antigravity are the add-menu rows gated on the binary actually being
   // installed — the server's tool-check reports them, so the menu can grey them
   // out with a hint instead of spawning a session that just fails.
   const [opencodeInstalled, setOpencodeInstalled] = useState<boolean | null>(null);
   const [piInstalled, setPiInstalled] = useState<boolean | null>(null);
+  const [antigravityInstalled, setAntigravityInstalled] = useState<boolean | null>(null);
   useEffect(() => {
     let live = true;
     api.envCheck()
@@ -1247,11 +1261,13 @@ export function TerminalView({
         if (!live) return;
         setOpencodeInstalled(!!tools.find((t) => t.id === 'opencode')?.found);
         setPiInstalled(!!tools.find((t) => t.id === 'pi')?.found);
+        setAntigravityInstalled(!!tools.find((t) => t.id === 'antigravity')?.found);
       })
       .catch(() => {
         if (!live) return;
         setOpencodeInstalled(false);
         setPiInstalled(false);
+        setAntigravityInstalled(false);
       });
     return () => { live = false; };
   }, []);
@@ -1294,6 +1310,7 @@ export function TerminalView({
           if (row.hasCodexSession) confirmedRef.current!.codex.add(row.path);
           if (row.hasOpencodeSession) confirmedRef.current!.opencode.add(row.path);
           if (row.hasPiSession) confirmedRef.current!.pi.add(row.path);
+          if (row.hasAntigravitySession) confirmedRef.current!.antigravity.add(row.path);
         }
         setRuns((prev) => {
           const next = { ...prev };
@@ -1337,6 +1354,7 @@ export function TerminalView({
                   codexSessions: surviving('codex', rawRow.codexSessions),
                   opencodeSessions: surviving('opencode', rawRow.opencodeSessions),
                   piSessions: surviving('pi', rawRow.piSessions),
+                  antigravitySessions: surviving('antigravity', rawRow.antigravitySessions),
                 }
               : rawRow;
             const idx = next.findIndex((g) => g.path === row.path);
@@ -1348,6 +1366,7 @@ export function TerminalView({
                 codexOpen: (g.codexOpen || !!row.hasCodexSession) && !closedAgentsRef.current!.codex.has(row.path),
                 opencodeOpen: (g.opencodeOpen || !!row.hasOpencodeSession) && !closedAgentsRef.current!.opencode.has(row.path),
                 piOpen: (g.piOpen || !!row.hasPiSession) && !closedAgentsRef.current!.pi.has(row.path),
+                antigravityOpen: (g.antigravityOpen || !!row.hasAntigravitySession) && !closedAgentsRef.current!.antigravity.has(row.path),
                 claudeStatus: row.claudeStatus ?? g.claudeStatus,
                 claudeStatusById: row.claudeStatusById ?? g.claudeStatusById,
                 parkedClaudeIds: row.parkedClaudeSessions ?? g.parkedClaudeIds,
@@ -1356,7 +1375,9 @@ export function TerminalView({
                 opencodeStatus: row.opencodeStatus ?? g.opencodeStatus,
                 opencodeStatusById: row.opencodeStatusById ?? g.opencodeStatusById,
                 piStatus: row.piStatus ?? g.piStatus,
+                antigravityStatus: row.antigravityStatus ?? g.antigravityStatus,
                 piStatusById: row.piStatusById ?? g.piStatusById,
+                antigravityStatusById: row.antigravityStatusById ?? g.antigravityStatusById,
                 // Merge additively: this response may be a snapshot taken
                 // before the pty we just spawned existed, and it can land
                 // after the SSE event that confirmed the session. Replacing
@@ -1367,6 +1388,7 @@ export function TerminalView({
                 serverCodexIds: sortIds([...extraIds(row.codexSessions), ...g.serverCodexIds]),
                 serverOpencodeIds: sortIds([...extraIds(row.opencodeSessions), ...g.serverOpencodeIds]),
                 serverPiIds: sortIds([...extraIds(row.piSessions), ...g.serverPiIds]),
+                serverAntigravityIds: sortIds([...extraIds(row.antigravitySessions), ...g.serverAntigravityIds]),
               };
               continue;
             }
@@ -1376,7 +1398,7 @@ export function TerminalView({
             const storedDiff = !remote && readDiffTabs().has(row.path);
             const storedFiles = readFilesTabs().has(row.path);
             const live =
-              row.hasClaudeSession || row.hasCodexSession || row.hasOpencodeSession || row.hasPiSession ||
+              row.hasClaudeSession || row.hasCodexSession || row.hasOpencodeSession || row.hasPiSession || row.hasAntigravitySession ||
               storedBrowser || storedDiff || storedFiles ||
               storedKb || storedKbIds.length > 0 || (row.shellSessions?.length ?? 0) > 0;
             if (!live) continue;
@@ -1391,6 +1413,7 @@ export function TerminalView({
               codexOpen: !!row.hasCodexSession && !closedAgentsRef.current!.codex.has(row.path),
               opencodeOpen: !!row.hasOpencodeSession && !closedAgentsRef.current!.opencode.has(row.path),
               piOpen: !!row.hasPiSession && !closedAgentsRef.current!.pi.has(row.path),
+              antigravityOpen: !!row.hasAntigravitySession && !closedAgentsRef.current!.antigravity.has(row.path),
               browserOpen: storedBrowser,
               browserIds: isElectron ? readBrowserTabIds()[row.path] ?? [] : [],
               kbOpen: storedKb,
@@ -1405,7 +1428,9 @@ export function TerminalView({
               opencodeStatus: row.opencodeStatus,
               opencodeStatusById: row.opencodeStatusById,
               piStatus: row.piStatus,
+              antigravityStatus: row.antigravityStatus,
               piStatusById: row.piStatusById,
+              antigravityStatusById: row.antigravityStatusById,
               serverShellIds: row.shellSessions ?? [],
               localShellIds: [],
               serverClaudeIds: extraIds(row.claudeSessions),
@@ -1415,7 +1440,9 @@ export function TerminalView({
               serverOpencodeIds: extraIds(row.opencodeSessions),
               localOpencodeIds: [],
               serverPiIds: extraIds(row.piSessions),
+              serverAntigravityIds: extraIds(row.antigravitySessions),
               localPiIds: [],
+              localAntigravityIds: [],
             });
           }
           return next;
@@ -1460,12 +1487,13 @@ export function TerminalView({
       const codexSessions = Array.isArray(evt.data.codexSessions) ? (evt.data.codexSessions as string[]) : null;
       const opencodeSessions = Array.isArray(evt.data.opencodeSessions) ? (evt.data.opencodeSessions as string[]) : null;
       const piSessions = Array.isArray(evt.data.piSessions) ? (evt.data.piSessions as string[]) : null;
+      const antigravitySessions = Array.isArray(evt.data.antigravitySessions) ? (evt.data.antigravitySessions as string[]) : null;
       setGroups((prev) => {
         const idx = prev.findIndex((g) => g.path === path);
         if (idx === -1) {
           const gained =
             evt.data.hasClaudeSession || evt.data.hasCodexSession || evt.data.hasOpencodeSession ||
-            evt.data.hasPiSession || (shellSessions?.length ?? 0) > 0;
+            evt.data.hasPiSession || evt.data.hasAntigravitySession || (shellSessions?.length ?? 0) > 0;
           if (!gained) return prev;
           const meta = rowMetaRef.current.get(path) ?? {
             repoName: '',
@@ -1478,6 +1506,7 @@ export function TerminalView({
             codexOpen: !!evt.data.hasCodexSession && !closedAgentsRef.current!.codex.has(path),
             opencodeOpen: !!evt.data.hasOpencodeSession && !closedAgentsRef.current!.opencode.has(path),
             piOpen: !!evt.data.hasPiSession && !closedAgentsRef.current!.pi.has(path),
+            antigravityOpen: !!evt.data.hasAntigravitySession && !closedAgentsRef.current!.antigravity.has(path),
             browserOpen: false,
             browserIds: [],
             kbOpen: false,
@@ -1492,7 +1521,9 @@ export function TerminalView({
             opencodeStatus: evt.data.opencodeStatus,
             opencodeStatusById: evt.data.opencodeStatusById,
             piStatus: evt.data.piStatus,
+            antigravityStatus: evt.data.antigravityStatus,
             piStatusById: evt.data.piStatusById,
+            antigravityStatusById: evt.data.antigravityStatusById,
             serverShellIds: shellSessions ?? [],
             localShellIds: [],
             serverClaudeIds: extraIds(claudeSessions ?? []),
@@ -1502,7 +1533,9 @@ export function TerminalView({
             serverOpencodeIds: extraIds(opencodeSessions ?? []),
             localOpencodeIds: [],
             serverPiIds: extraIds(piSessions ?? []),
+            serverAntigravityIds: extraIds(antigravitySessions ?? []),
             localPiIds: [],
+            localAntigravityIds: [],
           }];
         }
         const g = prev[idx]!;
@@ -1535,6 +1568,10 @@ export function TerminalView({
           ng.serverPiIds = extraIds(piSessions);
           ng.localPiIds = g.localPiIds.filter((id) => !piSessions.includes(id));
         }
+        if (antigravitySessions) {
+          ng.serverAntigravityIds = extraIds(antigravitySessions);
+          ng.localAntigravityIds = g.localAntigravityIds.filter((id) => !antigravitySessions.includes(id));
+        }
         if (evt.data.claudeStatusById !== undefined) {
           ng.claudeStatusById = evt.data.claudeStatusById as Group['claudeStatusById'];
         }
@@ -1547,10 +1584,14 @@ export function TerminalView({
         if (evt.data.piStatusById !== undefined) {
           ng.piStatusById = evt.data.piStatusById as Group['piStatusById'];
         }
+        if (evt.data.antigravityStatusById !== undefined) {
+          ng.antigravityStatusById = evt.data.antigravityStatusById as Group['antigravityStatusById'];
+        }
         if (evt.data.claudeStatus !== undefined) ng.claudeStatus = evt.data.claudeStatus;
         if (evt.data.codexStatus !== undefined) ng.codexStatus = evt.data.codexStatus;
         if (evt.data.opencodeStatus !== undefined) ng.opencodeStatus = evt.data.opencodeStatus;
         if (evt.data.piStatus !== undefined) ng.piStatus = evt.data.piStatus;
+        if (evt.data.antigravityStatus !== undefined) ng.antigravityStatus = evt.data.antigravityStatus;
         // Only a session confirmed live at least once may be closed by a
         // false — otherwise a pre-spawn snapshot would wipe a tab the user
         // just opened (see confirmedRef).
@@ -1581,6 +1622,13 @@ export function TerminalView({
         } else if (evt.data.hasPiSession === false && confirmedRef.current!.pi.has(path)) {
           confirmedRef.current!.pi.delete(path);
           ng.piOpen = false;
+        }
+        if (evt.data.hasAntigravitySession) {
+          confirmedRef.current!.antigravity.add(path);
+          if (!closedAgentsRef.current!.antigravity.has(path)) ng.antigravityOpen = true;
+        } else if (evt.data.hasAntigravitySession === false && confirmedRef.current!.antigravity.has(path)) {
+          confirmedRef.current!.antigravity.delete(path);
+          ng.antigravityOpen = false;
         }
         const next = [...prev];
         next[idx] = ng;
@@ -2908,25 +2956,28 @@ export function TerminalView({
   // Allocate the lowest unused session id of a mode and register it as a
   // local (not yet server-confirmed) tab. Returns the new tab; the caller
   // decides where it appears (active tab, or a fresh split pane).
-  const allocSession = (m: 'shell' | 'claude' | 'codex' | 'opencode' | 'pi'): Tab | null => {
+  const allocSession = (m: 'shell' | 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity'): Tab | null => {
     const g = activeGroup;
     if (!g) return null;
     const serverIds =
       m === 'shell' ? g.serverShellIds
       : m === 'claude' ? g.serverClaudeIds
       : m === 'codex' ? g.serverCodexIds
-      : m === 'opencode' ? g.serverOpencodeIds : g.serverPiIds;
+      : m === 'opencode' ? g.serverOpencodeIds
+      : m === 'pi' ? g.serverPiIds : g.serverAntigravityIds;
     const localKey =
       m === 'shell' ? ('localShellIds' as const)
       : m === 'claude' ? ('localClaudeIds' as const)
       : m === 'codex' ? ('localCodexIds' as const)
       : m === 'opencode' ? ('localOpencodeIds' as const)
-      : ('localPiIds' as const);
+      : m === 'pi' ? ('localPiIds' as const)
+      : ('localAntigravityIds' as const);
     // For agents, id 1 lives on the *Open flag rather than the lists.
     const agentOpen =
       m === 'claude' ? g.claudeOpen
       : m === 'codex' ? g.codexOpen
-      : m === 'opencode' ? g.opencodeOpen : g.piOpen;
+      : m === 'opencode' ? g.opencodeOpen
+      : m === 'pi' ? g.piOpen : g.antigravityOpen;
     const ids = [
       ...(m !== 'shell' && agentOpen ? ['1'] : []),
       ...sortIds([...serverIds, ...g[localKey]]),
@@ -3059,13 +3110,14 @@ export function TerminalView({
 
   // An agent in the new-session menu: open the primary session if it isn't
   // open, otherwise spawn the lowest unused id — same scheme as shells.
-  const addAgent = (m: 'claude' | 'codex' | 'opencode' | 'pi') => {
+  const addAgent = (m: 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity') => {
     const g = activeGroup;
     if (!g) return;
     const open =
       m === 'claude' ? g.claudeOpen
       : m === 'codex' ? g.codexOpen
-      : m === 'opencode' ? g.opencodeOpen : g.piOpen;
+      : m === 'opencode' ? g.opencodeOpen
+      : m === 'pi' ? g.piOpen : g.antigravityOpen;
     if (!open) {
       openMode(m);
       return;
@@ -3076,6 +3128,9 @@ export function TerminalView({
 
   // The kinds the hub can open, in the new-session (+) menu's order with its
   // rules; a card's split menu offers the same list.
+  // A runner that knows Antigravity tabs always says whether it has one; an
+  // older one says nothing, and would open Claude in its place.
+  const runnerTooOld = !!remote && (rowsRef.current.get(active.path) ?? worktree).hasAntigravitySession === undefined;
   const newSessionOptions = (): NewSessionOption[] => [
     { mode: 'claude', label: 'Claude', icon: <ClaudeIcon />, run: () => addAgent('claude') },
     { mode: 'codex', label: 'Codex', icon: <CodexIcon />, run: () => addAgent('codex') },
@@ -3095,6 +3150,15 @@ export function TerminalView({
       disabled: piInstalled === false,
       hint: 'Pi needs to be installed to use',
     },
+    {
+      mode: 'antigravity',
+      label: 'Antigravity',
+      icon: <AntigravityIcon />,
+      run: () => addAgent('antigravity'),
+      disabled: antigravityInstalled === false || runnerTooOld,
+      badge: runnerTooOld ? 'update' : undefined,
+      hint: runnerTooOld ? `Update Strado on ${remote?.runnerName} to use Antigravity there` : 'Antigravity needs to be installed to use',
+    },
     { mode: 'shell', label: 'Shell', icon: <ShellIcon />, run: addShell },
     { mode: 'kb', label: 'Knowledge Base', icon: <BookIcon />, run: () => addKb() },
     // The diff reads LOCAL git state; a runner worktree has none here.
@@ -3113,14 +3177,14 @@ export function TerminalView({
   // ACTIVE worktree without leaving the panel. Marking the group open and
   // activating the tab is enough — the terminal WS spawns the pty on connect.
   const openMode = (
-    m: 'claude' | 'codex' | 'opencode' | 'pi' | 'browser' | 'kb' | 'diff' | 'files',
+    m: 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'browser' | 'kb' | 'diff' | 'files',
     opts?: { path?: string; id?: string },
   ) => {
     const path = opts?.path ?? active.path;
     const id = m === 'diff' || m === 'files' ? '1' : opts?.id ?? '1';
     // Re-opening an agent lifts the user-closed suppression so SSE session
     // detection can drive the tab again.
-    if (m === 'claude' || m === 'codex' || m === 'opencode' || m === 'pi') {
+    if (m === 'claude' || m === 'codex' || m === 'opencode' || m === 'pi' || m === 'antigravity') {
       closedAgentsRef.current![m].delete(path);
       rememberClosedAgent(m, path, false);
       killedRemoteRef.current.delete(remoteKillKey(path, m, id));
@@ -3153,6 +3217,7 @@ export function TerminalView({
               codexOpen: g.codexOpen || m === 'codex',
               opencodeOpen: g.opencodeOpen || m === 'opencode',
               piOpen: g.piOpen || m === 'pi',
+              antigravityOpen: g.antigravityOpen || m === 'antigravity',
               browserOpen: g.browserOpen || m === 'browser',
               kbOpen: g.kbOpen || (m === 'kb' && id === '1'),
               kbIds: m === 'kb' && id !== '1' ? sortIds([...g.kbIds, id]) : g.kbIds,
@@ -3325,7 +3390,7 @@ export function TerminalView({
       return;
     }
     if (mode === 'shell' && id === '1') return;
-    const localKey = ({ shell: 'localShellIds', claude: 'localClaudeIds', codex: 'localCodexIds', opencode: 'localOpencodeIds', pi: 'localPiIds' } as const)[mode];
+    const localKey = ({ shell: 'localShellIds', claude: 'localClaudeIds', codex: 'localCodexIds', opencode: 'localOpencodeIds', pi: 'localPiIds', antigravity: 'localAntigravityIds' } as const)[mode];
     setGroups((prev) => prev.map((g) => (g.path === path && !g[localKey].includes(id) ? { ...g, [localKey]: sortIds([...g[localKey], id]) } : g)));
   };
   // Beside the anchor when it is one of this worktree's tabs, else beside the
@@ -3530,16 +3595,18 @@ export function TerminalView({
         busy = false; // don't block closing if the check fails
       }
       if (busy && !confirm('A command is still running in this shell. Close it anyway?')) return;
-    } else if (tab.mode === 'claude' || tab.mode === 'codex' || tab.mode === 'opencode' || tab.mode === 'pi') {
+    } else if (tab.mode === 'claude' || tab.mode === 'codex' || tab.mode === 'opencode' || tab.mode === 'pi' || tab.mode === 'antigravity') {
       const g = groups.find((x) => x.path === tab.path);
       const byId =
         tab.mode === 'claude' ? g?.claudeStatusById
         : tab.mode === 'codex' ? g?.codexStatusById
-        : tab.mode === 'opencode' ? g?.opencodeStatusById : g?.piStatusById;
+        : tab.mode === 'opencode' ? g?.opencodeStatusById
+        : tab.mode === 'pi' ? g?.piStatusById : g?.antigravityStatusById;
       const aggregate =
         tab.mode === 'claude' ? g?.claudeStatus
         : tab.mode === 'codex' ? g?.codexStatus
-        : tab.mode === 'opencode' ? g?.opencodeStatus : g?.piStatus;
+        : tab.mode === 'opencode' ? g?.opencodeStatus
+        : tab.mode === 'pi' ? g?.piStatus : g?.antigravityStatus;
       const status = byId?.[tab.id] ?? (tab.id === '1' ? aggregate : undefined);
       const label = SHELL_HOST_LABEL[tab.mode];
       if (status === 'working' && !confirm(`${label} is still working. Close it anyway?`)) return;
@@ -3652,7 +3719,7 @@ export function TerminalView({
     // re-open them (cleared when the user opens the agent again via openMode).
     // Only the PRIMARY session carries the suppression — extra ids are
     // list-driven like shells, so a close just drops them from the lists.
-    if ((tab.mode === 'claude' || tab.mode === 'codex' || tab.mode === 'opencode' || tab.mode === 'pi') && tab.id === '1') {
+    if ((tab.mode === 'claude' || tab.mode === 'codex' || tab.mode === 'opencode' || tab.mode === 'pi' || tab.mode === 'antigravity') && tab.id === '1') {
       closedAgentsRef.current![tab.mode].add(tab.path);
       rememberClosedAgent(tab.mode, tab.path, true);
     }
@@ -3720,6 +3787,16 @@ export function TerminalView({
             };
           }
           return { ...g, piOpen: false };
+        }
+        if (tab.mode === 'antigravity') {
+          if (tab.id !== '1') {
+            return {
+              ...g,
+              serverAntigravityIds: g.serverAntigravityIds.filter((i) => i !== tab.id),
+              localAntigravityIds: g.localAntigravityIds.filter((i) => i !== tab.id),
+            };
+          }
+          return { ...g, antigravityOpen: false };
         }
         if (tab.mode === 'browser') {
           const pk = previewKey(tab.path, tab.id);

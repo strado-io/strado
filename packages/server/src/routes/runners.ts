@@ -16,6 +16,7 @@ import { cloneCredentialForRepo, sandboxEnvForRepo } from '../services/modelCred
 import { stepReporter } from '../services/jobSteps.js';
 import { followRemoteJob, type RemoteJobEvent } from '../services/remoteJobs.js';
 import { matchRepo, portableCloneUrl, repoIdentity } from '../services/repoIdentity.js';
+import { TAB_MODES, type LiveSession } from '../services/terminalManager.js';
 import { syncAgentLogins, waitAtMost } from '../services/agentLogins/sync.js';
 
 export type RunnerRow = {
@@ -64,6 +65,8 @@ export function pickSessionFields(w: {
   opencodeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; opencodeSessions?: string[];
   hasPiSession?: boolean; piStatus?: 'idle' | 'working' | 'waiting';
   piStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; piSessions?: string[];
+  hasAntigravitySession?: boolean; antigravityStatus?: 'idle' | 'working' | 'waiting';
+  antigravityStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; antigravitySessions?: string[];
   hasShellSession?: boolean; shellSessions?: string[];
 }) {
   return {
@@ -75,6 +78,9 @@ export function pickSessionFields(w: {
     opencodeStatusById: w.opencodeStatusById, opencodeSessions: w.opencodeSessions,
     hasPiSession: w.hasPiSession, piStatus: w.piStatus,
     piStatusById: w.piStatusById, piSessions: w.piSessions,
+    // Absent on a runner older than Antigravity tabs: the window won't open one there.
+    hasAntigravitySession: w.hasAntigravitySession, antigravityStatus: w.antigravityStatus,
+    antigravityStatusById: w.antigravityStatusById, antigravitySessions: w.antigravitySessions,
     hasShellSession: w.hasShellSession, shellSessions: w.shellSessions,
   };
 }
@@ -87,7 +93,7 @@ export function pickSessionFields(w: {
  * session" from a specific one among several.
  */
 export function runnerSessionPath(o: {
-  remoteWsId: string; path: string; mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi'; id?: string;
+  remoteWsId: string; path: string; mode: LiveSession['mode']; id?: string;
 }): string {
   const base = `/api/w/${encodeURIComponent(o.remoteWsId)}/worktrees/${encodeURIComponent(o.path)}/sessions/${o.mode}`;
   return o.id && o.id !== '1' ? `${base}?id=${encodeURIComponent(o.id)}` : base;
@@ -313,6 +319,8 @@ export async function registerRunnerRoutes(app: FastifyInstance): Promise<Runner
               opencodeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; opencodeSessions?: string[];
               hasPiSession?: boolean; piStatus?: 'idle' | 'working' | 'waiting';
               piStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; piSessions?: string[];
+              hasAntigravitySession?: boolean; antigravityStatus?: 'idle' | 'working' | 'waiting';
+              antigravityStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; antigravitySessions?: string[];
               hasShellSession?: boolean; shellSessions?: string[];
             }> }>(
               r.runnerId,
@@ -442,7 +450,7 @@ export async function registerRunnerRoutes(app: FastifyInstance): Promise<Runner
     runnerId: z.string().min(1).max(64),
     remoteWsId: z.string().min(1),
     path: z.string().min(1),
-    mode: z.enum(['claude', 'shell', 'codex', 'opencode', 'pi']),
+    mode: z.enum(TAB_MODES),
     id: z.string().min(1).optional(),
   });
 

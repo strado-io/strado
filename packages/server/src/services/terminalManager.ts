@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { defaultShell } from './platform.js';
 import { hooksDir } from './claudeHooks.js';
+import { ANTIGRAVITY_ENV } from './antigravityLaunch.js';
 import { opencodeConfigContent } from './opencodeLaunch.js';
 import { SSH_SETUP_KEY_PREFIX } from './sshSetup/types.js';
 
@@ -26,7 +27,18 @@ export type SpecWrapper = (cwd: string, spec: SpawnSpec, extraEnvKeys?: string[]
 // (key, cwd) with no knowledge of the registry.
 export type ExtraEnv = (key: string, cwd: string) => Record<string, string>;
 
-export type LiveSession = { path: string; mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi'; id: string };
+/** Every agent that has tabs of its own. */
+export const AGENT_MODES = ['claude', 'codex', 'opencode', 'pi', 'antigravity'] as const;
+export type AgentMode = (typeof AGENT_MODES)[number];
+export const TAB_MODES = [...AGENT_MODES, 'shell'] as const;
+export type LiveSession = { path: string; mode: AgentMode | 'shell'; id: string };
+
+/** A request's `mode`: claude when left out, null for one this version doesn't
+ * know. (Older runners took an unknown mode for Claude, and opened that.) */
+export function tabModeOf(raw: string | undefined): LiveSession['mode'] | null {
+  if (!raw) return 'claude';
+  return TAB_MODES.find((m) => m === raw) ?? null;
+}
 
 // Shell 1 keeps the historical un-suffixed key so sessions that were live
 // before this change survive without migration.
@@ -54,6 +66,10 @@ export function piKey(path: string, id: string): string {
   return id === '1' ? `${path}\0pi` : `${path}\0pi:${id}`;
 }
 
+export function antigravityKey(path: string, id: string): string {
+  return id === '1' ? `${path}\0antigravity` : `${path}\0antigravity:${id}`;
+}
+
 /** A worktree's Run terminal: one per run command (Run in the header starts
  * the default; `id` names another). Not a tab of the strip and never an
  * agent, so it is left out of liveSessions(); the process manager owns it. */
@@ -79,6 +95,7 @@ export function sessionKeyFor(mode: LiveSession['mode'], path: string, id: strin
     case 'codex': return codexKey(path, id);
     case 'opencode': return opencodeKey(path, id);
     case 'pi': return piKey(path, id);
+    case 'antigravity': return antigravityKey(path, id);
   }
 }
 
@@ -88,10 +105,12 @@ export function parseSessionKey(key: string): LiveSession {
   if (suffix === 'codex') return { path: path!, mode: 'codex', id: '1' };
   if (suffix === 'opencode') return { path: path!, mode: 'opencode', id: '1' };
   if (suffix === 'pi') return { path: path!, mode: 'pi', id: '1' };
+  if (suffix === 'antigravity') return { path: path!, mode: 'antigravity', id: '1' };
   if (suffix.startsWith('claude:')) return { path: path!, mode: 'claude', id: suffix.slice('claude:'.length) };
   if (suffix.startsWith('codex:')) return { path: path!, mode: 'codex', id: suffix.slice('codex:'.length) };
   if (suffix.startsWith('opencode:')) return { path: path!, mode: 'opencode', id: suffix.slice('opencode:'.length) };
   if (suffix.startsWith('pi:')) return { path: path!, mode: 'pi', id: suffix.slice('pi:'.length) };
+  if (suffix.startsWith('antigravity:')) return { path: path!, mode: 'antigravity', id: suffix.slice('antigravity:'.length) };
   const id = suffix === 'shell' ? '1' : suffix.slice('shell:'.length);
   return { path: path!, mode: 'shell', id };
 }
@@ -111,11 +130,14 @@ export function sessionsPayload(live: LiveSession[], parkedClaude: string[] = []
   const codexSessions = ids('codex');
   const opencodeSessions = ids('opencode');
   const piSessions = ids('pi');
+  const antigravitySessions = ids('antigravity');
   return {
     hasClaudeSession: claudeSessions.length > 0,
     hasCodexSession: codexSessions.length > 0,
     hasOpencodeSession: opencodeSessions.length > 0,
     hasPiSession: piSessions.length > 0,
+    // Always there: a window reads its absence on a runner as "too old for it".
+    hasAntigravitySession: antigravitySessions.length > 0,
     hasShellSession: shellSessions.length > 0,
     shellSessions,
     claudeSessions,
@@ -123,6 +145,7 @@ export function sessionsPayload(live: LiveSession[], parkedClaude: string[] = []
     codexSessions,
     opencodeSessions,
     piSessions,
+    antigravitySessions,
   };
 }
 
@@ -200,6 +223,7 @@ export function sessionEnv(key: string, cwd: string): Record<string, string> {
     // session, like Codex's -c flags: the user's global config is never
     // written, and a stale global `strado` entry is overridden.
     OPENCODE_CONFIG_CONTENT: opencodeConfigContent(env.OPENCODE_CONFIG_CONTENT),
+    ...ANTIGRAVITY_ENV,
   } as Record<string, string>;
 }
 
@@ -255,7 +279,7 @@ type Session = {
 
 export function createTerminalManager(
   buildSpec: BuildSpec = defaultBuildSpec,
-  onData?: (key: string) => void,
+  onData?: (key: string, text: string) => void,
   onExit?: (key: string) => void,
   wrapSpec?: SpecWrapper,
   extraEnv?: ExtraEnv,
@@ -293,7 +317,7 @@ export function createTerminalManager(
     term.onData((data) => {
       session.buffer = appendTail(session.buffer, data);
       session.emitter.emit('data', data);
-      onData?.(key);
+      onData?.(key, data);
     });
     term.onExit(({ exitCode }) => {
       session.info.status = 'exited';

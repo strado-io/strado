@@ -2,9 +2,11 @@
 // Shell-scoped launcher for agents typed inside a Strado Shell tab.
 // It keeps the user's global config untouched, registers a namespaced status
 // while the process is alive, and injects Codex's completion notifier and Pi's
-// status extension.
+// status extension. Antigravity needs nothing injected: it prints its status
+// (AGY_CLI_OSC7501, set for every tab) and the server reads it.
 
 import { spawn, spawnSync } from 'node:child_process';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -67,8 +69,8 @@ async function report(agent, status) {
 
 function realPathEnv() {
   const entries = (process.env.PATH ?? '').split(path.delimiter);
-  return entries
-    .filter((entry) => !entry || path.resolve(entry) !== path.resolve(launcherBin))
+  // Last: where Antigravity's installer puts agy, which may not be on PATH.
+  return [...entries.filter((entry) => !entry || path.resolve(entry) !== path.resolve(launcherBin)), path.join(homedir(), '.local', 'bin')]
     .join(path.delimiter);
 }
 
@@ -76,6 +78,11 @@ function realPathEnv() {
 // FIRST argument; anything in front turns them into a chat message. They are
 // not a session either, so they run untouched and unregistered.
 const PI_COMMANDS = new Set(['install', 'remove', 'uninstall', 'update', 'list', 'config', 'auth', 'mcp']);
+// Antigravity's that are not a chat; `agentview` is one.
+const AGY_COMMANDS = new Set(['acp', 'agent', 'agents', 'changelog', 'conversations', 'help', 'install', 'login', 'logout', 'mcp', 'mic-serve', 'models', 'plugin', 'plugins', 'remote-control', 'server', 'update', 'usage']);
+const NOT_A_SESSION = { pi: PI_COMMANDS, antigravity: AGY_COMMANDS };
+// The mode is what Strado calls it, the program what is typed.
+const PROGRAM = { antigravity: 'agy' };
 
 async function passThrough(agent, argv) {
   const child = spawn(agent, argv, { env: { ...process.env, PATH: realPathEnv() }, stdio: 'inherit' });
@@ -103,11 +110,12 @@ function opencodeHasStandalone(env) {
 }
 
 export async function launchAgent(agent) {
-  if (!['claude', 'codex', 'opencode', 'pi'].includes(agent)) {
+  if (!['claude', 'codex', 'opencode', 'pi', 'antigravity'].includes(agent)) {
     throw new Error(`unsupported agent launcher: ${agent}`);
   }
-  if (agent === 'pi' && PI_COMMANDS.has(process.argv[2] ?? '')) {
-    await passThrough(agent, process.argv.slice(2));
+  const program = PROGRAM[agent] ?? agent;
+  if (NOT_A_SESSION[agent]?.has(process.argv[2] ?? '')) {
+    await passThrough(program, process.argv.slice(2));
     return;
   }
 
@@ -144,7 +152,7 @@ export async function launchAgent(agent) {
     argv.unshift('-e', path.join(hooksRoot, 'strado-pi-status.ts'));
   }
 
-  const child = spawn(agent, argv, { env, stdio: 'inherit' });
+  const child = spawn(program, argv, { env, stdio: 'inherit' });
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     process.on(signal, () => {
       try { child.kill(signal); } catch { /* child already exited */ }
@@ -153,7 +161,7 @@ export async function launchAgent(agent) {
 
   const code = await new Promise((resolve) => {
     child.once('error', (err) => {
-      process.stderr.write(`[strado] could not start ${agent}: ${err.message}\n`);
+      process.stderr.write(`[strado] could not start ${program}: ${err.message}\n`);
       resolve(127);
     });
     child.once('exit', (exitCode) => resolve(exitCode ?? 1));

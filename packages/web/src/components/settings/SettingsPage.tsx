@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AccountSection } from './AccountSection';
-import { AgentsSection } from './agents/AgentsSection';
+import { AgentsPage } from './AgentsPage';
 import { AppearanceSection } from './AppearanceSection';
 import { IntegrationsSection, type IntegrationId } from './IntegrationsSection';
 import { OrganizationSection } from './OrganizationSection';
@@ -16,7 +16,7 @@ import type { HostTab } from '../hosts/HostDetails';
 import { useEntitlements } from '../../hooks/entitlements';
 import type { Feature } from '../../api';
 
-export type SettingsSection = 'profile' | 'organization' | 'appearance' | 'workspaces' | 'projects' | 'agents' | 'editor' | 'languageServers' | 'runners' | 'integrations' | IntegrationId | 'privacy' | 'commandbox';
+export type SettingsSection = 'profile' | 'organization' | 'appearance' | 'workspaces' | 'projects' | 'agents' | 'skills' | 'editor' | 'languageServers' | 'runners' | 'integrations' | IntegrationId | 'privacy' | 'commandbox';
 
 type NavItem = { id: SettingsSection; label: string };
 type NavGroup = { title: string; items: NavItem[] };
@@ -183,7 +183,9 @@ export function SettingsPage({
   const closeButton = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const initialIntegration = isIntegration(section) ? section : 'github';
-  const [active, setActive] = useState<SettingsSection>(isIntegration(section) ? 'integrations' : section);
+  const [active, setActive] = useState<SettingsSection>(isIntegration(section) ? 'integrations' : section === 'skills' ? 'agents' : section);
+  // 'skills' is a tab of Coding agents.
+  const agentsTab = section === 'skills' ? 'skills' : 'setup';
   const { features } = useEntitlements();
   const locked = (id: SettingsSection): boolean => {
     const f = SECTION_FEATURE[id];
@@ -202,7 +204,7 @@ export function SettingsPage({
 
   const query = search.trim().toLowerCase();
   const keywords: Partial<Record<SettingsSection, string>> = {
-    agents: 'mcp skills plugins permissions hooks models coding agents',
+    agents: 'launch flags permissions models instructions skills mcp servers hooks plugins slash commands claude codex opencode pi antigravity',
     integrations: 'github gitlab jira linear connections',
     appearance: 'theme font colors',
     profile: 'account name license',
@@ -309,7 +311,7 @@ export function SettingsPage({
             {active === 'appearance' && <AppearanceSection />}
             {active === 'workspaces' && <WorkspaceManagementSection />}
             {active === 'projects' && (projects ? <ProjectsSection {...projects} initial={project} /> : <p className="text-sm text-zinc-500">No workspace open.</p>)}
-            {active === 'agents' && <AgentsSection />}
+            {active === 'agents' && <AgentsPage initial={agentsTab} />}
             {active === 'editor' && <EditorSection />}
             {active === 'languageServers' && <LanguageServersSection install={lspInstall} />}
             {active === 'runners' && (locked('runners') ? <ProUpsell name="Runners" /> : <RunnersPanel initialHost={host} />)}

@@ -4,17 +4,17 @@ import path from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
-import type { AgentMode } from '../services/handoffStore.js';
 import { cutUtf8 } from '../services/intercomContext.js';
 import { HUMAN } from '../services/intercomStore.js';
 import { NUDGE } from '../services/intercomPush.js';
 import { BODY_MAX, ContextItem, HUMAN_AGENT_ID, STRADO_SENDER_ID } from '../services/intercomSchema.js';
+import { launchFlagsFor } from '../services/launchFlags.js';
 import { createTabOps, keyOfRef, type CommandResult } from '../services/tabOps.js';
 import { assertHubRequest } from './appControl.js';
 import { ACTIONS } from '../services/actions.js';
 import type { RecapAgent } from '../services/jarvisModel.js';
 import { readProfile } from '../services/profileStore.js';
-import { sessionKeyFor } from '../services/terminalManager.js';
+import { sessionKeyFor, TAB_MODES } from '../services/terminalManager.js';
 import { findOwningRepo } from '../services/worktreeRoot.js';
 import { deriveRunCommands } from '../repoConfig.js';
 
@@ -60,7 +60,7 @@ export const JARVIS_RUN_TIMEOUT_MS = 15_000;
 
 const TabRefBody = z.object({
   worktreePath: z.string().min(1).max(4096),
-  mode: z.enum(['claude', 'codex', 'opencode', 'pi', 'shell']),
+  mode: z.enum(TAB_MODES),
   sessionId: z.string().min(1).max(64),
   /** The tab's identity when the box learned about it. Session numbers are
    * reused (close shell-3, open a new one: shell-3 again); with this set, a
@@ -69,12 +69,14 @@ const TabRefBody = z.object({
 }).strict();
 
 const SpawnBody = z.object({
-  mode: z.enum(['claude', 'codex', 'opencode', 'pi', 'shell']),
+  mode: z.enum(TAB_MODES),
   worktreePath: z.string().min(1).max(4096),
   command: z.string().min(1).max(4096).refine((s) => !/[\r\n]/.test(s), { message: 'command must be a single line' }).optional(),
   prompt: z.string().min(1).max(8 * 1024).optional(),
   /** The spawnGuard pass of the agent that pressed the form's button; absent: the person did. */
   behalf: z.string().min(1).max(100).optional(),
+  /** An agent asked the window for this tab: it starts without the person's launch flags. */
+  byAgent: z.boolean().optional(),
 }).strict();
 
 const RunBody = z.object({
@@ -217,7 +219,7 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     const slot = by ? await app.deps.spawnGuard.admit(scopeId, by.executionId) : null;
     let spawned;
     try {
-      spawned = await ops.spawnTab(scopeId, b.mode, b.worktreePath);
+      spawned = await ops.spawnTab(scopeId, b.mode, b.worktreePath, by || b.byAgent ? '' : await launchFlagsFor(app.deps.homeStateDir, b.mode));
       slot?.commit(spawned.execution.executionId);
     } finally {
       slot?.release();
@@ -330,7 +332,8 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
       }));
     // Bring the diary up to date (a working agent's latest turn), bounded.
     await Promise.race([
-      Promise.all(agents.map((a) => app.deps.turnDiary.refresh(a.mode as AgentMode, a.worktreePath, a.sessionId, 'working'))),
+      // Antigravity's chats are in a format Strado doesn't read: it has no diary.
+      Promise.all(agents.map((a) => (a.mode === 'shell' || a.mode === 'antigravity' ? 0 : app.deps.turnDiary.refresh(a.mode, a.worktreePath, a.sessionId, 'working')))),
       new Promise((r) => setTimeout(r, RECAP_REFRESH_MS).unref()),
     ]);
     const lifecycles = new Map((await app.deps.agents.list(scopeId)).map((a) => [a.agentId, a.lifecycle] as const));

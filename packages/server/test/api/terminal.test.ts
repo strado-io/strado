@@ -91,6 +91,17 @@ describe('GET /ws/terminal', () => {
     expect(msg).toContain('workspace');
   });
 
+  it('says so for a kind of tab it doesn\'t know, instead of opening Claude', async () => {
+    const ws = new WebSocket(`${baseUrl}/ws/terminal?ws=default&mode=newagent&path=${encodeURIComponent(repo)}`);
+    const msg: string = await new Promise((resolve) => {
+      let acc = '';
+      ws.on('message', (d) => { acc += d.toString(); });
+      ws.on('close', () => resolve(acc));
+    });
+    expect(msg).toContain('can\'t open a "newagent" tab');
+    expect(app.deps.terminal.liveSessions()).toEqual([]);
+  });
+
   it('rejects a path no repo owns', async () => {
     const ws = new WebSocket(`${baseUrl}/ws/terminal?ws=default&path=${encodeURIComponent('/etc')}`);
     const msg: string = await new Promise((resolve) => {

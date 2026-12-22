@@ -4,8 +4,7 @@ import path from 'node:path';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { agentIdFor, slugOf, isValidAlias } from './agentId.js';
 import {
-  claudeKey, codexKey, opencodeKey, piKey, shellKey,
-  parseSessionKey, type LiveSession, type TerminalManager,
+  parseSessionKey, sessionKeyFor, type AgentMode, type LiveSession, type TerminalManager,
 } from './terminalManager.js';
 import type { ClaudeStatusStore } from './claudeStatusStore.js';
 import type { EventBus } from '../events/bus.js';
@@ -34,7 +33,7 @@ export type AgentSummary = {
   agentId: string;
   alias: string | null;
   scopeId: string;
-  mode: 'claude' | 'codex' | 'opencode' | 'pi' | 'shell';
+  mode: LiveSession['mode'];
   worktreePath: string;
   sessionId: string;
   lifecycle: AgentLifecycle;
@@ -73,7 +72,7 @@ export type AgentRegistryDeps = {
   executionsFile: string;
   namesFile: string;
   terminal: () => TerminalManager | null;
-  statuses: () => Record<'claude' | 'codex' | 'opencode' | 'pi', ClaudeStatusStore>;
+  statuses: () => Record<AgentMode, ClaudeStatusStore>;
   /** Called after execution(s) are dropped (release or reconcile), so the
    * intercom store can release their task claims and, if the agent has no
    * other live execution, retarget its open peer asks to the human. */
@@ -274,15 +273,7 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
 
   const byKey: AgentRegistry['byKey'] = (key) => executions.get(key) ?? null;
 
-  const keyOf = (s: LiveSession): string => {
-    switch (s.mode) {
-      case 'claude': return claudeKey(s.path, s.id);
-      case 'codex': return codexKey(s.path, s.id);
-      case 'opencode': return opencodeKey(s.path, s.id);
-      case 'pi': return piKey(s.path, s.id);
-      case 'shell': return shellKey(s.path, s.id);
-    }
-  };
+  const keyOf = (s: LiveSession): string => sessionKeyFor(s.mode, s.path, s.id);
 
   const reconcile: AgentRegistry['reconcile'] = () =>
     serialize(async () => {
@@ -323,13 +314,14 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
   // turn-complete, so the mark would stand forever. A turn in flight keeps
   // painting (spinners, streamed text); one that has printed nothing for
   // WORKING_STALE_OUTPUT_MS is a tab at its prompt. Claude keeps its own
-  // recovery (the idle_prompt Notification) and is left alone.
-  const lifecycleFor = (harness: 'claude' | 'codex' | 'opencode' | 'pi', store: ClaudeStatusStore, p: string, id: string, key: string): AgentLifecycle => {
+  // recovery (the idle_prompt Notification) and is left alone, and so is
+  // Antigravity, which reports an Esc too (antigravityStatus.ts).
+  const lifecycleFor = (harness: AgentMode, store: ClaudeStatusStore, p: string, id: string, key: string): AgentLifecycle => {
     // Idle by silence alone is still `working` here, so that printing again
     // counts at once: 'idle' lets the intercom type into the tab.
     const st = store.settled(p, id) ? 'working' : store.sessions(p)[id]!;
     if (st === 'waiting') return 'needs_input';
-    if (st === 'working' && harness !== 'claude' && deps.quiet && deps.quiet(key).output >= WORKING_STALE_OUTPUT_MS) return 'idle';
+    if (st === 'working' && harness !== 'claude' && harness !== 'antigravity' && deps.quiet && deps.quiet(key).output >= WORKING_STALE_OUTPUT_MS) return 'idle';
     return st;
   };
 

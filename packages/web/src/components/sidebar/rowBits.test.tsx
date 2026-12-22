@@ -17,27 +17,20 @@ describe('agentMark: waiting is a quiet amber dot, not a flag', () => {
   });
 });
 
-describe('WorktreeRowItem: each row is a glass card', () => {
+describe('WorktreeRowItem: a flat row that tints', () => {
   const row = (active?: boolean, extra: { waiting?: boolean } = {}) => render(
     <WorktreeRowItem worktree={w} chips={[]} mr={null} onOpen={vi.fn()} className="extra" active={active} {...extra}>
       <span>row</span>
     </WorktreeRowItem>,
   ).container.firstElementChild as HTMLElement;
 
-  it('resting cards are the pane glass with a hover edge; the open one is the raised glass pill, with no bar', () => {
+  it('flat at rest with a hover tint; the open one clearly tinted; never a card', () => {
     const off = row(false);
-    expect(off).toHaveClass('glass', 'pane-card', 'rounded-xl', 'border', 'extra');
-    expect(off.className).toContain('hover:border-[rgb(var(--pane-edge)/0.12)]');
-    expect(off).not.toHaveClass('glass-pill');
-    expect(off.querySelector('[data-testid="card-accent"]')).toBeNull();
+    expect(off).toHaveClass('rounded-md', 'extra', 'hover:bg-[rgb(var(--pane-edge)/0.05)]');
     const on = row(true);
-    expect(on).toHaveClass('glass-pill', 'rounded-xl');
-    expect(on).not.toHaveClass('pane-card');
+    expect(on).toHaveClass('bg-[rgb(var(--pane-edge)/0.12)]');
     expect(on).toHaveAttribute('data-active', 'true');
-    expect(on.querySelector('[data-testid="card-accent"]')).toBeNull();
-    // …and it reads at a glance: a lighter sheet and edge than a resting card.
-    expect(on.className).toContain('!bg-[rgb(var(--pane-edge)/0.12)]');
-    expect(on.className).toContain('!border-[rgb(var(--pane-edge)/0.34)]');
+    for (const el of [off, on]) expect(el.className).not.toMatch(/glass|pane-card|(^|\s)border/);
   });
 
   it('a waiting card keeps its normal edge (the amber is on its agent ring)', () => {
