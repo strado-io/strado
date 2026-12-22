@@ -211,7 +211,7 @@ export function parseToml(text: string): TomlDoc {
 }
 
 const key = (k: string) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : quote(k));
-const quote = (s: string) => JSON.stringify(s).replace(/\x7f/g, '\\u007f');
+export const quote = (s: string) => JSON.stringify(s).replace(/\x7f/g, '\\u007f');
 function write(v: TomlValue): string {
   if (typeof v === 'string') return quote(v);
   if (typeof v === 'boolean') return String(v);

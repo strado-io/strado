@@ -1,11 +1,12 @@
 // The hooks and plugins of all four agents on this machine, read from their own
-// files each time. Nothing is ever written.
+// files each time. Nothing is written here: see hookChange.ts for that.
 import type { AgentHook, ExtrasList } from './types.js';
 import { claudeExtras } from './claude.js';
 import { codexExtras } from './codex.js';
 import { opencodeExtras } from './opencode.js';
 import { piExtras } from './pi.js';
 import { eventRank } from './events.js';
+import { MOMENTS } from './moments.js';
 import { Reader } from './read.js';
 
 const AGENTS = [['Claude Code', claudeExtras], ['Codex', codexExtras], ['OpenCode', opencodeExtras], ['Pi', piExtras]] as const;
@@ -23,5 +24,6 @@ export async function listExtras({ home, worktree }: { home: string; worktree?: 
     hooks: hooks.sort((a, b) => eventRank(a.event) - eventRank(b.event)),
     plugins: found.flatMap((f) => f.plugins).map((p) => (p.description.length > MAX_TEXT ? { ...p, description: `${p.description.slice(0, MAX_TEXT)}…` } : p)),
     problems: [...r.problems],
+    moments: MOMENTS,
   };
 }

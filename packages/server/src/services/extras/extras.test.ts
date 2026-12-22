@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claudeAgentHookCommand, claudeHookCommand, codexNotifyScriptPath } from '../claudeHooks.js';
 import { listExtras } from './index.js';
+import { MOMENTS } from './moments.js';
 
 let tmp: string;
 let home: string;
@@ -33,7 +34,7 @@ const linkedWorktree = async () => {
 };
 
 it('is empty, with nothing to report, on a machine with no agents', async () => {
-  expect(await list(project)).toEqual({ hooks: [], plugins: [], problems: [] });
+  expect(await list(project)).toEqual({ hooks: [], plugins: [], problems: [], moments: MOMENTS });
 });
 
 it('says which file is broken without quoting it, and still lists the rest', async () => {
@@ -57,7 +58,7 @@ it('survives values of the wrong shape', async () => {
   await put(path.join(home, '.codex', 'hooks.json'), { hooks: [] });
   await put(path.join(home, '.pi', 'agent', 'settings.json'), { packages: [1, {}, null], extensions: 7 });
   await put(path.join(home, '.config', 'opencode', 'opencode.json'), { plugin: { a: 1 }, plugins: [null, 2, []] });
-  expect(await list()).toEqual({ hooks: [], plugins: [], problems: [] });
+  expect(await list()).toMatchObject({ hooks: [], plugins: [], problems: [] });
 });
 
 describe('Claude Code', () => {
@@ -199,7 +200,7 @@ describe('Codex', () => {
     const file = path.join(home, '.codex', 'hooks.json');
     await put(file, { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'a' }, { type: 'prompt', prompt: 'p' }, { type: 'command', command: 'off' }] }], stop: [run('snake')] } });
     await config(`notify = ["node", "${codexNotifyScriptPath()}", "7777"]\n[[hooks.PreToolUse]]\nmatcher = "Bash"\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = "b"\n`
-      + `[hooks.state."${file}:stop:0:0"]\ntrusted_hash = "sha256:1"\n[hooks.state."${file}:stop:0:2"]\nenabled = false\n`);
+      + `[hooks.state."${file}:stop:0:0"]\ntrusted_hash = "sha256:c75a850480544f28d4a0e3e73be3b2659a93058c0746b3a82ad494187e86ecbc"\n[hooks.state."${file}:stop:0:2"]\nenabled = false\n`);
     const { hooks, problems } = await list();
     expect(hooks.map((h) => [h.event, h.when, h.command.split(' ')[0], h.owner, h.matcher])).toEqual([
       ['PreToolUse', 'Before a tool runs', 'b', 'you', 'Bash'],

@@ -4,7 +4,8 @@
 //   a project's .codex. A project's count only once it is trusted
 //   ([projects."…"] trust_level), and a linked worktree uses its main checkout's.
 // - [hooks.state."<source>:<event>:<group>:<index>"] holds what was decided in
-//   /hooks: `enabled = false`, and `trusted_hash`, without which Codex skips it.
+//   /hooks: `enabled = false`, and `trusted_hash`, without which Codex skips it
+//   (codexTrust.ts). Strado only ever reads that record.
 // - prompt and agent hooks are skipped. `notify` is the older end-of-turn program.
 // - plugins: [plugins."name@market"], on unless `enabled = false`, a trusted
 //   project's config.toml winning. The folder is plugins/cache/<market>/<name>/
@@ -13,16 +14,15 @@
 //   for skills, hooks and mcpServers replaces skills/, hooks/hooks.json and
 //   .mcp.json. A hooks.json at the plugin's root is not read.
 // Not shown: /etc/codex and managed requirements, which are not the person's.
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentHook, AgentPlugin, ExtrasList } from './types.js';
 import { declared, readHooks, toHook, type RawHook } from './hooks.js';
+import { APPROVE, approved, record, sourcesOf } from './codexTrust.js';
 import { countMcp, countSkills, paths } from './bundle.js';
 import { isObj, list, mainCheckout, obj, own, str, type Obj, type Reader } from './read.js';
 
 /** Plugins picked on the ChatGPT account; whether they are on is only known there. */
 const ACCOUNT_MARKET = 'openai-curated-remote';
-const snake = (event: string) => event.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase();
 const runs = (h: RawHook) => /^[A-Z]/.test(h.event) && (h.type === 'command' || h.type === 'mcp_tool');
 
 function newest(versions: string[]): string | undefined {
@@ -37,22 +37,22 @@ export async function codexExtras(r: Reader, worktree?: string): Promise<Pick<Ex
   const hooks: AgentHook[] = [];
   let unapproved = 0;
   /** `sources`: what Codex may call the place in [hooks.state]; a linked ~/.codex has two paths. */
-  const add = (raws: RawHook[], sources: string[], at: { owner: AgentHook['owner']; file: string; from?: string }) => {
+  const add = (raws: RawHook[], sources: string[], at: { owner: AgentHook['owner']; file: string; from?: string }, mine = false) => {
     for (const raw of raws) {
       if (!runs(raw)) continue;
-      const decided = obj(sources.map((s) => own(state, `${s}:${snake(raw.event)}:${raw.group}:${raw.index}`)).find(isObj));
+      const decided = record(state, sources, raw.event, raw.group, raw.index) ?? {};
       if (decided.enabled === false) continue;
       // OpenAI's own bundles carry no such record, so nothing is said about a plugin's.
-      if (at.owner !== 'plugin' && !str(decided.trusted_hash)) unapproved++;
-      hooks.push(toHook(raw, { agent: 'codex', ...at }));
+      const waiting = at.owner !== 'plugin' && !approved(raw, decided);
+      if (waiting) unapproved++;
+      hooks.push({ ...toHook(raw, { agent: 'codex', ...at }, mine), ...(waiting ? { waiting: APPROVE } : {}) });
     }
   };
   const addLayer = async (dir: string, settings: Obj, owner: AgentHook['owner']) => {
     const file = path.join(dir, 'hooks.json');
-    const real = await fs.realpath(dir).catch(() => dir);
-    add(readHooks((await r.json(file))?.hooks), [file, path.join(real, 'hooks.json')], { owner, file });
+    add(readHooks((await r.json(file))?.hooks), await sourcesOf(file), { owner, file }, owner === 'you');
     const toml = path.join(dir, 'config.toml');
-    add(readHooks(settings.hooks), [toml, path.join(real, 'config.toml')], { owner, file: toml });
+    add(readHooks(settings.hooks), await sourcesOf(toml), { owner, file: toml }, owner === 'you');
   };
 
   await addLayer(root, config, 'you');

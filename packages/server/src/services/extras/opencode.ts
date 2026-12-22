@@ -9,10 +9,13 @@
 //   that is the package's or file's own name is matched here.
 // These are programs, not hook commands: when they run is up to their code, so
 // they are listed as plugins and never as hooks, and what they bring is unknown.
+// The one exception is Strado's own, which runs the hooks added in Strado
+// (hookPlugin.ts): those are the person's hooks, and it is not their plugin.
 import path from 'node:path';
 import type { AgentPlugin, ExtrasList } from './types.js';
 import { maskSecrets } from './mask.js';
 import { isStrados } from './hooks.js';
+import { isHookPlugin, pluginHooks } from './hookPlugin.js';
 import { isObj, list, str, type Reader } from './read.js';
 
 const NOTHING = { skills: 0, hooks: 0, commands: 0, mcp: 0 };
@@ -78,7 +81,7 @@ export async function opencodeExtras(r: Reader, worktree?: string): Promise<Pick
     for (const sub of ['plugin', 'plugins']) {
       for (const e of await r.dir(path.join(dir, sub))) {
         if (e.dir) { if (e.name !== 'node_modules') await folder(e.path, r.show(path.join(dir, sub))); continue; }
-        if (!/\.[jt]s$/.test(e.name) || e.name.endsWith('.d.ts')) continue;
+        if (!/\.[jt]s$/.test(e.name) || e.name.endsWith('.d.ts') || isHookPlugin(r.home, e.path)) continue;
         const strados = isStrados(e.name);
         add(e.path, {
           name: e.name.replace(/\.[jt]s$/, ''),
@@ -91,5 +94,5 @@ export async function opencodeExtras(r: Reader, worktree?: string): Promise<Pick
   for (const p of found.values()) {
     for (const s of switches) if (s.what === '*' || s.what === p.name || (s.what.endsWith('.*') && p.name.startsWith(s.what.slice(0, -1)))) p.enabled = s.on;
   }
-  return { hooks: [], plugins: [...found.values()] };
+  return { hooks: await pluginHooks(r, 'opencode'), plugins: [...found.values()] };
 }

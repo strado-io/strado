@@ -10,12 +10,14 @@
 //   ~/.pi/agent/trust.json, or `defaultProjectTrust: "always"`.
 // Extensions are programs that pick their events as they run, so they are
 // plugins here and never hooks. Strado's own is passed on the command line
-// (`pi -e`), so no file lists it.
+// (`pi -e`), so no file lists it; the one that runs the hooks added in Strado
+// (hookPlugin.ts) shows as those hooks.
 import path from 'node:path';
 import type { AgentPlugin, ExtrasList } from './types.js';
 import { maskSecrets } from './mask.js';
 import { countMarkdown, countSkills, paths } from './bundle.js';
 import { isObj, list, obj, own, str, type Obj, type Reader } from './read.js';
+import { isHookPlugin, pluginHooks } from './hookPlugin.js';
 import { packageInfo, splitPackage } from './opencode.js';
 
 const glob = (pattern: string) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*{2,}\/?|\*|\?/g, (m) => (m === '*' ? '[^/]*' : m === '?' ? '[^/]' : '.*'))}$`);
@@ -115,7 +117,7 @@ export async function piExtras(r: Reader, worktree?: string): Promise<Pick<Extra
       const { version, ...info } = await packageInfo(r, file);
       add(file, { ...info, ...(version ? { version } : {}), from, enabled: on(file) && entries.some(on), brings: { skills: 0, hooks: 0, commands: 0, mcp: 0 } });
     };
-    for (const e of await r.dir(path.join(base, 'extensions'))) if (e.name !== 'node_modules') await extension(e.path, e.dir);
+    for (const e of await r.dir(path.join(base, 'extensions'))) if (e.name !== 'node_modules' && !isHookPlugin(r.home, e.path)) await extension(e.path, e.dir);
     for (const p of rules) {
       if (/^[!+-]|^builtin:|[*?]/.test(p)) continue;
       const file = at(p);
@@ -124,5 +126,5 @@ export async function piExtras(r: Reader, worktree?: string): Promise<Pick<Extra
       else r.problems.add(`${r.show(path.join(base, 'settings.json'))} names an extension that isn't there: ${r.show(file)}.`);
     }
   }
-  return { hooks: [], plugins: [...found.values()] };
+  return { hooks: await pluginHooks(r, 'pi'), plugins: [...found.values()] };
 }

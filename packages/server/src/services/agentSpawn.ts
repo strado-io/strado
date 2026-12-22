@@ -1,8 +1,10 @@
+import os from 'node:os';
 import path from 'node:path';
 import type { EventBus } from '../events/bus.js';
 import type { AgentRegistry, Execution } from './agentRegistry.js';
 import { codexNotifyScriptPath, hooksDir, installClaudeHooks, installOpencodePlugin, piExtensionPath } from './claudeHooks.js';
 import { installClaudeMcp } from './claudeMcp.js';
+import { refreshHookPlugin } from './extras/hookPlugin.js';
 import { opencodeStandaloneKnown, probeOpencodeStandalone } from './opencodeLaunch.js';
 import { antigravityCommand, prepareAntigravity, type AntigravityLaunch } from './antigravityLaunch.js';
 import { defaultShell } from './platform.js';
@@ -111,6 +113,7 @@ export async function agentSpawnInstallers(
       installClaudeMcp(worktreePath).catch((err) => { log(`claude MCP registration failed for ${worktreePath}`, err); }),
     ] : []),
     ...(mode === 'opencode' || mode === 'shell' ? [installOpencodeStatus(mode, worktreePath).catch(() => undefined)] : []),
+    ...(mode === 'opencode' || mode === 'pi' ? [refreshHookPlugin(os.homedir(), mode, probeOpencodeStandalone).catch(() => undefined)] : []),
   ]);
 }
 

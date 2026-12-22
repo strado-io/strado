@@ -57,7 +57,7 @@ export async function claudeExtras(r: Reader, worktree?: string): Promise<Pick<E
     Object.assign(enabled, obj(settings.enabledPlugins));
     if (file !== files[0]!.file) for (const id of Object.keys(obj(settings.enabledPlugins))) inProject.add(id);
     if (typeof settings.disableAllHooks === 'boolean') offIn = settings.disableAllHooks ? file : undefined;
-    hooks.push(...readHooks(settings.hooks).map((raw) => toHook(raw, { agent: 'claude', owner, file })));
+    hooks.push(...readHooks(settings.hooks).map((raw) => toHook(raw, { agent: 'claude', owner, file }, file === files[0]!.file)));
   }
 
   const plugins: AgentPlugin[] = [];
