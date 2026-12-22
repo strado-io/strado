@@ -7,6 +7,7 @@ const AGENTS: { id: AgentMode; label: string; skip?: string; example: string }[]
   { id: 'codex', label: 'Codex', skip: '--dangerously-bypass-approvals-and-sandbox', example: '--search' },
   { id: 'opencode', label: 'OpenCode', skip: '--auto', example: '--log-level debug' },
   { id: 'pi', label: 'Pi', example: '--thinking high' },
+  { id: 'antigravity', label: 'Antigravity', skip: '--dangerously-skip-permissions', example: '--effort high' },
 ];
 
 const words = (text: string) => text.split(' ').filter(Boolean);
@@ -45,7 +46,7 @@ export function LaunchFlagsCard({ host }: { host: string }) {
         </div>
       )}
       {!saved && !failed && <p className="text-xs text-zinc-500">Loading…</p>}
-      {saved && AGENTS.map((a) => <FlagsRow key={`${host}:${a.id}`} agent={a} host={host} saved={saved[a.id]} />)}
+      {saved && AGENTS.filter((a) => a.id in saved /* a runner older than Antigravity tabs has no flags for it */).map((a) => <FlagsRow key={`${host}:${a.id}`} agent={a} host={host} saved={saved[a.id]} />)}
     </section>
   );
 }

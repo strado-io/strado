@@ -12,8 +12,8 @@ import { SETTINGS, type AppPage } from './types';
 
 const PAGE_LABEL: Record<AppPage, string> = { home: 'home', reviews: 'Code reviews', usage: 'Usage' };
 
-const AGENT_MODES: AgentMode[] = ['claude', 'codex', 'opencode', 'pi'];
-const OPEN_MODES: (AgentMode | 'shell')[] = ['shell', 'claude', 'codex', 'opencode', 'pi'];
+const AGENT_MODES: AgentMode[] = ['claude', 'codex', 'opencode', 'pi', 'antigravity'];
+const OPEN_MODES: (AgentMode | 'shell')[] = ['shell', 'claude', 'codex', 'opencode', 'pi', 'antigravity'];
 export const isAgentMode = (m: TabMode): m is AgentMode => (AGENT_MODES as string[]).includes(m);
 
 // ---------- step construction ----------
@@ -57,9 +57,9 @@ export type Resolved =
   | { kind: 'ambiguous'; options: TabRef[]; what: string }
   | { kind: 'none'; message: string };
 
-const MODE_WORD: Record<string, TabMode> = { claude: 'claude', codex: 'codex', opencode: 'opencode', pi: 'pi', shell: 'shell', terminal: 'shell', browser: 'browser' };
+const MODE_WORD: Record<string, TabMode> = { claude: 'claude', codex: 'codex', opencode: 'opencode', pi: 'pi', antigravity: 'antigravity', agy: 'antigravity', shell: 'shell', terminal: 'shell', browser: 'browser' };
 
-const AGENT_KIND: Record<string, TabMode | 'agent'> = { claude: 'claude', codex: 'codex', opencode: 'opencode', pi: 'pi', agent: 'agent' };
+const AGENT_KIND: Record<string, TabMode | 'agent'> = { claude: 'claude', codex: 'codex', opencode: 'opencode', pi: 'pi', antigravity: 'antigravity', agy: 'antigravity', agent: 'agent' };
 
 const baseName = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
 const namesCache = new WeakMap<ParseContext['worktrees'], Map<string, string>>();
@@ -218,7 +218,7 @@ export function resolveTarget(phrase: string, ctx: ParseContext, openedAt: numbe
     if (pool.length > 1) return { kind: 'ambiguous', options: pool.map(refOnly), what };
     return { kind: 'none', message: `No tab "${phrase.trim()}"` };
   };
-  const numbered = /^(claude|codex|opencode|pi|shell|terminal|browser)[\s-]?(\d+)$/.exec(p);
+  const numbered = /^(claude|codex|opencode|pi|antigravity|agy|shell|terminal|browser)[\s-]?(\d+)$/.exec(p);
   if (numbered) {
     const mode = MODE_WORD[numbered[1]!]!;
     return pick(ctx.tabs.filter((t) => t.mode === mode && t.sessionId === numbered[2]), phrase.trim());

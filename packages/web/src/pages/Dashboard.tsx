@@ -190,7 +190,9 @@ export function remoteAsWorktree(w: RemoteWorktree): Worktree {
     hasOpencodeSession: w.hasOpencodeSession, opencodeStatus: w.opencodeStatus,
     opencodeStatusById: w.opencodeStatusById, opencodeSessions: w.opencodeSessions,
     hasPiSession: w.hasPiSession, piStatus: w.piStatus,
+    hasAntigravitySession: w.hasAntigravitySession, antigravityStatus: w.antigravityStatus,
     piStatusById: w.piStatusById, piSessions: w.piSessions,
+    antigravityStatusById: w.antigravityStatusById, antigravitySessions: w.antigravitySessions,
     hasShellSession: w.hasShellSession, shellSessions: w.shellSessions,
   } as Worktree;
 }
@@ -258,7 +260,7 @@ export function Dashboard(props: {
   const [selectedRemote, setSelectedRemote] = useState<RemoteWorktree | null>(null);
   // undefined = a generic open — TerminalView restores the worktree's
   // last-active tab instead of being forced onto one.
-  const [selectedMode, setSelectedMode] = useState<'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'browser' | 'files' | undefined>(undefined);
+  const [selectedMode, setSelectedMode] = useState<'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'browser' | 'files' | undefined>(undefined);
   const [selectedSessionId, setSelectedSessionId] = useState<string | undefined>(undefined);
   // Bumped on every explicit open (for example, a notification) so the
   // hub switches to the requested tab even when it's already showing this
@@ -312,7 +314,7 @@ export function Dashboard(props: {
     noteOpenedRef.current(`local:${w.path}`);
     // Explicitly opening an agent lifts any persisted "closed" flag so the hub
     // shows the tab even after a prior close (reload restores mode='claude').
-    if (mode === 'claude' || mode === 'codex' || mode === 'opencode' || mode === 'pi') rememberClosedAgent(mode, w.path, false);
+    if (mode === 'claude' || mode === 'codex' || mode === 'opencode' || mode === 'pi' || mode === 'antigravity') rememberClosedAgent(mode, w.path, false);
     setSelectedMode(mode);
     setSelectedSessionId(sessionId);
     setOpenSoft(soft);

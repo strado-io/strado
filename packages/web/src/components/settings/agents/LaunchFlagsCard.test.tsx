@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, type LaunchFlags } from '../../../api';
 import { LaunchFlagsCard } from './LaunchFlagsCard';
 
-const none: LaunchFlags = { claude: '', codex: '', opencode: '', pi: '' };
+const none: LaunchFlags = { claude: '', codex: '', opencode: '', pi: '', antigravity: '' };
 let store: LaunchFlags;
 beforeEach(() => {
   store = { ...none, claude: '--model opus' };
@@ -33,7 +33,20 @@ describe('LaunchFlagsCard', () => {
     await waitFor(() => expect((claude as HTMLInputElement).disabled).toBe(false));
     fireEvent.click(claude!);
     await waitFor(() => expect(store.claude).toBe('--model opus'));
-    expect(screen.getAllByRole('checkbox')).toHaveLength(3); // Pi never asks
+    expect(screen.getAllByRole('checkbox')).toHaveLength(4); // Pi never asks
+  });
+
+  it('Antigravity has its own; a machine too old for it shows no row', async () => {
+    const view = render(<LaunchFlagsCard host="local" />);
+    await screen.findByLabelText('Antigravity');
+    fireEvent.click(screen.getAllByRole('checkbox')[3]!);
+    await waitFor(() => expect(store.antigravity).toBe('--dangerously-skip-permissions'));
+    view.unmount();
+    const { antigravity: _, ...old } = none;
+    vi.mocked(api.agentConfig.launchFlags).mockResolvedValueOnce({ flags: old as LaunchFlags });
+    render(<LaunchFlagsCard host="old-runner" />);
+    await screen.findByLabelText('Pi');
+    expect(screen.queryByLabelText('Antigravity')).toBeNull();
   });
 
   it('a refusal is shown beside that agent and the text is kept', async () => {

@@ -23,14 +23,15 @@ import { mainBranchOf } from '../NewWorktreeDialog';
 import { JobSteps } from '../JobSteps';
 import { useJobSteps } from '../../hooks/jobSteps';
 import { startWorktreeJob } from '../../lib/worktreeJob';
-import { ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon } from '../hub/icons';
+import { AntigravityIcon, ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon } from '../hub/icons';
 
-export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi';
+export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity';
 const AGENTS: { mode: AgentMode; label: string; icon: ReactNode }[] = [
   { mode: 'claude', label: 'Claude', icon: <ClaudeIcon size={13} /> },
   { mode: 'codex', label: 'Codex', icon: <CodexIcon size={13} /> },
   { mode: 'opencode', label: 'OpenCode', icon: <OpencodeIcon size={13} /> },
   { mode: 'pi', label: 'Pi', icon: <PiIcon size={13} /> },
+  { mode: 'antigravity', label: 'Antigravity', icon: <AntigravityIcon size={13} /> },
 ];
 
 /** A Focus name as a worktree name; the server makes the branch from it. */

@@ -3,12 +3,12 @@ import { api, type ToolStatus } from '../api';
 import { subscribeEnvInstall } from '../eventStream';
 import { FirstRunCard, ghostButtonClass, primaryButtonClass } from './FirstRunCard';
 
-// OpenCode and Pi are intentionally excluded from the onboarding environment
+// OpenCode, Pi and Antigravity are intentionally excluded from the onboarding environment
 // gate: they're optional agents that many machines (and every fresh Linux box)
 // won't have, and the "every tool must be present" gate below would otherwise
 // trap the user on the welcome screen. The server still probes them (see
 // toolCheck) so their terminal tabs light up whenever they ARE installed.
-const OPTIONAL_AGENTS = new Set(['opencode', 'pi']);
+const OPTIONAL_AGENTS = new Set(['opencode', 'pi', 'antigravity']);
 const dropOptionalAgents = (tools: ToolStatus[]) => tools.filter((t) => !OPTIONAL_AGENTS.has(t.id));
 
 // Only the last few lines are kept per row: this is a progress signal inside a

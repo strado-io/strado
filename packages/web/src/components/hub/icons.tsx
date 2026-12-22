@@ -34,6 +34,17 @@ export function PiIcon({ className = '', size = 14 }: { className?: string; size
   );
 }
 
+/** Antigravity: our own mark, a weight that floats over its shadow. */
+export function AntigravityIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width={size} height={size} className={`fill-current ${className}`} aria-hidden="true">
+      <circle cx="12" cy="7.5" r="5.5" />
+      <rect x="4" y="16" width="16" height="2.4" rx="1.2" />
+      <rect x="8" y="20.4" width="8" height="2.4" rx="1.2" opacity="0.45" />
+    </svg>
+  );
+}
+
 export function BookIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" className={className}>

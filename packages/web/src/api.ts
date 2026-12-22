@@ -122,7 +122,7 @@ export type JiraTransitionDto = {
 
 /** How app control names a PTY tab: structured, never a server session key.
  * An agent running inside a Shell tab is that shell (mode 'shell'). */
-export type UiTabRef = { worktreePath: string; mode: 'claude' | 'codex' | 'opencode' | 'pi' | 'shell'; sessionId: string };
+export type UiTabRef = { worktreePath: string; mode: 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'shell'; sessionId: string };
 /** `visible`: the PTY panes on screen (≤ 200, runner tabs excluded). */
 export type UiClientState = { focused: boolean; worktreePath: string | null; visible: UiTabRef[]; layout?: unknown };
 export type JarvisScripts = { packageManager: 'npm' | 'pnpm' | 'yarn' | 'bun'; scripts: string[]; /** The repo's run commands; absent from an older server. */ runCommands?: { id: string; name: string }[] };
@@ -194,7 +194,7 @@ export type FeedMessageDto = {
 export type PeerDto = {
   agentId: string;
   alias: string | null;
-  mode: 'claude' | 'codex' | 'opencode' | 'pi' | 'shell';
+  mode: 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'shell';
   worktreePath: string;
   sessionId: string;
   /** The live execution behind the tab; null when it isn't running. */
@@ -273,7 +273,7 @@ function agentQuery(opts: AgentReadOpts): string {
   return parts.join('&');
 }
 
-export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi';
+export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity';
 /** What each agent's tabs start with, as typed in Settings. */
 export type LaunchFlags = Record<AgentMode, string>;
 
@@ -545,12 +545,12 @@ export const api = {
       request<void>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/run-tab${runId ? `?runId=${encodeURIComponent(runId)}` : ''}`, { method: 'DELETE' }),
     stop: (wsId: string, p: string, runId?: string) =>
       request<void>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/stop`, { method: 'POST', ...(runId ? { body: JSON.stringify({ runId }) } : {}) }),
-    killSession: (wsId: string, p: string, mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi', id?: string) =>
+    killSession: (wsId: string, p: string, mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'antigravity', id?: string) =>
       request<void>(
         `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/sessions/${mode}${id && id !== '1' ? `?id=${encodeURIComponent(id)}` : ''}`,
         { method: 'DELETE' },
       ),
-    sessionBusy: (wsId: string, p: string, mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi', id?: string) =>
+    sessionBusy: (wsId: string, p: string, mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'antigravity', id?: string) =>
       request<{ busy: boolean }>(
         `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/sessions/${mode}/busy${id && id !== '1' ? `?id=${encodeURIComponent(id)}` : ''}`,
       ),
@@ -1060,7 +1060,7 @@ export const api = {
     /** Kill a session that lives on a runner. */
     killRemoteSession: (wsId: string, payload: {
       runnerId: string; remoteWsId: string; path: string;
-      mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi'; id?: string;
+      mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'antigravity'; id?: string;
     }) =>
       request<{ ok: true }>(
         `${wsBase(wsId)}/remote-worktrees/kill-session`,
@@ -1245,6 +1245,8 @@ export type RemoteWorktree = {
   hasOpencodeSession?: boolean; opencodeStatus?: 'idle' | 'working' | 'waiting';
   opencodeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; opencodeSessions?: string[];
   hasPiSession?: boolean; piStatus?: 'idle' | 'working' | 'waiting';
+  hasAntigravitySession?: boolean; antigravityStatus?: 'idle' | 'working' | 'waiting';
   piStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; piSessions?: string[];
+  antigravityStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; antigravitySessions?: string[];
   hasShellSession?: boolean; shellSessions?: string[];
 };

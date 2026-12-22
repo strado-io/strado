@@ -53,7 +53,7 @@ export type SettingId = keyof typeof SETTINGS;
 export const FOCUS_OPS = ['create', 'rename', 'delete', 'add', 'remove'] as const;
 export type FocusOp = (typeof FOCUS_OPS)[number];
 
-export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi';
+export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity';
 export type TabMode = AgentMode | 'shell' | 'browser';
 
 /** A tab, named structurally like app control's wire TabRef. A Browser tab's

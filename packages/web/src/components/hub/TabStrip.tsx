@@ -14,7 +14,7 @@ export type StripTab = { path: string; mode: string; id: string; remote?: { runn
 export type StripEntry<T extends StripTab> = { tab: T; label: string; icon: React.ReactNode; hint?: string };
 export type TabRename = { path: string; mode: NamedSessionMode; id: string; value: string };
 
-const RENAMABLE = new Set(['shell', 'claude', 'codex', 'opencode', 'pi']);
+const RENAMABLE = new Set(['shell', 'claude', 'codex', 'opencode', 'pi', 'antigravity']);
 /** Tabs with an agent (or a shell) behind them: they can be messaged from the box. */
 /** A split layout drawn as one segment. `name` null: the members' labels, joined. */
 export type TabGroup = { layoutIndex: number; keys: string[]; name: string | null; active: boolean };

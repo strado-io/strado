@@ -15,7 +15,7 @@ export function isRunning(w: Worktree): boolean {
 }
 export function agentWorking(w: Worktree): boolean {
   return w.claudeStatus === 'working' || w.codexStatus === 'working'
-    || w.opencodeStatus === 'working' || w.piStatus === 'working';
+    || w.opencodeStatus === 'working' || w.piStatus === 'working' || w.antigravityStatus === 'working';
 }
 
 // Terminal-style loader shown while an agent is working (frames via CSS).

@@ -45,6 +45,10 @@ describe('shellHostedAgent', () => {
     expect(shellHostedAgent('2', { pi: { [key]: 'working' } })).toEqual({ mode: 'pi', status: 'working' });
   });
 
+  it('names Antigravity when it is the agent running inside the Shell tab', () => {
+    expect(shellHostedAgent('2', { antigravity: { [key]: 'waiting' } })).toEqual({ mode: 'antigravity', status: 'waiting' });
+  });
+
   it('prefers the busiest agent when a tab has hosted several', () => {
     expect(shellHostedAgent('2', { claude: { [key]: 'waiting' }, codex: { [key]: 'working' } }))
       .toEqual({ mode: 'codex', status: 'working' });

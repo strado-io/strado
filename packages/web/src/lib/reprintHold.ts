@@ -59,12 +59,15 @@ export type ReprintHold = {
   resized(): void;
   /** Enter was pressed: an erase that follows is what was asked for (`clear`). */
   entered(): void;
+  /** A reprint is being kept: the picture changes when it ends. */
+  holding(): boolean;
   /** Write what is kept now (the socket closed). */
   flush(): void;
   dispose(): void;
 };
 
-export function reprintHold(term: Terminal): ReprintHold {
+/** `beforeWrite` runs right before output reaches the terminal: where a size the pane was holding is taken. */
+export function reprintHold(term: Terminal, beforeWrite: () => void = () => {}): ReprintHold {
   let kept: string[] | null = null;
   let afters: (() => void)[] = [];
   let since = 0;
@@ -88,6 +91,7 @@ export function reprintHold(term: Terminal): ReprintHold {
     afters = [];
     // Answered, unless the size changed again since: that brings another reprint.
     if (erased && resizedAt <= erasedAt) resizedAt = -Infinity;
+    beforeWrite();
     // Reading further up: stay about as far from the end as before.
     const { baseY, viewportY } = term.buffer.active;
     const up = baseY - viewportY;
@@ -134,7 +138,7 @@ export function reprintHold(term: Terminal): ReprintHold {
       const answering = now - resizedAt < RESIZE_ANSWER_MS;
       const wipes = !kept && !erases && answering && wipeFor !== resizedAt
         && term.buffer.active.baseY > 0 && Number(WIPE.exec(data)?.[1] ?? 0) >= WIPE_ROWS;
-      if (!kept && !erases && !wipes) { term.write(data, after); return; }
+      if (!kept && !erases && !wipes) { beforeWrite(); term.write(data, after); return; }
       if (!kept) { kept = []; since = now; size = 0; answersResize = erased = false; }
       if (wipes) wipeFor = resizedAt;
       if (wipes || (erases && answering)) {
@@ -156,6 +160,7 @@ export function reprintHold(term: Terminal): ReprintHold {
       if (left <= 0) flush();
       else timer = setTimeout(flush, Math.min(REPRINT_QUIET_MS, left));
     },
+    holding: () => kept !== null,
     flush,
     dispose() { if (timer) clearTimeout(timer); kept = null; afters = []; },
   };

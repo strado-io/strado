@@ -14,7 +14,7 @@ export function lightOf(s: StationDto): Light {
 const STATUS: Record<Light, string> = { calling: 'calling you', working: 'working', idle: 'idle', offline: 'offline' };
 export const statusText = (l: Light): string => STATUS[l];
 
-const MODE_ORDER = ['claude', 'codex', 'opencode', 'pi', 'shell'];
+const MODE_ORDER = ['claude', 'codex', 'opencode', 'pi', 'antigravity', 'shell'];
 const tabOrder = (a: StationDto, b: StationDto) =>
   (MODE_ORDER.indexOf(a.mode) + 1 || 99) - (MODE_ORDER.indexOf(b.mode) + 1 || 99) || Number(a.sessionId) - Number(b.sessionId) || a.sessionId.localeCompare(b.sessionId);
 

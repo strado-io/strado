@@ -117,4 +117,4 @@ export function uniqueWorktreeNames(worktrees: Worktree[], repos: RepoConfig[]):
 }
 
 /** How the strip names a session's kind ("Claude 2", "Shell"). */
-const MODE_LABEL: Record<PeerDto['mode'], string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', shell: 'Shell' };
+const MODE_LABEL: Record<PeerDto['mode'], string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity', shell: 'Shell' };

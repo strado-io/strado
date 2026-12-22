@@ -15,7 +15,7 @@ export type BrowserOpenCmd = { op: 'browser.open'; worktreePath: string; url: st
 export type ParsedUiCommand = PlaceCmd | BrowserOpenCmd;
 
 const SPLITS = new Set<UiSplit>(['right', 'down', 'tab']);
-const MODES = new Set<UiTabRef['mode']>(['claude', 'codex', 'opencode', 'pi', 'shell']);
+const MODES = new Set<UiTabRef['mode']>(['claude', 'codex', 'opencode', 'pi', 'antigravity', 'shell']);
 const isSplit = (v: unknown): v is UiSplit => typeof v === 'string' && SPLITS.has(v as UiSplit);
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 function tabRef(v: unknown): UiTabRef | undefined {

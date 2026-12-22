@@ -1,6 +1,6 @@
 import type { SessionChip } from '../../hooks/sessions';
 import { chipStatus, displayLabel } from '../../hooks/sessions';
-import { ClaudeIcon, CodexIcon, GlobeIcon, OpencodeIcon, PiIcon, ShellIcon } from '../hub/icons';
+import { AntigravityIcon, ClaudeIcon, CodexIcon, GlobeIcon, OpencodeIcon, PiIcon, ShellIcon } from '../hub/icons';
 
 // One colour per session kind, shared by the avatar stack on the row and the
 // session list inside the hover card so the same session reads the same in
@@ -10,6 +10,7 @@ export const SESSION_COLOR: Record<SessionChip['mode'], string> = {
   codex: 'text-sky-300',
   opencode: 'text-violet-300',
   pi: 'text-rose-300',
+  antigravity: 'text-fuchsia-300',
   shell: 'text-zinc-300',
   browser: 'text-emerald-400',
 };
@@ -21,6 +22,7 @@ export function SessionAvatarIcon({ chip }: { chip: SessionChip }) {
   if (mode === 'codex') return <CodexIcon size={12} />;
   if (mode === 'opencode') return <OpencodeIcon size={12} />;
   if (mode === 'pi') return <PiIcon size={12} />;
+  if (mode === 'antigravity') return <AntigravityIcon size={12} />;
   if (mode === 'browser') return <GlobeIcon className="h-3 w-3" />;
   return <ShellIcon size={12} />;
 }
