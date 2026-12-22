@@ -56,6 +56,7 @@ export function runnerErrorMessage(body: string, runnerId: string, status: numbe
 // ever needs a different code propagated; never widen it to "everything".
 const FORWARDABLE_ERROR_CODES: ReadonlySet<string> = new Set<ErrorCodeName>([
   'CONFIG_UNPARSEABLE', 'PATH_FORBIDDEN', 'NOT_FOUND', 'VALIDATION',
+  'CONFLICT', // routes/agentSkills.ts: a skill's file changed since it was opened
 ]);
 
 /**
