@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AccountSection } from './AccountSection';
-import { AgentsSection } from './agents/AgentsSection';
-import { SkillsSection } from './skills/SkillsSection';
+import { AgentsPage } from './AgentsPage';
 import { AppearanceSection } from './AppearanceSection';
 import { IntegrationsSection, type IntegrationId } from './IntegrationsSection';
 import { OrganizationSection } from './OrganizationSection';
@@ -72,9 +71,6 @@ function SettingsNavIcon({ id }: { id: SettingsSection | 'feedback' }) {
   if (id === 'agents') {
     return <svg {...props}><rect x="4" y="7" width="16" height="13" rx="3" /><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6" /></svg>;
   }
-  if (id === 'skills') {
-    return <svg {...props}><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3ZM19 16v5M16.5 18.5h5" /></svg>;
-  }
   if (id === 'editor') {
     return <svg {...props}><path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z" /></svg>;
   }
@@ -123,7 +119,7 @@ const GROUPS: NavGroup[] = [
     title: 'Workspace',
     items: [{ id: 'workspaces', label: 'Workspaces' }, { id: 'projects', label: 'Projects' }],
   },
-  { title: 'Agents', items: [{ id: 'agents', label: 'Coding agents' }, { id: 'skills', label: 'Skills' }] },
+  { title: 'Agents', items: [{ id: 'agents', label: 'Coding agents' }] },
   { title: 'Files', items: [{ id: 'editor', label: 'Editor' }, { id: 'languageServers', label: 'Language servers' }] },
   { title: 'Infrastructure', items: [{ id: 'runners', label: 'Runners' }] },
   { title: 'Connections', items: [{ id: 'integrations', label: 'Integrations' }] },
@@ -187,7 +183,9 @@ export function SettingsPage({
   const closeButton = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const initialIntegration = isIntegration(section) ? section : 'github';
-  const [active, setActive] = useState<SettingsSection>(isIntegration(section) ? 'integrations' : section);
+  const [active, setActive] = useState<SettingsSection>(isIntegration(section) ? 'integrations' : section === 'skills' ? 'agents' : section);
+  // 'skills' is a tab of Coding agents.
+  const agentsTab = section === 'skills' ? 'skills' : 'setup';
   const { features } = useEntitlements();
   const locked = (id: SettingsSection): boolean => {
     const f = SECTION_FEATURE[id];
@@ -206,8 +204,7 @@ export function SettingsPage({
 
   const query = search.trim().toLowerCase();
   const keywords: Partial<Record<SettingsSection, string>> = {
-    agents: 'launch flags permissions models instructions coding agents',
-    skills: 'mcp servers hooks plugins slash commands coding agents claude codex opencode pi',
+    agents: 'launch flags permissions models instructions skills mcp servers hooks plugins slash commands claude codex opencode pi antigravity',
     integrations: 'github gitlab jira linear connections',
     appearance: 'theme font colors',
     profile: 'account name license',
@@ -314,8 +311,7 @@ export function SettingsPage({
             {active === 'appearance' && <AppearanceSection />}
             {active === 'workspaces' && <WorkspaceManagementSection />}
             {active === 'projects' && (projects ? <ProjectsSection {...projects} initial={project} /> : <p className="text-sm text-zinc-500">No workspace open.</p>)}
-            {active === 'agents' && <AgentsSection onOpenSkills={() => setActive('skills')} />}
-            {active === 'skills' && <SkillsSection />}
+            {active === 'agents' && <AgentsPage initial={agentsTab} />}
             {active === 'editor' && <EditorSection />}
             {active === 'languageServers' && <LanguageServersSection install={lspInstall} />}
             {active === 'runners' && (locked('runners') ? <ProUpsell name="Runners" /> : <RunnersPanel initialHost={host} />)}

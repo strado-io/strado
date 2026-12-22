@@ -26,6 +26,9 @@ export const agentsWith = (s: Skill, agents: SkillAgent[]): SkillAgent[] =>
 export const andList = (names: string[]): string =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 
+/** /Users/me/.claude/settings.json → ~/.claude/settings.json */
+export const shortPath = (p: string) => p.replace(/^(?:\/(?:Users|home)\/[^/]+|\/root)(?=\/|$)/, '~');
+
 export const errorCode = (err: unknown): string | undefined => (err as { code?: string } | null)?.code;
 /** An error in words for the person: the server's own when it answered, never a URL or "Failed to fetch". */
 export function say(err: unknown): string {

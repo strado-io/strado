@@ -12,9 +12,9 @@ function normalize(value: unknown): Permissions {
 }
 
 const SECTIONS: Array<{ key: RuleKey; label: string }> = [
-  { key: 'allow', label: 'Allow' },
-  { key: 'deny', label: 'Deny' },
-  { key: 'ask', label: 'Ask' },
+  { key: 'allow', label: 'Never ask for' },
+  { key: 'deny', label: 'Never do' },
+  { key: 'ask', label: 'Always ask for' },
 ];
 
 export function PermissionsEditor({ surface, onStage }: SurfaceProps) {
@@ -71,10 +71,10 @@ export function PermissionsEditor({ surface, onStage }: SurfaceProps) {
             {!readOnly && (
               <div className="flex gap-2">
                 <input
-                  aria-label={`New ${label} rule`}
+                  aria-label={`${label}: new rule`}
                   value={drafts[key]}
                   onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
-                  placeholder="Tool(pattern)"
+                  placeholder="For example Bash(npm test)"
                   className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 focus:border-zinc-500 focus:outline-none"
                 />
                 <button

@@ -91,7 +91,7 @@ describe('widgetFor', () => {
   });
 
   // Final review fix #5: an inherited surface has nothing local TO reset —
-  // the badge now offers "Override here" instead, and shows the inherited
+  // the badge now offers "Change it here" instead, and shows the inherited
   // value read-only until the user clicks it.
   it('shows an inherited badge and an Override control, read-only, never a Reset button', () => {
     const Widget = widgetFor('enum');
@@ -100,17 +100,17 @@ describe('widgetFor', () => {
       value: undefined, inheritedValue: 'low', options: ['low','high'],
     };
     render(<Widget surface={surface as SurfaceValue} onChange={vi.fn()} onStage={vi.fn()} />);
-    expect(screen.getByText('inherited')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Override here' })).toBeInTheDocument();
+    expect(screen.getByText('From your own settings')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Change it here' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull();
     expect(screen.getByRole('combobox')).toBeDisabled();
     expect(screen.getByRole('combobox')).toHaveValue('low');
   });
 
-  // Clicking "Override here" must start the user from EMPTY, not from a copy
+  // Clicking "Change it here" must start the user from EMPTY, not from a copy
   // of the inherited value — the whole point of the fix (silently
   // materializing the parent's value at this scope was the bug).
-  it('Override here switches an inherited enum to an editable, EMPTY control — not a copy of the inherited value', async () => {
+  it('Change it here switches an inherited enum to an editable, EMPTY control — not a copy of the inherited value', async () => {
     const onStage = vi.fn();
     const Widget = widgetFor('enum');
     const surface = {
@@ -118,19 +118,19 @@ describe('widgetFor', () => {
       value: undefined, inheritedValue: 'low', options: ['low', 'high'],
     };
     render(<Widget surface={surface as SurfaceValue} onChange={vi.fn()} onStage={onStage} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Override here' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Change it here' }));
     const select = screen.getByRole('combobox');
     expect(select).not.toBeDisabled();
     expect(select).toHaveValue('');
     expect(onStage).not.toHaveBeenCalled();
   });
 
-  // The "set here" badge (and its Reset) is the counterpart the review found
+  // Reset is the counterpart the review found
   // missing entirely — Reset must stage `undefined` (a real removal via the
   // write path's `jsonDriver.remove`), not `surface.inheritedValue` (which
   // used to convert an inherited value into an explicitly-set identical
   // copy instead of actually reverting).
-  it('shows a "set here" badge with Reset for a surface set at this scope, and Reset stages undefined', async () => {
+  it('offers Reset for a surface set at this scope, and Reset stages undefined', async () => {
     const onStage = vi.fn();
     const Widget = widgetFor('enum');
     const surface = {
@@ -138,8 +138,7 @@ describe('widgetFor', () => {
       value: 'high', inheritedValue: 'low', options: ['low', 'high'],
     };
     render(<Widget surface={surface as SurfaceValue} onChange={vi.fn()} onStage={onStage} />);
-    expect(screen.getByText('set here')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Override here' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Change it here' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Reset' }));
     expect(onStage).toHaveBeenCalledWith(undefined);
   });
@@ -155,9 +154,9 @@ describe('widgetFor', () => {
   // used to write back every OTHER inherited server at this scope (a
   // partial, silent materialization) without ever removing anything at
   // project scope. An inherited list must render with no Remove controls at
-  // all until "Override here" is clicked — proving there is no longer any
+  // all until "Change it here" is clicked — proving there is no longer any
   // path to editing an inherited entry directly.
-  it('McpList renders inherited servers read-only (no Remove controls) until Override here is clicked', async () => {
+  it('McpList renders inherited servers read-only (no Remove controls) until Change it here is clicked', async () => {
     const onChange = vi.fn().mockResolvedValue(undefined);
     const Widget = widgetFor('mcp-list');
     const surface = {
@@ -170,7 +169,7 @@ describe('widgetFor', () => {
     expect(screen.queryByLabelText('Remove figma')).toBeNull();
     expect(screen.queryByLabelText('Remove worker')).toBeNull();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Override here' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Change it here' }));
     // Starts truly empty — not a copy of the inherited servers a Remove
     // click could then partially write back.
     expect(screen.queryByText('figma')).toBeNull();
@@ -273,7 +272,7 @@ describe('widgetFor', () => {
     const Widget = widgetFor('permissions');
     const surface = { ...base, kind: 'permissions' as const, value: {} };
     render(<Widget surface={surface as SurfaceValue} onChange={vi.fn()} onStage={onStage} />);
-    const input = screen.getByLabelText('New Allow rule');
+    const input = screen.getByLabelText('Never ask for: new rule');
     await userEvent.type(input, 'Bash(ls:*)');
     await userEvent.click(within(input.parentElement!).getByRole('button', { name: 'Add' }));
     expect(onStage).toHaveBeenCalledWith({ allow: ['Bash(ls:*)'] });
@@ -293,7 +292,7 @@ describe('widgetFor', () => {
   // the user's WHOLE global CLAUDE.md, so one keystroke plus Save committed
   // their personal global instructions into the repo's checked-in CLAUDE.md.
   // It must render read-only showing that content, and — once the user
-  // deliberately clicks "Override here" — must start EMPTY, never
+  // deliberately clicks "Change it here" — must start EMPTY, never
   // pre-filled with what was merely being displayed.
   it('MarkdownFile renders an inherited global CLAUDE.md read-only, and starts EMPTY after Override — never pre-filled with it', async () => {
     const onStage = vi.fn();
@@ -316,7 +315,7 @@ describe('widgetFor', () => {
     expect(onStage).not.toHaveBeenCalled();
 
     // Deliberately overriding starts EMPTY — not a copy of what was shown.
-    await userEvent.click(screen.getByRole('button', { name: 'Override here' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Change it here' }));
     const overriddenTextarea = screen.getByLabelText('X') as HTMLTextAreaElement;
     expect(overriddenTextarea).not.toHaveAttribute('readonly');
     expect(overriddenTextarea).toHaveValue('');
@@ -329,18 +328,17 @@ describe('widgetFor', () => {
     expect(onStage).not.toHaveBeenCalledWith(expect.stringContaining('personal instructions'));
   });
 
-  // Deliberate, narrow divergence from the general "set here" + Reset
+  // Deliberate, narrow divergence from the general Reset
   // pairing: `instructions` is bound to the 'text' format (a whole file, not
   // a JSON key), and `writeSurface` on the server refuses to "remove" a
   // text-format surface at all — there's no key to delete, only a file whose
   // bytes must be SET to something. A Reset button here would always fail on
   // Save, the exact "always-400s" shape the Skills-panel fix (finding #2)
-  // exists to avoid — so "set here" still shows, just without Reset beside it.
-  it('MarkdownFile shows "set here" with no Reset button (a whole-file surface can\'t be "removed")', () => {
+  // exists to avoid.
+  it('MarkdownFile has no Reset button (a whole-file surface can\'t be "removed")', () => {
     const Widget = widgetFor('markdown');
     const surface = { ...base, kind: 'markdown' as const, source: 'set' as const, value: '# hi' };
     render(<Widget surface={surface as SurfaceValue} onChange={vi.fn()} onStage={vi.fn()} />);
-    expect(screen.getByText('set here')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull();
   });
 
@@ -389,12 +387,12 @@ describe('widgetFor', () => {
         kind: 'permissions',
         value: { allow: ['Bash(ls:*)'] },
         assertEditable: () => {
-          expect(screen.getByLabelText('New Allow rule')).toBeInTheDocument();
-          expect(screen.getByLabelText('Remove Bash(ls:*) from Allow')).toBeInTheDocument();
+          expect(screen.getByLabelText('Never ask for: new rule')).toBeInTheDocument();
+          expect(screen.getByLabelText('Remove Bash(ls:*) from Never ask for')).toBeInTheDocument();
         },
         assertLocked: () => {
-          expect(screen.queryByLabelText('New Allow rule')).toBeNull();
-          expect(screen.queryByLabelText('Remove Bash(ls:*) from Allow')).toBeNull();
+          expect(screen.queryByLabelText('Never ask for: new rule')).toBeNull();
+          expect(screen.queryByLabelText('Remove Bash(ls:*) from Never ask for')).toBeNull();
           expect(screen.getByText('Bash(ls:*)')).toBeInTheDocument();
         },
       },

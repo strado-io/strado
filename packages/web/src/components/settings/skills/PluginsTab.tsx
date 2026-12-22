@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react';
 import { extrasApi, type AgentPlugin, type ExtraChange, type ExtrasList, type SkillAgentId } from '../../../apiSkills';
 import { AgentFilter, AGENTS, agentLabel, AgentSwitches, Chevron, Empty, LIST, Notes, Toolbar } from './AgentBits';
-import { Extras, Removing, shortPath } from './HooksTab';
+import { Extras, Removing } from './HooksTab';
 import { PluginAdd } from './PluginAdd';
 import { Ask, Note, RING, SECONDARY } from './SkillBits';
-import { say } from './skillUi';
+import { say, shortPath } from './skillUi';
 
 export type PluginsTabProps = { host: string; worktree?: string };
 
@@ -46,7 +46,7 @@ function PluginRow({ name, plugins, busy, error, onFlip, onRemove }: {
                 <span className="min-w-0 break-words text-zinc-500">{[bringsText(p), p.version && `Version ${p.version}`, p.from && `From ${shortPath(p.from)}`].filter(Boolean).join('. ')}</span>
                 {p.canRemove && asking !== p.id && <button type="button" aria-label={`Remove ${name} from ${agentLabel(p.agent)}`} onClick={() => setAsking(p.id)} className={`${SECONDARY} ml-auto !py-1`}>Remove</button>}
               </div>
-              {asking === p.id && <Removing onEscape={() => setAsking(null)}><Ask title={`Remove ${name} from ${agentLabel(p.agent)}?`} no="Keep it" yes={busy === p.id ? 'Removing…' : 'Remove'} busy={busy === p.id} onNo={() => setAsking(null)} onYes={() => onRemove(p)}><p>Its skills, hooks and tools go with it. You can install it again later.</p></Ask></Removing>}
+              {asking === p.id && <Removing onEscape={() => setAsking(null)}><Ask title={`Remove ${name} from ${agentLabel(p.agent)}?`} no="Keep it" yes={busy === p.id ? 'Removing…' : 'Remove'} busy={busy === p.id} onNo={() => setAsking(null)} onYes={() => onRemove(p)}><p>Its skills, hooks and tools go with it{p.agent === 'claude' ? ', and so does anything it saved' : ''}. You can install it again later.</p></Ask></Removing>}
             </div>
           ))}
         </div>

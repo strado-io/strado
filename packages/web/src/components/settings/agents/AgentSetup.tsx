@@ -1,47 +1,18 @@
-// Settings → Coding agents. This is the shell: agent tabs, host/scope/worktree
-// pickers, and surfaces grouped under the file they came from. Per-surface
-// editing lives in ./surfaces — this file only wires `onChange` (list
-// surfaces, committed immediately) and `onStage` (scalar surfaces, batched
-// behind each group's Save button) through to `api.agentConfig.patch`.
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type AgentMode, type AgentScope, type AgentSummary, type SurfaceValue } from '../../../api';
+// Settings → Coding agents → Setup: every agent on one line, and its settings
+// once that line is opened. Per-surface editing lives in ./surfaces: this file
+// only wires `onChange` (list surfaces, committed immediately) and `onStage`
+// (scalar surfaces, batched behind each group's Save button) through to
+// `api.agentConfig.patch`.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, type AgentMode, type AgentScope, type AgentSummary, type LaunchFlags, type SurfaceValue } from '../../../api';
 import { AgentIcon } from '../AgentIcon';
-import { LaunchFlagsCard } from './LaunchFlagsCard';
-import { WorkspaceContext } from '../../../contexts/WorkspaceContext';
-import type { Worktree } from '../../../types';
+import { Chevron, LIST } from '../skills/AgentBits';
+import { Note, PRIMARY, RING, SECONDARY } from '../skills/SkillBits';
+import { asksText, LaunchOptions } from './LaunchOptions';
+import { shortPath } from '../skills/skillUi';
 import { widgetFor } from './surfaces';
 
-// A tab is selectable only when Strado can both run the agent (`installed`)
-// and manage its config (`supported`, i.e. a descriptor exists) — these are
-// independent facts (see api.ts's `AgentSummary`), so each of the three
-// non-selectable combinations gets its own honest wording. In particular, an
-// installed-but-unsupported agent (Codex, today) must never be told it's
-// "not installed" — that would be the panel lying about the user's own
-// system just because Strado hasn't caught up yet.
-function isSelectable(agent: AgentSummary): boolean {
-  return agent.installed && agent.supported;
-}
-
 const isMode = (id: string): id is AgentMode => ['claude', 'codex', 'opencode', 'pi', 'antigravity'].includes(id);
-
-function disabledReason(agent: AgentSummary): string | null {
-  if (isSelectable(agent)) return null;
-  if (agent.installed) return `${agent.label} is installed, but Strado doesn't support configuring it yet`;
-  if (agent.supported) return `${agent.label} is not installed`;
-  return `${agent.label} is not installed, and Strado doesn't support configuring it yet`;
-}
-
-// The panel-wide empty state (no tab is selectable) must be just as honest
-// as each tab's own `disabledReason` — "no agents are installed" is a lie
-// when one of them actually IS installed, just not yet supported (Codex,
-// today). Reuses the same "installed" fact `disabledReason` checks, rather
-// than re-deriving a second, possibly-inconsistent wording.
-function emptyStateReason(agents: AgentSummary[]): string {
-  if (agents.some((a) => a.installed)) {
-    return "An agent is installed on this host, but Strado doesn't support configuring it yet.";
-  }
-  return 'No agents are installed on this host — install one to configure it here.';
-}
 
 // Discriminated on `status` so a failed *load* (no text to save — nothing for
 // Save to do) is a distinct, statically-checked case from a failed *save*
@@ -55,45 +26,82 @@ type RawEditorState =
   | { surfaceId: string; file: string; status: 'saving'; text: string }
   | { surfaceId: string; file: string; status: 'save-error'; text: string; error: string };
 
-// 'no-worktree' is its own case (not folded into 'error') so a project scope
-// selected before a worktree is picked yet — the normal, transient state
-// right after switching — never fires a request that would 400, nor shows
-// the same alarming amber banner a real load failure gets.
 type SurfacesState =
   | { status: 'loading' }
-  | { status: 'no-worktree' }
   | { status: 'error'; message: string; offline: boolean }
   | { status: 'ready'; surfaces: SurfaceValue[] };
 
 const GROUP_HELP: Record<string, string> = {
-  MCP: 'Connect your agent to tools and external services.',
-  'Model & behavior': 'Choose how your agent thinks, responds and looks.',
-  Permissions: 'Control which tools can run and when your agent asks first.',
-  Environment: 'Set variables available to your coding agent.',
-  Hooks: 'Manage commands that run when agent events occur.',
-  Plugins: 'Enable or disable extensions and manage their marketplaces.',
-  Skills: 'Manage reusable instructions that give your agent specific capabilities.',
-  Instructions: 'Give your agent persistent guidance for its work.',
+  Permissions: 'What it may do without asking, and what it must never do.',
+  Environment: 'Variables set in every session.',
+  'Plugin sources': 'Extra places to get plugins from, as JSON.',
+  Instructions: 'What it should always know and follow.',
 };
 
-// Settings → Skills has these, for every agent. Two things stay here: a
+// The other tabs have these, for every agent. Two things stay here: a
 // project's own files, locked there because the whole project shares them,
 // and a file that can't be read, which is repaired here.
-const onSkillsPage = (s: SurfaceValue, scope: AgentScope) =>
+const onOtherTabs = (s: SurfaceValue, scope: AgentScope) =>
   !s.error && (s.kind === 'skill-list' || (scope === 'global' && ['mcp-list', 'hook-list', 'plugin-list'].includes(s.kind)));
 
-export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = {}) {
-  const workspace = useContext(WorkspaceContext);
+type AgentRow = AgentSummary & { id: AgentMode };
 
+export function AgentSetup({ host, worktree }: { host: string; worktree?: string }) {
+  const [agents, setAgents] = useState<AgentRow[] | null>(null);
+  const [flags, setFlags] = useState<LaunchFlags | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
+  // Once opened, a row's settings stay mounted, so what is typed there is kept when it closes.
+  const [open, setOpen] = useState<Partial<Record<AgentMode, boolean>>>({});
+
+  useEffect(() => {
+    let live = true;
+    setAgents(null); setFlags(null); setFailed(null); setOpen({});
+    api.agentConfig.agents(host)
+      .then(({ agents: list }) => { if (live) setAgents(list.filter((a): a is AgentRow => isMode(a.id))); })
+      .catch((err: unknown) => { if (live) setFailed(err instanceof Error ? err.message : String(err)); });
+    // Without them the rest still works.
+    api.agentConfig.launchFlags(host).then((l) => { if (live) setFlags(l.flags); }).catch(() => {});
+    return () => { live = false; };
+  }, [host, again]);
+
+  if (failed) return <Note tone="bad" alert><p>{failed}</p><button type="button" onClick={() => setAgain((n) => n + 1)} className={`${SECONDARY} mt-2`}>Retry</button></Note>;
+  if (!agents) return <p role="status" className="text-sm text-zinc-500">Loading agents…</p>;
+  return (
+    <ul aria-label="Coding agents" className={LIST}>
+      {agents.map((a) => {
+        const saved = flags?.[a.id];
+        const shown = !!open[a.id];
+        if (!a.installed) {
+          return <li key={a.id} className="flex items-center gap-3 px-1 py-3.5 pl-7 text-sm text-zinc-500"><span className="opacity-40 grayscale"><AgentIcon id={a.id} /></span>{a.label}<span className="ml-auto text-xs">Not installed</span></li>;
+        }
+        return (
+          <li key={a.id} className="min-w-0">
+            <button type="button" aria-expanded={shown} onClick={() => setOpen((o) => ({ ...o, [a.id]: !shown }))} className={`group flex w-full items-center gap-3 rounded-md px-1 py-3.5 text-left text-zinc-500 ${RING}`}>
+              <Chevron open={shown} /><AgentIcon id={a.id} />
+              <span className="text-sm font-medium text-zinc-200 group-hover:text-zinc-50">{a.label}</span>
+              {saved !== undefined && <span className="ml-auto text-xs">{asksText(a.id, saved)}</span>}
+            </button>
+            {a.id in open && (
+              <div hidden={!shown} className="min-w-0 pb-6 pl-7">
+                <div className="flex min-w-0 flex-col gap-6">
+                  {saved !== undefined && <LaunchOptions id={a.id} label={a.label} host={host} saved={saved} onSaved={setFlags} />}
+                  {a.supported ? <AgentSettings key={worktree ?? ''} agent={a.id} host={host} worktree={worktree} />
+                    : saved === undefined && <p className="text-xs text-zinc-500">There is nothing to set here yet.</p>}
+                </div>
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** What is in the agent's own config files, or with `worktree` in that project's. */
+function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; host: string; worktree?: string }) {
+  const scope: AgentScope = worktree ? 'project' : 'global';
   const [category, setCategory] = useState<string | null>(null);
-  const [agents, setAgents] = useState<AgentSummary[]>([]);
-  const [agentsLoaded, setAgentsLoaded] = useState(false);
-  const [active, setActive] = useState<string | null>(null);
-  const [host, setHost] = useState('local');
-  const [hosts, setHosts] = useState<{ id: string; label: string; online: boolean }[]>([]);
-  const [scope, setScope] = useState<AgentScope>('global');
-  const [worktree, setWorktree] = useState<string | undefined>(undefined);
-  const [worktrees, setWorktrees] = useState<Worktree[]>([]);
   const [state, setState] = useState<SurfacesState>({ status: 'loading' });
   // Staged (not-yet-saved) values for scalar surfaces, keyed by surface id.
   // Cleared per-surface once that group's Save flushes it through `patch`.
@@ -110,99 +118,7 @@ export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = 
   // whatever the user is looking at now.
   const rawEditorTokenRef = useRef(0);
 
-  // Host list. 'This machine' is always available; runners that report in
-  // add themselves. A runner that's currently offline still shows up (so the
-  // user can see it's there) but can't be selected.
-  useEffect(() => {
-    api.runners
-      .list()
-      .then(({ runners }) => setHosts(runners.map((r) => ({ id: r.runnerId, label: r.name, online: r.online }))))
-      .catch(() => setHosts([]));
-  }, []);
-
-  // Agents for the selected host. Re-fetches whenever the host changes since
-  // a runner can have a different set of agents installed.
-  useEffect(() => {
-    let live = true;
-    api.agentConfig
-      .agents(host)
-      .then(({ agents: list }) => {
-        if (!live) return;
-        setAgents(list);
-        setActive((current) => {
-          if (current && list.some((a) => a.id === current)) return current;
-          return list.find(isSelectable)?.id ?? null;
-        });
-        setAgentsLoaded(true);
-      })
-      .catch(() => {
-        if (!live) return;
-        setAgents([]);
-        setActive(null);
-        setAgentsLoaded(true);
-      });
-    return () => {
-      live = false;
-    };
-  }, [host]);
-
-  // Worktrees for the project-scope picker. Fetched whenever a workspace is
-  // known — NOT gated on `scope === 'project'` — so the scope switcher can
-  // tell upfront whether project scope is even viable (there's at least one
-  // worktree) before the user switches to it, rather than only discovering
-  // an empty list after already switching.
-  useEffect(() => {
-    if (!workspace) {
-      setWorktrees([]);
-      return;
-    }
-    let live = true;
-    api.worktrees
-      .list(workspace.workspace.id)
-      .then((list) => {
-        if (live) setWorktrees(list);
-      })
-      .catch(() => {
-        if (live) setWorktrees([]);
-      });
-    return () => {
-      live = false;
-    };
-  }, [workspace]);
-
-  // Project scope is unavailable — with an honest reason, not a silent
-  // disable — in two cases:
-  //  - No worktree exists for this workspace at all: there is nothing to
-  //    scope a project-level config write to.
-  //  - The selected host isn't this machine: `api.worktrees.list` above
-  //    always queries the LOCAL server, so its paths describe worktrees on
-  //    THIS machine, not the remote runner. Forwarding them there anyway
-  //    created a full, wrong `.claude/` tree on the runner's filesystem —
-  //    sourcing worktrees from the actually-selected host is real work left
-  //    to a later slice; this only prevents the harmful write in the
-  //    meantime.
-  const projectScopeUnavailableReason = useMemo(() => {
-    if (host !== 'local') return "Project scope isn't available for a remote host yet.";
-    if (worktrees.length === 0) return 'No worktrees found for this workspace.';
-    return null;
-  }, [host, worktrees]);
-
-  // If project scope was selected and then became unavailable out from under
-  // it (the host changed, or the worktree list emptied out), fall back to
-  // global rather than leaving a selected-but-disabled option in effect.
-  useEffect(() => {
-    if (scope === 'project' && projectScopeUnavailableReason) setScope('global');
-  }, [scope, projectScopeUnavailableReason]);
-
   const load = useCallback(() => {
-    if (!active) return;
-    // A worktree not being picked yet is the ordinary state right after
-    // switching to project scope — not a load failure. Firing the request
-    // anyway would 400 and surface as a raw error banner.
-    if (scope === 'project' && !worktree) {
-      setState({ status: 'no-worktree' });
-      return;
-    }
     setState({ status: 'loading' });
     api.agentConfig
       .read(active, { scope, worktree, host })
@@ -234,7 +150,7 @@ export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = 
     if (state.status !== 'ready') return [];
     const byGroup = new Map<string, SurfaceValue[]>();
     for (const s of state.surfaces) {
-      if (onSkillsPage(s, scope)) continue;
+      if (onOtherTabs(s, scope)) continue;
       const list = byGroup.get(s.group) ?? [];
       list.push(s);
       byGroup.set(s.group, list);
@@ -248,7 +164,6 @@ export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = 
   // row's edit the instant it happens — `onChange` on the widget.
   const commit = useCallback(
     async (surfaceId: string, value: unknown) => {
-      if (!active) return;
       setSaveError(null);
       try {
         const res = await api.agentConfig.patch(active, { surfaceId, scope, worktree, value }, host);
@@ -265,7 +180,6 @@ export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = 
   // route instead, then reloads surfaces the same way `commit` does.
   const removeSkill = useCallback(
     async (name: string) => {
-      if (!active) return;
       setSaveError(null);
       try {
         const res = await api.agentConfig.removeSkill(active, name, { scope, worktree, host });
@@ -285,7 +199,6 @@ export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = 
 
   const saveGroup = useCallback(
     async (groupSurfaces: SurfaceValue[]) => {
-      if (!active) return;
       const dirtySurfaces = groupSurfaces.filter((s) => Object.prototype.hasOwnProperty.call(dirty, s.id));
       if (dirtySurfaces.length === 0) return;
       setSavingGroup(groupSurfaces[0]!.group);
@@ -325,7 +238,6 @@ export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = 
   // left open: fetch the raw text so the user can fix the syntax directly.
   const openRawEditor = useCallback(
     (surface: SurfaceValue) => {
-      if (!active) return;
       const token = (rawEditorTokenRef.current += 1);
       setRawEditor({ surfaceId: surface.id, file: surface.file, status: 'loading' });
       api.agentConfig
@@ -350,7 +262,7 @@ export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = 
   // previous save-error — both have text worth saving. A load failure never
   // reaches here (the button guarding this is disabled in that state).
   const saveRawEditor = useCallback(() => {
-    if (!active || !rawEditor) return;
+    if (!rawEditor) return;
     if (rawEditor.status !== 'ready' && rawEditor.status !== 'save-error') return;
     const { surfaceId, file, text } = rawEditor;
     const token = rawEditorTokenRef.current;
@@ -373,138 +285,38 @@ export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = 
   }, [active, rawEditor, worktree, host, load, closeRawEditor]);
 
   return (
-    <div className="flex w-full min-w-0 max-w-3xl flex-col gap-5">
-      <div>
-        <h2 className="text-xl font-semibold tracking-tight text-zinc-100">Coding agents</h2>
-        <p className="text-xs text-zinc-500">
-          How each coding agent is set up. Its skills, MCP servers, hooks and plugins are in{' '}
-          {onOpenSkills
-            ? <button type="button" onClick={onOpenSkills} className="rounded text-zinc-300 underline underline-offset-2 hover:text-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500">Settings → Skills</button>
-            : 'Settings → Skills'}.
-        </p>
-      </div>
-
-      <div className="flex flex-wrap items-start gap-4 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-        <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs text-zinc-400">
-          Host
-          <select
-            aria-label="Host"
-            value={host}
-            onChange={(e) => setHost(e.target.value)}
-            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100 focus:border-zinc-500 focus:outline-none"
-          >
-            <option value="local">This machine</option>
-            {hosts.map((h) => (
-              <option key={h.id} value={h.id} disabled={!h.online}>
-                {h.label}{h.online ? '' : ' (offline)'}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs text-zinc-400">
-          Scope
-          <select
-            aria-label="Scope"
-            value={scope}
-            onChange={(e) => setScope(e.target.value as AgentScope)}
-            className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100 focus:border-zinc-500 focus:outline-none"
-          >
-            <option value="global">Global</option>
-            <option value="project" disabled={projectScopeUnavailableReason !== null} title={projectScopeUnavailableReason ?? undefined}>
-              Project
-            </option>
-          </select>
-          {projectScopeUnavailableReason && (
-            <span className="text-[10px] text-zinc-500">{projectScopeUnavailableReason}</span>
-          )}
-        </label>
-
-        {scope === 'project' && (
-          <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs text-zinc-400">
-            Worktree
-            <select
-              aria-label="Worktree"
-              value={worktree ?? ''}
-              onChange={(e) => setWorktree(e.target.value || undefined)}
-              className="w-full min-w-0 rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100 focus:border-zinc-500 focus:outline-none"
-            >
-              <option value="">Select a worktree…</option>
-              {worktrees.map((w) => (
-                <option key={w.path} value={w.path}>
-                  {w.meta?.title ?? w.path}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      </div>
-
-      <LaunchFlagsCard host={host} />
-
-      <div role="tablist" aria-label="Coding agent" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {agents.map((a) => (
-          <button
-            key={a.id}
-            role="tab"
-            type="button"
-            aria-selected={active === a.id}
-            disabled={!isSelectable(a)}
-            title={disabledReason(a) ?? undefined}
-            onClick={() => setActive(a.id)}
-            className={`min-w-0 rounded-lg border px-3 py-3 text-left text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 ${
-              active === a.id
-                ? 'border-sky-500/60 bg-sky-500/10 text-zinc-100'
-                : 'border-zinc-800 bg-zinc-900/30 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
-            } disabled:cursor-not-allowed`}
-          >
-            <span className="flex items-center gap-2 font-medium">{isMode(a.id) && <AgentIcon id={a.id} />}<span className="truncate">{a.label}</span></span>
-            <span className={`mt-1 block text-[10px] ${isSelectable(a) ? 'text-sky-400' : 'text-zinc-500'}`}>
-              {isSelectable(a) ? 'Available' : a.installed ? 'Not supported yet' : 'Not installed'}
-            </span>
-          </button>
-        ))}
-      </div>
-
-      {agentsLoaded && !active ? (
-        <p className="text-sm text-zinc-500">{emptyStateReason(agents)}</p>
-      ) : (
-        <>
+    <>
           {state.status === 'loading' && <p className="text-sm text-zinc-500">Loading…</p>}
 
-          {state.status === 'no-worktree' && (
-            <p className="text-sm text-zinc-500">Select a worktree above to configure project-scope settings.</p>
-          )}
-
           {state.status === 'error' && (
-            <div className="flex flex-col gap-2 rounded border border-amber-900/60 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">
-              <span>{state.offline ? `This host is offline: ${state.message}` : state.message}</span>
+            <Note tone="warn" alert>
+              <p>{state.offline ? 'This machine is offline. Try again when it’s back.' : state.message}</p>
               <button
                 type="button"
                 onClick={load}
-                className="self-start rounded border border-amber-800 px-2.5 py-1 text-xs text-amber-200 hover:bg-amber-900/40"
+                className={`${SECONDARY} mt-2`}
               >
                 Retry
               </button>
-            </div>
+            </Note>
           )}
 
           {state.status === 'ready' && (
             <div className="flex min-w-0 flex-col gap-4">
-              <nav aria-label="Agent settings categories" className="sticky top-0 z-10 flex flex-wrap gap-1.5 bg-zinc-950 py-2">
+              <nav aria-label="Agent settings categories" className="-ml-3 flex flex-wrap gap-1">
                 {groups.map(([name, items]) => {
                   const pending = items.some((item) => Object.prototype.hasOwnProperty.call(dirty, item.id));
                   return (
                     <button key={name} type="button" aria-pressed={selectedCategory === name}
                       onClick={() => setCategory(name)}
-                      className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 ${selectedCategory === name ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'}`}>
+                      className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 ${selectedCategory === name ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'}`}>
                       {name}
                       {pending && <span aria-label="Unsaved changes" className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
                     </button>
                   );
                 })}
               </nav>
-              {groups.length === 0 && <p className="rounded-lg border border-dashed border-zinc-800 p-6 text-center text-sm text-zinc-400">No settings are available for this agent in this scope.</p>}
+              {groups.length === 0 && <p className="rounded-lg border border-dashed border-zinc-800 p-6 text-center text-sm text-zinc-400">This project has no settings of its own for it.</p>}
               {saveError && (
                 <div className="rounded border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-200">
                   {saveError}
@@ -524,43 +336,16 @@ export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = 
                 const groupDirtyCount = groupSurfaces.filter((s) =>
                   Object.prototype.hasOwnProperty.call(dirty, s.id),
                 ).length;
-                const immediateKinds = ['mcp-list', 'plugin-list', 'skill-list', 'hook-list'];
-                const hasImmediateChanges = groupSurfaces.some((s) => !s.readOnly && immediateKinds.includes(s.kind));
-                const hasStagedChanges = groupSurfaces.some((s) => !s.readOnly && !immediateKinds.includes(s.kind));
-                const saveHint = hasImmediateChanges
-                  ? hasStagedChanges ? 'List actions save immediately. Other edits require Save.' : 'Changes in this list save immediately.'
-                  : hasStagedChanges ? 'Edit the fields, then select Save to apply your changes.' : 'These settings are read-only.';
                 return (
                   <section key={group} aria-label={group} hidden={selectedCategory !== group}
-                    className={selectedCategory === group ? 'flex min-w-0 flex-col gap-5 rounded-xl border border-zinc-800 bg-zinc-900/20 p-4' : 'hidden'}>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="text-sm font-semibold text-zinc-100">{group}</h3>
-                        {GROUP_HELP[group] && <p className="mt-1 text-xs leading-relaxed text-zinc-400">{GROUP_HELP[group]}</p>}
-                        {sharedFile && (
-                          <details className="mt-2 text-[11px] text-zinc-500">
-                            <summary className="cursor-pointer hover:text-zinc-300">Configuration file</summary>
-                            <p className="mt-1 break-all font-mono">{sharedFile}</p>
-                          </details>
-                        )}
-                      </div>
-                      {groupDirtyCount > 0 && (
-                        <button
-                          type="button"
-                          disabled={savingGroup === group}
-                          onClick={() => saveGroup(groupSurfaces)}
-                          className="shrink-0 rounded-lg bg-sky-500 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          {savingGroup === group ? 'Saving…' : 'Save'}
-                        </button>
-                      )}
-                    </div>
+                    className={selectedCategory === group ? 'flex min-w-0 flex-col gap-4' : 'hidden'}>
+                    {GROUP_HELP[group] && <p className="text-xs text-zinc-500">{GROUP_HELP[group]}</p>}
                     <div className="flex min-w-0 flex-col gap-5">
                       {groupSurfaces.map((surface) => {
                         const Widget = widgetFor(surface.kind);
                         return (
                           <div key={surface.id} data-testid={`surface-${surface.id}`} className="flex min-w-0 flex-col gap-2">
-                            <span className="text-xs text-zinc-400">{surface.label}</span>
+                            {(groupSurfaces.length > 1 || surface.label !== group) && <span className="text-xs text-zinc-400">{surface.label}</span>}
                             {!sharedFile && <p className="break-all font-mono text-[11px] text-zinc-500">{surface.file}</p>}
                             {surface.error && (
                               <div className="flex flex-col gap-2 rounded border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-200">
@@ -670,17 +455,18 @@ export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = 
                         );
                       })}
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 pt-3 text-[11px] text-zinc-500">
-                      <span>{groupDirtyCount > 0 ? `${groupDirtyCount} unsaved ${groupDirtyCount === 1 ? 'change' : 'changes'}` : saveHint}</span>
-                      {groupDirtyCount > 0 && <span className="text-amber-400">Save this section before leaving settings</span>}
-                    </div>
+                    {groupDirtyCount > 0 && (
+                      <div className="flex items-center gap-3">
+                        <button type="button" disabled={savingGroup === group} onClick={() => saveGroup(groupSurfaces)} className={PRIMARY}>{savingGroup === group ? 'Saving…' : 'Save'}</button>
+                        <span className="text-xs text-zinc-500">{`${groupDirtyCount} unsaved ${groupDirtyCount === 1 ? 'change' : 'changes'}`}</span>
+                      </div>
+                    )}
+                    {sharedFile && <p className="break-all text-[11px] text-zinc-600">Saved in {shortPath(sharedFile)}</p>}
                   </section>
                 );
               })}
             </div>
           )}
-        </>
-      )}
-    </div>
+    </>
   );
 }

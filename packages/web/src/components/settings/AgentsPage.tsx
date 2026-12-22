@@ -1,24 +1,27 @@
 import { useContext, useEffect, useState } from 'react';
-import { api } from '../../../api';
-import type { Worktree } from '../../../types';
-import { WorkspaceContext } from '../../../contexts/WorkspaceContext';
-import { HooksTab } from './HooksTab';
-import { McpTab } from './McpTab';
-import { PluginsTab } from './PluginsTab';
-import { SkillsTab } from './SkillsTab';
+import { api } from '../../api';
+import type { Worktree } from '../../types';
+import { WorkspaceContext } from '../../contexts/WorkspaceContext';
+import { AgentSetup } from './agents/AgentSetup';
+import { HooksTab } from './skills/HooksTab';
+import { McpTab } from './skills/McpTab';
+import { PluginsTab } from './skills/PluginsTab';
+import { SkillsTab } from './skills/SkillsTab';
 
+const SWITCH = ' Click an agent’s icon to turn one on or off.';
 const TABS = [
-  { id: 'skills', label: 'Skills', title: 'Skills', help: 'Instructions your agents follow.' },
-  { id: 'mcp', label: 'MCP', title: 'MCP servers', help: 'Apps and services your agents can use.' },
-  { id: 'hooks', label: 'Hooks', title: 'Hooks', help: 'Commands that run by themselves while an agent works.' },
-  { id: 'plugins', label: 'Plugins', title: 'Plugins', help: 'Ready-made bundles of skills, hooks and tools.' },
+  { id: 'setup', label: 'Setup', help: 'How each agent starts and behaves.' },
+  { id: 'skills', label: 'Skills', help: `Instructions your agents follow.${SWITCH}` },
+  { id: 'mcp', label: 'MCP', help: `Apps and services your agents can use.${SWITCH}` },
+  { id: 'hooks', label: 'Hooks', help: `Commands that run by themselves while an agent works.${SWITCH}` },
+  { id: 'plugins', label: 'Plugins', help: `Ready-made bundles of skills, hooks and tools.${SWITCH}` },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
-/** Settings → Skills: what every coding agent on a machine can do, in one place. */
-export function SkillsSection() {
+/** Settings → Coding agents: how each one is set up and what it can do, in one place. */
+export function AgentsPage({ initial = 'setup' }: { initial?: TabId }) {
   const workspace = useContext(WorkspaceContext);
-  const [tab, setTab] = useState<TabId>('skills');
+  const [tab, setTab] = useState<TabId>(initial);
   const [host, setHost] = useState('local');
   const [hosts, setHosts] = useState<{ id: string; label: string; online: boolean }[]>([]);
   const [worktree, setWorktree] = useState<string | undefined>(undefined);
@@ -47,8 +50,8 @@ export function SkillsSection() {
     <div className="flex w-full min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold tracking-tight text-zinc-100">{TABS.find((t) => t.id === tab)!.title}</h2>
-          <p className="mt-0.5 text-sm text-zinc-400">{TABS.find((t) => t.id === tab)!.help} Click an agent’s icon to turn one on or off.</p>
+          <h2 className="text-xl font-semibold tracking-tight text-zinc-100">Coding agents</h2>
+          <p className="mt-0.5 text-sm text-zinc-400">{TABS.find((t) => t.id === tab)!.help}</p>
         </div>
         {(hosts.length > 0 || worktrees.length > 0) && (
           <select aria-label="Where" value={place} onChange={(e) => go(e.target.value)} className="max-w-52 min-w-0 rounded-md border border-transparent bg-transparent py-1 text-xs text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 focus:border-zinc-500 focus:outline-none">
@@ -58,7 +61,7 @@ export function SkillsSection() {
           </select>
         )}
       </div>
-      <div role="tablist" aria-label="Skills, MCP, hooks and plugins" className="flex max-w-full flex-wrap gap-5 border-b border-zinc-800">
+      <div role="tablist" aria-label="Coding agents" className="flex max-w-full flex-wrap gap-5 border-b border-zinc-800">
         {TABS.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
             className={`-mb-px border-b-2 pb-2 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 ${tab === t.id ? 'border-sky-500 text-zinc-100' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}>
@@ -66,6 +69,8 @@ export function SkillsSection() {
           </button>
         ))}
       </div>
+      {/* Kept while another tab is open: it can hold edits that aren't saved yet. */}
+      <div hidden={tab !== 'setup'}><AgentSetup {...where} /></div>
       {tab === 'skills' && <SkillsTab {...where} />}
       {tab === 'mcp' && <McpTab {...where} />}
       {tab === 'hooks' && <HooksTab {...where} />}

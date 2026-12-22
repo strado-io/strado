@@ -4,11 +4,9 @@ import { AgentFilter, AGENTS, agentLabel, AgentSwitches, Chevron, Empty, Fold, L
 import { HookForm } from './HookForm';
 import { MOMENTS, MomentIcon, RECIPES, TOOLS } from './hookMoments';
 import { Ask, CopyButton, Note, RING, SECONDARY } from './SkillBits';
-import { andList, errorCode, say, useSkillEscape, whereKey } from './skillUi';
+import { andList, errorCode, say, shortPath, useSkillEscape, whereKey } from './skillUi';
 
 export type HooksTabProps = { host: string; worktree?: string };
-/** /Users/me/.claude/settings.json → ~/.claude/settings.json */
-export const shortPath = (p: string) => p.replace(/^(?:\/(?:Users|home)\/[^/]+|\/root)(?=\/|$)/, '~');
 
 type Loaded = { key: string; list: ExtrasList } | { key: string; error: unknown };
 

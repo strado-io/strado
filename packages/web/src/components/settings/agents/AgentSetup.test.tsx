@@ -1,26 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { AgentsSection } from './AgentsSection';
+import { AgentSetup } from './AgentSetup';
 import { api } from '../../../api';
-import { WorkspaceContext } from '../../../contexts/WorkspaceContext';
-import type { Workspace } from '../../../types';
 
 vi.mock('../../../api', () => ({
   api: {
     agentConfig: {
       agents: vi.fn(), read: vi.fn(), patch: vi.fn(), raw: vi.fn(), saveRaw: vi.fn(), removeSkill: vi.fn(),
-      launchFlags: vi.fn(() => new Promise(() => {})), // its own tests: LaunchFlagsCard.test.tsx
+      launchFlags: vi.fn(() => new Promise(() => {})), // its own tests: LaunchOptions.test.tsx
     },
-    runners: { list: vi.fn().mockResolvedValue({ runners: [] }) },
-    worktrees: { list: vi.fn().mockResolvedValue([]) },
   },
 }));
-
-const workspace: Workspace = {
-  id: 'default', name: 'Default', color: '#333333', icon: 'D',
-  defaultPortBase: 8080, logDir: null,
-};
 
 const surfaces = [
   { id: 'theme', label: 'Theme', group: 'Model & behavior', kind: 'enum',
@@ -33,8 +24,6 @@ beforeEach(() => {
   // assert `not.toHaveBeenCalled()` / exact call args, which a leftover call
   // from a prior test would corrupt.
   vi.clearAllMocks();
-  vi.mocked(api.runners.list).mockResolvedValue({ runners: [] });
-  vi.mocked(api.worktrees.list).mockResolvedValue([]);
   vi.mocked(api.agentConfig.agents).mockResolvedValue({
     agents: [
       { id: 'claude', label: 'Claude', installed: true, supported: true, files: [] },
@@ -46,7 +35,14 @@ beforeEach(() => {
   });
 });
 
-describe('AgentsSection', () => {
+/** Shows the list and opens Claude's line. */
+async function openClaude(props: { host?: string; worktree?: string } = {}) {
+  const view = render(<AgentSetup host="local" {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: /^Claude/ }));
+  return view;
+}
+
+describe('AgentSetup', () => {
   it('keeps staged edits when switching categories and marks the pending category', async () => {
     vi.mocked(api.agentConfig.read).mockResolvedValue({
       agent: 'claude', scope: 'global', surfaces: [
@@ -54,7 +50,7 @@ describe('AgentsSection', () => {
         { ...surfaces[0], id: 'instructions', label: 'Instructions', group: 'Instructions', kind: 'markdown', value: '' },
       ] as never,
     });
-    render(<AgentsSection />);
+    await openClaude();
     const theme = await screen.findByLabelText('Theme');
     await userEvent.clear(theme);
     await userEvent.type(theme, 'light');
@@ -69,123 +65,47 @@ describe('AgentsSection', () => {
     expect(api.agentConfig.patch).not.toHaveBeenCalled();
   });
 
-  it('renders a tab per agent and selects the first installed one', async () => {
-    render(<AgentsSection />);
-    expect(await screen.findByRole('tab', { name: /Claude/ })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  // The brief's fixture lists the installed agent first, so `agents[0]` would
-  // also pass. Put the NOT-installed agent first to prove the selection
-  // logic actually looks at `installed` rather than position.
-  it('selects the first installed agent even when it is not first in the list', async () => {
-    vi.mocked(api.agentConfig.agents).mockResolvedValue({
-      agents: [
-        { id: 'codex', label: 'Codex', installed: false, supported: false, files: [] },
-        { id: 'claude', label: 'Claude', installed: true, supported: true, files: [] },
-      ],
-    });
-    render(<AgentsSection />);
-    expect(await screen.findByRole('tab', { name: /Claude/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: /Codex/ })).toHaveAttribute('aria-selected', 'false');
-    expect(api.agentConfig.read).toHaveBeenCalledWith('claude', expect.anything());
-  });
-
-  it('shows an empty state and never calls read when no agent is installed', async () => {
-    vi.mocked(api.agentConfig.agents).mockResolvedValue({
-      agents: [
-        { id: 'claude', label: 'Claude', installed: false, supported: true, files: [] },
-        { id: 'codex', label: 'Codex', installed: false, supported: false, files: [] },
-      ],
-    });
-    render(<AgentsSection />);
-    expect(await screen.findByText(/No agents are installed/)).toBeInTheDocument();
-    expect(api.agentConfig.read).not.toHaveBeenCalled();
-  });
-
-  it('disables the tab of an agent that is not installed', async () => {
-    render(<AgentsSection />);
-    expect(await screen.findByRole('tab', { name: /Codex/ })).toBeDisabled();
-  });
-
-  // `installed` (the CLI exists) and `supported` (Strado has a descriptor for
-  // it) are independent, so there are three distinct reasons a tab can be
-  // disabled — each must be worded honestly and distinguishably. In
-  // particular, Codex today is installed but unsupported: it must NOT read
-  // as "not installed", which would be the panel lying about the user's own
-  // system.
-  it('gives each of the three disabled combinations its own, distinct wording', async () => {
+  it('shows every agent on one line, closed, and reads nothing until one is opened', async () => {
+    vi.mocked(api.agentConfig.launchFlags).mockResolvedValue({ flags: { claude: '', codex: '--dangerously-bypass-approvals-and-sandbox', opencode: '', pi: '', antigravity: '' } });
     vi.mocked(api.agentConfig.agents).mockResolvedValue({
       agents: [
         { id: 'claude', label: 'Claude', installed: true, supported: true, files: [] },
-        // Installed, but Strado has no descriptor yet — the real Codex case.
         { id: 'codex', label: 'Codex', installed: true, supported: false, files: [] },
-        // Supported, but the CLI isn't on this machine.
-        { id: 'opencode', label: 'OpenCode', installed: false, supported: true, files: [] },
-        // Neither installed nor supported.
         { id: 'pi', label: 'Pi', installed: false, supported: false, files: [] },
       ],
     });
-    render(<AgentsSection />);
-
-    const codexTab = await screen.findByRole('tab', { name: /Codex/ });
-    const opencodeTab = await screen.findByRole('tab', { name: /OpenCode/ });
-    const piTab = await screen.findByRole('tab', { name: /Pi/ });
-    expect(codexTab).toBeDisabled();
-    expect(opencodeTab).toBeDisabled();
-    expect(piTab).toBeDisabled();
-
-    // The installed-but-unsupported reason must say so, and must NOT claim
-    // the agent isn't installed.
-    const codexReason = codexTab.getAttribute('title') ?? '';
-    expect(codexReason).toMatch(/support/i);
-    expect(codexReason).not.toMatch(/not installed/i);
-
-    // The supported-but-not-installed reason says it's not installed, and
-    // does not raise Strado's own lack of support (support isn't the issue).
-    const opencodeReason = opencodeTab.getAttribute('title') ?? '';
-    expect(opencodeReason).toMatch(/not installed/i);
-    expect(opencodeReason).not.toMatch(/doesn't support|does not support/i);
-
-    // The neither case names both facts.
-    const piReason = piTab.getAttribute('title') ?? '';
-    expect(piReason).toMatch(/not installed/i);
-    expect(piReason).toMatch(/support/i);
-
-    // All three reasons are distinct from one another.
-    expect(new Set([codexReason, opencodeReason, piReason]).size).toBe(3);
+    render(<AgentSetup host="local" />);
+    expect(await screen.findByRole('button', { name: 'Claude Asks before acting' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /^Pi/ })).toBeNull();
+    expect(screen.getByText('Not installed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Codex Acts without asking' }));
+    expect(screen.getByLabelText('Codex launch flags')).toHaveValue('--dangerously-bypass-approvals-and-sandbox');
+    expect(api.agentConfig.read).not.toHaveBeenCalled();
   });
 
-  // A selectable tab needs BOTH facts true — installed alone (the old
-  // behavior) is not enough once an agent can be installed but unsupported.
-  it('does not auto-select an installed-but-unsupported agent', async () => {
-    vi.mocked(api.agentConfig.agents).mockResolvedValue({
-      agents: [
-        { id: 'codex', label: 'Codex', installed: true, supported: false, files: [] },
-        { id: 'claude', label: 'Claude', installed: true, supported: true, files: [] },
-      ],
-    });
-    render(<AgentsSection />);
-    expect(await screen.findByRole('tab', { name: /Claude/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: /Codex/ })).toHaveAttribute('aria-selected', 'false');
-    expect(screen.getByRole('tab', { name: /Codex/ })).toBeDisabled();
+  it('keeps what was typed when a line is closed and opened again', async () => {
+    await openClaude();
+    fireEvent.change(await screen.findByLabelText('Theme'), { target: { value: 'light' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Claude/ }));
+    expect(screen.getByLabelText('Theme')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /^Claude/ }));
+    expect(screen.getByLabelText('Theme')).toHaveValue('light');
+    expect(api.agentConfig.read).toHaveBeenCalledTimes(1);
   });
 
-  it('passes the selected host through to both the agent list and the surface read', async () => {
-    vi.mocked(api.runners.list).mockResolvedValue({
-      runners: [{ runnerId: 'r1', name: 'Box', online: true, lastOnlineAt: null, createdAt: '2024-01-01', runnerVersion: null }],
-    });
-    render(<AgentsSection />);
-    await screen.findByRole('tab', { name: /Claude/ });
-    await userEvent.selectOptions(screen.getByLabelText('Host'), 'r1');
-    await waitFor(() => expect(api.agentConfig.agents).toHaveBeenCalledWith('r1'));
-    await waitFor(() =>
-      expect(api.agentConfig.read).toHaveBeenCalledWith('claude', expect.objectContaining({ host: 'r1' })),
-    );
+  it('asks the chosen machine, and can try again when that fails', async () => {
+    vi.mocked(api.agentConfig.agents).mockRejectedValueOnce(new Error('r1 is offline'));
+    render(<AgentSetup host="r1" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('r1 is offline');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Claude/ }));
+    expect(api.agentConfig.agents).toHaveBeenLastCalledWith('r1');
+    await waitFor(() => expect(api.agentConfig.read).toHaveBeenCalledWith('claude', expect.objectContaining({ scope: 'global', host: 'r1' })));
   });
 
   it('shows the resolved file path for each group', async () => {
-    render(<AgentsSection />);
-    expect(await screen.findByText('/home/u/.claude/settings.json')).toBeInTheDocument();
+    await openClaude();
+    expect(await screen.findByText('Saved in ~/.claude/settings.json')).toBeInTheDocument();
   });
 
   // A group is a UI label, not a promise that every surface in it lives in
@@ -205,7 +125,7 @@ describe('AgentsSection', () => {
           file: '/home/u/.claude.json', exists: true },
       ] as never,
     });
-    render(<AgentsSection />);
+    await openClaude();
     const mcpRow = within(await screen.findByTestId('surface-mcp'));
     const approvedRow = within(await screen.findByTestId('surface-mcp-approved'));
     expect(mcpRow.getByText('/wt/project/.mcp.json')).toBeInTheDocument();
@@ -215,55 +135,20 @@ describe('AgentsSection', () => {
     expect(approvedRow.queryByText('/wt/project/.mcp.json')).not.toBeInTheDocument();
   });
 
-  it('re-reads when the scope switches to project and a worktree is picked', async () => {
-    // Project scope is disabled with no worktree to scope it to (final
-    // review fix: the scope switcher must not offer a scope with nowhere to
-    // apply it) — a workspace and at least one worktree are both required
-    // for this switch to actually be selectable at all.
-    vi.mocked(api.worktrees.list).mockResolvedValue([{ path: '/wt/project' }] as never);
-    render(
-      <WorkspaceContext.Provider value={{ workspace, allWorkspaces: [workspace], refresh: vi.fn(), switchTo: vi.fn() }}>
-        <AgentsSection />
-      </WorkspaceContext.Provider>,
-    );
-    await screen.findByRole('tab', { name: /Claude/ });
-    await userEvent.selectOptions(screen.getByLabelText('Scope'), 'project');
-    await userEvent.selectOptions(await screen.findByLabelText('Worktree'), '/wt/project');
+  it('reads the project’s own settings when one is picked', async () => {
+    const view = await openClaude();
+    await screen.findByLabelText('Theme');
+    view.rerender(<AgentSetup host="local" worktree="/wt/project" />);
     await waitFor(() =>
-      expect(api.agentConfig.read).toHaveBeenCalledWith('claude', expect.objectContaining({ scope: 'project', worktree: '/wt/project' })),
+      expect(api.agentConfig.read).toHaveBeenLastCalledWith('claude', expect.objectContaining({ scope: 'project', worktree: '/wt/project' })),
     );
-  });
-
-  it('disables project scope and never fires a project-scope read when the workspace has no worktrees', async () => {
-    render(<AgentsSection />);
-    await screen.findByRole('tab', { name: /Claude/ });
-    expect(screen.getByRole('option', { name: 'Project' })).toBeDisabled();
-    // userEvent respects `disabled` — it must not force the value through.
-    await userEvent.selectOptions(screen.getByLabelText('Scope'), 'project').catch(() => undefined);
-    expect(api.agentConfig.read).not.toHaveBeenCalledWith('claude', expect.objectContaining({ scope: 'project' }));
-  });
-
-  it('shows a neutral prompt instead of a raw error when project scope has no worktree selected yet', async () => {
-    vi.mocked(api.worktrees.list).mockResolvedValue([{ path: '/wt/project' }] as never);
-    render(
-      <WorkspaceContext.Provider value={{ workspace, allWorkspaces: [workspace], refresh: vi.fn(), switchTo: vi.fn() }}>
-        <AgentsSection />
-      </WorkspaceContext.Provider>,
-    );
-    await screen.findByRole('tab', { name: /Claude/ });
-    await userEvent.selectOptions(screen.getByLabelText('Scope'), 'project');
-    // Not `/select a worktree/i` — that also matches the worktree <select>'s
-    // own "Select a worktree…" placeholder option, giving a multiple-match
-    // false failure unrelated to what this test checks.
-    expect(await screen.findByText(/select a worktree above/i)).toBeInTheDocument();
-    expect(api.agentConfig.read).not.toHaveBeenCalledWith('claude', expect.objectContaining({ scope: 'project' }));
   });
 
   it('shows a retry when the selected host is offline', async () => {
     vi.mocked(api.agentConfig.read).mockRejectedValue(
       Object.assign(new Error('runner r1 is offline'), { code: 'CLOUD_UNREACHABLE' }),
     );
-    render(<AgentsSection />);
+    await openClaude();
     expect(await screen.findByText(/offline/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument();
   });
@@ -273,7 +158,7 @@ describe('AgentsSection', () => {
       agent: 'claude', scope: 'global',
       surfaces: [{ ...surfaces[0], error: 'config file is not valid JSON: parse error' }] as never,
     });
-    render(<AgentsSection />);
+    await openClaude();
     expect(await screen.findByText(/not valid JSON/)).toBeInTheDocument();
   });
 
@@ -292,7 +177,7 @@ describe('AgentsSection', () => {
         inheritedError: 'global config file is not valid JSON: unexpected token',
       }] as never,
     });
-    render(<AgentsSection />);
+    await openClaude();
     // Mentions the global file specifically, not the project file.
     expect(await screen.findByText(/global/i)).toBeInTheDocument();
     expect(await screen.findByText(/unexpected token/)).toBeInTheDocument();
@@ -311,7 +196,7 @@ describe('AgentsSection', () => {
         inheritedError: 'global config file is not valid JSON: unexpected token',
       }] as never,
     });
-    render(<AgentsSection />);
+    await openClaude();
     expect(await screen.findByText(/not valid JSON: parse error/)).toBeInTheDocument();
     expect(await screen.findByText(/unexpected token/)).toBeInTheDocument();
   });
@@ -325,22 +210,14 @@ describe('AgentsSection', () => {
       readOnly: false, value: { figma: { url: 'http://x' } }, source: 'set',
       file: '/wt/project/.mcp.json', exists: true,
     };
-    vi.mocked(api.worktrees.list).mockResolvedValue([{ path: '/wt/project' }] as never);
     vi.mocked(api.agentConfig.read).mockResolvedValue({
       agent: 'claude', scope: 'project', surfaces: [mcpSurface] as never,
     });
     vi.mocked(api.agentConfig.patch).mockResolvedValue({
       agent: 'claude', scope: 'project', surfaces: [{ ...mcpSurface, value: undefined, source: 'unset' }] as never,
     });
-    render(
-      <WorkspaceContext.Provider value={{ workspace, allWorkspaces: [workspace], refresh: vi.fn(), switchTo: vi.fn() }}>
-        <AgentsSection />
-      </WorkspaceContext.Provider>,
-    );
-    await screen.findByRole('tab', { name: /Claude/ });
-    // Servers for every project are on the Skills page; this project's own file is edited here.
-    await userEvent.selectOptions(screen.getByLabelText('Scope'), 'project');
-    await userEvent.selectOptions(await screen.findByLabelText('Worktree'), '/wt/project');
+    // Your own servers are on the MCP tab; this project's file is edited here.
+    await openClaude({ worktree: '/wt/project' });
     await userEvent.click(await screen.findByLabelText('Remove figma'));
     // Removing the only server sends `undefined` (not `{}`) so the write
     // path's `jsonDriver.remove` deletes the `mcpServers` key entirely
@@ -369,7 +246,7 @@ describe('AgentsSection', () => {
     vi.mocked(api.agentConfig.patch).mockResolvedValue({
       agent: 'claude', scope: 'global', surfaces: [{ ...effortSurface, value: 'high' }] as never,
     });
-    render(<AgentsSection />);
+    await openClaude();
     await userEvent.selectOptions(await screen.findByLabelText('Effort level'), 'high');
     // Selecting stages the value — nothing hits the network yet.
     expect(api.agentConfig.patch).not.toHaveBeenCalled();
@@ -397,7 +274,7 @@ describe('AgentsSection', () => {
     vi.mocked(api.agentConfig.saveRaw).mockResolvedValue({
       file: '/home/u/.claude/settings.json', saved: true,
     });
-    render(<AgentsSection />);
+    await openClaude();
     await userEvent.click(await screen.findByRole('button', { name: 'Open raw editor' }));
     await waitFor(() =>
       expect(api.agentConfig.raw).toHaveBeenCalledWith('claude', '/home/u/.claude/settings.json', {
@@ -445,7 +322,7 @@ describe('AgentsSection', () => {
       }
       throw new Error('disk full');
     });
-    render(<AgentsSection />);
+    await openClaude();
     await userEvent.selectOptions(await screen.findByLabelText('Effort level'), 'high');
     await userEvent.click(await screen.findByLabelText('Always thinking'));
     await userEvent.click(await screen.findByRole('button', { name: 'Save' }));
@@ -476,7 +353,7 @@ describe('AgentsSection', () => {
         resolveRaw = resolve;
       }),
     );
-    render(<AgentsSection />);
+    await openClaude();
     await userEvent.click(await screen.findByRole('button', { name: 'Open raw editor' }));
     expect(await screen.findByText(/may include credentials/i)).toBeInTheDocument();
     resolveRaw({ file: '/home/u/.claude/settings.json', text: '{}' });
@@ -492,7 +369,7 @@ describe('AgentsSection', () => {
       surfaces: [{ ...surfaces[0], error: 'config file is not valid JSON: parse error' }] as never,
     });
     vi.mocked(api.agentConfig.raw).mockRejectedValue(new Error('permission denied'));
-    render(<AgentsSection />);
+    await openClaude();
     await userEvent.click(await screen.findByRole('button', { name: 'Open raw editor' }));
     expect(await screen.findByText('permission denied')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save file' })).not.toBeInTheDocument();
@@ -521,7 +398,7 @@ describe('AgentsSection', () => {
         resolveSave = resolve;
       }),
     );
-    render(<AgentsSection />);
+    await openClaude();
     await userEvent.click(await screen.findByRole('button', { name: 'Open raw editor' }));
     const textarea = await screen.findByDisplayValue('{}');
     await userEvent.click(screen.getByRole('button', { name: 'Save file' }));
@@ -557,7 +434,7 @@ describe('AgentsSection', () => {
         resolveStaleSave = resolve;
       }),
     );
-    render(<AgentsSection />);
+    await openClaude();
 
     // Session 1: open, start a save, then abandon it (Cancel) while it's
     // still in flight.
@@ -602,7 +479,7 @@ describe('AgentsSection', () => {
         rejectStaleSave = reject;
       }),
     );
-    render(<AgentsSection />);
+    await openClaude();
 
     await userEvent.click(await screen.findByRole('button', { name: 'Open raw editor' }));
     await screen.findByDisplayValue('{}');
@@ -623,29 +500,22 @@ describe('AgentsSection', () => {
     expect(screen.queryByText('disk full')).not.toBeInTheDocument();
   });
 
-  it('leaves skills, MCP servers, hooks and plugins to the Skills page, but keeps a project’s own and a broken file', async () => {
+  it('leaves skills, MCP servers, hooks and plugins to the other tabs, but keeps a project’s own and a broken file', async () => {
     const of = (id: string, kind: string, group: string, extra = {}) => ({ ...surfaces[0], id, label: id, kind, group, value: kind === 'mcp-list' ? {} : [], ...extra });
     const nav = async () => within(await screen.findByRole('navigation', { name: 'Agent settings categories' })).getAllByRole('button').map((b) => b.textContent);
     const show = (list: unknown[]) => vi.mocked(api.agentConfig.read).mockResolvedValue({ agent: 'claude', scope: 'global', surfaces: list as never });
-    const open = vi.fn();
     show([of('mcp', 'mcp-list', 'MCP'), of('skills', 'skill-list', 'Skills'), of('hooks', 'hook-list', 'Hooks', { value: {} }), of('plugins', 'plugin-list', 'Plugins', { value: {} }), of('env', 'kv', 'Environment', { value: {} })]);
-    const first = render(<AgentsSection onOpenSkills={open} />);
+    const first = await openClaude();
     expect(await nav()).toEqual(['Environment']);
-    fireEvent.click(screen.getByRole('button', { name: 'Settings → Skills' }));
-    expect(open).toHaveBeenCalled();
     first.unmount();
 
     show([of('mcp', 'mcp-list', 'MCP', { error: 'bad JSON' }), of('env', 'kv', 'Environment', { value: {} })]);
-    const second = render(<AgentsSection />);
+    const second = await openClaude();
     expect(await nav()).toEqual(['MCP', 'Environment']);
     second.unmount();
 
-    vi.mocked(api.worktrees.list).mockResolvedValue([{ path: '/w/a', meta: { title: 'a' } }] as never);
     show([of('mcp', 'mcp-list', 'MCP'), of('skills', 'skill-list', 'Skills'), of('hooks', 'hook-list', 'Hooks', { value: {} })]);
-    render(<WorkspaceContext.Provider value={{ workspace } as never}><AgentsSection /></WorkspaceContext.Provider>);
-    await waitFor(() => expect((screen.getByRole('option', { name: 'Project' }) as HTMLOptionElement).disabled).toBe(false));
-    fireEvent.change(screen.getByLabelText('Scope'), { target: { value: 'project' } });
-    fireEvent.change(await screen.findByLabelText('Worktree'), { target: { value: '/w/a' } });
+    await openClaude({ worktree: '/w/a' });
     await waitFor(async () => expect(await nav()).toEqual(['MCP', 'Hooks']));
   });
 });
