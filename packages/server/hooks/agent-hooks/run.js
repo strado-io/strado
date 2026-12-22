@@ -1,4 +1,4 @@
-// Written by Strado (Settings → Skills → Hooks), and removed with the last hook.
+// Written by Strado (Settings → Coding agents → Hooks), and removed with the last hook.
 // This agent has no setting for hooks, so this runs the commands listed in
 // strado-hooks.json beside it. Change them in Strado, or in that file.
 //

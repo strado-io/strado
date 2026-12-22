@@ -55,7 +55,7 @@ describe('HooksTab', () => {
     await open();
     await click(toggle('npm test in Pi'));
     expect(api.addHook).toHaveBeenCalledWith({ moment: 'finish', agents: ['pi'], command: 'npm test' }, 'local');
-    expect(screen.getByText('Pi: Restart Pi.')).toBeInTheDocument();
+    expect(screen.getByText('Restart Pi.')).toBeInTheDocument();
     await click(toggle('npm test in Codex'));
     expect(api.removeHook).toHaveBeenCalledWith(b.id, 'local');
     expect(screen.getByRole('alert')).toHaveTextContent('Codex: It is locked.');

@@ -91,6 +91,7 @@ function HookRow({ row, able, busy, error, onFlip, onEdit, onRemove }: {
           <span className="min-w-0">
             <span className="block truncate text-sm text-zinc-200 group-hover:text-zinc-50">{line}</span>
             {(limit || !h.editable) && <span className="block truncate text-xs">{[h.editable ? '' : ownerText(h), limit].filter(Boolean).join('. ')}</span>}
+            {waiting.map((w) => <span key={w} className="block text-xs text-amber-600">{w}</span>)}
           </span>
         </button>
         <AgentSwitches name={line} onFlip={(id, on) => { if (!on && hooks.length === 1) { setAsking(true); setOpen(true); } else onFlip(id, on); }}
@@ -100,7 +101,6 @@ function HookRow({ row, able, busy, error, onFlip, onEdit, onRemove }: {
             if (h.editable) return on || able.includes(a.id) ? { id: a.id, on, busy: wait } : null;
             return on ? { id: a.id, on, fixed: h.owner === 'strado' ? 'Strado needs this one.' : h.owner === 'plugin' ? 'It comes with a plugin. Turn the plugin off instead.' : 'It’s set up outside this page.' } : null;
           })}>
-          {waiting.map((w) => <p key={w} className="max-w-72 text-xs text-amber-600 sm:text-right">{w}</p>)}
           {error && <p role="alert" className="max-w-72 break-words text-xs text-red-500 sm:text-right">{error}</p>}
         </AgentSwitches>
       </div>
@@ -146,7 +146,7 @@ function Hooks({ list, reload, host }: { list: ExtrasList; reload: () => Promise
   const root = useRef<HTMLDivElement>(null);
   const canAdd = MOMENTS.some((m) => moments[m.id]?.length);
 
-  const words = (results: ExtraResult[]) => results.flatMap((r) => (r.error || r.note ? [`${agentLabel(r.agent)}: ${r.error ?? r.note}`] : []));
+  const words = (results: ExtraResult[]) => results.flatMap((r) => { const text = r.error ?? r.note; return !text ? [] : [text.includes(agentLabel(r.agent)) ? text : `${agentLabel(r.agent)}: ${text}`]; });
   const act = async (key: string, who: SkillAgentId | 'all', run: () => Promise<ExtraChange[]>) => {
     if (busy[key]) return;
     setBusy((b) => ({ ...b, [key]: who }));
@@ -164,6 +164,8 @@ function Hooks({ list, reload, host }: { list: ExtrasList; reload: () => Promise
 
   if (view) return <HookForm moments={moments} moment={view.moment} edit={view.edit} host={host} onBack={close} onDone={(results) => { setSaid(words(results)); close(); void reload(); }} />;
 
+  // What a row says for as long as it is true isn't said here too.
+  const news = said.filter((s) => !hooks.some((h) => h.waiting && s === h.waiting));
   const shown = hooks.filter((h) => !only || h.agent === only);
   const rows = (id: string, all: AgentHook[], moment?: HookMoment) => (
     <ul className={LIST}>
@@ -193,7 +195,7 @@ function Hooks({ list, reload, host }: { list: ExtrasList; reload: () => Promise
     <div ref={root} tabIndex={-1} className="flex min-w-0 flex-col gap-6 focus:outline-none">
       <Toolbar filter={<AgentFilter value={only} onChange={setOnly} agents={AGENTS.map((a) => ({ ...a, count: hooks.filter((h) => h.agent === a.id).length })).filter((a) => a.count || Object.values(moments).some((m) => m.includes(a.id)))} />}
         add={canAdd ? { label: 'Add hook', onClick: () => setView({}) } : undefined} />
-      {said.length > 0 && <Note>{said.map((s) => <p key={s}>{s}</p>)}</Note>}
+      {news.length > 0 && <Note>{news.map((s) => <p key={s}>{s}</p>)}</Note>}
       {!steps.length && <Empty title="Make things happen while an agent works">A hook is a command that runs by itself, like playing a sound when an agent finishes.</Empty>}
       <ol aria-label="A chat, from start to end" className="min-w-0">
         {steps.map((s, n) => {

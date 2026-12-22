@@ -8,13 +8,8 @@ import { McpTab } from './skills/McpTab';
 import { PluginsTab } from './skills/PluginsTab';
 import { SkillsTab } from './skills/SkillsTab';
 
-const SWITCH = ' Click an agent’s icon to turn one on or off.';
 const TABS = [
-  { id: 'setup', label: 'Setup', help: 'How each agent starts and behaves.' },
-  { id: 'skills', label: 'Skills', help: `Instructions your agents follow.${SWITCH}` },
-  { id: 'mcp', label: 'MCP', help: `Apps and services your agents can use.${SWITCH}` },
-  { id: 'hooks', label: 'Hooks', help: `Commands that run by themselves while an agent works.${SWITCH}` },
-  { id: 'plugins', label: 'Plugins', help: `Ready-made bundles of skills, hooks and tools.${SWITCH}` },
+  { id: 'setup', label: 'Setup' }, { id: 'skills', label: 'Skills' }, { id: 'mcp', label: 'MCP' }, { id: 'hooks', label: 'Hooks' }, { id: 'plugins', label: 'Plugins' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
@@ -48,26 +43,23 @@ export function AgentsPage({ initial = 'setup' }: { initial?: TabId }) {
   const go = (v: string) => { setHost(v.startsWith('host:') ? v.slice(5) : 'local'); setWorktree(v.startsWith('dir:') ? v.slice(4) : undefined); };
   return (
     <div className="flex w-full min-w-0 flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight text-zinc-100">Coding agents</h2>
-          <p className="mt-0.5 text-sm text-zinc-400">{TABS.find((t) => t.id === tab)!.help}</p>
+      {/* The bar over the page already says where this is. */}
+      <div className="flex flex-wrap items-start justify-between gap-x-5 border-b border-zinc-800">
+        <div role="tablist" aria-label="Coding agents" className="flex flex-wrap gap-5">
+          {TABS.map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
+              className={`-mb-px border-b-2 pb-2 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 ${tab === t.id ? 'border-sky-500 text-zinc-100' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}>
+              {t.label}
+            </button>
+          ))}
         </div>
         {(hosts.length > 0 || worktrees.length > 0) && (
-          <select aria-label="Where" value={place} onChange={(e) => go(e.target.value)} className="max-w-52 min-w-0 rounded-md border border-transparent bg-transparent py-1 text-xs text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 focus:border-zinc-500 focus:outline-none">
+          <select aria-label="Where" value={place} onChange={(e) => go(e.target.value)} className="-mt-1 mb-1 min-w-0 max-w-52 rounded-md border border-transparent bg-transparent py-1 text-xs text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 focus:border-zinc-500 focus:outline-none">
             <option value="">This machine</option>
             {worktrees.length > 0 && <optgroup label="With one project’s own">{worktrees.map((w) => <option key={w.path} value={`dir:${w.path}`}>{w.meta?.title ?? w.path.split('/').pop()}</option>)}</optgroup>}
             {hosts.length > 0 && <optgroup label="Other machines">{hosts.map((h) => <option key={h.id} value={`host:${h.id}`} disabled={!h.online}>{h.label}{h.online ? '' : ' (offline)'}</option>)}</optgroup>}
           </select>
         )}
-      </div>
-      <div role="tablist" aria-label="Coding agents" className="flex max-w-full flex-wrap gap-5 border-b border-zinc-800">
-        {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
-            className={`-mb-px border-b-2 pb-2 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 ${tab === t.id ? 'border-sky-500 text-zinc-100' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}>
-            {t.label}
-          </button>
-        ))}
       </div>
       {/* Kept while another tab is open: it can hold edits that aren't saved yet. */}
       <div hidden={tab !== 'setup'}><AgentSetup {...where} /></div>
