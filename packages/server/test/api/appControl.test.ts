@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { probeAntigravityServer, resetAntigravityProbe } from '../../src/services/antigravityLaunch.js';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -393,5 +394,22 @@ describe('launch flags: on the person’s own tabs only', () => {
     expect((await hub({ behalf: deps.spawnGuard.pass('default', { executionId: ex.executionId!, agentId: ex.agentId }) })).statusCode).toBe(201);
     expect((await spawn({ mode: 'claude' })).statusCode).toBeLessThan(300);
     expect(started).toEqual(["claude '--dangerously-skip-permissions'", 'claude', 'claude', 'claude']);
+  });
+
+  it('Antigravity: "never ask" stays on the person’s tabs too', async () => {
+    await probeAntigravityServer(async () => ''); // no login shell in a test
+    await app.inject({ method: 'PUT', url: '/api/agent-config/launch-flags/antigravity', payload: { flags: '--dangerously-skip-permissions' } });
+    const started: string[] = [];
+    vi.spyOn(deps.terminal, 'ensure').mockImplementation(async (_key, _cwd, spec) => { started.push(spec!.args.at(-1)!); return { status: 'running' } as never; });
+    const hub = (extra: Record<string, unknown>) => app.inject({
+      method: 'POST', url: '/api/w/default/jarvis/spawn', headers: { 'x-strado-hub-token': deps.hubToken },
+      payload: { mode: 'antigravity', worktreePath: repo, ...extra },
+    });
+    expect((await hub({})).statusCode).toBe(201);
+    expect((await hub({ byAgent: true })).statusCode).toBe(201);
+    expect((await spawn({ mode: 'antigravity' })).statusCode).toBeLessThan(300);
+    expect(started.map((c) => c.includes('--dangerously-skip-permissions'))).toEqual([true, false, false]);
+    for (const c of started) expect(c).toContain('antigravity-tools');
+    resetAntigravityProbe();
   });
 });

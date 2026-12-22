@@ -33,7 +33,7 @@ function fakeTerminal(): TerminalManager {
 let quietOutput = 0;   // ms since the fake PTY last printed, for the stale-`working` rule
 async function makeRegistry(): Promise<AgentRegistry> {
   const bus = createEventBus();
-  const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus) };
+  const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
   return createAgentRegistry({
     executionsFile: path.join(dir, 'agent-executions.json'),
     namesFile: path.join(dir, 'agent-names.json'),
@@ -133,7 +133,7 @@ describe('register / envFor / byToken', () => {
     const bus = createEventBus();
     const seen: { type: string; data: unknown }[] = [];
     bus.on('intercom', (e) => seen.push({ type: e.type, data: e.data }));
-    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus) };
+    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
     const r = await createAgentRegistry({
       executionsFile: path.join(dir, 'e3.json'), namesFile: path.join(dir, 'n3.json'),
       terminal: () => fakeTerminal(), statuses: () => s, bus,
@@ -150,7 +150,7 @@ describe('register / envFor / byToken', () => {
     const key = claudeKey(WT, '1');
     const dropped: { execution: { key: string }; agentStillLive: boolean }[] = [];
     const bus = createEventBus();
-    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus) };
+    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
     const r = await createAgentRegistry({
       executionsFile: path.join(dir, 'e2.json'), namesFile: path.join(dir, 'n2.json'),
       terminal: () => fakeTerminal(), statuses: () => s,
@@ -306,7 +306,7 @@ describe('slug assignment', () => {
 describe('list', () => {
   it('reports lifecycle from the manager and status stores', async () => {
     const bus = createEventBus();
-    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus) };
+    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
     const r = await createAgentRegistry({
       executionsFile: path.join(dir, 'e.json'), namesFile: path.join(dir, 'n.json'),
       terminal: () => fakeTerminal(), statuses: () => s,
@@ -346,7 +346,7 @@ describe('list', () => {
     live.set(claude, { status: 'running', pid: 2, exitCode: null });
     // makeRegistry() builds its own stores; reach them through a fresh registry with shared stores instead.
     const bus = createEventBus();
-    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus) };
+    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
     const r = await createAgentRegistry({
       executionsFile: path.join(dir, 'e4.json'), namesFile: path.join(dir, 'n4.json'),
       terminal: () => fakeTerminal(), statuses: () => s, quiet: () => ({ input: Infinity, output: quietOutput }),
@@ -371,7 +371,7 @@ describe('list', () => {
 
   it('a shell tab hosting an agent reports that agent status', async () => {
     const bus = createEventBus();
-    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus) };
+    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
     const r = await createAgentRegistry({
       executionsFile: path.join(dir, 'e.json'), namesFile: path.join(dir, 'n.json'),
       terminal: () => fakeTerminal(), statuses: () => s,

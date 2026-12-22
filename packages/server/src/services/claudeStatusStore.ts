@@ -34,13 +34,12 @@ export type ClaudeStatusStore = {
 };
 
 // One store per agent kind; `field` names the property carried on
-// worktree.updated events ('claudeStatus', 'codexStatus', 'opencodeStatus', or
-// 'piStatus').
+// worktree.updated events.
 // Each event also carries `${field}ById` — the per-session map — so the
 // renderer can show a chip per tab while the sidebar keeps the aggregate.
 export function createAgentStatusStore(
   bus: EventBus,
-  field: 'claudeStatus' | 'codexStatus' | 'opencodeStatus' | 'piStatus',
+  field: 'claudeStatus' | 'codexStatus' | 'opencodeStatus' | 'piStatus' | 'antigravityStatus',
   now: () => number = Date.now,
 ): ClaudeStatusStore {
   const map = new Map<string, Map<string, ClaudeStatus>>();

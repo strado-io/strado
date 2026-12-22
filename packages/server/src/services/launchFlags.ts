@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../errors.js';
-import type { AgentMode } from './agentSpawn.js';
+import { AGENT_MODES, type AgentMode } from './terminalManager.js';
 import { withFileLock } from './agentConfig/engine.js';
 
 // The flags a person wants an agent started with (Settings → Coding agents →
@@ -10,12 +10,12 @@ import { withFileLock } from './agentConfig/engine.js';
 // expanded by the shell.
 
 export type LaunchFlags = Record<AgentMode, string>;
-const MODES: AgentMode[] = ['claude', 'codex', 'opencode', 'pi'];
 const MAX = 2_000;
 
 /** Flags a tab can't work with, and what to say. Strado picks the conversation itself. */
 const CONVERSATION = 'Strado chooses which conversation a tab opens';
 const ENDS = 'the tab would close at once';
+const PRINT_ONLY = 'it only works without a tab';
 const REFUSED: Record<AgentMode, Record<string, string>> = {
   claude: {
     '-p': ENDS, '--print': ENDS, '-h': ENDS, '--help': ENDS, '-v': ENDS, '--version': ENDS, '--bg': ENDS, '--background': ENDS,
@@ -28,6 +28,15 @@ const REFUSED: Record<AgentMode, Record<string, string>> = {
     '--standalone': 'Strado adds it itself', '--server': 'each tab has its own server',
   },
   pi: { '-h': ENDS, '--help': ENDS, '-v': ENDS, '--version': ENDS, '-p': ENDS, '--print': ENDS, '-c': CONVERSATION, '--continue': CONVERSATION, '-r': CONVERSATION, '--resume': CONVERSATION },
+  antigravity: {
+    '-h': ENDS, '--help': ENDS, '--version': ENDS, '-p': ENDS, '--print': ENDS, '--prompt': ENDS,
+    '-c': CONVERSATION, '--continue': CONVERSATION, '-r': CONVERSATION, '--resume': CONVERSATION, '--conversation': CONVERSATION,
+    '-i': 'every new tab would send that message', '--prompt-interactive': 'every new tab would send that message',
+    '--hub': 'the tab shows the terminal version', '--hub-port': 'the tab shows the terminal version',
+    '--server': 'each tab has its own server', '--no-server': 'Strado adds it itself',
+    '--remote-agent': 'the tab runs in its own worktree',
+    '--input-format': PRINT_ONLY, '--output-format': PRINT_ONLY, '--json-schema': PRINT_ONLY, '--print-timeout': PRINT_ONLY, '--disable-slash-commands': PRINT_ONLY,
+  },
 };
 
 /** Words as a shell would split them: spaces separate, quotes and backslashes keep. */
@@ -63,8 +72,10 @@ export function checkFlags(mode: AgentMode, text: string): string[] {
   if (words.length && !words[0]!.startsWith('-')) throw new AppError('VALIDATION', `Flags start with a dash: "${words[0]}" does not.`);
   for (const w of words) {
     if (w === '--') throw new AppError('VALIDATION', 'A lone "--" is not allowed: what follows would be read as a prompt.');
-    const why = REFUSED[mode][w.split('=')[0]!];
-    if (why) throw new AppError('VALIDATION', `${w.split('=')[0]} can't be used here: ${why}.`);
+    const flag = w.split('=')[0]!;
+    // agy reads one dash and two the same: `-print` is `--print`.
+    const why = REFUSED[mode][flag] ?? (mode === 'antigravity' && /^-[^-]/.test(flag) ? REFUSED[mode][`-${flag}`] : undefined);
+    if (why) throw new AppError('VALIDATION', `${flag} can't be used here: ${why}.`);
   }
   return words;
 }
@@ -80,7 +91,7 @@ export async function readLaunchFlags(home: string): Promise<LaunchFlags> {
     const parsed: unknown = JSON.parse(await fsp.readFile(file(home), 'utf8'));
     if (parsed && typeof parsed === 'object') saved = parsed as Record<string, unknown>;
   } catch { /* none yet */ }
-  return Object.fromEntries(MODES.map((m) => [m, typeof saved[m] === 'string' ? saved[m] : ''])) as LaunchFlags;
+  return Object.fromEntries(AGENT_MODES.map((m) => [m, typeof saved[m] === 'string' ? saved[m] : ''])) as LaunchFlags;
 }
 
 export async function saveLaunchFlags(home: string, mode: AgentMode, text: string): Promise<LaunchFlags> {

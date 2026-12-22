@@ -11,7 +11,7 @@ import { createNodeModulesLinkService, NodeModulesLinkService } from './services
 import { createProcessManager, ProcessManager } from './services/processManager.js';
 import { createDevProxy, type DevProxy } from './services/devProxy.js';
 import { createDebugLog, DebugLog } from './services/debugLog.js';
-import { createTerminalManager, isRunKey, isSetupKey, parseSessionKey, sessionKeyFor, sessionsPayload, TerminalManager } from './services/terminalManager.js';
+import { createTerminalManager, isRunKey, isSetupKey, parseSessionKey, sessionKeyFor, sessionsPayload, TerminalManager, type AgentMode } from './services/terminalManager.js';
 import { createDaemonTerminalManager } from './services/ptyDaemon/manager.js';
 import { createGitStatusService, GitStatusService } from './services/gitStatus.js';
 import { createAgentStatusStore, ClaudeStatusStore } from './services/claudeStatusStore.js';
@@ -41,6 +41,7 @@ import { createAgentSessionRegistry, type AgentSessionRegistry } from './service
 import { createAgentRegistry, type AgentRegistry } from './services/agentRegistry.js';
 import { createDisabledIntercomStore, createIntercomStore, INTERCOM_CHANNEL, type IntercomStore } from './services/intercomStore.js';
 import { createTurnDiary, type TurnDiary } from './services/turnDiary.js';
+import { createAntigravityReports } from './services/antigravityStatus.js';
 import { createPtyActivity, type PtyActivity } from './services/ptyActivity.js';
 import { createAgentControl, type AgentControl } from './services/agentControl.js';
 import { createIntercomPush, type IntercomPush } from './services/intercomPush.js';
@@ -67,6 +68,7 @@ export type Deps = {
   codexStatus: ClaudeStatusStore;
   opencodeStatus: ClaudeStatusStore;
   piStatus: ClaudeStatusStore;
+  antigravityStatus: ClaudeStatusStore;
   agentSessions: AgentSessionRegistry;
   // Intercom step 1: agent identity, executions, tokens, aliases. Built before the
   // terminal managers so it can hand them an env record at spawn.
@@ -190,6 +192,8 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   const codexStatus = createAgentStatusStore(bus, 'codexStatus');
   const opencodeStatus = createAgentStatusStore(bus, 'opencodeStatus');
   const piStatus = createAgentStatusStore(bus, 'piStatus');
+  const antigravityStatus = createAgentStatusStore(bus, 'antigravityStatus');
+  const stores: Record<AgentMode, ClaudeStatusStore> = { claude: claudeStatus, codex: codexStatus, opencode: opencodeStatus, pi: piStatus, antigravity: antigravityStatus };
   const agentSessions = createAgentSessionRegistry(path.join(homeStateDir, 'agent-sessions.json'));
   const activity = createActivityTracker(path.join(homeStateDir, 'activity.json'));
   const gitChanges = createGitChangesService();
@@ -229,7 +233,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     executionsFile: path.join(homeStateDir, 'agent-executions.json'),
     namesFile: path.join(homeStateDir, 'agent-names.json'),
     terminal: () => terminal ?? null,
-    statuses: () => ({ claude: claudeStatus, codex: codexStatus, opencode: opencodeStatus, pi: piStatus }),
+    statuses: () => stores,
     bus,
     // Declared below (a const); only ever called from list(), long after boot.
     quiet: (key) => ptyActivity.quiet(key),
@@ -248,14 +252,10 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   });
   const onTerminalData = createAgentOutputBeats({
     touch: (p) => activity.touch(p),
-    agentStatus: (mode, p) =>
-      (mode === 'claude' ? claudeStatus
-      : mode === 'codex' ? codexStatus
-      : mode === 'opencode' ? opencodeStatus
-      : piStatus).get(p),
+    agentStatus: (mode, p) => stores[mode].get(p),
     shellAgentWorking: (p, id) => {
       const key = `shell:${id}`;
-      return [claudeStatus, codexStatus, opencodeStatus, piStatus]
+      return Object.values(stores)
         .some((store) => store.sessions(p)[key] === 'working');
     },
   });
@@ -268,11 +268,23 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   const forgetSandboxActivity = (worktreePath: string): void => sandboxActivity.forget(worktreePath);
   const ptyActivity = createPtyActivity();
   const parked = createParkStore(path.join(homeStateDir, 'parked-sessions.json'));
-  const onData = (key: string) => {
+  // Antigravity prints what it is doing (OSC 7501); its turns end like the others'.
+  const antigravityReports = createAntigravityReports({
+    store: antigravityStatus,
+    onTurn: (key, now) => {
+      activity.touch(parseSessionKey(key).path);
+      if (now !== 'ready') intercomPush?.turnStarted(key); // clears its once-per-idle marker (see routes/piStatus.ts)
+      const ex = now === 'started' ? null : agents.byKey(key);
+      if (ex) void intercomPush?.consider(ex.scopeId, ex.agentId, 'stop');
+    },
+  });
+  const onData = (key: string, text: string) => {
     // An "Add over SSH" pty belongs to its setup job: no worktree, no agent.
     if (isSetupKey(key)) return;
     ptyActivity.noteOutput(key);
-    sandboxActivity.touch(parseSessionKey(key).path);
+    const { path: p, mode } = parseSessionKey(key);
+    sandboxActivity.touch(p);
+    if (mode === 'antigravity' || mode === 'shell') antigravityReports.output(key, text);
     onTerminalData(key);
   };
   // Any session exit (crash, or a force-kill that lands after the client's
@@ -285,15 +297,18 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     // Idempotent; the terminal route's own exit handler may also call it.
     void agents.release(key);
     ptyActivity.forget(key);
+    antigravityReports.forget(key);
     intercomPush?.forget(key);
     shellRunner?.forget(key);
     const { path: p, mode, id } = parseSessionKey(key);
+    // Gone, not idle: the next Antigravity in this tab is ready only when it says so.
+    if (mode === 'antigravity') antigravityStatus.remove(p, id);
     // A Shell tab's hand-launched agents die with it. The terminal route clears
     // them too, but only while a socket is attached; a shell that exits after
     // its tab closed would otherwise leave e.g. `shell:1` marked as Pi, and the
     // next Shell 1 would open wearing the Pi icon.
     if (mode === 'shell') {
-      for (const store of [claudeStatus, codexStatus, opencodeStatus, piStatus]) store.remove(p, `shell:${id}`);
+      for (const store of Object.values(stores)) store.remove(p, `shell:${id}`);
     }
     if (!terminal) return; // manager still constructing — sessions can't have UI subscribers yet
     const live = terminal.liveSessions().filter((s) => s.path === p);
@@ -402,7 +417,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   });
   const statusKeeper = createStatusKeeper({
     file: path.join(homeStateDir, 'agent-statuses.json'),
-    stores: { claude: claudeStatus, codex: codexStatus, opencode: opencodeStatus, pi: piStatus },
+    stores,
     bus,
     liveKeys: () => liveTerminal.liveSessions().map((s) => sessionKeyFor(s.mode, s.path, s.id)),
     snapshot: (key) => liveTerminal.snapshotTail(key, 0),
@@ -445,6 +460,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     codexStatus,
     opencodeStatus,
     piStatus,
+    antigravityStatus,
     agentSessions,
     agents,
     intercom: liveIntercom,
@@ -588,7 +604,7 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
 
   // Esc or a slash command ends a Codex, OpenCode or Pi turn with no hook to
   // say so: a tab that stopped printing is at its prompt. Claude has its own
-  // recovery (the idle_prompt Notification).
+  // recovery (the idle_prompt Notification), and Antigravity reports an Esc itself.
   const SETTLE_EVERY_MS = 5_000;
   const printing = new Set<string>();
   const settleTimer = setInterval(() => {
@@ -820,6 +836,8 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   await registerCodexStatusRoutes(app);
   const { registerOpencodeStatusRoutes } = await import('./routes/opencodeStatus.js');
   await registerOpencodeStatusRoutes(app);
+  const { registerAntigravityStatusRoutes } = await import('./routes/antigravityStatus.js');
+  await registerAntigravityStatusRoutes(app);
   const { registerPiStatusRoutes } = await import('./routes/piStatus.js');
   await registerPiStatusRoutes(app);
   const { registerPreviewTargetRoutes } = await import('./routes/previewTargets.js');

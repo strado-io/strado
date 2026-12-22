@@ -35,9 +35,17 @@ describe('launch flags', () => {
     expect(checkFlags('codex', '-c model="x" --dangerously-bypass-approvals-and-sandbox')).toHaveLength(3);
   });
 
+  it('Antigravity: its own list, and one dash is the same as two', () => {
+    expect(checkFlags('antigravity', '--dangerously-skip-permissions --model "Gemini 4 Neon" --add-dir /x')).toHaveLength(5);
+    for (const f of ['--print', '-print', '-p', '--prompt=hi']) expect(() => checkFlags('antigravity', f)).toThrow('close at once');
+    for (const f of ['-c', '-continue', '--conversation=x', '-r x', '--resume x']) expect(() => checkFlags('antigravity', f)).toThrow('Strado chooses which conversation');
+    expect(() => checkFlags('antigravity', '-i hello')).toThrow('every new tab would send that message');
+    for (const f of ['--hub', '--hub-port 1', '--server', '--no-server', '--output-format json', '--remote-agent']) expect(() => checkFlags('antigravity', f)).toThrow("can't be used here");
+  });
+
   it('keeps each agent’s own, privately, and saves at once do not lose one another', async () => {
     await Promise.all([saveLaunchFlags(home, 'claude', ' --model opus '), saveLaunchFlags(home, 'codex', '--search'), saveLaunchFlags(home, 'pi', '--thinking high')]);
-    expect(await readLaunchFlags(home)).toEqual({ claude: '--model opus', codex: '--search', opencode: '', pi: '--thinking high' });
+    expect(await readLaunchFlags(home)).toEqual({ claude: '--model opus', codex: '--search', opencode: '', pi: '--thinking high', antigravity: '' });
     expect((await stat(path.join(home, 'launch-flags.json'))).mode & 0o777).toBe(0o600);
     await expect(saveLaunchFlags(home, 'claude', '--print')).rejects.toThrow();
     expect(JSON.parse(await readFile(path.join(home, 'launch-flags.json'), 'utf8')).claude).toBe('--model opus');
@@ -58,6 +66,7 @@ describe('launch flags', () => {
     expect(agentLaunchCommand('codex', '1', '-c k', f)).toBe("codex -c k '--x' resume --last || codex -c k '--x'");
     expect(agentLaunchCommand('opencode', '1', '', f)).toBe("opencode '--x' --continue || opencode '--x'");
     expect(agentLaunchCommand('pi', '2', '', f)).toMatch(/^pi -e ".+" '--x'$/);
+    expect(agentLaunchCommand('antigravity', '1', '', f, { conversation: 'c' })).toMatch(/ agy --conversation=c '--x'$/);
     expect(agentSpawnSpec('claude', '1', '/w', f)!.args).toEqual(['-l', '-c', "claude '--x'"]);
     expect(agentSpawnSpec('claude', '1', '/w')).toBeUndefined();
   });

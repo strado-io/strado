@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { parseSessionKey } from './terminalManager.js';
+import { parseSessionKey, type AgentMode } from './terminalManager.js';
 
 // Tracks hands-on time per worktree from activity heartbeats (terminal
 // keystrokes, agent status changes). Consecutive beats closer than the idle
@@ -29,7 +29,7 @@ export type ActivityTracker = {
 // streaming turn beats once per interval, not per output chunk.
 export function createAgentOutputBeats(opts: {
   touch(worktreePath: string): void;
-  agentStatus(mode: 'claude' | 'codex' | 'opencode' | 'pi', worktreePath: string): 'idle' | 'working' | 'waiting' | undefined;
+  agentStatus(mode: AgentMode, worktreePath: string): 'idle' | 'working' | 'waiting' | undefined;
   shellAgentWorking?: (worktreePath: string, shellSessionId: string) => boolean;
   now?: () => number;
   throttleMs?: number;

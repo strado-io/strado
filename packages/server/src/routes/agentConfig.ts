@@ -11,6 +11,7 @@ import { readSurfaces, writeSurface, writeFileGuarded, resolveWriteTarget } from
 import { dirDriver } from '../services/agentConfig/formats/dir.js';
 import { resolveAllowedFile, resolveTarget, allowedFiles, type ResolveCtx } from '../services/agentConfig/targets.js';
 import { readLaunchFlags, saveLaunchFlags } from '../services/launchFlags.js';
+import { AGENT_MODES } from '../services/terminalManager.js';
 import { checkTools, type ToolStatus } from '../services/toolCheck.js';
 import { INSTALL_CHANNEL, type InstallEvent } from '../services/toolInstall.js';
 import type { AgentSummary, Scope } from '../services/agentConfig/types.js';
@@ -35,6 +36,7 @@ const KNOWN_AGENTS: { id: string; label: string; toolCheckId: string }[] = [
   { id: 'codex', label: 'Codex', toolCheckId: 'codex' },
   { id: 'opencode', label: 'OpenCode', toolCheckId: 'opencode' },
   { id: 'pi', label: 'Pi', toolCheckId: 'pi' },
+  { id: 'antigravity', label: 'Antigravity', toolCheckId: 'antigravity' },
 ];
 
 function descriptorOr404(agent: string) {
@@ -137,7 +139,7 @@ export async function registerAgentConfigRoutes(
     return { flags: await readLaunchFlags(app.deps.homeStateDir) };
   });
   app.put<{ Params: { agent: string }; Querystring: { host?: string } }>('/api/agent-config/launch-flags/:agent', async (req) => {
-    const agent = z.enum(['claude', 'codex', 'opencode', 'pi']).parse(req.params.agent);
+    const agent = z.enum(AGENT_MODES).parse(req.params.agent);
     const body = z.object({ flags: z.string() }).parse(req.body);
     if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url), { method: 'PUT', body });
     return { flags: await saveLaunchFlags(app.deps.homeStateDir, agent, body.flags) };

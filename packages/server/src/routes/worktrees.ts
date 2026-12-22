@@ -16,7 +16,7 @@ import { addSandboxWorktree, bareRepoPath, ensureBareRepo, sandboxReposDir } fro
 import { provisionSandbox } from '../services/sandbox/provision.js';
 import { sandboxSlugFor } from '../services/sandbox/sandboxes.js';
 import { canonicalWorktreesDir, findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
-import { claudeKey, codexKey, opencodeKey, piKey, sessionsPayload, shellKey } from '../services/terminalManager.js';
+import { claudeKey, sessionKeyFor, sessionsPayload, tabModeOf } from '../services/terminalManager.js';
 import { githubProjectFromCloneUrl, runnerGitCredential } from '../services/runnerGitCredential.js';
 import { credentialFromSandboxEnv } from '../services/modelCredential.js';
 import { parseRemoteUrl } from '../services/gitProviders.js';
@@ -41,16 +41,20 @@ export type WorktreeRow = {
   opencodeStatusById: Record<string, 'idle' | 'working' | 'waiting'>;
   piStatus: 'idle' | 'working' | 'waiting' | undefined;
   piStatusById: Record<string, 'idle' | 'working' | 'waiting'>;
+  antigravityStatus: 'idle' | 'working' | 'waiting' | undefined;
+  antigravityStatusById: Record<string, 'idle' | 'working' | 'waiting'>;
   hasClaudeSession: boolean;
   hasCodexSession: boolean;
   hasOpencodeSession: boolean;
   hasPiSession: boolean;
+  hasAntigravitySession: boolean;
   hasShellSession: boolean;
   shellSessions: string[];
   claudeSessions: string[];
   codexSessions: string[];
   opencodeSessions: string[];
   piSessions: string[];
+  antigravitySessions: string[];
   diffStats: { additions: number; deletions: number; files: number } | null;
   activitySeconds: number;
 };
@@ -237,6 +241,8 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
           opencodeStatusById: app.deps.opencodeStatus.sessions(w.path),
           piStatus: app.deps.piStatus.get(w.path),
           piStatusById: app.deps.piStatus.sessions(w.path),
+          antigravityStatus: app.deps.antigravityStatus.get(w.path),
+          antigravityStatusById: app.deps.antigravityStatus.sessions(w.path),
           ...sessionsOf(w.path),
           diffStats,
           activitySeconds: app.deps.activity.get(w.path),
@@ -699,23 +705,14 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     async (req) => {
       const { repos } = req.workspace!.stores;
       const target = decodeURIComponent(req.params.encodedPath);
-      const mode =
-        req.params.mode === 'shell' ? 'shell'
-        : req.params.mode === 'codex' ? 'codex'
-        : req.params.mode === 'opencode' ? 'opencode'
-        : req.params.mode === 'pi' ? 'pi'
-        : 'claude';
+      const mode = tabModeOf(req.params.mode);
+      if (!mode) throw new AppError('VALIDATION', `unknown session type ${req.params.mode}`);
       const id = /^\d+$/.test(req.query.id ?? '') ? req.query.id! : '1';
       const allRepos = await repos.list();
       const repo = findOwningRepo(allRepos, target, app.deps.homeStateDir, { includeRepoRoot: true });
       if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
       assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
-      const key =
-        mode === 'shell' ? shellKey(target, id)
-        : mode === 'codex' ? codexKey(target, id)
-        : mode === 'opencode' ? opencodeKey(target, id)
-        : mode === 'pi' ? piKey(target, id)
-        : claudeKey(target, id);
+      const key = sessionKeyFor(mode, target, id);
       const info = app.deps.terminal.status(key);
       const busy =
         info.status === 'running' && info.pid != null ? await hasChildProcess(info.pid) : false;
@@ -728,31 +725,22 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     async (req, reply) => {
       const { repos } = req.workspace!.stores;
       const target = decodeURIComponent(req.params.encodedPath);
-      const mode =
-        req.params.mode === 'shell' ? 'shell'
-        : req.params.mode === 'codex' ? 'codex'
-        : req.params.mode === 'opencode' ? 'opencode'
-        : req.params.mode === 'pi' ? 'pi'
-        : 'claude';
+      const mode = tabModeOf(req.params.mode);
+      if (!mode) throw new AppError('VALIDATION', `unknown session type ${req.params.mode}`);
       const id = /^\d+$/.test(req.query.id ?? '') ? req.query.id! : '1';
       const allRepos = await repos.list();
       const repo = findOwningRepo(allRepos, target, app.deps.homeStateDir, { includeRepoRoot: true });
       if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
       assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
 
-      app.deps.terminal.kill(
-        mode === 'shell' ? shellKey(target, id)
-        : mode === 'codex' ? codexKey(target, id)
-        : mode === 'opencode' ? opencodeKey(target, id)
-        : mode === 'pi' ? piKey(target, id)
-        : claudeKey(target, id),
-      );
+      app.deps.terminal.kill(sessionKeyFor(mode, target, id));
       // Closing a parked tab is the only way it ends: there is no process.
       if (mode === 'claude') app.deps.parked.remove(claudeKey(target, id));
       if (mode === 'claude') app.deps.claudeStatus.clear(target, id);
       if (mode === 'codex') app.deps.codexStatus.clear(target, id);
       if (mode === 'opencode') app.deps.opencodeStatus.clear(target, id);
       if (mode === 'pi') app.deps.piStatus.clear(target, id);
+      if (mode === 'antigravity') app.deps.antigravityStatus.remove(target, id);
 
       // pty death is async; report the killed session as gone immediately.
       const live = app.deps.terminal

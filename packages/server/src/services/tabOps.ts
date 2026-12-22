@@ -75,6 +75,7 @@ export function createTabOps(app: FastifyInstance) {
       terminal: app.deps.terminal,
       agents: app.deps.agents,
       bus: app.deps.bus,
+      homes: { homeStateDir: app.deps.homeStateDir, home: app.deps.agentHomeDir },
       installers: () => agentSpawnInstallers(mode, worktreePath, (m, err) => app.deps.debugLog.log('mcp', `${m}: ${msg(err)}`)),
     }, { wsId: scopeId, mode, worktreePath, flags });
     spawnedAt.set(r.key, Date.now());
@@ -124,6 +125,7 @@ export function createTabOps(app: FastifyInstance) {
   function deliverPrompt(scopeId: string, agentId: string, key: string, mode: string, text: string): void {
     const started = Date.now();
     let trust = false;
+    const saysReady = mode === 'claude' || mode === 'antigravity';
     const tryOnce = async (): Promise<void> => {
       try {
         const me = (await app.deps.agents.list(scopeId)).find((a) => a.agentId === agentId);
@@ -131,16 +133,17 @@ export function createTabOps(app: FastifyInstance) {
         // A Claude tab on its folder-trust question is waiting for the person,
         // not stuck: keep the prompt for them (up to 15 min) instead of 45 s.
         // Once seen, the longer window holds: the prompt goes in after they answer.
-        trust ||= trustAttention(me, (k) => app.deps.terminal.snapshotTail(k, 0)) === 'trust';
+        // Antigravity's own trust question is reported as needing the person.
+        trust ||= (mode === 'antigravity' && me.lifecycle === 'needs_input') || trustAttention(me, (k) => app.deps.terminal.snapshotTail(k, 0)) === 'trust';
         const window = trust ? PROMPT_TRUST_WINDOW_MS : PROMPT_DELIVERY_WINDOW_MS;
         if (Date.now() - started > window) { log(`first prompt for ${agentId} gave up after ${window} ms`); return; }
-        // Non-Claude harnesses post nothing until a first turn ends, so
+        // Antigravity says when it is at its prompt too. The others post nothing until a first turn ends, so
         // 'starting' plus the push's quiet gates is the only "prompt shown"
         // signal. Known limit: a first-run trust/onboarding dialog that sits
         // quiet would receive this text.
-        const ready = mode === 'claude' ? me.lifecycle === 'idle' : me.lifecycle === 'idle' || me.lifecycle === 'starting' || me.lifecycle === 'ready';
+        const ready = saysReady ? me.lifecycle === 'idle' : me.lifecycle === 'idle' || me.lifecycle === 'starting' || me.lifecycle === 'ready';
         if (ready && await app.deps.intercomPush.nudge(key, text) === 'sent') {
-          if (mode === 'claude') confirmSubmitted(scopeId, agentId, key);
+          if (saysReady) confirmSubmitted(scopeId, agentId, key);
           return;
         }
       } catch (err) {

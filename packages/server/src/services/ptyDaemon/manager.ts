@@ -86,7 +86,7 @@ export type DaemonTerminalManagerOptions = {
   daemonScript: string;
   buildSpec?: BuildSpec;
   wrapSpec?: SpecWrapper;
-  onData?: (key: string) => void;
+  onData?: (key: string, text: string) => void;
   onExit?: (key: string) => void;
   extraEnv?: ExtraEnv;
   /** Test seam: observe or replace the per-session screen emulator. */
@@ -199,9 +199,9 @@ export async function createDaemonTerminalManager(
   // Subscriber callbacks are host code (app.ts wiring). A throw from one must
   // never abort a resync/reconnect loop mid-iteration or surface as an
   // unhandled rejection — log and carry on.
-  const notifyData = (key: string) => {
+  const notifyData = (key: string, text: string) => {
     try {
-      opts.onData?.(key);
+      opts.onData?.(key, text);
     } catch (err) {
       process.stderr.write(`[ptyd-manager] subscriber callback threw: ${(err as Error)?.message ?? err}\n`);
     }
@@ -225,7 +225,7 @@ export async function createDaemonTerminalManager(
     snaps.delete(m);
     if (!m.emuStale) m.emu?.write(text, () => { snaps.delete(m); }); // keep the screen emulator current for snapshot()
     m.emitter.emit('data', text);
-    notifyData(key);
+    notifyData(key, text);
   });
 
   client.onSessionExit((key, code) => {

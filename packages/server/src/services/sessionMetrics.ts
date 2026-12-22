@@ -3,14 +3,7 @@
 // the rollup is pure so it can be pinned in tests.
 import { execFile } from 'node:child_process';
 import type { LspRunning } from './lsp/manager.js';
-import {
-  claudeKey,
-  codexKey,
-  opencodeKey,
-  piKey,
-  shellKey,
-  type LiveSession,
-} from './terminalManager.js';
+import { sessionKeyFor, type LiveSession } from './terminalManager.js';
 
 export type ProcSample = { pid: number; ppid: number; cpu: number; rssKb: number };
 
@@ -88,15 +81,7 @@ export function subtreeTotals(procs: ProcSample[], rootPid: number, exclude: Set
   return { cpu: round1(cpu), rssBytes: rssKb * 1024, processes };
 }
 
-export function sessionKeyOf(s: LiveSession): string {
-  switch (s.mode) {
-    case 'shell': return shellKey(s.path, s.id);
-    case 'codex': return codexKey(s.path, s.id);
-    case 'opencode': return opencodeKey(s.path, s.id);
-    case 'pi': return piKey(s.path, s.id);
-    default: return claudeKey(s.path, s.id);
-  }
-}
+export const sessionKeyOf = (s: LiveSession): string => sessionKeyFor(s.mode, s.path, s.id);
 
 export function buildSessionMetrics(input: {
   live: LiveSession[];

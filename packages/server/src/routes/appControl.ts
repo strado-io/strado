@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { requireAgent } from '../hooks/requireAgent.js';
 import { AppError } from '../errors.js';
-import { parseSessionKey } from '../services/terminalManager.js';
+import { parseSessionKey, TAB_MODES } from '../services/terminalManager.js';
 import type { AgentSummary, Execution } from '../services/agentRegistry.js';
 import type { UiClientState } from '../services/uiClients.js';
 import { cleanLine, createTabOps, type CommandResult } from '../services/tabOps.js';
@@ -35,7 +35,7 @@ const Place = z.object({ split: Split.default('right'), anchor: z.string().min(1
 type PlaceInput = z.infer<typeof Place>;
 
 const SpawnBody = z.object({
-  mode: z.enum(['claude', 'codex', 'opencode', 'pi', 'shell']),
+  mode: z.enum(TAB_MODES),
   worktreePath: z.string().min(1).max(4096).optional(),
   command: z.string().min(1).max(4096).refine((s) => !/[\r\n]/.test(s), { message: 'command must be a single line' }).optional(),
   prompt: z.string().min(1).max(PROMPT_MAX).optional(),
@@ -55,7 +55,7 @@ const StatusQuery = z.object({ request: z.string().min(1).max(64).optional() });
 
 const TabRefSchema = z.object({
   worktreePath: z.string().min(1).max(4096),
-  mode: z.enum(['claude', 'codex', 'opencode', 'pi', 'shell']),
+  mode: z.enum(TAB_MODES),
   sessionId: z.string().min(1).max(64),
 }).strict();
 

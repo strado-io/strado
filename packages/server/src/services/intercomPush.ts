@@ -58,7 +58,7 @@ export type IntercomPush = {
 /** The only text that ever crosses a Claude PTY. The messages themselves arrive through the UserPromptSubmit hook. */
 export const NUDGE = (count: number): string =>
   `New intercom messages (${count}) from peers in this workspace. Read the strado-intercom block and act on them.`;
-/** Codex, OpenCode and Pi have no hook to carry the block, so the nudge asks them to fetch it with the MCP tool (step 5b). */
+/** Codex, OpenCode, Pi and Antigravity have no hook to carry the block, so the nudge asks them to fetch it with the MCP tool (step 5b). */
 export const MCP_NUDGE = (count: number): string =>
   `New intercom messages (${count}) from peers in this workspace. Call intercom_inbox and act on them.`;
 
@@ -183,7 +183,8 @@ export function createIntercomPush(deps: IntercomPushDeps): IntercomPush {
       // qualifies. The hook-less harnesses post nothing until their first turn
       // ends, so a fresh tab stays 'starting' — reachable here, with the quiet
       // gates below and the retry chain standing in for a "prompt shown" signal.
-      const pushable = summary.mode === 'claude'
+      // Antigravity reports its prompt as soon as it shows it (antigravityStatus.ts).
+      const pushable = summary.mode === 'claude' || summary.mode === 'antigravity'
         ? summary.lifecycle === 'idle'
         : summary.lifecycle === 'idle' || summary.lifecycle === 'starting';
       if (!pushable) return skip('not-idle');

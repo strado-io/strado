@@ -27,6 +27,7 @@ export const ALLOW: { method: string; path: string; prefix: boolean }[] = [
   { method: 'POST', path: '/api/codex/', prefix: true },
   { method: 'POST', path: '/api/opencode/', prefix: true },
   { method: 'POST', path: '/api/pi/', prefix: true },
+  { method: 'POST', path: '/api/antigravity/', prefix: true },
   // Intercom (step 4): hook delivery + confirm, and the reply hint's send.
   { method: 'POST', path: '/api/intercom/hook', prefix: false },
   { method: 'POST', path: '/api/intercom/hook/confirm', prefix: false },
