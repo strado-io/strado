@@ -36,6 +36,18 @@ function locate(source: string, base: string, home: string): { at: string; from:
   return { at, from: 'local folder', name: path.basename(at) };
 }
 
+/** An entry that loads nothing, which is how a package is turned off. */
+export const ALL_OFF = { extensions: [], skills: [], prompts: [], themes: [] };
+const KINDS = Object.keys(ALL_OFF);
+const isOff = (p: unknown) => isObj(p) && KINDS.every((k) => Array.isArray(p[k]) && (p[k] as unknown[]).length === 0);
+
+/** One of `packages` in a settings.json kept in `base`. The key is the same for every version of it. */
+export function packagePlace(p: unknown, base: string, home: string): { key: string; source: string; at: string; from: string; name: string } | undefined {
+  const source = str(isObj(p) ? p.source : p);
+  const place = source ? locate(source, base, home) : undefined;
+  return source && place ? { ...place, source, key: place.from === 'local folder' ? place.at : `${place.from}:${place.name}` } : undefined;
+}
+
 async function brings(r: Reader, at: string, filter: Obj): Promise<AgentPlugin['brings']> {
   const pi = obj((await r.json(path.join(at, 'package.json')))?.pi);
   // A list with patterns is counted from the folder each one starts in.
@@ -72,15 +84,17 @@ export async function piExtras(r: Reader, worktree?: string): Promise<Pick<Extra
   const add = (key: string, p: Omit<AgentPlugin, 'id' | 'agent'>) => found.set(key, { id: `pi:${key}`, agent: 'pi', ...p });
   for (const { base, settings } of layers) {
     for (const p of list(settings.packages)) {
-      const source = str(isObj(p) ? p.source : p);
-      const place = source && locate(source, base, r.home);
-      if (!source || !place) continue;
+      const place = packagePlace(p, base, r.home);
+      if (!place) continue;
       // The project's entry replaces the person's for the same package.
-      const key = place.from === 'local folder' ? place.at : `${place.from}:${place.name}`;
-      if (await r.isFile(place.at)) { add(key, { name: path.basename(place.at), description: '', from: r.show(path.dirname(place.at)), enabled: true, brings: { skills: 0, hooks: 0, commands: 0, mcp: 0 } }); continue; }
+      const { key, source } = place;
+      const enabled = !isOff(p);
+      // The person's own choice of parts would be lost by turning it off and on.
+      const may = base === root ? { canRemove: true as const, ...(!isObj(p) || (!enabled && Object.keys(p).length === KINDS.length + 1) ? { canToggle: true as const } : {}) } : {};
+      if (await r.isFile(place.at)) { add(key, { name: path.basename(place.at), description: '', from: r.show(path.dirname(place.at)), enabled, brings: { skills: 0, hooks: 0, commands: 0, mcp: 0 }, ...may }); continue; }
       if (!(await r.isDir(place.at))) { r.problems.add(`The Pi package ${maskSecrets(source)} is in ${r.show(path.join(base, 'settings.json'))}, but it isn't installed.`); continue; }
       const { version, description } = await packageInfo(r, place.at);
-      add(key, { name: place.name, description, ...(version ? { version } : {}), from: place.from, enabled: true, brings: await brings(r, place.at, isObj(p) ? p : {}) });
+      add(key, { name: place.name, description, ...(version ? { version } : {}), from: place.from, enabled, brings: await brings(r, place.at, isObj(p) && enabled ? p : {}), ...may });
     }
 
     const rules = paths(settings.extensions);
@@ -94,7 +108,7 @@ export async function piExtras(r: Reader, worktree?: string): Promise<Pick<Extra
     };
     const extension = async (file: string, dir: boolean) => {
       const from = r.show(path.dirname(file));
-      if (!dir) { if (/\.[jt]s$/.test(file) && !file.endsWith('.d.ts')) add(file, { name: path.basename(file).replace(/\.[jt]s$/, ''), description: '', from, enabled: on(file), brings: { skills: 0, hooks: 0, commands: 0, mcp: 0 } }); return; }
+      if (!dir) { if (/\.[jt]s$/.test(file) && !file.endsWith('.d.ts')) add(file, { name: path.basename(file).replace(/\.[jt]s$/, ''), description: '', from, enabled: on(file), brings: { skills: 0, hooks: 0, commands: 0, mcp: 0 }, ...(path.dirname(file) === path.join(root, 'extensions') ? { canToggle: true as const } : {}) }); return; }
       const entries = paths(obj((await r.json(path.join(file, 'package.json')))?.pi).extensions).map((p) => path.resolve(file, p));
       if (!entries.length) for (const name of ['index.ts', 'index.js']) if (!entries.length && (await r.isFile(path.join(file, name)))) entries.push(path.join(file, name));
       if (!entries.length) return;

@@ -16,7 +16,8 @@ import { declared, readHooks, toHook, type RawHook } from './hooks.js';
 import { countMarkdown, countMcp, countSkills, paths } from './bundle.js';
 import { isObj, list, mainCheckout, obj, own, str, type Obj, type Reader } from './read.js';
 
-type Found = { id: string; root: string; version?: string; from?: string; description?: string };
+/** `yours`: for every project, so it can be turned on and off here, or removed too. */
+type Found = { id: string; root: string; version?: string; from?: string; description?: string; yours?: 'switch' | 'remove' };
 
 async function pluginHooks(r: Reader, root: string, manifest: Obj): Promise<{ raw: RawHook; file: string }[]> {
   const out: { raw: RawHook; file: string }[] = [];
@@ -48,10 +49,13 @@ export async function claudeExtras(r: Reader, worktree?: string): Promise<Pick<E
   const hooks: AgentHook[] = [];
   const enabled: Obj = Object.create(null) as Obj;
   let offIn: string | undefined;
+  /** Decided in a file of the project, which wins over the person's own. */
+  const inProject = new Set<string>();
   for (const { file, owner } of files) {
     const settings = await r.json(file);
     if (!settings) continue;
     Object.assign(enabled, obj(settings.enabledPlugins));
+    if (file !== files[0]!.file) for (const id of Object.keys(obj(settings.enabledPlugins))) inProject.add(id);
     if (typeof settings.disableAllHooks === 'boolean') offIn = settings.disableAllHooks ? file : undefined;
     hooks.push(...readHooks(settings.hooks).map((raw) => toHook(raw, { agent: 'claude', owner, file })));
   }
@@ -83,6 +87,8 @@ export async function claudeExtras(r: Reader, worktree?: string): Promise<Pick<E
           : isObj(manifest.commands) ? Object.keys(manifest.commands).length : await countMarkdown(r, p.root, paths(manifest.commands)),
         mcp: await countMcp(r, p.root, ['.mcp.json', ...list(manifest.mcpServers)]),
       },
+      ...(p.yours && !inProject.has(p.id) ? { canToggle: true as const } : {}),
+      ...(p.yours === 'remove' ? { canRemove: true as const } : {}),
     });
     if (on) hooks.push(...bundled.map(({ raw, file }) => toHook(raw, { agent: 'claude', owner: 'plugin', from: name, file })));
   }
@@ -108,7 +114,7 @@ async function findPlugins(r: Reader, root: string, worktree?: string, main?: st
     const at = here && str(here.installPath);
     if (!at || !path.isAbsolute(at)) continue;
     if (!(await r.isDir(at))) { r.problems.add(`The Claude plugin ${id} is installed, but its folder is missing.`); continue; }
-    add({ id, root: at, version: str(here.version) });
+    add({ id, root: at, version: str(here.version), ...(!here.projectPath && (here.scope ?? 'user') === 'user' ? { yours: 'remove' as const } : {}) });
   }
 
   for (const dir of [path.join(root, 'skills'), ...(worktree ? [path.join(worktree, '.claude', 'skills')] : [])]) {
@@ -116,7 +122,7 @@ async function findPlugins(r: Reader, root: string, worktree?: string, main?: st
       const file = path.join(e.path, '.claude-plugin', 'plugin.json');
       if (!e.dir || !(await r.isFile(file))) continue;
       const name = str((await r.json(file))?.name);
-      if (name) add({ id: `${name}@skills-dir`, root: e.path, from: 'skills folder' });
+      if (name) add({ id: `${name}@skills-dir`, root: e.path, from: 'skills folder', ...(dir === path.join(root, 'skills') ? { yours: 'switch' as const } : {}) });
     }
   }
 
@@ -126,7 +132,7 @@ async function findPlugins(r: Reader, root: string, worktree?: string, main?: st
     for (const p of list((await r.json(path.join(account.path, 'manifest.json')))?.plugins).filter(isObj)) {
       const name = str(p.name);
       const at = name && (await r.inside(account.path, typeof p.generation === 'number' ? `${name}~g${p.generation}` : name));
-      if (at && (await r.isDir(at))) add({ id: `${name}@synced`, root: at, from: 'claude.ai', description: str(p.description) });
+      if (at && (await r.isDir(at))) add({ id: `${name}@synced`, root: at, from: 'claude.ai', description: str(p.description), yours: 'switch' });
     }
   }
   return [...found.values()];

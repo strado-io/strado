@@ -21,6 +21,17 @@ export function splitPackage(spec: string): { name: string; version?: string } {
   const at = spec.indexOf('@', 1);
   return at < 0 ? { name: spec } : { name: spec.slice(0, at), version: spec.slice(at + 1) || undefined };
 }
+/** The files in ~/.config/opencode that name plugins. */
+export const OPENCODE_FILES = ['opencode.json', 'opencode.jsonc', 'cli.json'];
+/** An entry is a name, a name with its options, or an object. */
+export const entrySpec = (entry: unknown): string | undefined => str(Array.isArray(entry) ? entry[0] : isObj(entry) ? entry.package : entry);
+const isPath = (spec: string) => /^(?:\.{1,2}[\\/]|file:\/\/|[\\/])/.test(spec);
+const isGit = (spec: string) => /^(?:git[+@:]|(?:https?|ssh):|(?:github|gitlab|bitbucket):|[\w.-]+\/)/.test(spec);
+/** What tells one plugin from another: its folder, its address, or its package's name. `dir`: where the file naming it is. */
+export function pluginKey(spec: string, dir: string): string {
+  if (isPath(spec)) return path.resolve(dir, spec.replace(/^file:\/\//, ''));
+  return isGit(spec) ? maskSecrets(spec) : splitPackage(maskSecrets(spec)).name;
+}
 /** Name, version and description of a folder of code. */
 export async function packageInfo(r: Reader, dir: string): Promise<{ name: string; version?: string; description: string }> {
   const pkg = await r.json(path.join(dir, 'package.json'));
@@ -33,28 +44,33 @@ export async function opencodeExtras(r: Reader, worktree?: string): Promise<Pick
   const switches: { on: boolean; what: string }[] = [];
   const add = (key: string, p: Omit<AgentPlugin, 'id' | 'agent' | 'enabled' | 'brings'>) =>
     found.set(key, { id: `opencode:${key}`, agent: 'opencode', ...p, enabled: true, brings: { ...NOTHING } });
-  const folder = async (dir: string, from: string) => {
+  const folder = async (dir: string, from: string, mine?: { canRemove: true }) => {
     const { version, ...info } = await packageInfo(r, dir);
-    add(dir, { ...info, ...(version ? { version } : {}), from });
+    add(dir, { ...info, ...(version ? { version } : {}), from, ...mine });
   };
 
   const dirs = [root, ...(worktree ? [worktree, path.join(worktree, '.opencode')] : [])];
   for (const dir of dirs) {
-    for (const file of ['opencode.json', 'opencode.jsonc', ...(dir === root ? ['cli.json'] : [])]) {
+    const mine = dir === root ? { canRemove: true as const } : undefined;
+    for (const file of dir === root ? OPENCODE_FILES : OPENCODE_FILES.slice(0, 2)) {
       const config = await r.jsonc(path.join(dir, file));
       for (const entry of [...list(config?.plugin), ...list(config?.plugins)]) {
-        const spec = str(Array.isArray(entry) ? entry[0] : isObj(entry) ? entry.package : entry);
+        const spec = entrySpec(entry);
         if (!spec) continue;
         if (spec.startsWith('-') || spec === '*' || spec.endsWith('.*')) { switches.push({ on: !spec.startsWith('-'), what: spec.replace(/^-/, '') }); continue; }
-        if (/^(?:\.{1,2}[\\/]|file:\/\/|[\\/])/.test(spec)) {
-          const at = path.resolve(dir, spec.replace(/^file:\/\//, ''));
-          if (await r.isDir(at)) await folder(at, r.show(path.dirname(at)));
-          else if (await r.isFile(at)) add(at, { name: path.basename(at), description: '', from: r.show(path.dirname(at)) });
+        const at = pluginKey(spec, dir);
+        if (isPath(spec)) {
+          if (await r.isDir(at)) await folder(at, r.show(path.dirname(at)), mine);
+          else if (await r.isFile(at)) add(at, { name: path.basename(at), description: '', from: r.show(path.dirname(at)), ...mine });
           else r.problems.add(`${r.show(path.join(dir, file))} names a plugin that isn't there: ${r.show(at)}.`);
           continue;
         }
-        const { name, version } = splitPackage(maskSecrets(spec));
-        add(name, { name, description: '', ...(version ? { version } : {}), from: 'npm' });
+        if (isGit(spec)) {
+          add(at, { name: /([\w.~-]+\/[\w.~-]+?)(?:\.git)?(?:#.*)?$/.exec(at)?.[1] ?? at, description: '', from: 'git', ...mine });
+          continue;
+        }
+        const { version } = splitPackage(maskSecrets(spec));
+        add(at, { name: at, description: '', ...(version ? { version } : {}), from: 'npm', ...mine });
       }
     }
     // Next to the project's own config they are not looked for, only in its .opencode.

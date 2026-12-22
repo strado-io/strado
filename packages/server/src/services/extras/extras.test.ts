@@ -136,7 +136,7 @@ describe('Claude Code', () => {
     await put(path.join(root, '.mcp.json'), { mcpServers: { a: { command: 'y' }, b: { command: 'z' } } });
     const { hooks, plugins, problems } = await list();
     expect(problems).toEqual([]);
-    expect(plugins).toEqual([{ id: 'claude:tools@market', agent: 'claude', name: 'tools', description: 'Handy tools', version: '1.0.0', from: 'market', enabled: true, brings: { skills: 2, hooks: 3, commands: 2, mcp: 2 } }]);
+    expect(plugins).toEqual([{ id: 'claude:tools@market', agent: 'claude', name: 'tools', description: 'Handy tools', version: '1.0.0', from: 'market', enabled: true, brings: { skills: 2, hooks: 3, commands: 2, mcp: 2 }, canToggle: true, canRemove: true }]);
     expect(hooks.map((h) => [h.command, h.owner, h.from])).toEqual([['extra', 'plugin', 'tools'], ['"${CLAUDE_PLUGIN_ROOT}"/check.sh', 'plugin', 'tools'], ['inline', 'plugin', 'tools']]);
   });
 
@@ -233,8 +233,8 @@ describe('Codex', () => {
     await put(path.join(off, 'hooks.json'), { hooks: { Stop: [run('root file')] } });
     const { hooks, plugins, problems } = await list();
     expect(plugins).toEqual([
-      { id: 'codex:tools@mk', agent: 'codex', name: 'Tools', description: 'Short', version: '1.10.0', from: 'mk', enabled: true, brings: { skills: 1, hooks: 1, commands: 0, mcp: 1 } },
-      { id: 'codex:off@mk', agent: 'codex', name: 'off', description: '', version: '1.0.0', from: 'mk', enabled: false, brings: { skills: 0, hooks: 1, commands: 0, mcp: 0 } },
+      { id: 'codex:tools@mk', agent: 'codex', name: 'Tools', description: 'Short', version: '1.10.0', from: 'mk', enabled: true, brings: { skills: 1, hooks: 1, commands: 0, mcp: 1 }, canToggle: true, canRemove: true },
+      { id: 'codex:off@mk', agent: 'codex', name: 'off', description: '', version: '1.0.0', from: 'mk', enabled: false, brings: { skills: 0, hooks: 1, commands: 0, mcp: 0 }, canToggle: true, canRemove: true },
     ]);
     expect(hooks.map((h) => [h.command, h.from])).toEqual([['t', 'tools']]);
     expect(problems).toEqual(["The Codex plugin gone@mk is in config.toml, but it isn't installed."]);

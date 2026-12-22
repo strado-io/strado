@@ -62,6 +62,8 @@ export async function codexExtras(r: Reader, worktree?: string): Promise<Pick<Ex
   const wanted: Obj = Object.create(null) as Obj;
   Object.assign(wanted, obj(config.plugins));
   let features = obj(config.features);
+  /** Set by the project, which wins over the person's own file. */
+  const inProject = new Set<string>();
   if (worktree && worktree !== r.home) {
     const main = await mainCheckout(worktree);
     const level = (p: string) => str(obj(own(obj(config.projects), p)).trust_level);
@@ -69,7 +71,7 @@ export async function codexExtras(r: Reader, worktree?: string): Promise<Pick<Ex
     if ((level(worktree) ?? level(main)) === 'trusted') {
       await addLayer(dir, (await r.toml(path.join(dir, 'config.toml'))) ?? {}, 'project');
       const here = (await r.toml(path.join(worktree, '.codex', 'config.toml'))) ?? {};
-      for (const [id, p] of Object.entries(obj(here.plugins))) wanted[id] = { ...obj(wanted[id]), ...obj(p) };
+      for (const [id, p] of Object.entries(obj(here.plugins))) { inProject.add(id); wanted[id] = { ...obj(wanted[id]), ...obj(p) }; }
       features = { ...features, ...obj(here.features) };
     } else if (await r.isDir(dir)) {
       r.problems.add("Codex doesn't trust this project yet, so it skips the project's own hooks and plugin choices. They aren't shown.");
@@ -111,6 +113,7 @@ export async function codexExtras(r: Reader, worktree?: string): Promise<Pick<Ex
         commands: 0,
         mcp: await countMcp(r, at, manifest.mcpServers === undefined ? ['.mcp.json'] : list(manifest.mcpServers)),
       },
+      ...(inProject.has(id) ? {} : { canToggle: true as const, canRemove: true as const }),
     });
     if (on) for (const b of bundled) add(b.raws, [`${id}:${b.source}`], { owner: 'plugin', from: name, file: b.file });
   }
