@@ -7,13 +7,13 @@ jobs:
   # On Linux: GitHub often has no Mac free, and a job that waits 15 minutes for
   # one is cancelled, which reads as a failed test. package-mac still builds and
   # starts the app on a Mac.
-  # In five parts at once: the server's files run one by one (they start real
+  # In eight parts at once, about as long as the other jobs then take: the server's files run one by one (they start real
   # daemons and servers), about 12 minutes in a single job.
   test:
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
-      matrix: { part: [1, 2, 3, 4, 5] }
+      matrix: { part: [1, 2, 3, 4, 5, 6, 7, 8] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,7 +33,7 @@ jobs:
       # crashes right after this file across runs. CI skips it; it runs in
       # every local suite, and packages/ptyd's own tests cover the pty core
       # here. Tracked in the node-pty teardown issue.
-      - run: npm run test -w packages/server -- --fileParallelism=false --exclude "**/terminal.test.ts" --shard=${{ matrix.part }}/5
+      - run: npm run test -w packages/server -- --fileParallelism=false --exclude "**/terminal.test.ts" --shard=${{ matrix.part }}/8
 
   test-web:
     runs-on: ubuntu-22.04
