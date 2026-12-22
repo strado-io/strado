@@ -182,6 +182,23 @@ describe('FocusComposer', () => {
       expect(onStartAgent).toHaveBeenCalledWith('/r1/a', 'codex', 'Fix login', 'pass-1');
     });
 
+    it('two worktrees with one label are told apart; the bare label is refused, not guessed', async () => {
+      const { onCreate } = mount({ seedPinIds: ['runner:x:/far'] });
+      expect(await run('form.fill', { fields: { 'Add worktrees': 'FD-412' } })).toMatchObject({ ok: false, text: expect.stringMatching(/FD-412 \(r1\/a\), FD-412 \(r2\/b\)/) });
+      expect((await run('form.fill', { fields: { Task: 'Both', 'Add worktrees': 'FD-412 (r2/b), feat/other' } })).ok).toBe(true);
+      await run('form.submit', {}, true);
+      expect(onCreate).toHaveBeenCalledWith('Both', ['runner:x:/far', 'local:/r2/b', 'local:/r2/c'], undefined);
+    });
+
+    it('what was submitted cannot be changed while it is being created', async () => {
+      const { onStartAgent } = mount({ workspaceId: 'w' });
+      await run('form.fill', { fields: { Task: 'Task A', Agent: 'codex', Project: 'api' } });
+      await run('form.submit', {}, true);
+      expect(await run('form.fill', { fields: { Task: 'Task B' } })).toMatchObject({ ok: false, text: expect.stringMatching(/already being created/) });
+      expect(box()).toHaveValue('Task A');
+      expect(onStartAgent).not.toHaveBeenCalled();
+    });
+
     it('a wrong choice or field says what there is; submit says what is missing; cancel closes', async () => {
       const { onClose } = mount();
       expect(await run('form.fill', { fields: { Project: 'nope' } })).toMatchObject({ ok: false, text: expect.stringMatching(/no "nope".*api, web/s) });

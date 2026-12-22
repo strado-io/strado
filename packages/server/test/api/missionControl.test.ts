@@ -176,6 +176,12 @@ describe('mission control: a Claude goes back to working once you answered', () 
 describe('GET /api/attention: who needs you, in every workspace', () => {
   const attention = async () => (await (await fetch(`${base}/api/attention`)).json()) as { workspaces: { id: string; name: string; needs: Record<string, unknown>[]; finished: Record<string, unknown>[] }[] };
 
+  it('still answers when the intercom database is not available', async () => {
+    const real = app.deps.intercom.listEscalations;
+    app.deps.intercom.listEscalations = () => { throw new Error('intercom unavailable'); };
+    try { expect((await attention()).workspaces[0]!.needs).toEqual([]); } finally { app.deps.intercom.listEscalations = real; }
+  });
+
   it('a held permission, then a finished turn, with where to go', async () => {
     const ac = new AbortController();
     const held = hook('/api/intercom/hook/permission', { tool_name: 'Bash', tool_input: { command: 'ls' } }, ac.signal).then((r) => r.json()).catch(() => null);

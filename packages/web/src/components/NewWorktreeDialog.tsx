@@ -245,7 +245,7 @@ export function NewWorktreeDialog({
 
   // The same fields, for an agent filling this in (lib/openForm).
   useOpenForm({
-    title: 'New worktree', action: 'Create', error: error ?? progress.error ?? null, submit: () => void submit(), cancel: () => { if (!creating) onCancel(); },
+    title: 'New worktree', action: 'Create', busy: creating, error: error ?? progress.error ?? null, submit: () => void submit(), cancel: () => { if (!creating) onCancel(); },
     blocked: creating ? 'it is being created' : !title.trim() ? 'it needs a title' : null,
     fields: [
       { name: 'Title', value: title, set: (v) => { setTitle(v); setError(null); } },

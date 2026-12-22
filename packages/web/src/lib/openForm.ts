@@ -23,6 +23,8 @@ export type OpenForm = {
   action: string;
   /** Why it can't be sent yet, or null. */
   blocked: string | null;
+  /** Being created: what was submitted can't change any more. */
+  busy?: boolean;
   error?: string | null;
   /** `behalf`: an agent pressed the button; goes with any agent the form starts, so the server counts it as that agent's. */
   submit: (behalf?: string) => void;
@@ -75,6 +77,7 @@ export async function fillForm(values: Record<string, unknown>): Promise<string 
     for (const [name, raw] of left) {
       const form = openForm();
       if (!form) return 'The form closed';
+      if (form.busy) return 'It is already being created; nothing can change now';
       const field = form.fields.find((f) => same(f.name, name));
       if (!field) { later.push([name, raw]); continue; } // another field may bring it up
       const said = Array.isArray(raw) ? raw.join(', ') : raw === null ? '' : String(raw);

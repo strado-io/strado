@@ -14,21 +14,22 @@ function askShellPath(shell = process.env.SHELL || '/bin/zsh', timeout = 5000) {
   return new Promise((resolve) => {
     let out = '';
     let child;
-    const done = (v) => { clearTimeout(timer); resolve(v); };
-    const timer = setTimeout(() => { try { child?.kill('SIGKILL'); } catch { /* gone */ } done(null); }, timeout);
+    // Runs until the shell is gone, not just until it answered: an exit hook can hang.
+    const timer = setTimeout(() => { try { child?.kill('SIGKILL'); } catch { /* gone */ } resolve(null); }, timeout);
+    const gone = () => { clearTimeout(timer); resolve(null); };
     try {
       // -l -i sources login (.zprofile → path_helper) and interactive (.zshrc)
       // configs; a sentinel isolates $PATH from any rc-file chatter.
       child = spawn(shell, ['-lic', 'printf "__STRADO_PATH__%s__END__" "$PATH"'], { stdio: ['ignore', 'pipe', 'ignore'] });
-    } catch { done(null); return; }
+    } catch { gone(); return; }
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d) => {
       out += d;
       const m = out.match(/__STRADO_PATH__(.*?)__END__/s);
-      if (m) done(m[1] || null);
+      if (m) resolve(m[1] || null);
     });
-    child.on('error', () => done(null));
-    child.on('close', () => done(null));
+    child.on('error', gone);
+    child.on('close', gone);
   });
 }
 

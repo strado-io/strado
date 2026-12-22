@@ -258,8 +258,6 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       const installed = agentSpawnInstallers(mode, target, (message, err) => {
         app.deps.debugLog.log('mcp', `${message}: ${err instanceof Error ? err.message : String(err)}`);
       });
-      // Coming back to a running tab shows it at once: its agent read these when it started.
-      if (app.deps.terminal.status(sessionKey).status !== 'running') await installed;
 
       const emitSessions = () => {
         const live = app.deps.terminal.liveSessions().filter((s) => s.path === target);
@@ -271,6 +269,8 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
 
       try {
         await withAgentSpawnLock(app.deps.terminal, target, mode, async () => {
+          // Coming back to a running tab shows it at once: its agent read these when it started.
+          if (app.deps.terminal.status(sessionKey).status !== 'running') await installed;
           // A registry failure must not stop an ordinary terminal opening.
           try {
             if (wsId) await app.deps.agents.register({ key: sessionKey, cwd: target, scopeId: wsId });

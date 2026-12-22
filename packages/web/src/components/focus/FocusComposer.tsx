@@ -39,6 +39,13 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 /** Where the Focus's own worktree comes from, once a project is picked. */
 type Place = { kind: 'new' } | { kind: 'main' } | { kind: 'existing'; pinId: string };
 
+/** Each worktree's label, told apart by its folder where two share one ("main" in two projects). */
+function distinctNames(list: Worktree[]): Map<string, string> {
+  const count = new Map<string, number>();
+  for (const w of list) count.set(worktreeLabel(w), (count.get(worktreeLabel(w)) ?? 0) + 1);
+  return new Map(list.map((w) => [w.path, count.get(worktreeLabel(w))! > 1 ? `${worktreeLabel(w)} (${w.path.split('/').slice(-2).join('/')})` : worktreeLabel(w)]));
+}
+
 export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, seedPinId, seedName, seedPinIds, onCreate, onStartAgent, onClose }: {
   /** Where a new worktree is made; without it, projects can't make one. */
   workspaceId?: string;
@@ -172,21 +179,29 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   const agentInfo = AGENTS.find((a) => a.mode === agent);
   // The same fields, for an agent filling this in (lib/openForm).
   const NO_AGENT = 'No agent'; const NO_PROJECT = 'No project'; const NEW = 'New worktree'; const MAIN = 'Main checkout';
+  const names = distinctNames(worktrees);
+  const repoNames = distinctNames(repoWorktrees);
+  const placed = place.kind === 'existing' ? repoWorktrees.find((w) => localPinId(w) === place.pinId) : undefined;
   useOpenForm({
-    title: 'New focus', action: 'Create', error: error ?? progress.error ?? null, submit: (by) => void submit(by), cancel: () => { if (!creating) onClose(); },
+    title: 'New focus', action: 'Create', busy: creating, error: error ?? progress.error ?? null, submit: (by) => void submit(by), cancel: () => { if (!creating) onClose(); },
     blocked: creating ? 'it is being created' : !name ? 'it needs a task or a ticket' : needsWorktree ? `pick a project or a worktree for ${agentInfo?.label}` : null,
     fields: [
       { name: 'Task', value: text, set: setText },
       { name: 'Agent', value: agentInfo?.label ?? NO_AGENT, options: [NO_AGENT, ...AGENTS.map((a) => a.label)], set: (v) => setAgent(AGENTS.find((a) => a.label === v)?.mode ?? null) },
       { name: 'Project', value: repo?.name ?? NO_PROJECT, options: [NO_PROJECT, ...repos.map((r) => r.name)],
         set: (v) => { setRepoId(repos.find((r) => r.name === v)?.id ?? null); setPlace({ kind: 'new' }); } },
-      ...(repo ? [{ name: 'Worktree', value: placeLabel ?? NEW, options: [NEW, ...(mainCheckout ? [MAIN] : []), ...repoWorktrees.map(worktreeLabel)],
+      ...(repo ? [{ name: 'Worktree', value: (placed && repoNames.get(placed.path)) ?? placeLabel ?? NEW, options: [NEW, ...(mainCheckout ? [MAIN] : []), ...repoNames.values()],
         set: (v: string) => {
-          const w = repoWorktrees.find((x) => worktreeLabel(x) === v);
+          const w = repoWorktrees.find((x) => repoNames.get(x.path) === v);
           setPlace(v === NEW ? { kind: 'new' } : w ? { kind: 'existing', pinId: localPinId(w) } : { kind: 'main' });
         } }] : []),
-      { name: 'Add worktrees', value: [...chips].map(chipLabel).join(', '), options: worktrees.map(worktreeLabel), many: true,
-        set: (v) => setChips(new Set(v.split(', ').flatMap((l) => worktrees.filter((w) => worktreeLabel(w) === l).slice(0, 1).map(localPinId)))) },
+      { name: 'Add worktrees', value: worktrees.filter((w) => chips.has(localPinId(w))).map((w) => names.get(w.path)!).join(', '), options: [...names.values()], many: true,
+        // Worktrees on runners are not among the choices, so they stay.
+        set: (v) => {
+          const said = new Set(v.split(', '));
+          const local = new Set(worktrees.map(localPinId));
+          setChips((prev) => new Set([...[...prev].filter((id) => !local.has(id)), ...worktrees.filter((w) => said.has(names.get(w.path)!)).map(localPinId)]));
+        } },
       ...(configured.length > 0 ? [{ name: 'Ticket', value: ticket?.key ?? '', set: async (v: string) => {
         const key = v.trim();
         if (!key) { setTicket(null); return; }

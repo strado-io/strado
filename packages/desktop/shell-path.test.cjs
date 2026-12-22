@@ -45,3 +45,14 @@ test('askShellPath reads PATH past rc chatter; a missing shell gives null', asyn
   assert.equal(await askShellPath(sh), '/x:/y');
   assert.equal(await askShellPath(path.join(dir, 'nope')), null);
 });
+
+test('a shell that hangs after answering is still ended', async () => {
+  const dir = path.dirname(file());
+  const sh = path.join(dir, 'slowsh');
+  fs.writeFileSync(sh, `#!/bin/sh\necho $$ > ${dir}/pid\nprintf "__STRADO_PATH__/x__END__"\nexec sleep 30\n`, { mode: 0o755 });
+  assert.equal(await askShellPath(sh, 600), '/x');
+  const pid = Number(fs.readFileSync(path.join(dir, 'pid'), 'utf8'));
+  process.kill(pid, 0); // still there
+  await new Promise((r) => setTimeout(r, 900));
+  assert.throws(() => process.kill(pid, 0));
+});

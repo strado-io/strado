@@ -236,6 +236,8 @@ describe('GET /ws/terminal', () => {
     const listed = await app.inject({ method: 'GET', url: '/api/w/default/agents' });
     expect(listed.json().agents.map((a: any) => a.agentId)).toContain('claude-1@repo');
 
+    // Registered a moment before it is spawned: killing it in between does nothing.
+    for (let i = 0; i < 200 && app.deps.terminal.status(key).status !== 'running'; i++) await new Promise((r) => setTimeout(r, 25));
     app.deps.terminal.kill(key);
     const start = Date.now();
     while (Date.now() - start < 5_000 && deps.agents.envFor(key, repo).STRADO_AGENT_TOKEN) {

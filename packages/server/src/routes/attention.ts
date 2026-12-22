@@ -22,13 +22,20 @@ export async function registerAttentionRoutes(app: FastifyInstance): Promise<voi
     return at.length ? Math.max(...at) : null;
   };
 
+  // Without its database the intercom has no calls, but prompts still count.
+  const openCalls = (scopeId: string) => {
+    if (process.env[TASKS_ENV] === '0') return [];
+    try {
+      return app.deps.intercom.listEscalations(scopeId, { status: 'open', limit: 200 }).filter((e) => e.to === HUMAN_AGENT_ID);
+    } catch { return []; }
+  };
+
   app.get('/api/attention', async () => {
     const workspaces = await app.deps.workspaces.list();
     return {
       workspaces: await Promise.all(workspaces.map(async (ws) => {
         const agents = (await app.deps.agents.list(ws.id)).filter((a) => a.live);
-        const calls = process.env[TASKS_ENV] === '0' ? []
-          : app.deps.intercom.listEscalations(ws.id, { status: 'open', limit: 200 }).filter((e) => e.to === HUMAN_AGENT_ID);
+        const calls = openCalls(ws.id);
         const needs: AttentionNeed[] = [];
         const finished: (AttentionAgent & { at: number })[] = [];
         for (const a of agents) {
