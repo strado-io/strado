@@ -67,7 +67,7 @@ export function InheritedBadge({
   if (surface.source === 'set') {
     if (!onReset || surface.readOnly) return null;
     return (
-      <button type="button" onClick={onReset} title="Go back to the default" className="self-start rounded text-xs text-zinc-500 underline-offset-2 hover:text-zinc-200 hover:underline">
+      <button type="button" onClick={onReset} title="Go back to the default" className="w-fit shrink-0 rounded text-xs text-zinc-500 underline-offset-2 hover:text-zinc-200 hover:underline">
         Reset
       </button>
     );
