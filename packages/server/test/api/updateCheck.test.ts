@@ -24,7 +24,9 @@ afterEach(async () => {
   delete process.env.STRADO_APP_VERSION;
 });
 
-const rel = { version: '0.2.0', url: 'https://api.test/v1/download/Strado-0.2.0-arm64.dmg', sha256: 'deadbeef', notes: 'n', mandatory: true };
+const asset = { version: '0.2.0', url: 'https://api.test/v1/download/Strado-0.2.0-arm64.dmg', sha256: 'deadbeef' };
+// The route picks the asset of the machine it runs on: the same one for both here.
+const rel = { ...asset, notes: 'n', mandatory: true, linux: asset };
 
 describe('GET /api/update-check', () => {
   it('reports an available update when the release is newer', async () => {

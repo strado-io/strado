@@ -13,6 +13,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
+      # A user's shell can be zsh; the run-command tests use it.
+      - run: sudo apt-get update -q && sudo apt-get install -yq zsh
       - run: npm install
       - run: npm run build
       - run: npm run test -w packages/ptyd
@@ -24,6 +26,14 @@ jobs:
       # every local suite, and packages/ptyd's own tests cover the pty core
       # here. Tracked in the node-pty teardown issue.
       - run: npm run test -w packages/server -- --fileParallelism=false --exclude "**/terminal.test.ts"
+
+  test-web:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install
       # Forks pool = a fresh process per test file. The web suite wedges when
       # a worker is reused across files (state accumulates — the stall point
       # moves with the pooling mode), so isolation is the fix, not ordering.

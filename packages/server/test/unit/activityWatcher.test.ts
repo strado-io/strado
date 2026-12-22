@@ -13,10 +13,10 @@ function tmpWorktree(): string {
   return fs.realpathSync(dir);
 }
 
-// Both backends run on any dev machine: the native branch uses fs.watch
-// (FSEvents on macOS, inotify elsewhere) and chokidar is pure JS.
+// chokidar is pure JS, so it is tested everywhere; the native branch only where
+// it ships (inotify reports one change differently from FSEvents).
 const BACKENDS: Array<{ name: string; platform: NodeJS.Platform }> = [
-  { name: 'native/darwin', platform: 'darwin' },
+  ...(process.platform === 'darwin' ? [{ name: 'native/darwin', platform: 'darwin' as const }] : []),
   { name: 'chokidar/linux', platform: 'linux' },
 ];
 let activePlatform: NodeJS.Platform = 'darwin';
