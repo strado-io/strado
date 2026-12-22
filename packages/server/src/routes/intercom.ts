@@ -175,7 +175,7 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     const lines = Math.min(READ_LINES_MAX, q.lines ?? READ_LINES_DEFAULT);
     return {
       target: { agentId: target.agentId, alias: target.alias },
-      lines: peekLines(app.deps.terminal.snapshot(key), lines),
+      lines: peekLines(app.deps.terminal.snapshotTail(key, lines * 4), lines),
       status: app.deps.terminal.status(key).status,
     };
   });
@@ -354,7 +354,7 @@ export async function registerIntercomScopedRoutes(app: FastifyInstance): Promis
   app.get('/intercom/peers', async (req) => {
     const peers = await app.deps.agents.list(req.workspace!.id);
     return { peers: peers.map((p) => {
-      const attention = trustAttention(p, (key) => app.deps.terminal.snapshot(key));
+      const attention = trustAttention(p, (key) => app.deps.terminal.snapshotTail(key, 0));
       return attention ? { ...p, attention } : p;
     }) };
   });

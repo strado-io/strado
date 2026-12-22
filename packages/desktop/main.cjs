@@ -11,6 +11,7 @@ const path = require('node:path');
 
 const { resolveProfile } = require('./profile.cjs');
 const { rotateIfOversized } = require('./log-rotate.cjs');
+const { shellPath } = require('./shell-path.cjs');
 const { createVoice, resolveHelper } = require('./voice.cjs');
 // Which instance is this? Packaged builds get `stable`; the repo's npm scripts
 // set STRADO_PROFILE=dev. See profile.cjs.
@@ -35,33 +36,6 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 // Packaged builds ship the server bundle, web dist, a pinned Node runtime,
 // and the cmdwatch binary under Resources/ (see scripts/package-mac.mjs).
 const RESOURCES = process.resourcesPath ?? REPO_ROOT;
-
-// The user's real PATH as seen by an interactive login shell (Homebrew, nvm,
-// npm global bin, etc.). A Finder-launched app only inherits a bare system
-// PATH, so without this the server can't find claude/codex/code. Resolved
-// once via the login shell; memoized. macOS/Linux only — Windows GUI apps
-// already inherit the user PATH.
-let _shellPath;
-function userShellPath() {
-  if (_shellPath !== undefined) return _shellPath;
-  _shellPath = null;
-  if (process.platform !== 'win32') {
-    try {
-      const shell = process.env.SHELL || '/bin/zsh';
-      // -l -i sources login (.zprofile → path_helper) and interactive (.zshrc)
-      // configs; a sentinel isolates $PATH from any rc-file chatter.
-      const res = spawnSync(shell, ['-lic', 'printf "__STRADO_PATH__%s__END__" "$PATH"'], {
-        encoding: 'utf8',
-        timeout: 5000,
-      });
-      const m = res.stdout && res.stdout.match(/__STRADO_PATH__(.*?)__END__/s);
-      if (m && m[1]) _shellPath = m[1];
-    } catch {
-      // fall back to the inherited PATH
-    }
-  }
-  return _shellPath;
-}
 
 // CDP endpoint: agents attach to the Browser-preview pages (strado-preview
 // MCP) and share the user's live, signed-in session. The port comes from the
@@ -126,6 +100,7 @@ async function ensureServer() {
   // Packaged: the bundled Node runtime runs the bundled server (system Node
   // cannot be assumed on tester machines, and node-pty is prebuilt against
   // this exact runtime). Dev: system node + workspace layout, as always.
+  const userPath = app.isPackaged ? await shellPath({ file: path.join(app.getPath('userData'), 'shell-path') }) : null;
   const spawnSpec = app.isPackaged
     ? {
         command: path.join(RESOURCES, 'bin', 'node'),
@@ -137,7 +112,7 @@ async function ensureServer() {
           // npm global bin where claude/codex/code live. Resolve the user's
           // real login-shell PATH so everything the server spawns (agent
           // ptys, dev servers, editors) can actually find them.
-          ...(userShellPath() ? { PATH: userShellPath() } : {}),
+          ...(userPath?.path ? { PATH: userPath.path } : {}),
           STRADO_WEB_DIST: path.join(RESOURCES, 'web'),
           STRADO_HOOKS_DIR: path.join(RESOURCES, 'server', 'hooks'),
           // config must NOT default to cwd/config — that's inside the bundle;
@@ -183,8 +158,12 @@ async function ensureServer() {
       // runner leaves it unset and its UI hides those tabs. Applies to dev runs too, or the local app would hide its own.
       STRADO_EMBEDS: '1',
     },
-    stdio: ['ignore', logFd, logFd],
+    // The channel carries one thing: a PATH that changed since the last launch.
+    stdio: ['ignore', logFd, logFd, 'ipc'],
     detached: false,
+  });
+  void userPath?.fresh.then((p) => {
+    if (p && serverChild?.connected) serverChild.send({ type: 'path', path: p }, () => undefined);
   });
   serverChild.on('error', (err) => {
     fs.writeSync(logFd, `[spawn error] ${String(err?.message ?? err)}\n`);
@@ -198,7 +177,7 @@ async function ensureServer() {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     if (await serverAlive()) return 'spawned';
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 50));
   }
   throw new Error(
     `server did not come up on :${PORT} within 15s.\n\nLog: ${serverLogPath}\n\n${serverLogTail()}`,
@@ -886,20 +865,7 @@ if (!gotLock) {
         });
         wc.once('destroyed', () => {
           unregisterPreviewTarget(key);
-          if (entry.thumbTimer) clearInterval(entry.thumbTimer);
         });
-        // rolling thumbnail while visible: a hidden view renders no frames,
-        // so the tab switcher shows the last frame captured before hiding
-        entry.snap = () => {
-          if (!entry.shown || wc.isDestroyed()) return;
-          wc.capturePage()
-            .then((img) => {
-              if (!img.isEmpty()) entry.lastThumb = img.resize({ width: 900 }).toDataURL();
-            })
-            .catch(() => undefined);
-        };
-        entry.thumbTimer = setInterval(entry.snap, 5000);
-        setTimeout(entry.snap, 700);
         // hidden previews keep ticking: agents observe them (console,
         // network, screenshots) while the user is on another hub tab
         wc.setBackgroundThrottling(false);
@@ -933,7 +899,6 @@ if (!gotLock) {
           // a re-attached view can come back as a blank sheet (page
           // background only) until the compositor repaints — force it
           entry.view.webContents.invalidate();
-          if (entry.snap) setTimeout(entry.snap, 600);
         }
       }
       return entry.view.webContents.id;
@@ -1022,12 +987,20 @@ if (!gotLock) {
     }
     if (action === 'thumb') {
       // live capture when visible; the rolling cache when hidden (hidden
-      // views render no frames, capturePage would hang or come back empty)
+      // views render no frames, capturePage would hang or come back empty).
+      // The pane asks every few seconds while its page shows, which is what
+      // keeps the cache current for the tab switcher.
       const cached = entry.lastThumb ?? false;
       if (!entry.shown) return cached;
+      if (cached && (entry.win.isMinimized() || !entry.win.isVisible())) return cached;
       const cap = entry.view.webContents
         .capturePage()
-        .then((img) => (img.isEmpty() ? cached : img.resize({ width: 900 }).toDataURL()))
+        .then((img) => {
+          if (img.isEmpty()) return cached;
+          // JPEG: a PNG this size takes ~45ms of the main process, and is far bigger.
+          entry.lastThumb = `data:image/jpeg;base64,${img.resize({ width: 900 }).toJPEG(80).toString('base64')}`;
+          return entry.lastThumb;
+        })
         .catch(() => cached);
       return Promise.race([cap, new Promise((r) => setTimeout(() => r(cached), 800))]);
     }
@@ -1060,7 +1033,6 @@ if (!gotLock) {
     if (action === 'close') {
       previews.delete(key);
       unregisterPreviewTarget(key);
-      if (entry.thumbTimer) clearInterval(entry.thumbTimer);
       const wcId = entry.view.webContents.id;
       previewWcIds.delete(wcId);
       const dtWc = removePane(wcId); // tear down any docked devtools with it

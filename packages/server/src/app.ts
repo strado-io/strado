@@ -405,7 +405,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     stores: { claude: claudeStatus, codex: codexStatus, opencode: opencodeStatus, pi: piStatus },
     bus,
     liveKeys: () => liveTerminal.liveSessions().map((s) => sessionKeyFor(s.mode, s.path, s.id)),
-    snapshot: (key) => liveTerminal.snapshot(key),
+    snapshot: (key) => liveTerminal.snapshotTail(key, 0),
     quiet: (key) => ptyActivity.quiet(key).output,
     onIdle: (key) => {
       const ex = agents.byKey(key);

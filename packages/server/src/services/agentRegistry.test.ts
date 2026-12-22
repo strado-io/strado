@@ -25,7 +25,7 @@ function fakeTerminal(): TerminalManager {
     status: (key) => live.get(key) ?? { status: 'exited', pid: null, exitCode: 0 },
     liveSessions: () => [...live.entries()].filter(([, i]) => i.status === 'running').map(([k]) => parse(k)),
     ensure: async () => ({ status: 'running', pid: 1, exitCode: null }),
-    write: () => {}, resize: () => {}, snapshot: () => '', subscribe: () => () => {},
+    write: () => {}, resize: () => {}, snapshot: () => '', snapshotTail: () => '', subscribe: () => () => {},
     onExit: () => () => {}, kill: () => {}, killUnder: () => {},
   };
 }

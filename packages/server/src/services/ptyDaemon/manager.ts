@@ -22,7 +22,7 @@ import {
   type TerminalManager,
 } from '../terminalManager.js';
 import { createDaemonClient, type DaemonClient } from './client.js';
-import { appendTail } from '../outputTail.js';
+import { appendTail, detachedTail } from '../outputTail.js';
 import { daemonBinaryReplaced, daemonExecPath, processStartedAt, pruneHelperCopies, type HelperRuntime, ensurePtyDaemon, probeDaemon, readExpectedDaemonVersion, readManifest, versionLess } from './supervisor.js';
 import { defaultShell } from '../platform.js';
 // CJS packages: named imports fail under Node ESM (the runtime lexer doesn't
@@ -35,6 +35,10 @@ const SerializeAddon = serializePkg.SerializeAddon;
 type HeadlessTerm = InstanceType<typeof HeadlessTerminal>;
 type Serialize = InstanceType<typeof SerializeAddon>;
 
+/** Whole snapshots kept ready (about 1 MB each for a full tab). */
+const SNAPS_KEPT = 6;
+/** Raw output kept of a tab that ended, in chars. */
+const ENDED_TAIL = 16 * 1024;
 /** Lines the headless mirror keeps; matches the window's xterm. */
 const TERMINAL_SCROLLBACK = 10_000;
 
@@ -56,8 +60,9 @@ type Mirror = {
   // emulator keeps a live cell grid — always the current screen regardless of
   // how many bytes flowed — so snapshot() can serialize it (alt-screen and all)
   // the way tmux reattaches. See snapshot().
-  emu: HeadlessTerm;
-  serialize: Serialize;
+  // Null once the session ended (release): a fresh one comes with the next open.
+  emu: HeadlessTerm | null;
+  serialize: Serialize | null;
   // True while the emulator has NOT seen the bytes in `buffer`. Set when a
   // replay is expected (adoption/resync): feeding dozens of 256 KB rings
   // through headless terminals at boot pegs the event loop, stalls the
@@ -109,6 +114,15 @@ export async function createDaemonTerminalManager(
     return opts.wrapSpec && !isSetupKey(key) ? opts.wrapSpec(cwd, spec, extraEnvKeys) : spec;
   };
   const mirrors = new Map<string, Mirror>();
+  // The last few whole snapshots: building one from a full scrollback takes
+  // about 100 ms, and going back and forth between tabs asks for the same ones.
+  // Anything that changes a screen drops its entry.
+  const snaps = new Map<Mirror, string>();
+  const keepSnap = (m: Mirror, out: string) => {
+    snaps.delete(m);
+    snaps.set(m, out);
+    if (snaps.size > SNAPS_KEPT) snaps.delete(snaps.keys().next().value!);
+  };
   const inflightOpens = new Map<string, Promise<TerminalInfo>>();
   const makeEmu = opts.makeEmulator ?? defaultMakeEmu;
 
@@ -118,7 +132,8 @@ export async function createDaemonTerminalManager(
   // empty and the right size or the reconstructed screen would be doubled or
   // clipped.
   const resetEmu = (m: Mirror, cols: number, rows: number) => {
-    try { m.emu.dispose(); } catch { /* ignore */ }
+    snaps.delete(m);
+    try { m.emu?.dispose(); } catch { /* ignore */ }
     const next = makeEmu(cols, rows);
     m.emu = next.emu;
     m.serialize = next.serialize;
@@ -129,7 +144,30 @@ export async function createDaemonTerminalManager(
     if (!m.emuStale) return;
     m.emuStale = false;
     resetEmu(m, m.emuSize.cols, m.emuSize.rows);
-    if (m.buffer) m.emu.write(m.buffer);
+    if (m.buffer) m.emu!.write(m.buffer, () => { snaps.delete(m); });
+  };
+  // A tab that ended keeps no screen: a full one is about 23 MB, and the only
+  // readers of an ended session are Run and setup terminals, which show their log.
+  const release = (key: string, m: Mirror) => {
+    if (m.info.status !== 'exited' || isRunKey(key) || isSetupKey(key)) return;
+    snaps.delete(m);
+    try { m.emu?.dispose(); } catch { /* ignore */ }
+    m.emu = null;
+    m.serialize = null;
+    m.emuStale = true;
+    m.buffer = detachedTail(m.buffer, ENDED_TAIL);
+  };
+  /** The emulator's screen and `scrollback` lines above it (all of them when absent). */
+  const read = (m: Mirror, scrollback?: number): string => {
+    // First look after adoption: kick the emulator rebuild and hand back the
+    // raw mirror this once. Headless xterm parses asynchronously, so the
+    // grid is not ready in this tick — and after a replay the raw ring holds
+    // exactly the bytes the emulator would have anyway.
+    if (m.emuStale || !m.serialize) {
+      if (m.info.status === 'running') refreshEmu(m);
+      return m.buffer;
+    }
+    return m.serialize.serialize(scrollback === undefined ? undefined : { scrollback });
   };
 
   const ensured = await ensurePtyDaemon({ stateDir: opts.stateDir, daemonScript: opts.daemonScript });
@@ -183,7 +221,9 @@ export async function createDaemonTerminalManager(
     m.buffer = appendTail(m.buffer, text);
     // A stale emulator catches up from `buffer` on demand; feeding it now
     // would just double the work.
-    if (!m.emuStale) m.emu.write(text); // keep the screen emulator current for snapshot()
+    // It parses later, so a snapshot taken before then is out of date too.
+    snaps.delete(m);
+    if (!m.emuStale) m.emu?.write(text, () => { snaps.delete(m); }); // keep the screen emulator current for snapshot()
     m.emitter.emit('data', text);
     notifyData(key);
   });
@@ -194,6 +234,7 @@ export async function createDaemonTerminalManager(
     m.info = { status: 'exited', pid: null, exitCode: code };
     m.emitter.emit('exit', code ?? 0);
     notifyExit(key);
+    release(key, m);
   });
 
   // Recovery both at boot (adopt a daemon that outlived the last server) and
@@ -230,6 +271,7 @@ export async function createDaemonTerminalManager(
         m.info = { status: 'exited', pid: null, exitCode: null };
         m.emitter.emit('exit', 0);
         notifyExit(key);
+        release(key, m);
       }
     }
   };
@@ -257,6 +299,7 @@ export async function createDaemonTerminalManager(
         m.info = { status: 'exited', pid: null, exitCode: null };
         m.emitter.emit('exit', 0);
         notifyExit(key);
+        release(key, m);
       }
     }
   };
@@ -473,6 +516,7 @@ export async function createDaemonTerminalManager(
         m.info = { status: 'running', pid, exitCode: null };
         m.buffer = '';
         m.decoder = new StringDecoder('utf8');
+        m.emuStale = false;
         resetEmu(m, meta.cols, meta.rows); // fresh screen at the spawn size
         // replay:true — the pty may emit its first bytes before our subscribe
         // frame lands; the ring buffer has them and the mirror was just
@@ -498,28 +542,24 @@ export async function createDaemonTerminalManager(
       if (m.info.status === 'running') {
         client.resize(key, cols, rows);
         m.emuSize = { cols, rows };
+        snaps.delete(m);
         if (!m.emuStale) {
-          try { m.emu.resize(cols, rows); } catch { /* ignore invalid dims */ }
+          try { m.emu?.resize(cols, rows); } catch { /* ignore invalid dims */ }
         }
       }
     },
     snapshot(key) {
       const m = mirrors.get(key);
       if (!m) return '';
-      // First look after adoption: kick the emulator rebuild and hand back the
-      // raw mirror this once. Headless xterm parses asynchronously, so the
-      // grid is not ready in this tick — and after a replay the raw ring holds
-      // exactly the bytes the emulator would have anyway.
-      if (m.emuStale) {
-        refreshEmu(m);
-        return m.buffer;
-      }
+      if (m.emuStale) return read(m);
+      const had = snaps.get(m);
+      if (had !== undefined) return had;
       // Serialize the emulator's current screen: a self-contained escape
       // sequence that reconstructs exactly what's on screen (alt-screen,
       // colors, cursor) when replayed into the client's fresh xterm. Falls
       // back to the raw byte mirror if serialization ever throws.
       try {
-        let out = m.serialize.serialize();
+        let out = read(m);
         // @xterm/addon-serialize restores the mouse TRACKING mode (1000/1002/
         // 1003) but NOT the mouse ENCODING mode. A reattached mouse TUI
         // (opencode/opentui, lazygit, htop) still expects the SGR-encoded mouse
@@ -533,10 +573,16 @@ export async function createDaemonTerminalManager(
         })._core?.coreMouseService?.activeEncoding;
         if (enc === 'SGR') out += '\x1b[?1006h';
         else if (enc === 'SGR_PIXELS') out += '\x1b[?1016h';
+        keepSnap(m, out);
         return out;
       } catch {
         return m.buffer;
       }
+    },
+    snapshotTail(key, lines) {
+      const m = mirrors.get(key);
+      if (!m) return '';
+      try { return read(m, lines); } catch { return m.buffer; }
     },
     subscribe(key, cb) {
       const m = mirror(key);
@@ -582,7 +628,7 @@ export async function createDaemonTerminalManager(
       destroyed = true;
       clearTimeout(pruneTimer);
       for (const m of mirrors.values()) {
-        try { m.emu.dispose(); } catch { /* ignore */ }
+        try { m.emu?.dispose(); } catch { /* ignore */ }
       }
       client.destroy();
     },

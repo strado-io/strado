@@ -236,6 +236,8 @@ export type TerminalManager = {
   write(key: string, data: string): void;
   resize(key: string, cols: number, rows: number): void;
   snapshot(key: string): string;
+  /** The screen and about `lines` lines above it: cheap, for looking at the end. snapshot() rebuilds all of the scrollback. */
+  snapshotTail(key: string, lines: number): string;
   subscribe(key: string, cb: (data: string) => void): () => void;
   onExit(key: string, cb: (exitCode: number) => void): () => void;
   status(key: string): TerminalInfo;
@@ -322,6 +324,9 @@ export function createTerminalManager(
       }
     },
     snapshot(key) {
+      return sessions.get(key)?.buffer ?? '';
+    },
+    snapshotTail(key) {
       return sessions.get(key)?.buffer ?? '';
     },
     subscribe(key, cb) {

@@ -1,10 +1,8 @@
 import { FastifyInstance } from 'fastify';
 import { assertPathUnder } from '../paths.js';
 import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
-import { installClaudeHooks, installOpencodePlugin, piExtensionPath } from '../services/claudeHooks.js';
-import { agentSpawnSpec, withAgentSpawnLock } from '../services/agentSpawn.js';
+import { agentSpawnInstallers, agentSpawnSpec, withAgentSpawnLock } from '../services/agentSpawn.js';
 import { probeOpencodeStandalone } from '../services/opencodeLaunch.js';
-import { installClaudeMcp } from '../services/claudeMcp.js';
 import { claudeKey, codexKey, opencodeKey, piKey, runKey, sessionsPayload, shellKey } from '../services/terminalManager.js';
 import { peekLines } from '../services/terminalText.js';
 import { defaultShell } from '../services/platform.js';
@@ -151,7 +149,7 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
         : mode === 'pi' ? piKey(target, sessionId)
         : claudeKey(target, sessionId);
       try {
-        return { lines: peekLines(app.deps.terminal.snapshot(sessionKey), 24) };
+        return { lines: peekLines(app.deps.terminal.snapshotTail(sessionKey, 96), 24) };
       } catch {
         return { lines: [] };
       }
@@ -257,25 +255,11 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
         ? { file: defaultShell(), args: ['-l', '-c', `claude --resume ${shellQuote(parkedEntry.providerSessionId)}`] }
         : agentSpawnSpec(mode, sessionId, target);
 
-      if (mode === 'claude' || mode === 'shell') {
-        try {
-          await installClaudeHooks(target);
-        } catch {
-          // hook install is best-effort; never block the terminal
-        }
-        try {
-          await installClaudeMcp(target);
-        } catch (err) {
-          app.deps.debugLog.log('mcp', `claude MCP registration failed for ${target}: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-      if (mode === 'opencode' || mode === 'shell') {
-        try {
-          await installOpencodePlugin(target);
-        } catch {
-          // best-effort; never block the terminal
-        }
-      }
+      const installed = agentSpawnInstallers(mode, target, (message, err) => {
+        app.deps.debugLog.log('mcp', `${message}: ${err instanceof Error ? err.message : String(err)}`);
+      });
+      // Coming back to a running tab shows it at once: its agent read these when it started.
+      if (app.deps.terminal.status(sessionKey).status !== 'running') await installed;
 
       const emitSessions = () => {
         const live = app.deps.terminal.liveSessions().filter((s) => s.path === target);
