@@ -254,6 +254,29 @@ describe('reprintHold after a resize: a very large chat', () => {
     expect(shell.wrote).toHaveLength(1);
   });
 
+  it('lets go even when every timer comes late (a hidden or very busy window)', () => {
+    const { term, wrote } = fake(100, 100);
+    const h = reprintHold(term);
+    h.resized();
+    h.write(ERASE + 'short');
+    for (let i = 0; i < 4; i++) {
+      vi.setSystemTime(Date.now() + 900); // the clock runs on while the timer waits its turn
+      vi.advanceTimersByTime(REPRINT_SETTLE_MS);
+    }
+    expect(wrote).toHaveLength(2);
+  });
+
+  it('a clear you typed while a reprint is held is not waited on', () => {
+    const { term, wrote } = fake(9_000, 9_000);
+    const h = reprintHold(term);
+    h.resized();
+    h.write(ERASE);
+    h.entered();
+    h.write(ERASE + '$ ');
+    vi.advanceTimersByTime(REPRINT_QUIET_MS);
+    expect(wrote).toHaveLength(2);
+  });
+
   it('a second erase starts the wait again', () => {
     const { term, wrote } = fake(9_000, 9_000);
     const h = reprintHold(term);

@@ -97,12 +97,12 @@ export function reprintHold(term: Terminal): ReprintHold {
     });
   };
 
-  /** Look again in `ms`; if that comes late, let the waiting output in first. */
-  const lookIn = (ms: number, then: () => void) => {
+  /** Look again in `ms`; if that comes late, let the waiting output in first (once: in a hidden window every timer is late). */
+  const lookIn = (ms: number, then: () => void, again = true) => {
     if (timer) clearTimeout(timer);
     const due = Date.now() + ms;
     timer = setTimeout(() => {
-      if (Date.now() - due > LATE_MS) lookIn(ms, then);
+      if (again && Date.now() - due > LATE_MS) lookIn(ms, then, false);
       else then();
     }, ms);
   };
@@ -142,6 +142,8 @@ export function reprintHold(term: Terminal): ReprintHold {
         erased = erases;
         erasedAt = windowAt = now;
         size = windowSize = 0;
+      } else if (erases) {
+        answersResize = false; // not the resize's: a `clear` typed meanwhile
       }
       kept.push(data);
       size += data.length;
