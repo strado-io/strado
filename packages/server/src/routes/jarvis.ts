@@ -9,6 +9,7 @@ import { cutUtf8 } from '../services/intercomContext.js';
 import { HUMAN } from '../services/intercomStore.js';
 import { NUDGE } from '../services/intercomPush.js';
 import { BODY_MAX, ContextItem, HUMAN_AGENT_ID, STRADO_SENDER_ID } from '../services/intercomSchema.js';
+import { launchFlagsFor } from '../services/launchFlags.js';
 import { createTabOps, keyOfRef, type CommandResult } from '../services/tabOps.js';
 import { assertHubRequest } from './appControl.js';
 import { ACTIONS } from '../services/actions.js';
@@ -75,6 +76,8 @@ const SpawnBody = z.object({
   prompt: z.string().min(1).max(8 * 1024).optional(),
   /** The spawnGuard pass of the agent that pressed the form's button; absent: the person did. */
   behalf: z.string().min(1).max(100).optional(),
+  /** An agent asked the window for this tab: it starts without the person's launch flags. */
+  byAgent: z.boolean().optional(),
 }).strict();
 
 const RunBody = z.object({
@@ -217,7 +220,7 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     const slot = by ? await app.deps.spawnGuard.admit(scopeId, by.executionId) : null;
     let spawned;
     try {
-      spawned = await ops.spawnTab(scopeId, b.mode, b.worktreePath);
+      spawned = await ops.spawnTab(scopeId, b.mode, b.worktreePath, by || b.byAgent ? '' : await launchFlagsFor(app.deps.homeStateDir, b.mode));
       slot?.commit(spawned.execution.executionId);
     } finally {
       slot?.release();

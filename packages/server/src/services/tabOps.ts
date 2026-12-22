@@ -70,13 +70,13 @@ export function createTabOps(app: FastifyInstance) {
     try { assertPathUnder(worktreePath, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]); } catch { throw invalid(); }
   }
 
-  async function spawnTab(scopeId: string, mode: AgentMode | 'shell', worktreePath: string): Promise<SpawnAgentTabResult> {
+  async function spawnTab(scopeId: string, mode: AgentMode | 'shell', worktreePath: string, flags = ''): Promise<SpawnAgentTabResult> {
     const r = await spawnAgentTab({
       terminal: app.deps.terminal,
       agents: app.deps.agents,
       bus: app.deps.bus,
       installers: () => agentSpawnInstallers(mode, worktreePath, (m, err) => app.deps.debugLog.log('mcp', `${m}: ${msg(err)}`)),
-    }, { wsId: scopeId, mode, worktreePath });
+    }, { wsId: scopeId, mode, worktreePath, flags });
     spawnedAt.set(r.key, Date.now());
     if (spawnedAt.size > 500) for (const [k, t] of spawnedAt) if (Date.now() - t > FRESH_SHELL_MS) spawnedAt.delete(k);
     return r;

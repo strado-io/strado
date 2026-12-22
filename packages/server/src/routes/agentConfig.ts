@@ -10,6 +10,7 @@ import { descriptors } from '../services/agentConfig/descriptors/claude.js';
 import { readSurfaces, writeSurface, writeFileGuarded, resolveWriteTarget } from '../services/agentConfig/engine.js';
 import { dirDriver } from '../services/agentConfig/formats/dir.js';
 import { resolveAllowedFile, resolveTarget, allowedFiles, type ResolveCtx } from '../services/agentConfig/targets.js';
+import { readLaunchFlags, saveLaunchFlags } from '../services/launchFlags.js';
 import { checkTools, type ToolStatus } from '../services/toolCheck.js';
 import { INSTALL_CHANNEL, type InstallEvent } from '../services/toolInstall.js';
 import type { AgentSummary, Scope } from '../services/agentConfig/types.js';
@@ -128,6 +129,18 @@ export async function registerAgentConfigRoutes(
       };
     });
     return { agents };
+  });
+
+  // Flags each agent's tabs start with (services/launchFlags.ts).
+  app.get<{ Querystring: { host?: string } }>('/api/agent-config/launch-flags', async (req) => {
+    if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url));
+    return { flags: await readLaunchFlags(app.deps.homeStateDir) };
+  });
+  app.put<{ Params: { agent: string }; Querystring: { host?: string } }>('/api/agent-config/launch-flags/:agent', async (req) => {
+    const agent = z.enum(['claude', 'codex', 'opencode', 'pi']).parse(req.params.agent);
+    const body = z.object({ flags: z.string() }).parse(req.body);
+    if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url), { method: 'PUT', body });
+    return { flags: await saveLaunchFlags(app.deps.homeStateDir, agent, body.flags) };
   });
 
   app.get<{ Params: { agent: string }; Querystring: { scope?: string; worktree?: string; host?: string } }>(

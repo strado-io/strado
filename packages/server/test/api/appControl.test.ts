@@ -373,3 +373,25 @@ describe('app control: app actions keep the agent rules', () => {
     expect(got).toHaveLength(1);
   });
 });
+
+describe('launch flags: on the person’s own tabs only', () => {
+  it('a tab the person opens starts with them; one an agent starts, by any road, does not', async () => {
+    const put = await app.inject({ method: 'PUT', url: '/api/agent-config/launch-flags/claude', payload: { flags: '--dangerously-skip-permissions' } });
+    expect(put.json().flags.claude).toBe('--dangerously-skip-permissions');
+    expect((await app.inject({ method: 'GET', url: '/api/agent-config/launch-flags' })).json().flags.claude).toBe('--dangerously-skip-permissions');
+    expect((await app.inject({ method: 'PUT', url: '/api/agent-config/launch-flags/claude', payload: { flags: '--print' } })).statusCode).toBe(400);
+
+    const started: string[] = [];
+    vi.spyOn(deps.terminal, 'ensure').mockImplementation(async (_key, _cwd, spec) => { started.push(spec?.args.at(-1) ?? 'claude'); return { status: 'running' } as never; });
+    const hub = (extra: Record<string, unknown>) => app.inject({
+      method: 'POST', url: '/api/w/default/jarvis/spawn', headers: { 'x-strado-hub-token': deps.hubToken },
+      payload: { mode: 'claude', worktreePath: repo, ...extra },
+    });
+    expect((await hub({})).statusCode).toBe(201);
+    const ex = (await deps.agents.list('default')).find((a) => a.live && a.sessionId === '1' && a.mode === 'claude')!;
+    expect((await hub({ byAgent: true })).statusCode).toBe(201);
+    expect((await hub({ behalf: deps.spawnGuard.pass('default', { executionId: ex.executionId!, agentId: ex.agentId }) })).statusCode).toBe(201);
+    expect((await spawn({ mode: 'claude' })).statusCode).toBeLessThan(300);
+    expect(started).toEqual(["claude '--dangerously-skip-permissions'", 'claude', 'claude', 'claude']);
+  });
+});

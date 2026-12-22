@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { assertPathUnder } from '../paths.js';
 import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
 import { agentSpawnInstallers, agentSpawnSpec, withAgentSpawnLock } from '../services/agentSpawn.js';
+import { launchFlagsFor } from '../services/launchFlags.js';
 import { probeOpencodeStandalone } from '../services/opencodeLaunch.js';
 import { claudeKey, codexKey, opencodeKey, piKey, runKey, sessionsPayload, shellKey } from '../services/terminalManager.js';
 import { peekLines } from '../services/terminalText.js';
@@ -251,9 +252,10 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       // No conversation id: it was parked before anything was typed, so
       // waking it is just a fresh Claude (the default spec).
       if (mode === 'opencode') await probeOpencodeStandalone();
+      const flags = await launchFlagsFor(app.deps.homeStateDir, mode);
       const spec = parkedEntry?.providerSessionId
-        ? { file: defaultShell(), args: ['-l', '-c', `claude --resume ${shellQuote(parkedEntry.providerSessionId)}`] }
-        : agentSpawnSpec(mode, sessionId, target);
+        ? { file: defaultShell(), args: ['-l', '-c', `claude${flags} --resume ${shellQuote(parkedEntry.providerSessionId)}`] }
+        : agentSpawnSpec(mode, sessionId, target, flags);
 
       const installed = agentSpawnInstallers(mode, target, (message, err) => {
         app.deps.debugLog.log('mcp', `${message}: ${err instanceof Error ? err.message : String(err)}`);

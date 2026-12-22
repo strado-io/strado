@@ -5,6 +5,7 @@
 // behind each group's Save button) through to `api.agentConfig.patch`.
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type AgentScope, type AgentSummary, type SurfaceValue } from '../../../api';
+import { LaunchFlagsCard } from './LaunchFlagsCard';
 import { WorkspaceContext } from '../../../contexts/WorkspaceContext';
 import type { Worktree } from '../../../types';
 import { widgetFor } from './surfaces';
@@ -425,6 +426,8 @@ export function AgentsSection() {
           </label>
         )}
       </div>
+
+      <LaunchFlagsCard host={host} />
 
       <div role="tablist" aria-label="Coding agent" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {agents.map((a) => (

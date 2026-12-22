@@ -10,6 +10,7 @@ vi.mock('../../../api', () => ({
   api: {
     agentConfig: {
       agents: vi.fn(), read: vi.fn(), patch: vi.fn(), raw: vi.fn(), saveRaw: vi.fn(), removeSkill: vi.fn(),
+      launchFlags: vi.fn(() => new Promise(() => {})), // its own tests: LaunchFlagsCard.test.tsx
     },
     runners: { list: vi.fn().mockResolvedValue({ runners: [] }) },
     worktrees: { list: vi.fn().mockResolvedValue([]) },

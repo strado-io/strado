@@ -44,7 +44,10 @@ export async function runAppAction({ action, args, confirm }: AppActionArgs, dep
         }
       }
     }
-    const run = await runPlan({ steps: plan.steps.map((s) => ({ ...s, needsConfirm: false })) }, deps.ports());
+    // A tab it opens starts without the person's launch flags ("skip all permissions").
+    const ports = deps.ports();
+    const server = { ...ports.server, spawn: (input: Parameters<typeof ports.server.spawn>[0]) => ports.server.spawn({ ...input, byAgent: true }) };
+    const run = await runPlan({ steps: plan.steps.map((s) => ({ ...s, needsConfirm: false })) }, { ...ports, server });
     const line = describeRun(plan, run, deps.context()).replace(/^Ran: /, '');
     // A window it opened: say what is in it, so the agent can fill the rest.
     if (run.ok && (call.action === 'nav.newFocus' || call.action === 'nav.newWorktree')) {

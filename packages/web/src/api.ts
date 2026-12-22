@@ -274,6 +274,8 @@ function agentQuery(opts: AgentReadOpts): string {
 }
 
 export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi';
+/** What each agent's tabs start with, as typed in Settings. */
+export type LaunchFlags = Record<AgentMode, string>;
 
 /** A named, cross-repo set of worktrees for one task. Members are sidebar pin ids. The sidebar shows the active one. */
 export type FocusTicket = { provider: TicketProviderId; key: string };
@@ -871,6 +873,9 @@ export const api = {
           (opts.host && opts.host !== 'local' ? `?host=${encodeURIComponent(opts.host)}` : ''),
         { method: 'PUT', body: JSON.stringify({ file, text }) },
       ),
+    launchFlags: (host?: string) => request<{ flags: LaunchFlags }>(`/api/agent-config/launch-flags${host && host !== 'local' ? `?host=${encodeURIComponent(host)}` : ''}`),
+    setLaunchFlags: (agent: AgentMode, flags: string, host?: string) =>
+      request<{ flags: LaunchFlags }>(`/api/agent-config/launch-flags/${agent}${host && host !== 'local' ? `?host=${encodeURIComponent(host)}` : ''}`, { method: 'PUT', body: JSON.stringify({ flags }) }),
     // Removes one skill directory at the given scope (moved into
     // `.backups` server-side, never destroyed — see dirDriver.remove).
     // Directory surfaces have no JSON key to PATCH, so this is a dedicated

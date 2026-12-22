@@ -25,7 +25,7 @@ export type JarvisHubPort = {
   closeLocal(tab: TabRef): void;
 };
 export type JarvisServerPort = {
-  spawn(input: { mode: Exclude<TabRef['mode'], 'browser'>; worktreePath: string; prompt?: string; behalf?: string }): Promise<{ tab: TabRef }>;
+  spawn(input: { mode: Exclude<TabRef['mode'], 'browser'>; worktreePath: string; prompt?: string; behalf?: string; byAgent?: boolean }): Promise<{ tab: TabRef }>;
   run(tab: TabRef, command: string): Promise<unknown>;
   interrupt(tab: TabRef): Promise<unknown>;
   close(tab: TabRef): Promise<unknown>;

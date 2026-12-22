@@ -40,17 +40,18 @@ export function codexConfigFlags(worktreePath: string): string {
 
 /** The command a harness tab runs. `handoff` prompts belong to the route (and
  * to the branch that deletes them), so this is the plain-launch form only.
- * `codexFlags` is the full `-c …` override string from `codexConfigFlags`. */
-export function agentLaunchCommand(mode: AgentMode, sessionId: string, codexFlags: string): string {
+ * `codexFlags` is the full `-c …` override string from `codexConfigFlags`;
+ * `flags` the person's own, from `launchFlagsFor` (quoted, with a leading space). */
+export function agentLaunchCommand(mode: AgentMode, sessionId: string, codexFlags: string, flags = ''): string {
   if (mode === 'codex') {
     return sessionId === '1'
-      ? `codex ${codexFlags} resume --last || codex ${codexFlags}`
-      : `codex ${codexFlags}`;
+      ? `codex ${codexFlags}${flags} resume --last || codex ${codexFlags}${flags}`
+      : `codex ${codexFlags}${flags}`;
   }
   if (mode === 'opencode') {
     // A private server per tab (see opencodeLaunch.ts), so MCP and plugins
     // get this tab's identity rather than the shared service's.
-    const oc = opencodeStandaloneKnown() ? 'opencode --standalone' : 'opencode';
+    const oc = `${opencodeStandaloneKnown() ? 'opencode --standalone' : 'opencode'}${flags}`;
     return sessionId === '1' ? `${oc} --continue || ${oc}` : oc;
   }
   if (mode === 'pi') {
@@ -58,10 +59,10 @@ export function agentLaunchCommand(mode: AgentMode, sessionId: string, codexFlag
     // by path, so every launch carries `-e`. Same primary-session rule.
     const piExtension = piExtensionPath();
     return sessionId === '1'
-      ? `pi -c -e "${piExtension}" || pi -e "${piExtension}"`
-      : `pi -e "${piExtension}"`;
+      ? `pi -c -e "${piExtension}"${flags} || pi -e "${piExtension}"${flags}`
+      : `pi -e "${piExtension}"${flags}`;
   }
-  return 'claude';
+  return `claude${flags}`;
 }
 
 // Start a login shell first, then let the bootstrap load the interactive
@@ -70,12 +71,12 @@ export function agentLaunchCommand(mode: AgentMode, sessionId: string, codexFlag
 // Sandboxes override the inner shell to bash.
 const SHELL_BOOTSTRAP = 'exec "$STRADO_SHELL_BOOTSTRAP"';
 
-/** The pty spec for a tab, or `undefined` for a bare `claude` — the terminal
+/** The pty spec for a tab, or `undefined` for a bare `claude` (no flags) — the terminal
  * manager's own default spec is what a Claude tab has always spawned. */
-export function agentSpawnSpec(mode: AgentMode | 'shell', sessionId: string, worktreePath: string): SpawnSpec | undefined {
+export function agentSpawnSpec(mode: AgentMode | 'shell', sessionId: string, worktreePath: string, flags = ''): SpawnSpec | undefined {
   if (mode === 'shell') return { file: defaultShell(), args: ['-l', '-c', SHELL_BOOTSTRAP] };
-  if (mode === 'claude') return undefined;
-  return { file: defaultShell(), args: ['-l', '-c', agentLaunchCommand(mode, sessionId, codexConfigFlags(worktreePath))] };
+  if (mode === 'claude' && !flags) return undefined;
+  return { file: defaultShell(), args: ['-l', '-c', agentLaunchCommand(mode, sessionId, mode === 'codex' ? codexConfigFlags(worktreePath) : '', flags)] };
 }
 
 /** The lowest free tab number for a (worktree, mode) pair — `max + 1`, never
@@ -133,6 +134,8 @@ export type SpawnAgentTabInput = {
   mode: AgentMode | 'shell';
   worktreePath: string;
   size?: { cols: number; rows: number };
+  /** The person's launch flags (`launchFlagsFor`). Left out when an agent opens the tab: "skip all permissions" is not its to pass on. */
+  flags?: string;
 };
 
 export type SpawnAgentTabResult = { key: string; sessionId: string; execution: Execution };
@@ -169,7 +172,7 @@ export async function spawnAgentTab(deps: SpawnAgentTabDeps, input: SpawnAgentTa
     if (input.mode === 'opencode') await probeOpencodeStandalone();
     const sessionId = nextSessionId(deps.terminal.liveSessions(), input.mode, input.worktreePath);
     const key = sessionKeyFor(input.mode, input.worktreePath, sessionId);
-    const spec = agentSpawnSpec(input.mode, sessionId, input.worktreePath);
+    const spec = agentSpawnSpec(input.mode, sessionId, input.worktreePath, input.flags);
 
     // Register before spawn so extraEnv reads this execution's credentials.
     const execution = await deps.agents.register({ key, cwd: input.worktreePath, scopeId: input.wsId });
