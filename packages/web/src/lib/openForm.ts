@@ -24,7 +24,8 @@ export type OpenForm = {
   /** Why it can't be sent yet, or null. */
   blocked: string | null;
   error?: string | null;
-  submit: () => void;
+  /** `behalf`: an agent pressed the button; goes with any agent the form starts, so the server counts it as that agent's. */
+  submit: (behalf?: string) => void;
   cancel: () => void;
 };
 
@@ -117,7 +118,7 @@ export async function runFormAction(action: string, args: Record<string, unknown
     case 'form.submit': {
       if (form.blocked) return { ok: false, text: `Can't ${form.action.toLowerCase()} yet: ${form.blocked}` };
       if (!confirm) return { ok: false, text: `Needs the user's OK first: ${form.action} in "${form.title}". If they already said to, repeat with confirm:true.` };
-      form.submit();
+      form.submit(typeof args.behalf === 'string' ? args.behalf : undefined);
       await new Promise((r) => setTimeout(r, 600));
       const now = openForm();
       return now?.error ? { ok: false, text: now.error } : { ok: true, text: `Pressed ${form.action}${now ? '; still working on it' : ''}` };

@@ -589,14 +589,25 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   // Esc or a slash command ends a Codex, OpenCode or Pi turn with no hook to
   // say so: a tab that stopped printing is at its prompt. Claude has its own
   // recovery (the idle_prompt Notification).
+  const SETTLE_EVERY_MS = 5_000;
+  const printing = new Set<string>();
   const settleTimer = setInterval(() => {
     deps.statusKeeper.tick();
     for (const [mode, store] of [['codex', deps.codexStatus], ['opencode', deps.opencodeStatus], ['pi', deps.piStatus]] as const) {
-      store.settleStale(WORKING_STALE_OUTPUT_MS, (p, id) => deps.ptyActivity.quiet(
-        id.startsWith('shell:') ? sessionKeyFor('shell', p, id.slice('shell:'.length)) : sessionKeyFor(mode, p, id),
-      ).output);
+      const keyOf = (p: string, id: string) => (id.startsWith('shell:') ? sessionKeyFor('shell', p, id.slice('shell:'.length)) : sessionKeyFor(mode, p, id));
+      store.settleStale(WORKING_STALE_OUTPUT_MS, (p, id) => deps.ptyActivity.quiet(keyOf(p, id)).output);
+      // Printing by itself, twice running: busy after all. Echoed typing and a
+      // single redraw (a resize) are not.
+      store.unsettle((p, id) => {
+        const key = keyOf(p, id);
+        const q = deps.ptyActivity.quiet(key);
+        if (q.output >= SETTLE_EVERY_MS || q.input < q.output + 2_000) { printing.delete(key); return false; }
+        if (!printing.has(key)) { printing.add(key); return false; }
+        printing.delete(key);
+        return true;
+      });
     }
-  }, 5_000);
+  }, SETTLE_EVERY_MS);
   settleTimer.unref();
 
   // FSWatchers keep the event loop alive; close them with the app and flush

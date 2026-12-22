@@ -348,6 +348,21 @@ describe('app control: app actions keep the agent rules', () => {
     expect((await listed()).find((a) => a.id === 'tab.open')!.args.mode).toContain('shell');
   });
 
+  it('an agent a submitted form starts is the caller’s child, under the agent_spawn limits', async () => {
+    const got = fakeWindow(() => ({ applied: true, result: { ok: true, text: 'Pressed Create' } }));
+    const start = (behalf?: unknown) => app.inject({ method: 'POST', url: '/api/w/default/jarvis/spawn', headers: { 'x-strado-hub-token': deps.hubToken }, payload: { mode: 'shell', worktreePath: repo, ...(behalf === undefined ? {} : { behalf }) } });
+    expect((await act('form.submit', { behalf: 'made-up' }, true)).json().ok).toBe(true);
+    const pass = (got[0] as { args: { args: { behalf: string } } }).args.args.behalf;
+    expect(pass).not.toBe('made-up');
+    const child = (await start(pass)).json().agent.executionId as string;
+    expect(deps.spawnGuard.isSpawned(child)).toBe(true);
+    expect(deps.spawnGuard.parentOf(child)).toBe(deps.agents.byToken(tok)!.executionId);
+    expect((await start(pass)).statusCode).toBe(403); // once
+    expect((await start('made-up')).statusCode).toBe(403);
+    const own = (await start()).json().agent.executionId as string; // the person pressed it
+    expect(deps.spawnGuard.isSpawned(own)).toBe(false);
+  });
+
   it('passes form actions to the window; a tab an agent opened cannot submit one', async () => {
     const got = fakeWindow(() => ({ applied: true, result: { ok: true, text: 'filled' } }));
     expect((await listed()).map((a) => a.id)).toEqual(expect.arrayContaining(['form.read', 'form.fill', 'form.submit', 'form.cancel']));

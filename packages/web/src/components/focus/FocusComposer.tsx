@@ -52,7 +52,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   seedPinIds?: string[];
   onCreate: (name: string, members: string[], ticket?: FocusTicket) => Promise<unknown> | void;
   /** After the Focus exists: start `mode` in that worktree with the task as its first prompt. */
-  onStartAgent?: (worktreePath: string, mode: AgentMode, prompt: string) => void;
+  onStartAgent?: (worktreePath: string, mode: AgentMode, prompt: string, behalf?: string) => void;
   onClose: () => void;
 }) {
   useRendererOverlay(true);
@@ -78,6 +78,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   const [error, setError] = useState<string | null>(null);
   const progress = useJobSteps(jobId);
   const box = useRef<HTMLTextAreaElement>(null);
+  const behalf = useRef<string | undefined>(undefined); // the agent that pressed Create, if one did
 
   const repo = repos.find((r) => r.id === repoId) ?? null;
   const firstLine = text.split('\n')[0]!.trim();
@@ -119,7 +120,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
     if (made) members.add(made.pinId);
     await onCreate(name, [...members], ticket ?? undefined);
     const target = made?.path ?? agentTarget()?.path;
-    if (agent && target) onStartAgent?.(target, agent, task);
+    if (agent && target) onStartAgent?.(target, agent, task, ...(behalf.current ? [behalf.current] : []));
     onClose();
   };
   useEffect(() => {
@@ -131,8 +132,9 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   }, [progress.done]);
   useEffect(() => { if (progress.error) setCreating(false); }, [progress.error]);
 
-  const submit = async () => {
+  const submit = async (by?: string) => {
     if (!canCreate) return;
+    behalf.current = by;
     setError(null);
     setCreating(true);
     try {
@@ -171,7 +173,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   // The same fields, for an agent filling this in (lib/openForm).
   const NO_AGENT = 'No agent'; const NO_PROJECT = 'No project'; const NEW = 'New worktree'; const MAIN = 'Main checkout';
   useOpenForm({
-    title: 'New focus', action: 'Create', error: error ?? progress.error ?? null, submit: () => void submit(), cancel: () => { if (!creating) onClose(); },
+    title: 'New focus', action: 'Create', error: error ?? progress.error ?? null, submit: (by) => void submit(by), cancel: () => { if (!creating) onClose(); },
     blocked: creating ? 'it is being created' : !name ? 'it needs a task or a ticket' : needsWorktree ? `pick a project or a worktree for ${agentInfo?.label}` : null,
     fields: [
       { name: 'Task', value: text, set: setText },

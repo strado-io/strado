@@ -177,9 +177,9 @@ describe('FocusComposer', () => {
       expect(onCreate).not.toHaveBeenCalled();
       expect((await run('form.submit')).text).toMatch(/confirm:true/);
       expect(onCreate).not.toHaveBeenCalled();
-      expect((await run('form.submit', {}, true)).ok).toBe(true);
+      expect((await run('form.submit', { behalf: 'pass-1' }, true)).ok).toBe(true);
       expect(onCreate).toHaveBeenCalledWith('Fix login', ['local:/r1/a'], undefined);
-      expect(onStartAgent).toHaveBeenCalledWith('/r1/a', 'codex', 'Fix login');
+      expect(onStartAgent).toHaveBeenCalledWith('/r1/a', 'codex', 'Fix login', 'pass-1');
     });
 
     it('a wrong choice or field says what there is; submit says what is missing; cancel closes', async () => {

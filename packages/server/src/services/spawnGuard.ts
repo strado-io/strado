@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '../errors.js';
@@ -49,9 +50,17 @@ export type SpawnGuard = {
   /** Was this execution opened by agent_spawn? Such a tab may not spawn or
    * type into other shells. */
   isSpawned(executionId: string): boolean;
+  /** One-use pass for a tab the window opens because this agent pressed a form's button:
+   * the window hands it back when it starts the tab, minutes later for a new worktree. */
+  pass(scopeId: string, by: { executionId: string; agentId: string }): string;
+  /** Who a pass was for; null when unknown, used or too old. */
+  redeem(scopeId: string, pass: string): { executionId: string; agentId: string } | null;
   /** The execution that spawned this one through agent_spawn, or null. */
   parentOf(executionId: string): string | null;
 };
+
+/** A new worktree's install steps can take a while before its agent starts. */
+const PASS_TTL_MS = 30 * 60_000;
 
 type Pending<T> = { hash: string; at: number; done: boolean; response?: T; waiters: ((r: T | null) => void)[] };
 
@@ -68,6 +77,7 @@ export function createSpawnGuard(deps: SpawnGuardDeps): SpawnGuard {
   const attempts = new Map<string, number[]>();      // caller executionId → timestamps
   const reserved = new Map<string, number>();         // scopeId → in-flight spawns
   const idem = new Map<string, Pending<unknown>>();
+  const passes = new Map<string, { scopeId: string; at: number; by: { executionId: string; agentId: string } }>();
 
   if (deps.file) {
     try {
@@ -175,6 +185,18 @@ export function createSpawnGuard(deps: SpawnGuardDeps): SpawnGuard {
         },
         release,
       };
+    },
+    pass(scopeId, by) {
+      for (const [id, p] of passes) if (now() - p.at > PASS_TTL_MS) passes.delete(id);
+      const id = randomUUID();
+      passes.set(id, { scopeId, at: now(), by });
+      return id;
+    },
+    redeem(scopeId, id) {
+      const p = passes.get(id);
+      if (!p || p.scopeId !== scopeId) return null;
+      passes.delete(id);
+      return now() - p.at > PASS_TTL_MS ? null : p.by;
     },
     isSpawned(executionId) {
       return parents.has(executionId);

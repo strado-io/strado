@@ -135,4 +135,22 @@ describe('createAgentStatusStore', () => {
     expect(store.get('/wt/a')).toBe('idle');
     expect(store.finishedAt('/wt/a', '1')).toBe(2000);
   });
+
+  it('idle by silence is a guess: it goes back to working when the tab turns out busy, and is saved as working', () => {
+    const store = createAgentStatusStore(createEventBus(), 'codexStatus', () => 100_000);
+    store.restore('/w', '1', 'working', null);
+    store.set('/w', 'idle', '2');
+    store.settleStale(-1, () => 21_000);
+    expect(store.settled('/w', '1')).toBe(true);
+    expect(store.sessions('/w')).toEqual({ 1: 'idle', 2: 'idle' });
+    expect(store.entries().find((e) => e.session === '1')!.status).toBe('working');
+    store.unsettle(() => false);
+    expect(store.sessions('/w')['1']).toBe('idle');
+    store.unsettle(() => true);
+    expect(store.sessions('/w')).toEqual({ 1: 'working', 2: 'idle' }); // 2 said it was idle
+    expect(store.settled('/w', '1')).toBe(false);
+    store.set('/w', 'idle', '1');
+    store.unsettle(() => true);
+    expect(store.sessions('/w')['1']).toBe('idle');
+  });
 });

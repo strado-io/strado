@@ -186,8 +186,8 @@ export function SidebarBody({
   // its tab opened — a new worktree may take a moment to be listed.
   const worktreesRef = useRef(worktrees);
   worktreesRef.current = worktrees;
-  const startAgent = (worktreePath: string, mode: AgentMode, prompt: string) => {
-    void createJarvisServerPort(wsId).spawn({ mode, worktreePath, ...(prompt ? { prompt } : {}) })
+  const startAgent = (worktreePath: string, mode: AgentMode, prompt: string, behalf?: string) => {
+    void createJarvisServerPort(wsId).spawn({ mode, worktreePath, ...(prompt ? { prompt } : {}), ...(behalf ? { behalf } : {}) })
       .then(async ({ tab }) => {
         for (let i = 0; i < 20; i++) {
           const w = worktreesRef.current.find((x) => x.path === worktreePath);

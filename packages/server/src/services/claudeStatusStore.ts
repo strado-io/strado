@@ -27,6 +27,10 @@ export type ClaudeStatusStore = {
    * prompt (Esc, a slash command: no hook says so) → idle, not "finished".
    * `quiet`: ms since that session's tab last printed. */
   settleStale(quietMs: number, quiet: (path: string, sessionId: string) => number): void;
+  /** Idle only because it went quiet, not because it said so. */
+  settled(path: string, sessionId: string): boolean;
+  /** Settled ones that turn out to be busy (an approval was answered: no hook says so) → working. */
+  unsettle(busy: (path: string, sessionId: string) => boolean): void;
 };
 
 // One store per agent kind; `field` names the property carried on
@@ -43,6 +47,7 @@ export function createAgentStatusStore(
   const finished = new Map<string, number>(); // path\0session → when its last turn ended
   const workingSince = new Map<string, number>();
   const restored = new Set<string>();
+  const settled = new Set<string>();
   const k = (path: string, sessionId: string) => `${path}\0${sessionId}`;
 
   function aggregate(sessions: Map<string, ClaudeStatus> | undefined): ClaudeStatus {
@@ -72,6 +77,7 @@ export function createAgentStatusStore(
       const sessions = map.get(path) ?? new Map<string, ClaudeStatus>();
       const before = sessions.get(sessionId);
       restored.delete(k(path, sessionId));
+      settled.delete(k(path, sessionId));
       if (status === 'idle' && (opts.finished ?? (before === 'working' || before === 'waiting'))) finished.set(k(path, sessionId), now());
       if (status === 'working') workingSince.set(k(path, sessionId), now()); else workingSince.delete(k(path, sessionId));
       sessions.set(sessionId, status);
@@ -96,7 +102,8 @@ export function createAgentStatusStore(
     },
     entries() {
       return [...map].flatMap(([path, sessions]) => [...sessions].map(([session, status]) => ({
-        path, session, status, finishedAt: finished.get(k(path, session)) ?? null,
+        // A guess is not worth saving: it is worked out again after a restart.
+        path, session, status: settled.has(k(path, session)) ? 'working' as const : status, finishedAt: finished.get(k(path, session)) ?? null,
       })));
     },
     restore(path, sessionId, status, at) {
@@ -118,6 +125,23 @@ export function createAgentStatusStore(
           if (st !== 'working' || now() - (workingSince.get(k(path, id)) ?? 0) < quietMs || quiet(path, id) < quietMs) continue;
           sessions.set(id, 'idle');
           workingSince.delete(k(path, id));
+          settled.add(k(path, id));
+          changed = true;
+        }
+        if (changed) emit(path);
+      }
+    },
+    settled(path, sessionId) {
+      return settled.has(k(path, sessionId));
+    },
+    unsettle(busy) {
+      for (const [path, sessions] of map) {
+        let changed = false;
+        for (const id of sessions.keys()) {
+          if (!settled.has(k(path, id)) || !busy(path, id)) continue;
+          settled.delete(k(path, id));
+          sessions.set(id, 'working');
+          workingSince.set(k(path, id), now());
           changed = true;
         }
         if (changed) emit(path);
@@ -127,6 +151,7 @@ export function createAgentStatusStore(
       finished.delete(k(path, sessionId));
       workingSince.delete(k(path, sessionId));
       restored.delete(k(path, sessionId));
+      settled.delete(k(path, sessionId));
       const sessions = map.get(path);
       if (!sessions?.delete(sessionId)) return;
       emit(path);
@@ -134,10 +159,11 @@ export function createAgentStatusStore(
     clear(path, sessionId) {
       const sessions = map.get(path) ?? new Map<string, ClaudeStatus>();
       if (sessionId === undefined) {
-        for (const id of sessions.keys()) sessions.set(id, 'idle');
+        for (const id of sessions.keys()) { sessions.set(id, 'idle'); settled.delete(k(path, id)); }
         if (sessions.size === 0) sessions.set('1', 'idle');
       } else {
         sessions.set(sessionId, 'idle');
+        settled.delete(k(path, sessionId));
       }
       map.set(path, sessions);
       emit(path);

@@ -318,6 +318,8 @@ export async function registerAppControlRoutes(app: FastifyInstance): Promise<vo
     if (b.action === 'tab.open' && args.prompt != null && args.prompt !== '') {
       throw new AppError('VALIDATION', 'tab.open takes no prompt from an agent; open the tab with agent_spawn and its prompt');
     }
+    // Whatever the form starts is this caller's child too (never the caller's own word for it).
+    if (b.action === 'form.submit') args.behalf = app.deps.spawnGuard.pass(ex.scopeId, { executionId: ex.executionId, agentId: ex.agentId });
     const spawn = b.action === 'tab.open' ? await app.deps.spawnGuard.admit(ex.scopeId, ex.executionId) : null;
     let r;
     try {
