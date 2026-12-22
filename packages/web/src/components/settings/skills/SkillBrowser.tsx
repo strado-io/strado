@@ -1,12 +1,13 @@
 import { memo, useDeferredValue, useMemo } from 'react';
-import type { Skill, SkillsList } from '../../../apiSkills';
+import type { Skill, SkillAgent, SkillsList } from '../../../apiSkills';
+import { AgentIcons } from '../AgentIcon';
 import { FIELD, H3, Note, RING, SECONDARY } from './SkillBits';
 import { agentsWith, draftKey, isOwn, skillDrafts, SOURCES, sourceText, type SkillWhere } from './skillUi';
 
 export type SkillFilters = { text: string; agent: string; source: string };
 export const NO_FILTERS: SkillFilters = { text: '', agent: '', source: '' };
 
-const Row = memo(function Row({ skill, agents, unsaved, onOpen }: { skill: Skill; agents: string; unsaved: boolean; onOpen: (s: Skill) => void }) {
+const Row = memo(function Row({ skill, agents, unsaved, onOpen }: { skill: Skill; agents: SkillAgent[]; unsaved: boolean; onOpen: (s: Skill) => void }) {
   return (
     // Rows out of view cost no layout, which is what keeps a list of hundreds quick to filter.
     <li style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 60px' }}>
@@ -20,7 +21,7 @@ const Row = memo(function Row({ skill, agents, unsaved, onOpen }: { skill: Skill
         </span>
         <span className="min-w-0 shrink-0 text-xs sm:w-44 sm:text-right">
           <span className="block truncate text-zinc-400">{sourceText(skill)}</span>
-          <span className="block truncate text-zinc-500">{agents || 'No agent uses it'}</span>
+          {agents.length ? <AgentIcons agents={agents} className="mt-1 sm:justify-end" /> : <span className="block truncate text-zinc-500">No agent uses it</span>}
         </span>
       </button>
     </li>
@@ -34,7 +35,7 @@ export function SkillBrowser({ list, where, filters, onFilters, onOpen, onNew }:
   const entries = useMemo(() => {
     const rank = new Map(SOURCES.map((s, i) => [s.id, i]));
     return list.skills
-      .map((skill) => ({ skill, find: `${skill.name}\n${skill.description}`.toLowerCase(), agents: agentsWith(skill, list.agents).join(', ') }))
+      .map((skill) => ({ skill, find: `${skill.name}\n${skill.description}`.toLowerCase(), agents: agentsWith(skill, list.agents) }))
       .sort((a, b) => rank.get(a.skill.source)! - rank.get(b.skill.source)! || a.skill.name.localeCompare(b.skill.name));
   }, [list]);
   const has = (s: Skill, agent: string) => s.agents.some((u) => u.id === agent && u.on);

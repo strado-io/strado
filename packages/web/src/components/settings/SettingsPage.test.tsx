@@ -37,8 +37,11 @@ describe('SettingsPage', () => {
 
   it('filters navigation by feature keywords without changing the current section', () => {
     render(<SettingsPage onClose={() => {}} />);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search settings' }), { target: { value: 'mcp' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search settings' }), { target: { value: 'launch flags' } });
     expect(screen.getByRole('button', { name: 'Coding agents' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search settings' }), { target: { value: 'mcp' } });
+    expect(screen.getByRole('button', { name: 'Skills' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Coding agents' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Appearance' })).not.toBeInTheDocument();
     expect(screen.getByTestId('settings-pane')).toHaveAttribute('data-section', 'profile');
     fireEvent.change(screen.getByRole('textbox', { name: 'Search settings' }), { target: { value: 'no-such-setting' } });

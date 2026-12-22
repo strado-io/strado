@@ -197,8 +197,8 @@ describe('AgentsSection', () => {
     vi.mocked(api.agentConfig.read).mockResolvedValue({
       agent: 'claude', scope: 'project',
       surfaces: [
-        { id: 'mcp', label: 'MCP servers', group: 'MCP', kind: 'mcp-list',
-          readOnly: false, value: [], source: 'set',
+        { id: 'mcp', label: 'MCP servers', group: 'MCP', kind: 'kv',
+          readOnly: false, value: {}, source: 'set',
           file: '/wt/project/.mcp.json', exists: true },
         { id: 'mcp-approved', label: 'Approved for this project', group: 'MCP', kind: 'kv',
           readOnly: false, value: {}, source: 'set',
@@ -323,22 +323,31 @@ describe('AgentsSection', () => {
     const mcpSurface = {
       id: 'mcp', label: 'MCP servers', group: 'MCP', kind: 'mcp-list',
       readOnly: false, value: { figma: { url: 'http://x' } }, source: 'set',
-      file: '/home/u/.claude.json', exists: true,
+      file: '/wt/project/.mcp.json', exists: true,
     };
+    vi.mocked(api.worktrees.list).mockResolvedValue([{ path: '/wt/project' }] as never);
     vi.mocked(api.agentConfig.read).mockResolvedValue({
-      agent: 'claude', scope: 'global', surfaces: [mcpSurface] as never,
+      agent: 'claude', scope: 'project', surfaces: [mcpSurface] as never,
     });
     vi.mocked(api.agentConfig.patch).mockResolvedValue({
-      agent: 'claude', scope: 'global', surfaces: [{ ...mcpSurface, value: undefined, source: 'unset' }] as never,
+      agent: 'claude', scope: 'project', surfaces: [{ ...mcpSurface, value: undefined, source: 'unset' }] as never,
     });
-    render(<AgentsSection />);
+    render(
+      <WorkspaceContext.Provider value={{ workspace, allWorkspaces: [workspace], refresh: vi.fn(), switchTo: vi.fn() }}>
+        <AgentsSection />
+      </WorkspaceContext.Provider>,
+    );
+    await screen.findByRole('tab', { name: /Claude/ });
+    // Servers for every project are on the Skills page; this project's own file is edited here.
+    await userEvent.selectOptions(screen.getByLabelText('Scope'), 'project');
+    await userEvent.selectOptions(await screen.findByLabelText('Worktree'), '/wt/project');
     await userEvent.click(await screen.findByLabelText('Remove figma'));
     // Removing the only server sends `undefined` (not `{}`) so the write
     // path's `jsonDriver.remove` deletes the `mcpServers` key entirely
     // rather than leaving an explicitly-empty object behind.
     expect(api.agentConfig.patch).toHaveBeenCalledWith(
       'claude',
-      { surfaceId: 'mcp', scope: 'global', worktree: undefined, value: undefined },
+      { surfaceId: 'mcp', scope: 'project', worktree: '/wt/project', value: undefined },
       'local',
     );
     // Adopted the server's response: the removed server is gone from the DOM.
@@ -612,5 +621,31 @@ describe('AgentsSection', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.getByDisplayValue('{"typed":1}')).toBeInTheDocument();
     expect(screen.queryByText('disk full')).not.toBeInTheDocument();
+  });
+
+  it('leaves skills and MCP servers to the Skills page, but keeps a project’s own servers and a broken file', async () => {
+    const of = (id: string, kind: string, group: string, extra = {}) => ({ ...surfaces[0], id, label: id, kind, group, value: kind === 'mcp-list' ? {} : [], ...extra });
+    const nav = async () => within(await screen.findByRole('navigation', { name: 'Agent settings categories' })).getAllByRole('button').map((b) => b.textContent);
+    const show = (list: unknown[]) => vi.mocked(api.agentConfig.read).mockResolvedValue({ agent: 'claude', scope: 'global', surfaces: list as never });
+    const open = vi.fn();
+    show([of('mcp', 'mcp-list', 'MCP'), of('skills', 'skill-list', 'Skills'), of('hooks', 'hook-list', 'Hooks', { value: {} })]);
+    const first = render(<AgentsSection onOpenSkills={open} />);
+    expect(await nav()).toEqual(['Hooks']);
+    fireEvent.click(screen.getByRole('button', { name: 'Settings → Skills' }));
+    expect(open).toHaveBeenCalled();
+    first.unmount();
+
+    show([of('mcp', 'mcp-list', 'MCP', { error: 'bad JSON' }), of('hooks', 'hook-list', 'Hooks', { value: {} })]);
+    const second = render(<AgentsSection />);
+    expect(await nav()).toEqual(['MCP', 'Hooks']);
+    second.unmount();
+
+    vi.mocked(api.worktrees.list).mockResolvedValue([{ path: '/w/a', meta: { title: 'a' } }] as never);
+    show([of('mcp', 'mcp-list', 'MCP'), of('skills', 'skill-list', 'Skills')]);
+    render(<WorkspaceContext.Provider value={{ workspace } as never}><AgentsSection /></WorkspaceContext.Provider>);
+    await waitFor(() => expect((screen.getByRole('option', { name: 'Project' }) as HTMLOptionElement).disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText('Scope'), { target: { value: 'project' } });
+    fireEvent.change(await screen.findByLabelText('Worktree'), { target: { value: '/w/a' } });
+    await waitFor(async () => expect(await nav()).toEqual(['MCP']));
   });
 });

@@ -4,7 +4,8 @@
 // surfaces, committed immediately) and `onStage` (scalar surfaces, batched
 // behind each group's Save button) through to `api.agentConfig.patch`.
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type AgentScope, type AgentSummary, type SurfaceValue } from '../../../api';
+import { api, type AgentMode, type AgentScope, type AgentSummary, type SurfaceValue } from '../../../api';
+import { AgentIcon } from '../AgentIcon';
 import { LaunchFlagsCard } from './LaunchFlagsCard';
 import { WorkspaceContext } from '../../../contexts/WorkspaceContext';
 import type { Worktree } from '../../../types';
@@ -20,6 +21,8 @@ import { widgetFor } from './surfaces';
 function isSelectable(agent: AgentSummary): boolean {
   return agent.installed && agent.supported;
 }
+
+const isMode = (id: string): id is AgentMode => ['claude', 'codex', 'opencode', 'pi', 'antigravity'].includes(id);
 
 function disabledReason(agent: AgentSummary): string | null {
   if (isSelectable(agent)) return null;
@@ -73,7 +76,13 @@ const GROUP_HELP: Record<string, string> = {
   Instructions: 'Give your agent persistent guidance for its work.',
 };
 
-export function AgentsSection() {
+// Settings → Skills has these, for every agent. Two things stay here: a
+// project's own .mcp.json, locked there because the whole project shares it,
+// and a file that can't be read, which is repaired here.
+const onSkillsPage = (s: SurfaceValue, scope: AgentScope) =>
+  !s.error && (s.kind === 'skill-list' || (s.kind === 'mcp-list' && scope === 'global'));
+
+export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = {}) {
   const workspace = useContext(WorkspaceContext);
 
   const [category, setCategory] = useState<string | null>(null);
@@ -225,12 +234,13 @@ export function AgentsSection() {
     if (state.status !== 'ready') return [];
     const byGroup = new Map<string, SurfaceValue[]>();
     for (const s of state.surfaces) {
+      if (onSkillsPage(s, scope)) continue;
       const list = byGroup.get(s.group) ?? [];
       list.push(s);
       byGroup.set(s.group, list);
     }
     return [...byGroup.entries()];
-  }, [state]);
+  }, [state, scope]);
 
   const selectedCategory = groups.some(([name]) => name === category) ? category : groups[0]?.[0];
 
@@ -367,7 +377,10 @@ export function AgentsSection() {
       <div>
         <h2 className="text-xl font-semibold tracking-tight text-zinc-100">Coding agents</h2>
         <p className="text-xs text-zinc-500">
-          Manage MCP servers, skills, plugins and permissions for each coding agent.
+          How each coding agent is set up. Its skills and MCP servers are in{' '}
+          {onOpenSkills
+            ? <button type="button" onClick={onOpenSkills} className="rounded text-zinc-300 underline underline-offset-2 hover:text-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500">Settings → Skills</button>
+            : 'Settings → Skills'}.
         </p>
       </div>
 
@@ -445,7 +458,7 @@ export function AgentsSection() {
                 : 'border-zinc-800 bg-zinc-900/30 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
             } disabled:cursor-not-allowed`}
           >
-            <span className="block truncate font-medium">{a.label}</span>
+            <span className="flex items-center gap-2 font-medium">{isMode(a.id) && <AgentIcon id={a.id} />}<span className="truncate">{a.label}</span></span>
             <span className={`mt-1 block text-[10px] ${isSelectable(a) ? 'text-sky-400' : 'text-zinc-500'}`}>
               {isSelectable(a) ? 'Available' : a.installed ? 'Not supported yet' : 'Not installed'}
             </span>

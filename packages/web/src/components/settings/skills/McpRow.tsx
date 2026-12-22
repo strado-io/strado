@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import type { McpAgent, McpAgentId, McpAgentUse, McpServer, McpSettings } from '../../../apiMcp';
+import { AgentIcon } from '../AgentIcon';
 import { Ask, Note, SECONDARY, SkillSwitch, RING } from './SkillBits';
 import { andList, useSkillEscape } from './skillUi';
 
@@ -84,7 +85,7 @@ export function McpRow({ server, agents, said, busy, onSwitch, onEdit, onRemove 
             <div key={u.id} className="min-w-0">
               <div className="flex items-center gap-2">
                 <SkillSwitch label={`${server.name} in ${label(u.id)}`} checked={u.state === 'on'} disabled={!!server.locked || !!u.fixed || !!missing} busy={busy(u.id)} describedBy={why ? id : undefined} onChange={() => flip(u)} />
-                <span className="text-xs text-zinc-300">{label(u.id)}</span>
+                <AgentIcon id={u.id} name={label(u.id)} />
                 <span className="text-[11px] text-zinc-500">{word}</span>
               </div>
               {why && <p id={id} role={said[u.id]?.bad ? 'alert' : undefined} className={`mt-1 break-words text-[11px] ${said[u.id]?.bad ? 'text-red-500' : 'text-zinc-500'}`}>{why}</p>}
@@ -120,7 +121,7 @@ export function McpRow({ server, agents, said, busy, onSwitch, onEdit, onRemove 
                 <div className="flex flex-wrap gap-x-4 gap-y-1">
                   {changeable.map((u) => (
                     <label key={u.id} className="flex items-center gap-1.5">
-                      <input type="checkbox" className="accent-sky-500" checked={from.includes(u.id)} onChange={(e) => setFrom(e.target.checked ? [...from, u.id] : from.filter((x) => x !== u.id))} />{label(u.id)}
+                      <input type="checkbox" className="accent-sky-500" checked={from.includes(u.id)} onChange={(e) => setFrom(e.target.checked ? [...from, u.id] : from.filter((x) => x !== u.id))} /><AgentIcon id={u.id} />{label(u.id)}
                     </label>
                   ))}
                 </div>

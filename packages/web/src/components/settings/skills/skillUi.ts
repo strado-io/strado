@@ -20,9 +20,9 @@ export function sourceText(s: Skill): string {
   return s.from ? `${label}: ${s.from}` : label;
 }
 
-/** The installed agents that have it, by name. */
-export const agentsWith = (s: Skill, agents: SkillAgent[]): string[] =>
-  agents.filter((a) => a.installed && s.agents.some((u) => u.id === a.id && u.on)).map((a) => a.label);
+/** The installed agents that have it. */
+export const agentsWith = (s: Skill, agents: SkillAgent[]): SkillAgent[] =>
+  agents.filter((a) => a.installed && s.agents.some((u) => u.id === a.id && u.on));
 export const andList = (names: string[]): string =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 

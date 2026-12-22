@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AgentPlugin } from '../../../apiSkills';
+import { AgentIcon } from '../AgentIcon';
 import { AGENTS, agentLabel, chosen, Extras, Pick, shortPath } from './HooksTab';
 
 export type PluginsTabProps = { host: string; worktree?: string };
@@ -59,7 +60,7 @@ function Plugins({ plugins, filter, onFilter }: { plugins: AgentPlugin[]; filter
       <Pick label="Agent" any="Any agent" value={agent} onChange={onFilter} options={groups.map((g) => ({ id: g.id, label: g.label, count: g.items.length }))} />
       {groups.filter((g) => g.items.length > 0 && (!agent || g.id === agent)).map((g) => (
         <section key={g.id} aria-label={agentLabel(g.id)} className="min-w-0">
-          <h3 className="text-sm font-medium text-zinc-300">{g.label} <span className="font-normal text-zinc-500">({g.items.length})</span></h3>
+          <h3 className="flex items-center gap-2 text-sm font-medium text-zinc-300"><AgentIcon id={g.id} />{g.label} <span className="font-normal text-zinc-500">({g.items.length})</span></h3>
           <ul className="mt-2 flex flex-col divide-y divide-zinc-800 overflow-hidden rounded-lg border border-zinc-800">
             {g.items.map((p) => <PluginRow key={p.id} plugin={p} />)}
           </ul>

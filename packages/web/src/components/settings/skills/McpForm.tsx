@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { mcpApi, type McpAgentUse, type McpAgentId, type McpAgent, type McpResult, type McpServer } from '../../../apiMcp';
 import { useOpenForm } from '../../../lib/openForm';
+import { AgentIcon } from '../AgentIcon';
 import { Ask, BackButton, FIELD, Note, PRIMARY, SECONDARY, RING } from './SkillBits';
 import { andList, say, useSkillEscape, type SkillWhere } from './skillUi';
 import { draftOf, draftProblem, emptyDraft, field, mcpNameProblem, pair, readPasted, settingsOf, splitCommand, words, type Field, type McpDraft, type NamedField, type Pasted } from './mcpDraft';
@@ -262,7 +263,7 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
               <p className={HELP}>These agents have their own settings for it, which stay as they are unless you tick them.</p>
               {others.map((u) => (
                 <label key={u.id} className="flex items-center gap-2 text-sm text-zinc-300">
-                  <input type="checkbox" checked={also.includes(u.id)} onChange={(e) => setAlso(e.target.checked ? [...also, u.id] : also.filter((x) => x !== u.id))} className="accent-sky-500" />Use these settings in {label(u.id)} too
+                  <input type="checkbox" checked={also.includes(u.id)} onChange={(e) => setAlso(e.target.checked ? [...also, u.id] : also.filter((x) => x !== u.id))} className="accent-sky-500" /><AgentIcon id={u.id} />Use these settings in {label(u.id)} too
                 </label>
               ))}
             </fieldset>
@@ -273,7 +274,7 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
                 {installed.map((a) => (
                   <label key={a.id} className={`flex items-center gap-2 text-sm ${a.problem ? 'text-zinc-500' : 'text-zinc-300'}`} title={a.problem}>
                     <input type="checkbox" disabled={!!a.problem} checked={d.agents.includes(a.id)} className="accent-sky-500"
-                      onChange={(e) => set({ agents: e.target.checked ? [...d.agents, a.id] : d.agents.filter((x) => x !== a.id) })} />{a.label}
+                      onChange={(e) => set({ agents: e.target.checked ? [...d.agents, a.id] : d.agents.filter((x) => x !== a.id) })} /><AgentIcon id={a.id} />{a.label}
                   </label>
                 ))}
               </div>

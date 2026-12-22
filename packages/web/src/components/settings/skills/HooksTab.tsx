@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { extrasApi, type AgentHook, type ExtrasList, type SkillAgentId } from '../../../apiSkills';
+import { AgentIcon } from '../AgentIcon';
 import { CopyButton, FIELD, Note, RING, SECONDARY } from './SkillBits';
 import { errorCode, say, whereKey } from './skillUi';
 
@@ -114,8 +115,8 @@ function HookRow({ row: { first: h, limits, files, events } }: { row: Row }) {
             </span>
           </span>
           <span className="min-w-0 shrink-0 pl-5 text-xs sm:w-44 sm:pl-0 sm:text-right">
-            <span className="block truncate text-zinc-400">{agentLabel(h.agent)}</span>
-            <span className="block truncate text-zinc-500">{ownerText(h)}</span>
+            <span className="flex sm:justify-end"><AgentIcon id={h.agent} name={agentLabel(h.agent)} /></span>
+            <span className="mt-1 block truncate text-zinc-500">{ownerText(h)}</span>
           </span>
         </summary>
         <dl className="flex min-w-0 flex-col gap-2 border-t border-zinc-800 bg-zinc-900/40 px-4 py-3 text-xs">

@@ -206,7 +206,7 @@ export function SettingsPage({
 
   const query = search.trim().toLowerCase();
   const keywords: Partial<Record<SettingsSection, string>> = {
-    agents: 'mcp skills plugins permissions hooks models coding agents',
+    agents: 'launch flags plugins permissions hooks models instructions coding agents',
     skills: 'mcp servers hooks plugins slash commands coding agents claude codex opencode pi',
     integrations: 'github gitlab jira linear connections',
     appearance: 'theme font colors',
@@ -314,7 +314,7 @@ export function SettingsPage({
             {active === 'appearance' && <AppearanceSection />}
             {active === 'workspaces' && <WorkspaceManagementSection />}
             {active === 'projects' && (projects ? <ProjectsSection {...projects} initial={project} /> : <p className="text-sm text-zinc-500">No workspace open.</p>)}
-            {active === 'agents' && <AgentsSection />}
+            {active === 'agents' && <AgentsSection onOpenSkills={() => setActive('skills')} />}
             {active === 'skills' && <SkillsSection />}
             {active === 'editor' && <EditorSection />}
             {active === 'languageServers' && <LanguageServersSection install={lspInstall} />}

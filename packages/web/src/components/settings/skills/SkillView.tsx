@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { skillsApi, type Skill, type SkillAgent, type SkillAgentId } from '../../../apiSkills';
+import { AgentIcon } from '../AgentIcon';
 import { Ask, BackButton, CopyButton, H3, Note, PRIMARY, RING, SECONDARY, SkillSwitch } from './SkillBits';
 import { agentsWith, andList, draftKey, errorCode, say, skillDrafts, sourceText, useSkillEscape, type SkillWhere } from './skillUi';
 
@@ -151,7 +152,7 @@ export function SkillView({ skill, agents, where, moved, created, onChanged, onR
   useEffect(() => { if (!ask) { refocus.current?.current?.focus(); refocus.current = null; } }, [ask]);
   useSkillEscape(root, () => (ask ? keep() : leave()));
 
-  const losing = agentsWith(skill, agents);
+  const losing = agentsWith(skill, agents).map((a) => a.label);
   const uses = agents.flatMap((a) => { const use = skill.agents.find((u) => u.id === a.id); return use ? [{ ...a, use }] : []; });
   return (
     <div ref={root} className="flex min-w-0 flex-col gap-6">
@@ -178,6 +179,7 @@ export function SkillView({ skill, agents, where, moved, created, onChanged, onR
         <div className="mt-2 flex flex-col divide-y divide-zinc-800 rounded-lg border border-zinc-800">
           {uses.map(({ id, label, installed, use }) => (
             <div key={id} role="group" aria-label={label} className="flex min-w-0 items-start gap-3 px-4 py-3">
+              <AgentIcon id={id} />
               <div className="min-w-0 flex-1 text-xs text-zinc-500">
                 <p className={`text-sm ${installed ? 'text-zinc-200' : 'text-zinc-500'}`}>{label}</p>
                 {!installed ? <p>Not installed</p> : !use.on ? <p>Off</p> : use.invoke ? (

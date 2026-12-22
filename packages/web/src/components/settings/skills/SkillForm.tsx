@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { skillsApi, type Skill, type SkillAgent } from '../../../apiSkills';
 import { useOpenForm } from '../../../lib/openForm';
+import { AgentIcon } from '../AgentIcon';
 import { Ask, BackButton, FIELD, Note, PRIMARY, SECONDARY } from './SkillBits';
 import { newSkillDraft, say, useSkillEscape, type NewSkillDraft, type SkillWhere } from './skillUi';
 
@@ -122,7 +123,7 @@ export function SkillForm({ agents, skills, where, moved, onCreated, onBack, onD
                 <label key={a.id} className="flex items-center gap-2 text-sm text-zinc-300">
                   <input type="checkbox" checked={picked.includes(a)} className="accent-sky-500"
                     onChange={(e) => set({ agents: installed.filter((x) => (x === a ? e.target.checked : picked.includes(x))).map((x) => x.id) })} />
-                  {a.label}
+                  <AgentIcon id={a.id} />{a.label}
                 </label>
               ))}
             </div>

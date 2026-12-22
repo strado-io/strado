@@ -68,7 +68,8 @@ describe('the list', () => {
     const own = within(screen.getByRole('region', { name: /^Yours/ }));
     expect(own.getAllByRole('listitem')).toHaveLength(2);
     expect(own.getByText('Project: shop')).toBeInTheDocument();
-    expect(own.getByText('Claude, Codex, OpenCode')).toBeInTheDocument();
+    const whose = own.getAllByRole('listitem').map((li) => within(li).queryAllByTitle(/./).map((i) => i.title.trim()).join(', '));
+    expect(whose).toContain('Claude, Codex, OpenCode');
     const others = within(screen.getByRole('region', { name: /^From plugins/ }));
     expect(others.getByText('Plugin: superpowers')).toBeInTheDocument();
     expect(others.getByText('Built in')).toBeInTheDocument();
