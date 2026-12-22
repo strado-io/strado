@@ -814,6 +814,8 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   await registerAgentSkillsRoutes(app, { runnerFetch });
   const { registerAgentExtrasRoutes } = await import('./routes/agentExtras.js');
   await registerAgentExtrasRoutes(app, { runnerFetch });
+  const { registerAgentMcpRoutes } = await import('./routes/agentMcp.js');
+  await registerAgentMcpRoutes(app, { runnerFetch });
   const { registerCodexStatusRoutes } = await import('./routes/codexStatus.js');
   await registerCodexStatusRoutes(app);
   const { registerOpencodeStatusRoutes } = await import('./routes/opencodeStatus.js');

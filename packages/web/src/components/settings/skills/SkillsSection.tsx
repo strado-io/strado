@@ -3,11 +3,13 @@ import { api } from '../../../api';
 import type { Worktree } from '../../../types';
 import { WorkspaceContext } from '../../../contexts/WorkspaceContext';
 import { HooksTab } from './HooksTab';
+import { McpTab } from './McpTab';
 import { PluginsTab } from './PluginsTab';
 import { SkillsTab } from './SkillsTab';
 
 const TABS = [
   { id: 'skills', label: 'Skills', help: 'Instructions an agent follows when a task calls for them, or when you type their name.' },
+  { id: 'mcp', label: 'MCP', help: 'Servers that connect your agents to other tools, like Jira, Figma or a database.' },
   { id: 'hooks', label: 'Hooks', help: 'Commands that run by themselves at set moments, like when an agent finishes.' },
   { id: 'plugins', label: 'Plugins', help: 'Bundles of skills, hooks and commands, installed together.' },
 ] as const;
@@ -47,7 +49,7 @@ export function SkillsSection() {
         <p className="text-xs text-zinc-500">{TABS.find((t) => t.id === tab)!.help}</p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <div role="tablist" aria-label="Skills, hooks and plugins" className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900/40 p-1">
+        <div role="tablist" aria-label="Skills, MCP, hooks and plugins" className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900/40 p-1">
           {TABS.map((t) => (
             <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
               className={`rounded-md px-3 py-1.5 text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500 ${tab === t.id ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}>
@@ -71,6 +73,7 @@ export function SkillsSection() {
         </div>
       </div>
       {tab === 'skills' && <SkillsTab {...where} />}
+      {tab === 'mcp' && <McpTab {...where} />}
       {tab === 'hooks' && <HooksTab {...where} />}
       {tab === 'plugins' && <PluginsTab {...where} />}
     </div>

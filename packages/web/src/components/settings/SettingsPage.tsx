@@ -207,7 +207,7 @@ export function SettingsPage({
   const query = search.trim().toLowerCase();
   const keywords: Partial<Record<SettingsSection, string>> = {
     agents: 'mcp skills plugins permissions hooks models coding agents',
-    skills: 'hooks plugins slash commands coding agents claude codex opencode pi',
+    skills: 'mcp servers hooks plugins slash commands coding agents claude codex opencode pi',
     integrations: 'github gitlab jira linear connections',
     appearance: 'theme font colors',
     profile: 'account name license',
