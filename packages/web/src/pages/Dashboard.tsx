@@ -38,7 +38,7 @@ import type { JarvisAppPort } from '../lib/jarvis/execute';
 import { FeedbackDialog } from '../components/FeedbackDialog';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useSpaceShortcut } from '../hooks/spaceShortcut';
-import { activateFocusHolding, activeFocusOf, ensureFocusesLoaded, useFocuses } from '../hooks/useFocuses';
+import { focusHolding, useFocuses } from '../hooks/useFocuses';
 import { attentionAlerts, useAttention, type AttentionTarget } from '../hooks/needsYou';
 import { NEW_FOCUS_EVENT, useFocusShortcut } from '../hooks/focusShortcut';
 import { localPinId, remotePinId } from '../components/sidebar/pinIds';
@@ -109,8 +109,10 @@ const INITIAL_VIEW: SidebarView = { kind: 'worktrees' };
 // Per-Focus memory of the open worktree, so switching Focus (or space) brings
 // back what each Focus had open instead of the Worktrees page (the tab WITHIN
 // a worktree is already remembered per-worktree by TerminalView). Keyed by
-// Focus id, which is unique across spaces. Remote hubs aren't persisted yet.
+// Focus id, which is unique across spaces; with no Focus active, by the space
+// (looseView). Remote hubs aren't persisted yet.
 const STORE_SELECTED = 'strado:selected-by-focus';
+const looseView = (wsId: string) => `ws:${wsId}`;
 function readSelMap(): Record<string, string> {
   try { return JSON.parse(localStorage.getItem(STORE_SELECTED) || '{}') as Record<string, string>; }
   catch { return {}; }
@@ -204,8 +206,8 @@ export function Dashboard(props: {
   /** A renderer modal owned by App is open. Native browser/DevTools views
    *  must be detached because CSS z-index cannot paint above them. */
   modalOpen?: boolean;
-  /** New worktree, optionally in a repo and/or for a ticket (an empty Focus passes its own). */
-  onNewWorktree: (repoId?: string, ticket?: FocusTicket) => void;
+  /** New worktree, optionally in a repo and/or for a ticket (an empty Focus passes its own). `loose`: it joins no Focus, not even the active one. */
+  onNewWorktree: (repoId?: string, ticket?: FocusTicket, loose?: boolean) => void;
   onShowLogs: (w: Worktree) => void;
   onMenu: (w: Worktree) => void;
   onOpenNote: (w: Worktree) => void;
@@ -252,8 +254,8 @@ export function Dashboard(props: {
     treeWsRef.current = wsId;
     dispatch({ type: 'switch', snap: cachedTree(wsId) });
   }
-  // Restored per workspace once its Focuses have loaded (see below): a hub
-  // only ever shows a worktree in the active Focus.
+  // Restored per workspace once its Focuses have loaded (see below). The active
+  // Focus is always the open worktree's: none when it is in no Focus.
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   // A worktree on a runner, when that is what's open. Mutually exclusive with
   // selectedPath: one hub at a time.
@@ -270,48 +272,45 @@ export function Dashboard(props: {
   const [openSoft, setOpenSoft] = useState(false);
   // The hub's tab on screen, as TerminalView reports it: part of the place ⌘[ / ⌘] record.
   const [hubTab, setHubTab] = useState<{ path: string; mode: string; id: string } | null>(null);
-  // The Focus whose stored selection has been restored; until then the store
+  // The view (a Focus, or the space's loose one) whose stored selection has been restored; until then the store
   // is read-only for it, so a not-yet-restored null never wipes it, and the
   // selection on screen is never written under a Focus it did not come from.
   const restoredForRef = useRef<string | null>(null);
   // The Focus list has loaded once here: a Focus becoming active after that is a switch.
   const focusSettledRef = useRef(false);
+  // An open made before the Focus list was known: it goes through once it is.
+  type WaitingOpen = { kind: 'local'; w: Worktree; mode?: typeof selectedMode; sessionId?: string } | { kind: 'remote'; w: RemoteWorktree; mode?: 'files' };
+  const waitingOpenRef = useRef<WaitingOpen | null>(null);
+  // The pin id being opened, until the selection shows it.
+  const openingRef = useRef<string | null>(null);
   // A workspace change (swipe, ⌘K) closes the hub; the Focus effect below
   // brings its active Focus's worktree back once its Focuses are known. A
   // ⌘K deep-link to another workspace overrides this via pendingOpenRef.
   useEffect(() => {
     restoredForRef.current = null;
     focusSettledRef.current = false;
+    waitingOpenRef.current = null;
+    openingRef.current = null;
     setSelectedMode(undefined);
     setSelectedSessionId(undefined);
     setSelectedRemote(null);
     setSelectedPath(null);
   }, [wsId]);
   // Every open path (sidebar row, ⌘K, notification, review link) funnels
-  // through openInlineHub / openRemoteWorktree. A hub needs an active Focus:
-  // the worktree joins it on open. With none, the open waits in
-  // pendingFocusOpenRef while the sidebar asks for a Focus; once one is
-  // active the open goes through. Refs, because these callbacks are created
-  // before the Focus state they need exists.
-  const noteOpenedRef = useRef<(pinId: string) => void>(() => {});
-  // 'open' when a Focus is active, 'wait' until the list has loaded, 'ask' when there is none.
-  const focusGateRef = useRef<() => 'open' | 'wait' | 'ask'>(() => 'wait');
-  type PendingFocusOpen = { kind: 'local'; w: Worktree; mode?: typeof selectedMode; sessionId?: string } | { kind: 'remote'; w: RemoteWorktree; mode?: 'files' };
-  const pendingFocusOpenRef = useRef<PendingFocusOpen | null>(null);
-  // Pin ids whose join is still in flight: the gate effect must not close
-  // the hub in the beat between the open and the server's answer.
-  const joiningRef = useRef(new Set<string>());
+  // through openInlineHub / openRemoteWorktree. Focuses are optional: opening
+  // a worktree adds it to none. It is seen in the Focus that holds it, and
+  // with none, no Focus is active. False: the Focus list is not known yet, so
+  // the open waits. A ref, because these callbacks are created before the
+  // Focus state it needs exists.
+  const enterFocusRef = useRef<(pinId: string) => boolean>(() => false);
   const openInlineHub = useCallback((w: Worktree, mode?: typeof selectedMode, sessionId?: string, soft = false) => {
-    const gate = focusGateRef.current();
-    if (gate !== 'open') {
-      pendingFocusOpenRef.current = { kind: 'local', w, mode, sessionId };
-      if (gate === 'ask') window.dispatchEvent(new CustomEvent(NEW_FOCUS_EVENT, { detail: { seedPinId: `local:${w.path}` } }));
+    if (!enterFocusRef.current(`local:${w.path}`)) {
+      waitingOpenRef.current = { kind: 'local', w, mode, sessionId };
       return;
     }
     track('hub_opened', { tab: mode ?? 'restored' });
     // Record the open so the ⌘K palette can rank recently-used worktrees on top.
     bumpWorktreeOpened(w.path);
-    noteOpenedRef.current(`local:${w.path}`);
     // Explicitly opening an agent lifts any persisted "closed" flag so the hub
     // shows the tab even after a prior close (reload restores mode='claude').
     if (mode === 'claude' || mode === 'codex' || mode === 'opencode' || mode === 'pi' || mode === 'antigravity') rememberClosedAgent(mode, w.path, false);
@@ -339,8 +338,6 @@ export function Dashboard(props: {
     if (pending && pending.wsId === wsId) {
       pendingOpenRef.current = null;
       openInlineHub(pending.worktree, pending.mode, pending.sessionId);
-      // This open is the Focus's view: its restore (below) must not replace it.
-      if (focusGateRef.current() === 'open') restoredForRef.current = activeFocusOf(wsId)?.id ?? null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsId]);
@@ -492,25 +489,16 @@ export function Dashboard(props: {
       const worktree = (targetWs === wsId ? state.worktrees : await api.worktrees.list(targetWs)).find((w) => w.path === a.worktreePath);
       if (!worktree) throw new Error('its worktree is gone');
       const mode = a.mode as typeof selectedMode;
-      const pin = `local:${worktree.path}`;
       if (targetWs !== wsId) {
-        await activateFocusHolding(targetWs, pin);
         props.onCloseOverlays();
         setSelectedPath(null);
         pendingOpenRef.current = { wsId: targetWs, worktree, mode, sessionId: a.sessionId };
         await switchTo(targetWs);
       } else {
-        await ensureFocusesLoaded(wsId);
-        // Queued first: it opens as its Focus becomes the active one, so it joins no other.
-        pendingFocusOpenRef.current = { kind: 'local', w: worktree, mode, sessionId: a.sessionId };
-        if (!(await activateFocusHolding(wsId, pin))) {
-          pendingFocusOpenRef.current = null;
-          openInlineHub(worktree, mode, a.sessionId);
-        }
+        openInlineHub(worktree, mode, a.sessionId);
       }
     } catch (err) {
       pendingOpenRef.current = null;
-      pendingFocusOpenRef.current = null;
       dispatch({ type: 'error', message: `Could not open that agent: ${(err as Error).message}` });
     }
   };
@@ -632,13 +620,10 @@ export function Dashboard(props: {
   const [remoteLoading, setRemoteLoading] = useState(true);
   // mode: the hover card's Files button; otherwise the hub restores the worktree's last tab.
   const openRemoteWorktree = useCallback((w: RemoteWorktree, mode?: 'files') => {
-    const gate = focusGateRef.current();
-    if (gate !== 'open') {
-      pendingFocusOpenRef.current = { kind: 'remote', w, mode };
-      if (gate === 'ask') window.dispatchEvent(new CustomEvent(NEW_FOCUS_EVENT, { detail: { seedPinId: `remote:${w.runnerId}:${w.path}` } }));
+    if (!enterFocusRef.current(`remote:${w.runnerId}:${w.path}`)) {
+      waitingOpenRef.current = { kind: 'remote', w, mode };
       return;
     }
-    noteOpenedRef.current(`remote:${w.runnerId}:${w.path}`);
     // A local open's mode must not carry over onto this hub.
     setSelectedMode(mode);
     setSelectedSessionId(undefined);
@@ -650,24 +635,23 @@ export function Dashboard(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.onOpenRemoteWorktree]);
 
-  // An opened worktree joins the active Focus. Assigned every render so the
-  // open callbacks above see the current Focus.
   const focusApi = useFocuses(wsId);
   // Jarvis (⌘K commands): the last run's undo toast, and the tab the last
   // command acted on ("it" for the next one) — kept across palette opens.
   const [jarvisRun, setJarvisRun] = useState<JarvisRun | null>(null);
   const jarvisLastActed = useRef<JarvisTabRef | null>(null);
   useFocusShortcut({ focuses: focusApi.focuses, activeId: focusApi.activeId, activate: focusApi.activate });
-  focusGateRef.current = () => (!focusApi.loaded ? 'wait' : focusApi.active ? 'open' : 'ask');
-  noteOpenedRef.current = (pinId) => {
-    joiningRef.current.add(pinId);
-    void (async () => {
-      await ensureFocusesLoaded(wsId);
-      const active = activeFocusOf(wsId);
-      if (active && !active.members.includes(pinId)) await focusApi.setMembership(active.id, pinId, true);
-    })()
-      .catch((err) => dispatch({ type: 'error', message: `Could not add to focus: ${(err as Error).message}` }))
-      .finally(() => { joiningRef.current.delete(pinId); });
+  const viewKey = focusApi.active?.id ?? looseView(wsId);
+  // Assigned every render so the open callbacks above see the current Focus.
+  enterFocusRef.current = (pinId) => {
+    if (!focusApi.loaded) return false;
+    const holder = focusHolding(wsId, pinId);
+    const shown = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
+    openingRef.current = pinId === shown ? null : pinId;
+    // This open is the view's: its restore (below) must not replace it.
+    restoredForRef.current = holder?.id ?? looseView(wsId);
+    if ((holder?.id ?? null) !== (focusApi.active?.id ?? null)) focusApi.activate(holder?.id ?? null);
+    return true;
   };
   // Nothing open (no hub, no page): home, with the active Focus's recent worktrees when there is one.
   const hubOpen = !!selectedRemote || !!(selectedPath && state.worktrees.some((w) => w.path === selectedPath));
@@ -711,57 +695,65 @@ export function Dashboard(props: {
       if (w) openInlineHub(w, p.tab?.mode as typeof selectedMode, p.tab?.id, true);
     },
   });
-  // Persist the open worktree under the active Focus (remote hubs store nothing).
+  // Persist the open worktree under its view (remote hubs store nothing).
   useEffect(() => {
-    const id = focusApi.activeId;
-    if (id && restoredForRef.current === id) writeSelPath(id, selectedRemote ? null : selectedPath);
+    if (focusApi.loaded && restoredForRef.current === viewKey) writeSelPath(viewKey, selectedRemote ? null : selectedPath);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPath, selectedRemote]);
-  // An open that waited for a Focus goes through once one is active.
-  const justOpenedRef = useRef(false);
+  }, [selectedPath, selectedRemote, viewKey]);
+  // An open that waited for the Focus list goes through now.
   useEffect(() => {
-    const pending = pendingFocusOpenRef.current;
-    if (!pending || !focusApi.loaded || !focusApi.active) return;
-    pendingFocusOpenRef.current = null;
-    restoredForRef.current = focusApi.active.id; // this open is its view, not the saved one
-    justOpenedRef.current = true;
-    if (pending.kind === 'local') openInlineHub(pending.w, pending.mode, pending.sessionId);
-    else openRemoteWorktree(pending.w, pending.mode);
+    const waiting = waitingOpenRef.current;
+    if (!waiting || !focusApi.loaded) return;
+    waitingOpenRef.current = null;
+    if (waiting.kind === 'local') openInlineHub(waiting.w, waiting.mode, waiting.sessionId);
+    else openRemoteWorktree(waiting.w, waiting.mode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusApi.loaded, focusApi.active]);
+  }, [focusApi.loaded]);
   // A Focus becoming active (load, switch, creation) brings back the worktree
-  // it last had open, if it still holds it. Otherwise, and whenever the open
-  // worktree is dropped from the active Focus, the hub closes: it never shows
-  // a worktree the sidebar does not.
+  // it last had open, if it still holds it, else home. The open worktree
+  // moving in or out of a Focus (dragged, removed, its Focus deleted) keeps
+  // its hub: the active Focus follows it instead.
   useEffect(() => {
     if (!focusApi.loaded) return;
+    const pin = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
     const switched = focusSettledRef.current;
     focusSettledRef.current = true;
-    // The open above is not in this render's selection yet: judging the old one would close it.
-    if (justOpenedRef.current) { justOpenedRef.current = false; return; }
-    const active = focusApi.active;
-    const pin = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
-    if (active && restoredForRef.current !== active.id) {
-      // A switch (not the first load) leaves Usage or Code reviews for the Focus.
-      if (switched) setActiveView(INITIAL_VIEW);
-      restoredForRef.current = active.id;
-      const path = readSelMap()[active.id] ?? null;
-      if (path && active.members.includes(`local:${path}`)) {
-        if (path !== selectedPath || selectedRemote) {
-          setSelectedMode(undefined);
-          setSelectedSessionId(undefined);
-          setSelectedRemote(null);
-          setSelectedPath(path);
-        }
-        return;
-      }
-      // No saved view: nothing is selected, so the main area shows home.
+    // An open is under way: this render's selection is still the old one.
+    if (openingRef.current) {
+      if (openingRef.current !== pin) return;
+      openingRef.current = null;
     }
-    if (!pin || joiningRef.current.has(pin)) return;
-    if (active?.members.includes(pin)) return;
-    setSelectedPath(null);
-    setSelectedRemote(null);
-  }, [focusApi.loaded, focusApi.active, selectedPath, selectedRemote]);
+    const active = focusApi.active;
+    if (restoredForRef.current !== viewKey) {
+      const first = restoredForRef.current === null;
+      restoredForRef.current = viewKey;
+      if (active || first) {
+        // A switch (not the first load) leaves Usage or Code reviews for the Focus.
+        if (switched) setActiveView(INITIAL_VIEW);
+        const path = readSelMap()[viewKey] ?? null;
+        if (path && (!active || active.members.includes(`local:${path}`))) {
+          if (path !== selectedPath || selectedRemote) {
+            setSelectedMode(undefined);
+            setSelectedSessionId(undefined);
+            setSelectedRemote(null);
+            setSelectedPath(path);
+          }
+          return;
+        }
+        if (pin && !active?.members.includes(pin)) {
+          setSelectedPath(null);
+          setSelectedRemote(null);
+          return;
+        }
+      }
+    }
+    if (!pin || active?.members.includes(pin)) return;
+    const holder = focusHolding(wsId, pin);
+    if ((holder?.id ?? null) === (active?.id ?? null)) return;
+    restoredForRef.current = holder?.id ?? looseView(wsId);
+    focusApi.activate(holder?.id ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusApi.loaded, focusApi.focuses, focusApi.active, selectedPath, selectedRemote]);
   useEffect(() => {
     // A space switch clears the previous space's rows rather than letting them
     // linger: they'd render as orphan repo folders here until the fetch lands.
@@ -1120,6 +1112,7 @@ export function Dashboard(props: {
           onOpenDiff={props.onOpenDiff}
           activeWorktreePath={selectedRemote?.path ?? selectedPath}
           onNewWorktree={(ticket) => props.onNewWorktree(undefined, ticket)}
+          onNewWorktreeIn={(repoId) => props.onNewWorktree(repoId, undefined, true)}
           onWorktreeSettings={(w) => props.onMenu(w)}
           onProjectSettings={(repoId) => { setSettingsProject(repoId); setSettingsSection('projects'); setSettingsNonce((n) => n + 1); }}
           onDeleteWorktree={(w) => props.onDeleteWorktree(w)}

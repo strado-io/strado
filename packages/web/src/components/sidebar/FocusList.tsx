@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Focus } from '../../api';
 import { byCreated } from './FocusSwitcher';
 import { Menu, type MenuItem } from './rowBits';
+import { useDropTarget, type WorktreeDrag } from './worktreeDrag';
 
 const EXPANDED_KEY = 'strado:focus-expanded';
 const EXPANDED_FOR_KEY = 'strado:focus-expanded-for';
@@ -30,7 +31,7 @@ const Chevron = ({ open }: { open: boolean }) => (
 /** The sidebar's search: the Focuses that match, and those to show expanded (a worktree in them matched). */
 export type FocusFilter = { ids: ReadonlySet<string>; expand: ReadonlySet<string> };
 
-export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter, children }: {
+export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter, accepts, onDropWorktrees, children }: {
   focuses: Focus[];
   activeId: string | null;
   /** An inactive row was clicked: make that Focus the active one. */
@@ -40,6 +41,9 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
   onRename: (id: string, name: string) => void;
   /** While searching: only these, uncapped. */
   filter?: FocusFilter | null;
+  /** Worktree cards dragged onto a Focus (its heading or its panel): wanted there, and dropped. */
+  accepts?: (f: Focus, d: WorktreeDrag) => boolean;
+  onDropWorktrees?: (f: Focus, d: WorktreeDrag, copy: boolean) => void;
   /** An expanded Focus's contents: its worktree cards (or a blank Focus's Add/New rows). */
   children: (f: Focus) => React.ReactNode;
 }) {
@@ -73,8 +77,8 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
           return (
             // Its spacing is the same folded or not: the panel carries its own gaps, so
             // expanding never moves this row or any above it.
-            <div key={f.id} data-testid={isActive ? 'focus-open' : 'focus-row'} data-focus-item data-expanded={open || undefined}
-              className="flex flex-col">
+            <DropBox key={f.id} data-testid={isActive ? 'focus-open' : 'focus-row'} data-focus-item data-expanded={open || undefined}
+              accepts={(d) => !!accepts?.(f, d)} onDropped={(d, copy) => onDropWorktrees?.(f, d, copy)}>
               {isActive ? (
                 // The active Focus's header: a click anywhere on it (but ⋯) folds or expands it.
                 <div data-testid="focus-header"
@@ -108,13 +112,22 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
               )}
               {/* What belongs to this Focus, grouped under its heading (no accent line). */}
               <FocusPanel open={open} last={i === shown.length - 1}>{() => children(f)}</FocusPanel>
-            </div>
+            </DropBox>
           );
         })}
-        {filter && shown.length === 0 && <p className="flex h-8 items-center px-2 text-[12px] text-zinc-500">No match</p>}
       </div>
     </section>
   );
+}
+
+/** One Focus, heading and panel, as a place to drop worktree cards. */
+function DropBox({ accepts, onDropped, children, ...rest }: {
+  accepts: (d: WorktreeDrag) => boolean;
+  onDropped: (d: WorktreeDrag, copy: boolean) => void;
+  children: React.ReactNode;
+} & { [data: `data-${string}`]: string | boolean | undefined }) {
+  const drop = useDropTarget(accepts, onDropped);
+  return <div {...rest} {...drop.props} data-drop-over={drop.over || undefined} className={`flex flex-col rounded-xl ${drop.over ? 'bg-sky-500/10 ring-1 ring-sky-500/70' : ''}`}>{children}</div>;
 }
 
 // A Focus's panel, under its heading. It grows open and shrinks shut (grid rows

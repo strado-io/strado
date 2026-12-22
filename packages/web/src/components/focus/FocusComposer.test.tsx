@@ -36,7 +36,7 @@ const type = (text: string) => fireEvent.change(box(), { target: { value: text }
 const enter = () => fireEvent.keyDown(box(), { key: 'Enter' });
 const pick = (menu: string, item: string | RegExp) => {
   fireEvent.click(screen.getByRole('button', { name: menu }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: item }));
+  fireEvent.click(screen.getByRole(menu === 'Project' ? 'menuitemcheckbox' : 'menuitemradio', { name: item }));
 };
 
 beforeEach(() => {
@@ -84,6 +84,51 @@ describe('FocusComposer', () => {
     jobHandler!({ type: 'done', data: { result: { path: '/r2/login-redirect' } } });
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith('Login Redirect', ['local:/r2/login-redirect'], undefined));
     expect(onStartAgent).toHaveBeenCalledWith('/r2/login-redirect', 'claude', 'Login Redirect\nkeep the return url');
+  });
+
+  it('several projects: one worktree in each, made one after another, then one Focus with them all', async () => {
+    vi.mocked(api.worktrees.create).mockResolvedValueOnce({ jobId: 'job-1' } as never).mockResolvedValueOnce({ jobId: 'job-2' } as never);
+    const { onCreate, onStartAgent } = mount({ workspaceId: 'ws' });
+    type('Login');
+    pick('Agent', /Claude/);
+    fireEvent.click(screen.getByRole('button', { name: 'Project' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'api' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'web' })); // the list stays open
+    enter();
+    await waitFor(() => expect(jobHandler).not.toBeNull());
+    expect(api.worktrees.create).toHaveBeenCalledTimes(1);
+    jobHandler!({ type: 'done', data: { result: { path: '/r1/login' } } });
+    await waitFor(() => expect(api.worktrees.create).toHaveBeenCalledTimes(2));
+    expect(onCreate).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole('status')).toBeInTheDocument());
+    jobHandler!({ type: 'done', data: { result: { path: '/r2/login' } } });
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith('Login', ['local:/r1/login', 'local:/r2/login'], undefined));
+    expect(onStartAgent).toHaveBeenCalledWith('/r1/login', 'claude', 'Login');
+  });
+
+  it('one of them fails: what was made is kept, and trying again makes only the rest', async () => {
+    let n = 0;
+    vi.mocked(api.worktrees.create).mockImplementation(async () => ({ jobId: `job-${++n}` }) as never);
+    const { onCreate } = mount({ workspaceId: 'ws' });
+    type('Login');
+    fireEvent.click(screen.getByRole('button', { name: 'Project' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'api' }));
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'web' }));
+    enter();
+    await waitFor(() => expect(jobHandler).not.toBeNull());
+    jobHandler!({ type: 'done', data: { result: { path: '/r1/login' } } });
+    await waitFor(() => expect(n).toBe(2));
+    await waitFor(() => expect(jobHandler).not.toBeNull());
+    jobHandler!({ type: 'error', data: { message: 'branch exists' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create focus' })).toBeEnabled());
+    expect(screen.getByText('branch exists')).toBeInTheDocument();
+    expect(onCreate).not.toHaveBeenCalled();
+    enter();
+    await waitFor(() => expect(n).toBe(3));
+    expect(vi.mocked(api.worktrees.create).mock.calls.map((c) => c[1]!.repoId)).toEqual(['r1', 'r2', 'r2']);
+    await waitFor(() => expect(jobHandler).not.toBeNull());
+    jobHandler!({ type: 'done', data: { result: { path: '/r2/login' } } });
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith('Login', ['local:/r1/login', 'local:/r2/login'], undefined));
   });
 
   it('a project\'s existing worktree joins instead of a new one', async () => {

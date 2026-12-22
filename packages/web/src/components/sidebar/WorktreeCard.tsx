@@ -81,9 +81,11 @@ export function WorktreeCard({ repo, title, subtitle, time, active, muted = fals
         </button>
         {agentState && <span role="status" aria-label={`agent ${agentState}`} className="sr-only">{agentState === 'waiting' ? 'Waiting on you' : 'Working'}</span>}
         {agents}
+        {!repo && !branch && meta && <span className="flex shrink-0 items-center gap-1.5">{meta}</span>}
         {time && <span data-card-time className="shrink-0 text-[11px] tabular-nums text-zinc-500">{time}</span>}
       </div>
-      <div className={`flex min-h-4 min-w-0 items-center gap-1.5 text-[11px] ${muted ? 'text-zinc-600' : 'text-zinc-500'}`}>
+      {/* Under its repo's heading, named by its branch: one line says it all. */}
+      {(repo || branch) && <div className={`flex min-h-4 min-w-0 items-center gap-1.5 text-[11px] ${muted ? 'text-zinc-600' : 'text-zinc-500'}`}>
         {repo && (
           // The repo's colour as a dot (its identity on every card; the open card is marked by its glass, not a bar).
           <span data-card-repo className="flex min-w-0 shrink items-center gap-1.5">
@@ -95,7 +97,7 @@ export function WorktreeCard({ repo, title, subtitle, time, active, muted = fals
         {branch && <span data-card-subtitle className="min-w-0 flex-1 truncate font-mono">{branch}</span>}
         {!branch && <span className="flex-1" />}
         {meta && <span className="flex shrink-0 items-center gap-1.5">{meta}</span>}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -4,9 +4,9 @@
 //   its first prompt (needs a worktree);
 // - 🎫: link a ticket (fills the name, adds the worktrees already on it);
 // - ⑂: add existing worktrees, shown as chips over the text;
-// - beside the agent, the project and its worktree: a new one (its branch named
-//   from the first line), an existing one, or the main checkout. No project:
-//   a Focus with just what's chipped (or nothing).
+// - beside the agent, the projects it touches (any number) and a worktree in
+//   each: a new one (its branch named from the first line), an existing one, or
+//   the main checkout. No project: a Focus with just what's chipped (or nothing).
 // A seed worktree (the hub gate's pending open) arrives as a chip and names it.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -39,6 +39,7 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 
 /** Where the Focus's own worktree comes from, once a project is picked. */
 type Place = { kind: 'new' } | { kind: 'main' } | { kind: 'existing'; pinId: string };
+type RepoPick = { repoId: string; place: Place };
 
 /** Each worktree's label, told apart by its folder where two share one ("main" in two projects). */
 function distinctNames(list: Worktree[]): Map<string, string> {
@@ -78,9 +79,12 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   const [chips, setChips] = useState<Set<string>>(() => new Set([...(seed ? [seed.pinId] : []), ...(seedPinIds ?? [])]));
   const [ticket, setTicket] = useState<FocusTicket | null>(seed?.ticket ? { provider: seed.provider ?? 'jira', key: seed.ticket } : null);
   const [agent, setAgent] = useState<AgentMode | null>(null);
-  const [repoId, setRepoId] = useState<string | null>(null);
-  const [place, setPlace] = useState<Place>({ kind: 'new' });
-  const [menu, setMenu] = useState<'agent' | 'ticket' | 'worktrees' | 'project' | 'place' | null>(null);
+  // The projects picked, in order, and where in each. The agent starts in the first.
+  const [picks, setPicks] = useState<RepoPick[]>([]);
+  const [menu, setMenu] = useState<'agent' | 'ticket' | 'worktrees' | 'project' | `place:${string}` | null>(null);
+  // New worktrees are made one after another; the ones made stay made if a later one fails.
+  const [making, setMaking] = useState<string | null>(null);
+  const made = useRef(new Map<string, { pinId: string; path: string }>());
   const [jobId, setJobId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,25 +92,26 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   const box = useRef<HTMLTextAreaElement>(null);
   const behalf = useRef<string | undefined>(undefined); // the agent that pressed Create, if one did
 
-  const repo = repos.find((r) => r.id === repoId) ?? null;
   const firstLine = text.split('\n')[0]!.trim();
   const task = text.trim();
   const name = firstLine || (ticket ? ticket.key : '');
-  const repoWorktrees = repo ? worktrees.filter((w) => w.repoId === repo.id && w.path !== repo.path) : [];
-  const mainCheckout = repo ? worktrees.find((w) => w.path === repo.path) ?? null : null;
-  const placeLabel = !repo ? null
-    : place.kind === 'new' ? 'New worktree'
-    : place.kind === 'main' ? 'Main checkout'
-    : worktreeLabel(worktrees.find((w) => localPinId(w) === place.pinId) ?? ({ path: place.pinId } as Worktree));
+  const placeOf = (id: string) => picks.find((p) => p.repoId === id)?.place;
+  const setPlace = (id: string, place: Place) => setPicks((prev) => prev.map((p) => (p.repoId === id ? { ...p, place } : p)));
+  const setProjects = (ids: string[]) => setPicks((prev) => ids.map((id) => prev.find((p) => p.repoId === id) ?? { repoId: id, place: { kind: 'new' } }));
+  const picked = picks.flatMap((p) => {
+    const repo = repos.find((r) => r.id === p.repoId);
+    if (!repo) return [];
+    const others = worktrees.filter((w) => w.repoId === repo.id && w.path !== repo.path);
+    const main = worktrees.find((w) => w.path === repo.path) ?? null;
+    const at = p.place.kind === 'main' ? main : p.place.kind === 'existing' ? worktrees.find((w) => localPinId(w) === (p.place as { pinId: string }).pinId) ?? null : null;
+    const label = p.place.kind === 'new' ? 'New worktree' : p.place.kind === 'main' ? 'Main checkout' : at ? worktreeLabel(at) : 'Worktree';
+    return [{ repo, place: p.place, others, main, at, label }];
+  });
   // The worktree the agent would start in, before anything is made.
-  const agentTarget = (): Worktree | null => {
-    if (repo && place.kind === 'main') return mainCheckout;
-    if (repo && place.kind === 'existing') return worktrees.find((w) => localPinId(w) === place.pinId) ?? null;
-    const first = [...chips].map((id) => worktrees.find((w) => localPinId(w) === id)).find(Boolean);
-    return first ?? null;
-  };
+  const agentTarget = (): Worktree | null => (picked[0] ? picked[0].at
+    : [...chips].map((id) => worktrees.find((w) => localPinId(w) === id)).find(Boolean) ?? null);
   // An agent needs somewhere to run: a new worktree on the way, or one already there.
-  const needsWorktree = !!agent && !(repo && place.kind === 'new') && !agentTarget();
+  const needsWorktree = !!agent && picked[0]?.place.kind !== 'new' && !agentTarget();
   const canCreate = !creating && name.length > 0 && !needsWorktree;
 
   useEffect(() => {
@@ -120,22 +125,38 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose, creating, menu]);
 
-  // Done: the Focus with everything chipped (and the new worktree), then the agent.
-  const finish = async (made: { pinId: string; path: string } | null) => {
+  // Done: the Focus with everything chipped (and each project's worktree), then the agent.
+  const finish = async () => {
     const members = new Set(chips);
-    if (repo && place.kind === 'main' && mainCheckout) members.add(localPinId(mainCheckout));
-    if (repo && place.kind === 'existing') members.add(place.pinId);
-    if (made) members.add(made.pinId);
+    for (const p of picked) {
+      const pinId = p.place.kind === 'new' ? made.current.get(p.repo.id)?.pinId : p.at && localPinId(p.at);
+      if (pinId) members.add(pinId);
+    }
     await onCreate(name, [...members], ticket ?? undefined);
-    const target = made?.path ?? agentTarget()?.path;
+    const target = (picked[0]?.place.kind === 'new' ? made.current.get(picked[0].repo.id)?.path : null) ?? agentTarget()?.path;
     if (agent && target) onStartAgent?.(target, agent, task, ...(behalf.current ? [behalf.current] : []));
     onClose();
   };
+  // The next project's new worktree, or, with every one made, the Focus.
+  const makeNext = async () => {
+    const next = workspaceId ? picked.find((p) => p.place.kind === 'new' && !made.current.has(p.repo.id)) : undefined;
+    if (!next || !workspaceId) { await finish(); return; }
+    setMaking(next.repo.id);
+    const started = await startWorktreeJob(workspaceId, {
+      repoId: next.repo.id, ticketId: ticket?.key ?? '', ticketProvider: ticket?.provider,
+      title: slug(firstLine) || ticket?.key || 'focus', sourceBranch: mainBranchOf(worktrees, next.repo) ?? undefined, sourceWorktree: next.repo.path,
+    });
+    if (started?.jobId) setJobId(started.jobId);
+    else throw new Error('Couldn’t start the worktree.');
+  };
+  const failed = (e: unknown) => { setError(e instanceof Error ? e.message : String(e)); setCreating(false); };
   useEffect(() => {
-    if (!progress.done) return;
+    if (!progress.done || !making) return;
     const pinId = createdPinId(progress.result);
-    const path = pinId?.startsWith('local:') ? pinId.slice('local:'.length) : null;
-    void finish(pinId && path ? { pinId, path } : null).catch((e) => { setError(e instanceof Error ? e.message : String(e)); setCreating(false); });
+    if (!pinId?.startsWith('local:')) { failed(new Error('Couldn’t tell where the worktree was made.')); return; }
+    made.current.set(making, { pinId, path: pinId.slice('local:'.length) });
+    setMaking(null);
+    void makeNext().catch(failed);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [progress.done]);
   useEffect(() => { if (progress.error) setCreating(false); }, [progress.error]);
@@ -146,19 +167,10 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
     setError(null);
     setCreating(true);
     try {
-      if (repo && place.kind === 'new' && workspaceId) {
-        const started = await startWorktreeJob(workspaceId, {
-          repoId: repo.id, ticketId: ticket?.key ?? '', ticketProvider: ticket?.provider,
-          title: slug(firstLine) || ticket?.key || 'focus', sourceBranch: mainBranchOf(worktrees, repo) ?? undefined, sourceWorktree: repo.path,
-        });
-        if (started?.jobId) setJobId(started.jobId);
-        else { setCreating(false); setError('Couldn’t start the worktree.'); }
-        return;
-      }
-      await finish(null);
+      setJobId(null);
+      await makeNext();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setCreating(false);
+      failed(e);
     }
   };
 
@@ -179,23 +191,24 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   };
   const agentInfo = AGENTS.find((a) => a.mode === agent);
   // The same fields, for an agent filling this in (lib/openForm).
-  const NO_AGENT = 'No agent'; const NO_PROJECT = 'No project'; const NEW = 'New worktree'; const MAIN = 'Main checkout';
+  const NO_AGENT = 'No agent'; const NEW = 'New worktree'; const MAIN = 'Main checkout';
   const names = distinctNames(worktrees);
-  const repoNames = distinctNames(repoWorktrees);
-  const placed = place.kind === 'existing' ? repoWorktrees.find((w) => localPinId(w) === place.pinId) : undefined;
   useOpenForm({
     title: 'New focus', action: 'Create', busy: creating, error: error ?? progress.error ?? null, submit: (by) => void submit(by), cancel: () => { if (!creating) onClose(); },
     blocked: creating ? 'it is being created' : !name ? 'it needs a task or a ticket' : needsWorktree ? `pick a project or a worktree for ${agentInfo?.label}` : null,
     fields: [
       { name: 'Task', value: text, set: setText },
       { name: 'Agent', value: agentInfo?.label ?? NO_AGENT, options: [NO_AGENT, ...AGENTS.map((a) => a.label)], set: (v) => setAgent(AGENTS.find((a) => a.label === v)?.mode ?? null) },
-      { name: 'Project', value: repo?.name ?? NO_PROJECT, options: [NO_PROJECT, ...repos.map((r) => r.name)],
-        set: (v) => { setRepoId(repos.find((r) => r.name === v)?.id ?? null); setPlace({ kind: 'new' }); } },
-      ...(repo ? [{ name: 'Worktree', value: (placed && repoNames.get(placed.path)) ?? placeLabel ?? NEW, options: [NEW, ...(mainCheckout ? [MAIN] : []), ...repoNames.values()],
-        set: (v: string) => {
-          const w = repoWorktrees.find((x) => repoNames.get(x.path) === v);
-          setPlace(v === NEW ? { kind: 'new' } : w ? { kind: 'existing', pinId: localPinId(w) } : { kind: 'main' });
-        } }] : []),
+      { name: 'Project', value: picked.map((p) => p.repo.name).join(', '), options: repos.map((r) => r.name), many: true,
+        set: (v) => { const said = v.split(', '); setProjects(said.flatMap((n) => repos.find((r) => r.name === n)?.id ?? [])); } },
+      ...picked.map((p) => {
+        const own = distinctNames(p.others);
+        return { name: picked.length > 1 ? `Worktree in ${p.repo.name}` : 'Worktree', value: (p.at && own.get(p.at.path)) ?? p.label, options: [NEW, ...(p.main ? [MAIN] : []), ...own.values()],
+          set: (v: string) => {
+            const w = p.others.find((x) => own.get(x.path) === v);
+            setPlace(p.repo.id, v === NEW ? { kind: 'new' } : w ? { kind: 'existing', pinId: localPinId(w) } : { kind: 'main' });
+          } };
+      }),
       { name: 'Add worktrees', value: worktrees.filter((w) => chips.has(localPinId(w))).map((w) => names.get(w.path)!).join(', '), options: [...names.values()], many: true,
         // Worktrees on runners are not among the choices, so they stay.
         set: (v) => {
@@ -239,6 +252,37 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}
             placeholder="What are you working on?"
             className="min-h-[64px] w-full resize-none bg-transparent px-4 pt-3 text-[15px] text-zinc-100 outline-none placeholder:text-zinc-500" />
+          {picked.length > 0 && (
+            // A worktree in each project: new unless you say otherwise.
+            <ul aria-label="Worktrees" className="mx-3 mb-2 flex flex-col rounded-lg bg-zinc-950/40 py-1">
+              {picked.map((p) => (
+                <li key={p.repo.id} className="flex min-w-0 items-center gap-2 px-2.5 text-[13px]">
+                  <span className="min-w-0 flex-1 truncate text-zinc-300">{p.repo.name}</span>
+                  <span className="relative min-w-0">
+                    <button type="button" className={footChip} disabled={creating} onClick={() => setMenu(menu === `place:${p.repo.id}` ? null : `place:${p.repo.id}`)}
+                      aria-label={picked.length > 1 ? `Worktree in ${p.repo.name}` : 'Worktree'} aria-expanded={menu === `place:${p.repo.id}`}>
+                      <BranchIcon /><span className="truncate">{p.label}</span><UpDownIcon />
+                    </button>
+                    {menu === `place:${p.repo.id}` && (
+                      <Popover onClose={() => setMenu(null)} className="right-0 top-full mt-1 w-72">
+                        <MenuItem on={p.place.kind === 'new'} onClick={() => { setPlace(p.repo.id, { kind: 'new' }); setMenu(null); }}>
+                          New worktree{firstLine && <span className="ml-auto truncate font-mono text-[11px] text-zinc-500">{slug(firstLine)}</span>}
+                        </MenuItem>
+                        {p.main && <MenuItem on={p.place.kind === 'main'} onClick={() => { setPlace(p.repo.id, { kind: 'main' }); setMenu(null); }}>Main checkout</MenuItem>}
+                        {p.others.length > 0 && <div className="mx-2 my-1 h-px bg-zinc-800" />}
+                        {p.others.map((w) => (
+                          <MenuItem key={w.path} on={p.at === w} onClick={() => { setPlace(p.repo.id, { kind: 'existing', pinId: localPinId(w) }); setMenu(null); }}>{worktreeLabel(w)}</MenuItem>
+                        ))}
+                      </Popover>
+                    )}
+                  </span>
+                  {creating && making === p.repo.id && <span role="status" className="shrink-0 text-[11px] text-zinc-500">Making it…</span>}
+                  <button type="button" aria-label={`Remove ${p.repo.name}`} disabled={creating} onClick={() => setProjects(picks.filter((x) => x.repoId !== p.repo.id).map((x) => x.repoId))}
+                    className="shrink-0 text-zinc-500 hover:text-zinc-200 disabled:opacity-40">×</button>
+                </li>
+              ))}
+            </ul>
+          )}
           {needsWorktree && <p className="px-4 pb-1 text-[12px] text-amber-400/90">Pick a project or a worktree for {agentInfo?.label}</p>}
           <div className="flex items-center gap-1.5 px-3 pb-3">
             <span className="relative">
@@ -258,37 +302,25 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
             </span>
             <span className="relative min-w-0">
               <button type="button" className={footChip} disabled={creating} onClick={() => setMenu(menu === 'project' ? null : 'project')} aria-label="Project" aria-expanded={menu === 'project'}>
-                <BoxIcon />{repo ? repo.name : 'No project'}<UpDownIcon />
+                <BoxIcon /><span className="truncate">{picked.length === 0 ? 'Projects' : picked.length === 1 ? picked[0]!.repo.name : `${picked.length} projects`}</span><UpDownIcon />
               </button>
               {menu === 'project' && (
+                // Any number: a ticket often touches several repos. It stays open while you tick.
                 <Popover onClose={() => setMenu(null)} className="left-0 top-full mt-1 w-64">
-                  <MenuItem on={!repo} onClick={() => { setRepoId(null); setMenu(null); }}>No project</MenuItem>
-                  {repos.map((r) => (
-                    <MenuItem key={r.id} on={repoId === r.id} onClick={() => { setRepoId(r.id); setPlace({ kind: 'new' }); setMenu(null); }}>{r.name}</MenuItem>
-                  ))}
+                  {repos.map((r) => {
+                    const on = !!placeOf(r.id);
+                    return (
+                      <button key={r.id} type="button" role="menuitemcheckbox" aria-checked={on}
+                        onClick={() => setProjects(on ? picks.filter((p) => p.repoId !== r.id).map((p) => p.repoId) : [...picks.map((p) => p.repoId), r.id])}
+                        className={`flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-white/[0.06] ${on ? 'text-zinc-100' : 'text-zinc-300'}`}>
+                        <span aria-hidden className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${on ? 'border-sky-500 bg-sky-500 text-white' : 'border-zinc-600'}`}>{on && <CheckIcon />}</span>
+                        <span className="truncate">{r.name}</span>
+                      </button>
+                    );
+                  })}
                 </Popover>
               )}
             </span>
-            {repo && (
-              <span className="relative min-w-0">
-                <button type="button" className={footChip} disabled={creating} onClick={() => setMenu(menu === 'place' ? null : 'place')} aria-label="Worktree" aria-expanded={menu === 'place'}>
-                  <BranchIcon />{placeLabel}<UpDownIcon />
-                </button>
-                {menu === 'place' && repo && (
-                  <Popover onClose={() => setMenu(null)} className="left-0 top-full mt-1 w-72">
-                    <MenuItem on={place.kind === 'new'} onClick={() => { setPlace({ kind: 'new' }); setMenu(null); }}>
-                      New worktree{firstLine && <span className="ml-auto truncate font-mono text-[11px] text-zinc-500">{slug(firstLine)}</span>}
-                    </MenuItem>
-                    {mainCheckout && <MenuItem on={place.kind === 'main'} onClick={() => { setPlace({ kind: 'main' }); setMenu(null); }}>Main checkout</MenuItem>}
-                    {repoWorktrees.length > 0 && <div className="mx-2 my-1 h-px bg-zinc-800" />}
-                    {repoWorktrees.map((w) => (
-                      <MenuItem key={w.path} on={place.kind === 'existing' && place.pinId === localPinId(w)}
-                        onClick={() => { setPlace({ kind: 'existing', pinId: localPinId(w) }); setMenu(null); }}>{worktreeLabel(w)}</MenuItem>
-                    ))}
-                  </Popover>
-                )}
-              </span>
-            )}
             <span className="flex-1" />
             {configured.length > 0 && (
               <button type="button" onClick={() => setMenu(menu === 'ticket' ? null : 'ticket')} aria-label="Link a ticket" title="Link a ticket" className={iconBtn(!!ticket)}><TicketIcon size={15} /></button>
@@ -383,6 +415,7 @@ const svg = (size: number, children: ReactNode) => (
 const TicketIcon = ({ size = 12 }: { size?: number }) => svg(size, <><rect x="3" y="3" width="18" height="18" rx="4" /><path d="m8 12 3 3 5-6" /></>);
 const BranchIcon = ({ size = 12 }: { size?: number }) => svg(size, <><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="6" r="3" /><path d="M6 9v6M18 9a9 9 0 0 1-9 9" /></>);
 const BoxIcon = () => svg(14, <><path d="M21 8 12 3 3 8v8l9 5 9-5Z" /><path d="m3 8 9 5 9-5M12 13v8" /></>);
+const CheckIcon = () => svg(10, <path d="m5 12 5 5 9-10" />);
 const UpDownIcon = () => svg(12, <path d="m7 15 5 5 5-5M7 9l5-5 5 5" />);
 const ChevronIcon = () => svg(12, <path d="m6 9 6 6 6-6" />);
 const ArrowUpIcon = () => svg(15, <path d="M12 19V5M5 12l7-7 7 7" />);

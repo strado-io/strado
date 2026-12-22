@@ -133,7 +133,7 @@ describe('sidebar chrome', () => {
     const shape = () => items().map((el) => [el.className, el.firstElementChild!.className]);
     const before = shape();
     // No margins on an item: spacing is the list's gap, the same folded or not.
-    for (const [cls] of before) expect(cls).toBe('flex flex-col');
+    for (const [cls] of before) expect(cls).not.toMatch(/(^|\s)-?m[tby]?-/);
     // The panel carries the gaps, inside the clip that grows (grid rows, .focus-panel),
     // so it can shut all the way to 0 with no padding left to snap away.
     const gaps = screen.getByTestId('focus-group').parentElement!;

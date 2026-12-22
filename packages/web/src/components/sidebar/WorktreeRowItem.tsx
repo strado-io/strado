@@ -67,12 +67,20 @@ export type WorktreeRowItemProps = {
    * glass (solid pane fill, hairline edge, top highlight), the open one the
    * raised .glass-pill (like the active tab). */
   active?: boolean;
+  /** Picked with ⌘-click, to act on several at once. */
+  picked?: boolean;
+  /** ⌘-click: picks the card instead of opening it. */
+  onPick?: () => void;
+  /** Makes the card draggable (worktreeDrag's dragSource); the hover card closes as it lifts. */
+  drag?: { draggable: boolean; onDragStart: (e: React.DragEvent) => void; onDragEnd: () => void };
+  /** Handlers of a drop target, and whether a drag is over it. */
+  drop?: { over: boolean; props: Pick<React.HTMLAttributes<HTMLDivElement>, 'onDragOver' | 'onDragLeave' | 'onDrop'> };
   /** An agent here is waiting on the person (marked by the card's amber agent ring, not its edge). */
   waiting?: boolean;
 };
 
 export function WorktreeRowItem({
-  worktree, chips, mr, onOpen, onOpenMr, onOpenDiff, onOpenInEditor, editorLabel, onSettings, children, className, runnerName, onContextMenu, active, waiting,
+  worktree, chips, mr, onOpen, onOpenMr, onOpenDiff, onOpenInEditor, editorLabel, onSettings, children, className, runnerName, onContextMenu, active, waiting, picked, onPick, drag, drop,
 }: WorktreeRowItemProps) {
   // Theme colours only: the pane glass and the edge colour (--pane-edge) both
   // have light-theme values, so the card holds on every preset.
@@ -87,7 +95,9 @@ export function WorktreeRowItem({
   // paint straight over it; the hub parks that view while the card is up.
   useRendererOverlay(hover.open);
   return (
-    <div ref={hover.ref} className={`${look}${className}`} data-active={active || undefined} data-waiting={waiting || undefined} {...hover.triggerProps}
+    <div ref={hover.ref} className={`${look}${picked || drop?.over ? 'ring-1 ring-sky-500/70 ' : ''}${className}`} data-picked={picked || undefined} data-active={active || undefined} data-waiting={waiting || undefined} {...hover.triggerProps}
+      onClickCapture={onPick ? (e) => { if (e.metaKey || e.ctrlKey) { e.preventDefault(); e.stopPropagation(); hover.close(); onPick(); } } : undefined}
+      {...drag} onDragStart={drag ? (e) => { hover.close(); drag.onDragStart(e); } : undefined} {...drop?.props}
       onContextMenu={onContextMenu ? (e) => { hover.close(); onContextMenu(e); } : undefined}>
       <RowHoverCardContext.Provider value={dismiss}>{children}</RowHoverCardContext.Provider>
       {hover.open && hover.rects && (

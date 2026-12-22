@@ -23,7 +23,7 @@ import { UpdateModal } from './components/UpdateModal';
 
 type Dialog =
   | { kind: 'none' }
-  | { kind: 'new'; repoId?: string; ticket?: FocusTicket }
+  | { kind: 'new'; repoId?: string; ticket?: FocusTicket; loose?: boolean }
   | { kind: 'delete'; worktree: Worktree }
   | { kind: 'menu'; worktree: Worktree }
   | { kind: 'logs'; worktree: Worktree }
@@ -84,7 +84,7 @@ function AppShell() {
           onInstall: upd.install,
           onDismiss: upd.dismiss,
         }}
-        onNewWorktree={(repoId?: string, ticket?: FocusTicket) => setDialog({ kind: 'new', repoId, ticket })}
+        onNewWorktree={(repoId?: string, ticket?: FocusTicket, loose?: boolean) => setDialog({ kind: 'new', repoId, ticket, loose })}
         onShowLogs={(w) => setDialog({ kind: 'logs', worktree: w })}
         onMenu={(w) => setDialog({ kind: 'menu', worktree: w })}
         onOpenNote={(w) => setDialog({ kind: 'note', worktree: w })}
@@ -121,9 +121,9 @@ function AppShell() {
             // revalidation avoids duplicating that state in App.
             setRemoteRefreshKey((key) => key + 1);
             close();
-            // Made while a Focus is open: it belongs there, not loose in the space.
+            // Made while a Focus is open: it belongs there, unless it was asked for in a repo.
             const pinId = createdPinId(result);
-            if (pinId) {
+            if (pinId && !dialog.loose) {
               void (async () => {
                 await ensureFocusesLoaded(wsId);
                 const active = activeFocusOf(wsId);

@@ -43,6 +43,8 @@ export type Props = {
   activeWorktreePath: string | null;
   /** New worktree with the repo still to pick (toolbar button); the empty Focus passes its ticket. */
   onNewWorktree: (ticket?: FocusTicket) => void;
+  /** New worktree in this repo, in no Focus (a repo heading's +). */
+  onNewWorktreeIn?: (repoId: string) => void;
   onWorktreeSettings: (w: Worktree) => void;
   /** Settings › Projects › the worktree's project (a repo id). */
   onProjectSettings?: (repoId: string) => void;
@@ -209,7 +211,7 @@ function WorkspaceSwitcher({
 export function Sidebar({
   repos, worktrees, selected, onSelect, onOpenSettings, running,
   onCollapse, hidden = false, onAddRepo, onOpenWorktree,
-  activeWorktreePath, onNewWorktree, onWorktreeSettings, onProjectSettings, onDeleteWorktree, update,
+  activeWorktreePath, onNewWorktree, onNewWorktreeIn, onWorktreeSettings, onProjectSettings, onDeleteWorktree, update,
   remoteWorktrees = [], runnerStatuses = [], remoteLoading = false, onOpenRemoteWorktree, onDeleteRemoteWorktree, onRebuildSandbox,
   onOpenMr,
   onOpenDiff,
@@ -232,7 +234,7 @@ export function Sidebar({
   // props, a neighbour pane gets its snapshot.
   const bodyProps = {
     onAddRepo,
-    onOpenWorktree, onOpenMr, onOpenDiff, activeWorktreePath, onNewWorktree, onWorktreeSettings, onProjectSettings, onDeleteWorktree,
+    onOpenWorktree, onOpenMr, onOpenDiff, activeWorktreePath, onNewWorktree, onNewWorktreeIn, onWorktreeSettings, onProjectSettings, onDeleteWorktree,
     // Dashboard's switch-error handler is its generic error banner.
     onError: onSwitchError,
   };

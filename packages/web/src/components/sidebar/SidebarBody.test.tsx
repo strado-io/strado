@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RepoConfig, Worktree } from '../../types';
 import type { Focus, RemoteWorktree } from '../../api';
@@ -47,6 +47,8 @@ function props(over: Partial<SidebarBodyProps> = {}): SidebarBodyProps {
   };
 }
 const list = () => screen.getByRole('region', { name: 'Focuses' });
+/** The open Focus's cards (the worktrees in no Focus are listed below them). */
+const inFocusCards = () => within(screen.getByRole('region', { name: 'Focus' }));
 const openHeader = () => within(screen.getByTestId('focus-open')).getByRole('heading');
 
 beforeEach(() => {
@@ -85,7 +87,7 @@ describe('SidebarBody: the active Focus', () => {
     const onOpenWorktree = vi.fn();
     withFocus('local:/r1/wt');
     render(<SidebarBody {...props({ onOpenWorktree })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'fx-412' }));
+    fireEvent.click(inFocusCards().getByRole('button', { name: 'fx-412' }));
     expect(onOpenWorktree).toHaveBeenCalledWith(expect.objectContaining({ path: '/r1/wt' }));
   });
 
@@ -93,7 +95,7 @@ describe('SidebarBody: the active Focus', () => {
     withFocus('local:/r2/other');
     const onDeleteWorktree = vi.fn();
     render(<SidebarBody {...props({ onDeleteWorktree })} />);
-    fireEvent.click(screen.getByRole('button', { name: 'fx-412 actions' }));
+    fireEvent.click(inFocusCards().getByRole('button', { name: 'fx-412 actions' }));
     fireEvent.click(screen.getByRole('button', { name: 'Remove from Billing' }));
     expect(focusMock.setMembership).toHaveBeenCalledWith('f1', 'local:/r2/other', false);
     expect(onDeleteWorktree).not.toHaveBeenCalled();
@@ -127,7 +129,7 @@ describe('SidebarBody: the active Focus', () => {
     localStorage.setItem('strado:worktree-lru', JSON.stringify({ '/r2/other': Date.now() - 2 * 60 * 60 * 1000 }));
     withFocus('local:/r2/other');
     render(<SidebarBody {...props()} />);
-    const card = screen.getByRole('button', { name: 'fx-412' }).closest('.group') as HTMLElement;
+    const card = inFocusCards().getByRole('button', { name: 'fx-412' }).closest('.group') as HTMLElement;
     expect(within(card).getByText('2h')).toBeInTheDocument();
     expect(within(card).getAllByText('fx-412')).toHaveLength(1); // the branch line repeating the title is hidden
   });
@@ -148,7 +150,7 @@ describe('SidebarBody: the active Focus', () => {
     withFocus('local:/r1/wt');
     render(<SidebarBody {...props()} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole('button', { name: 'fx-412 actions' }));
+    fireEvent.click(inFocusCards().getByRole('button', { name: 'fx-412 actions' }));
     expect(screen.queryByRole('button', { name: 'Open in Zed' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
   });
@@ -304,7 +306,7 @@ describe('SidebarBody: the active Focus', () => {
     expect(names()).toEqual(['Billing']);
     expect(within(screen.getByTestId('focus-group')).getByRole('button', { name: 'fx-412' })).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'nothing like it' } });
-    expect(within(list()).getByText('No match')).toBeInTheDocument();
+    expect(screen.getByText('No match')).toBeInTheDocument();
     fireEvent.keyDown(input, { key: 'Escape' });
     expect(screen.queryByRole('textbox', { name: 'Search focuses and worktrees' })).toBeNull();
     expect(names().sort()).toEqual(['Billing', 'Onboarding', 'Perf']);
@@ -322,10 +324,10 @@ describe('SidebarBody: the active Focus', () => {
   it('right-clicking a card opens its menu at the cursor; blank space opens nothing', () => {
     withFocus('local:/r1/wt');
     const { container } = render(<SidebarBody {...props()} />);
-    fireEvent.contextMenu(screen.getByRole('button', { name: 'fx-412' }), { clientX: 40, clientY: 80 });
+    fireEvent.contextMenu(inFocusCards().getByRole('button', { name: 'fx-412' }), { clientX: 40, clientY: 80 });
     const menu = screen.getByRole('menu');
     expect(menu).toHaveStyle({ left: '40px', top: '80px' });
-    expect(within(menu).getAllByRole('button').map((b) => b.textContent)).toEqual(['Settings', 'Remove from Billing', 'Delete worktree']);
+    expect(within(menu).getAllByRole('button').map((b) => b.textContent)).toEqual(['Settings', 'New focus with this…', 'Remove from Billing', 'Delete worktree']);
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.contextMenu(container.querySelector('.overflow-y-auto')!, { clientX: 20, clientY: 300 });
     expect(screen.queryByRole('menu')).toBeNull();
@@ -529,5 +531,119 @@ describe('SidebarBody: the Focus accordion', () => {
     render(<SidebarBody {...props()} />);
     act(() => { window.dispatchEvent(new Event('strado:new-focus')); });
     expect(screen.getByRole('dialog', { name: 'New focus' })).toBeInTheDocument();
+  });
+});
+
+describe('SidebarBody: worktrees in no Focus', () => {
+  const loose = () => screen.getByRole('region', { name: 'Worktrees' });
+  const three = [wt('/r1/wt', 'r1'), { ...wt('/r2/wt', 'r2'), branch: 'feat/a' }, { ...wt('/r2/other', 'r2'), branch: 'feat/b' }] as Worktree[];
+  const row = (name: string) => screen.getByRole('button', { name }).closest('.group') as HTMLElement;
+  const dataTransfer = () => ({ setData: vi.fn(), effectAllowed: '', dropEffect: '' });
+  const drag = (from: HTMLElement, to: HTMLElement, over: Record<string, unknown> = {}) => {
+    const dt = dataTransfer();
+    fireEvent.dragStart(from, { dataTransfer: dt });
+    const taken = !fireEvent.dragOver(to, { dataTransfer: dt, ...over });
+    // jsdom has no DragEvent, so the modifier keys are put on by hand.
+    const drop = createEvent.drop(to, { dataTransfer: dt });
+    for (const [k, v] of Object.entries(over)) Object.defineProperty(drop, k, { value: v });
+    fireEvent(to, drop);
+    fireEvent.dragEnd(from, { dataTransfer: dt });
+    return taken;
+  };
+
+  it('no Focus at all: just the repos and their worktrees, open, with nothing about Focuses; a click opens one', () => {
+    const onOpenWorktree = vi.fn();
+    render(<SidebarBody {...props({ worktrees: three, onOpenWorktree })} />);
+    expect(within(loose()).getAllByTestId('loose-repo')).toHaveLength(2);
+    expect(screen.queryByText('Not in a focus')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'feat/a' }));
+    expect(onOpenWorktree).toHaveBeenCalledWith(expect.objectContaining({ path: '/r2/wt' }));
+    expect(focusMock.activate).not.toHaveBeenCalled();
+  });
+
+  it('with Focuses, only what none of them holds is listed below, under its repo; a repo with nothing left is not', () => {
+    withFocus('local:/r1/wt', 'local:/r2/wt');
+    render(<SidebarBody {...props({ worktrees: three })} />);
+    expect(screen.getByText('Not in a focus')).toBeInTheDocument();
+    expect(within(loose()).getAllByTestId('loose-repo')).toHaveLength(1);
+    expect(within(loose()).getByRole('button', { name: 'feat/b' })).toBeInTheDocument();
+    expect(within(loose()).queryByRole('button', { name: 'feat/a' })).toBeNull();
+  });
+
+  it('a repo folds and stays folded; many rows start folded with their count, but the open worktree\'s repo', () => {
+    const { unmount } = render(<SidebarBody {...props({ worktrees: three })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fold web' }));
+    unmount();
+    const again = render(<SidebarBody {...props({ worktrees: three })} />);
+    expect(screen.queryByRole('button', { name: 'feat/a' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show web' })).toHaveTextContent('2');
+    again.unmount();
+    localStorage.clear();
+    const many = [...Array.from({ length: 13 }, (_, i) => ({ ...wt(`/r2/m${i}`, 'r2'), branch: `m${i}` }) as Worktree), wt('/r1/wt', 'r1')];
+    render(<SidebarBody {...props({ worktrees: many, activeWorktreePath: '/r1/wt' })} />);
+    expect(screen.getByRole('button', { name: 'Show web' })).toHaveTextContent('13');
+    expect(screen.getByRole('button', { name: 'fx-412' })).toBeInTheDocument();
+  });
+
+  it('a repo\'s + starts a worktree there; search covers loose worktrees and repos', () => {
+    const onNewWorktreeIn = vi.fn();
+    render(<SidebarBody {...props({ worktrees: three, onNewWorktreeIn })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'New worktree in web' }));
+    expect(onNewWorktreeIn).toHaveBeenCalledWith('r2');
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search focuses and worktrees' }), { target: { value: 'feat/b' } });
+    expect(within(loose()).getAllByTestId('loose-repo')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'feat/a' })).toBeNull();
+  });
+
+  it('dragged onto a Focus it joins it; from one Focus to another it moves, with ⌥ it stays in both', async () => {
+    focusMock.focuses = [focus('f1', 'Billing', ['local:/r1/wt'], '1', '1'), focus('f2', 'Perf', [], '2', '2')];
+    focusMock.activeId = 'f1';
+    render(<SidebarBody {...props({ worktrees: three })} />);
+    const perf = screen.getByTestId('focus-row');
+    expect(drag(row('feat/a'), perf)).toBe(true);
+    await waitFor(() => expect(focusMock.addMembers).toHaveBeenCalledWith('f2', ['local:/r2/wt']));
+    expect(focusMock.setMembership).not.toHaveBeenCalled();
+    drag(row('fx-412'), perf);
+    await waitFor(() => expect(focusMock.setMembership).toHaveBeenCalledWith('f1', 'local:/r1/wt', false));
+    focusMock.setMembership.mockClear();
+    drag(row('fx-412'), perf, { altKey: true });
+    await act(async () => {});
+    expect(focusMock.addMembers).toHaveBeenCalledTimes(3);
+    expect(focusMock.setMembership).not.toHaveBeenCalled();
+    // Back onto its own Focus means nothing.
+    expect(drag(row('fx-412'), screen.getByTestId('focus-open'))).toBe(false);
+  });
+
+  it('dragged out of a Focus onto the loose part, it leaves it', async () => {
+    withFocus('local:/r1/wt');
+    render(<SidebarBody {...props({ worktrees: three })} />);
+    drag(row('fx-412'), screen.getByTestId('loose'));
+    await waitFor(() => expect(focusMock.setMembership).toHaveBeenCalledWith('f1', 'local:/r1/wt', false));
+  });
+
+  it('one loose card dropped on another starts a Focus with both; nothing is made until Create', async () => {
+    render(<SidebarBody {...props({ worktrees: three })} />);
+    drag(row('feat/a'), row('fx-412'));
+    const dialog = screen.getByRole('dialog', { name: 'New focus' });
+    expect(focusMock.create).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText('What are you working on?'), { target: { value: 'Login' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create focus' }));
+    await waitFor(() => expect(focusMock.create).toHaveBeenCalledWith('Login', ['local:/r1/wt', 'local:/r2/wt'], undefined));
+  });
+
+  it('⌘-click picks several without opening; right-click then acts on all of them, and only offers that', async () => {
+    focusMock.focuses = [focus('f1', 'Billing'), focus('f2', 'Perf')];
+    const onOpenWorktree = vi.fn();
+    render(<SidebarBody {...props({ worktrees: three, onOpenWorktree })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'feat/a' }), { metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'feat/b' }), { metaKey: true });
+    expect(onOpenWorktree).not.toHaveBeenCalled();
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'feat/b' }));
+    expect(within(screen.getByRole('menu')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Add to focus…', 'New focus with 2 worktrees…']);
+    fireEvent.click(screen.getByRole('button', { name: 'Add to focus…' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add 2 worktrees to a focus' })).getByRole('button', { name: 'Perf' }));
+    await waitFor(() => expect(focusMock.addMembers).toHaveBeenCalledWith('f2', ['local:/r2/wt', 'local:/r2/other']));
+    expect(document.querySelector('[data-picked]')).toBeNull();
   });
 });
