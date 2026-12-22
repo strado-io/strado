@@ -39,7 +39,7 @@ export function LooseWorktrees({ groups, heading, forceOpen, onNewWorktree, menu
   const few = groups.reduce((n, g) => n + g.rows.length, 0) <= LOOSE_OPEN_MAX;
   return (
     <section aria-label="Worktrees" className={`flex flex-col gap-0.5 ${heading ? 'mt-3' : 'mt-1'}`}>
-      {heading && <h2 className="px-2 pb-0.5 text-[11px] text-zinc-500">Not in a focus</h2>}
+      {heading && <h2 className="px-2 pb-0.5 text-[11px] text-zinc-500">Repos</h2>}
       {groups.map((g) => {
         const open = forceOpen || (chosen[g.id] ?? (few || g.hasActive));
         return (

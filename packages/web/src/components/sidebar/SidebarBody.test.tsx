@@ -555,7 +555,7 @@ describe('SidebarBody: worktrees in no Focus', () => {
     const onOpenWorktree = vi.fn();
     render(<SidebarBody {...props({ worktrees: three, onOpenWorktree })} />);
     expect(within(loose()).getAllByTestId('loose-repo')).toHaveLength(2);
-    expect(screen.queryByText('Not in a focus')).toBeNull();
+    expect(screen.queryByText('Repos')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'feat/a' }));
     expect(onOpenWorktree).toHaveBeenCalledWith(expect.objectContaining({ path: '/r2/wt' }));
     expect(focusMock.activate).not.toHaveBeenCalled();
@@ -564,7 +564,7 @@ describe('SidebarBody: worktrees in no Focus', () => {
   it('with Focuses, only what none of them holds is listed below, under its repo; a repo with nothing left is not', () => {
     withFocus('local:/r1/wt', 'local:/r2/wt');
     render(<SidebarBody {...props({ worktrees: three })} />);
-    expect(screen.getByText('Not in a focus')).toBeInTheDocument();
+    expect(screen.getByText('Repos')).toBeInTheDocument();
     expect(within(loose()).getAllByTestId('loose-repo')).toHaveLength(1);
     expect(within(loose()).getByRole('button', { name: 'feat/b' })).toBeInTheDocument();
     expect(within(loose()).queryByRole('button', { name: 'feat/a' })).toBeNull();
