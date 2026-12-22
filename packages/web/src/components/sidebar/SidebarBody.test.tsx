@@ -552,10 +552,10 @@ describe('SidebarBody: worktrees in no Focus', () => {
     expect(focusMock.activate).not.toHaveBeenCalled();
   });
 
-  it('one kind of row everywhere, on a line under its heading; the repo is named only in a Focus', () => {
+  it('one kind of row everywhere, a branch of the tree under its heading; the repo is named only in a Focus', () => {
     withFocus('local:/r1/wt');
     render(<SidebarBody {...props({ worktrees: three })} />);
-    expect(row('feat/a').closest('[data-testid="loose-rows"]')).toHaveClass('border-l');
+    for (const name of ['feat/a', 'fx-412']) expect(row(name).parentElement).toHaveClass('tree-rows');
     expect(row('feat/a')).toHaveTextContent(/^feat\/a$/);
     expect(row('fx-412')).toHaveTextContent(/^fx-412api$/);
   });

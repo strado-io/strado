@@ -95,7 +95,7 @@ describe('sidebar chrome', () => {
     expect(screen.getByRole('heading', { name: 'test 2' })).toBeInTheDocument();
   });
 
-  it('Focus rows are headings, not cards: flat with a theme-aware hover tint; the open one\'s contents hang under it on a line', () => {
+  it('Focus rows are headings, not cards: flat with a theme-aware hover tint; the open one\'s contents hang under it with no box', () => {
     const f = (id: string, name: string, at: string) => ({ id, name, members: [], createdAt: 't', lastActiveAt: at });
     sessionStorage.setItem('strado:focus-expanded', JSON.stringify(['a']));
     render(<FocusList focuses={[f('a', 'Open one', '2026-03-01'), f('b', 'Other', '2026-02-01')]} activeId="a" menuFor={() => []} onOpen={vi.fn()} onRename={vi.fn()}>
@@ -116,9 +116,7 @@ describe('sidebar chrome', () => {
     expect(header.className.split(/\s+/)).toEqual(expect.arrayContaining(['px-2', 'rounded-md']));
     const group = screen.getByTestId('focus-group');
     expect(group).toContainElement(screen.getByTestId('cards'));
-    // Hanging on a line under the heading, as worktrees do under a repo; no box.
-    expect(group.className.split(/\s+/)).toEqual(expect.arrayContaining(['border-l', 'pl-2']));
-    expect(group.className).not.toMatch(/ring-|bg-/);
+    expect(group.className).not.toMatch(/ring-|bg-|border/); // no box: its rows draw the tree
     // A gap between the open group and the rows below, inside the panel; the rows stack tightly.
     expect(group.parentElement!.className.split(/\s+/)).toContain('pb-2');
     expect(row.parentElement!.parentElement!.className.split(/\s+/)).toContain('gap-0.5');

@@ -480,7 +480,7 @@ export function SidebarBody({
               <section aria-label={f.id === activeId ? 'Focus' : f.name}>
                 {rows.length === 0 ? (
                   // Empty: one quiet line and two small actions, not two big dashed boxes.
-                  <div className="flex flex-col gap-1.5 px-1 py-0.5">
+                  <div className="flex flex-col gap-1.5 py-0.5 pl-6 pr-1">
                     <p className="px-1 text-[11px] text-zinc-600">No worktrees yet</p>
                     <div className="flex gap-1.5">
                       <button type="button" onClick={() => { if (f.id !== activeId) activate(f.id); onNewWorktree(f.ticket); }} className={emptyAction}>
@@ -492,7 +492,7 @@ export function SidebarBody({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-px">{rows}</div>
+                  <div className="tree-rows">{rows}</div>
                 )}
               </section>
             );

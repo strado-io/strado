@@ -430,6 +430,20 @@ body {
 }
 @media (prefers-reduced-motion: reduce) { .focus-panel, .focus-panel > * > * { transition: none; } }
 
+/* Worktrees under their Focus or repo, drawn as a tree: a line down from the
+   heading's chevron, and a rounded branch off it to each row. The line ends at
+   the last one. Rows are its direct children. */
+.tree-rows { --tree-line: rgb(var(--pane-edge) / 0.16); display: flex; flex-direction: column; gap: 1px; margin-left: 13px; padding-left: 14px; }
+.tree-rows > * { position: relative; }
+.tree-rows > *::before {
+  content: ''; position: absolute; pointer-events: none; left: -14px; top: -1px; width: 11px; height: calc(50% + 1px);
+  border: solid var(--tree-line); border-width: 0 0 1px 1px; border-bottom-left-radius: 7px;
+}
+/* From where the branch starts to curve, so the two never overlap and darken. */
+.tree-rows > *:not(:last-child)::after {
+  content: ''; position: absolute; pointer-events: none; left: -14px; top: calc(50% - 7px); bottom: 0; border-left: 1px solid var(--tree-line);
+}
+
 /* Electron: a top bar that moves the window (like a native title bar). Its
    controls must stay clickable, so everything you can press inside is carved
    out; the empty space between them is what you grab. */

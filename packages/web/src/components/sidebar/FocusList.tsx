@@ -17,12 +17,10 @@ const EXPANDED_FOR_KEY = 'strado:focus-expanded-for';
 
 // A Focus row is a heading: flat, a hover tint only (the theme's edge colour,
 // so white on dark and black on light). Its worktrees hang
-// under it on a line.
+// under it as a tree (.tree-rows), as under a repo.
 const ROW = 'flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 hover:bg-[rgb(var(--pane-edge)/0.05)]';
 // The open Focus's header: the same row, one line.
 const HEADER = 'flex min-w-0 flex-col rounded-md px-2 py-1';
-// The line drops from the chevron, as under a repo (LooseWorktrees).
-const GROUP = 'ml-[13px] border-l border-[rgb(var(--pane-edge)/0.1)] pl-2';
 
 const icon = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
 const Chevron = ({ open }: { open: boolean }) => (
@@ -131,7 +129,7 @@ function DropBox({ accepts, onDropped, children, ...rest }: {
   return <div {...rest} {...drop.props} data-drop-over={drop.over || undefined} className={`flex flex-col rounded-xl ${drop.over ? 'bg-sky-500/10 ring-1 ring-sky-500/70' : ''}`}>{children}</div>;
 }
 
-// A Focus's panel, under its heading. It grows open and shrinks shut (grid rows
+// A Focus's (or a repo's) panel, under its heading. It grows open and shrinks shut (grid rows
 // 0fr↔1fr, .focus-panel in index.css: no measuring); shutting, it stays drawn,
 // hidden from clicks, until the shrink ends. Its gaps sit inside the part that grows, so only
 // the panel's own height changes. It grows in only right after it was toggled
@@ -139,7 +137,7 @@ function DropBox({ accepts, onDropped, children, ...rest }: {
 // which hides the app) must not replay the grow.
 const SHUT_MS = 220;
 const OPEN_MS = 280;
-function FocusPanel({ open, last, children }: { open: boolean; last: boolean; children: () => React.ReactNode }) {
+export function FocusPanel({ open, last, testId = 'focus-group', children }: { open: boolean; last: boolean; testId?: string; children: () => React.ReactNode }) {
   const [wasOpen, setWasOpen] = useState(open);
   const [shutting, setShutting] = useState(false);
   const [entering, setEntering] = useState(false);
@@ -165,8 +163,8 @@ function FocusPanel({ open, last, children }: { open: boolean; last: boolean; ch
           vertical gaps sit inside the clip, so it can shut all the way to 0. */}
       <div className="min-h-0 overflow-hidden px-px">
         <div className={`pt-0.5 ${last ? 'pb-px' : 'pb-2'}`}>
-          <div data-testid={open ? 'focus-group' : undefined} aria-hidden={!open || undefined}
-            className={`${GROUP} ${open ? '' : 'pointer-events-none'}`}>{children()}</div>
+          <div data-testid={open ? testId : undefined} aria-hidden={!open || undefined}
+            className={open ? undefined : 'pointer-events-none'}>{children()}</div>
         </div>
       </div>
     </div>

@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import type { RepoConfig } from '../../types';
 import { PlusIcon } from '../hub/icons';
+import { FocusPanel } from './FocusList';
 import { Menu, type MenuItem } from './rowBits';
 
 const OPEN_KEY = 'strado:loose-repos-open';
@@ -60,10 +61,7 @@ export function LooseWorktrees({ groups, heading, forceOpen, onNewWorktree, menu
                 </>
               )}
             </div>
-            {open && g.rows.length > 0 && (
-              // The line drops from the chevron: these belong to that repo.
-              <div data-testid="loose-rows" className="mb-2 ml-[13px] flex flex-col gap-px border-l border-[rgb(var(--pane-edge)/0.1)] pl-2">{g.rows}</div>
-            )}
+            {g.rows.length > 0 && <FocusPanel open={open} last={false} testId="loose-rows">{() => <div className="tree-rows">{g.rows}</div>}</FocusPanel>}
           </div>
         );
       })}
