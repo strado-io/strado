@@ -11,7 +11,7 @@ import { api } from '../api';
 import { attachDroppedImages } from '../hooks/terminalDrop';
 import { APPEARANCE_CHANGE_EVENT } from '../hooks/useAppearance';
 import { runIdOfTab } from '../lib/runTab';
-import { isProgramSync, reprintHold } from '../lib/reprintHold';
+import { isProgramSync, reprintHold, type ReprintHold } from '../lib/reprintHold';
 import { isLayoutJump, isLayoutMoving, onLayoutSettled } from '../lib/layoutMotion';
 import { findFileLinks } from '../lib/fileLinks';
 import { SearchAddon } from '@xterm/addon-search';
@@ -230,10 +230,12 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
   // The size this socket was last told: a resize to the same cols and rows is
   // not sent (every one reaches the pty as a SIGWINCH, and a TUI redraws).
   const sentSizeRef = useRef<string | null>(null);
+  const outputRef = useRef<ReprintHold | null>(null);
   const sendSize = (socket: WebSocket, term: Terminal, cols = term.cols, rows = term.rows) => {
     const size = `${cols}x${rows}`;
     if (sentSizeRef.current === size) return;
     sentSizeRef.current = size;
+    outputRef.current?.resized();
     socket.send(JSON.stringify({ type: 'resize', cols, rows }));
   };
   const fitRef = useRef<FitAddon | null>(null);
@@ -459,6 +461,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
           connect();
           return;
         }
+        if (data.includes('\r')) outputRef.current?.entered();
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'data', data }));
         }
@@ -467,6 +470,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
 
     buildTerm();
     const output = reprintHold(term);
+    outputRef.current = output;
     if (container.clientWidth > 0 && container.clientHeight > 0) fit.fit();
     // no lone blinking cursor while the pty starts; settled() shows it again
     term.write('\x1b[?25l');
