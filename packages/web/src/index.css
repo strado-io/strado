@@ -431,18 +431,17 @@ body {
 @media (prefers-reduced-motion: reduce) { .focus-panel, .focus-panel > * > * { transition: none; } }
 
 /* Worktrees under their Focus or repo, drawn as a tree: a line down from the
-   heading's chevron, and a rounded branch off it to each row. The line ends at
-   the last one. Rows are its direct children. */
-.tree-rows { --tree-line: rgb(var(--pane-edge) / 0.16); display: flex; flex-direction: column; gap: 1px; margin-left: 13px; padding-left: 14px; }
+   heading's chevron that curves off to each row and ends at the last. Each
+   row's piece of it is one shape (a mask, tinted once), so the line and its
+   curve join with no seam. Rows are its direct children, 28px tall, 1px apart. */
+.tree-rows { display: flex; flex-direction: column; gap: 1px; margin-left: 12px; padding-left: 16px; }
 .tree-rows > * { position: relative; }
 .tree-rows > *::before {
-  content: ''; position: absolute; pointer-events: none; left: -14px; top: -1px; width: 11px; height: calc(50% + 1px);
-  border: solid var(--tree-line); border-width: 0 0 1px 1px; border-bottom-left-radius: 7px;
+  content: ''; position: absolute; pointer-events: none; left: -16px; top: -1px; width: 14px; height: 29px;
+  background: rgb(var(--pane-edge) / 0.3);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='29' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M.75 0V5C.75 11 4.5 15 10.5 15H13M.75 0V29'/%3E%3C/svg%3E") no-repeat;
 }
-/* From where the branch starts to curve, so the two never overlap and darken. */
-.tree-rows > *:not(:last-child)::after {
-  content: ''; position: absolute; pointer-events: none; left: -14px; top: calc(50% - 7px); bottom: 0; border-left: 1px solid var(--tree-line);
-}
+.tree-rows > *:last-child::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='29' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M.75 0V5C.75 11 4.5 15 10.5 15H13'/%3E%3C/svg%3E"); }
 
 /* Electron: a top bar that moves the window (like a native title bar). Its
    controls must stay clickable, so everything you can press inside is carved
