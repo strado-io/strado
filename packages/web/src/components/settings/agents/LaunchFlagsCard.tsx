@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type AgentMode, type LaunchFlags } from '../../../api';
 
-/** `skip`: the agent's own flag for never asking before it acts. Pi has none: it never asks. */
+/** `skip`: the agent's own flag for never asking before it acts. Pi has none: it runs commands without asking. */
 const AGENTS: { id: AgentMode; label: string; skip?: string; example: string }[] = [
   { id: 'claude', label: 'Claude', skip: '--dangerously-skip-permissions', example: '--model opus' },
   { id: 'codex', label: 'Codex', skip: '--dangerously-bypass-approvals-and-sandbox', example: '--search' },
@@ -101,7 +101,7 @@ function FlagsRow({ agent, host, saved: initial }: { agent: (typeof AGENTS)[numb
             {has(text, agent.skip) && <span className="mt-0.5 block text-amber-300">{agent.label} can run any command and change any file it can reach without asking you.</span>}
           </span>
         </label>
-      ) : <p className="text-xs text-zinc-500 sm:pl-[5.5rem]">{agent.label} never asks before acting, so there is nothing to turn off.</p>}
+      ) : <p className="text-xs text-zinc-500 sm:pl-[5.5rem]">{agent.label} doesn’t ask before running commands, so there is nothing to turn off.</p>}
       {error && <p id={`${id}-error`} role="alert" className="break-words text-xs text-red-300 sm:pl-[5.5rem]">{error}</p>}
     </form>
   );
