@@ -131,7 +131,7 @@ export function createTabOps(app: FastifyInstance) {
         // A Claude tab on its folder-trust question is waiting for the person,
         // not stuck: keep the prompt for them (up to 15 min) instead of 45 s.
         // Once seen, the longer window holds: the prompt goes in after they answer.
-        trust ||= trustAttention(me, (k) => app.deps.terminal.snapshot(k)) === 'trust';
+        trust ||= trustAttention(me, (k) => app.deps.terminal.snapshotTail(k, 0)) === 'trust';
         const window = trust ? PROMPT_TRUST_WINDOW_MS : PROMPT_DELIVERY_WINDOW_MS;
         if (Date.now() - started > window) { log(`first prompt for ${agentId} gave up after ${window} ms`); return; }
         // Non-Claude harnesses post nothing until a first turn ends, so

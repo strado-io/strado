@@ -8,6 +8,8 @@ import { sessionKeyFor } from '../services/terminalManager.js';
 const Body = z.object({
   cwd: z.string().min(1),
   status: z.enum(['idle', 'working', 'waiting', 'closed']),
+  /** With `waiting`: a blocking prompt is open, not a finished turn. */
+  prompt: z.boolean().optional(),
   // Which Pi tab this status belongs to (multi-session worktrees).
   sessionId: z.string().regex(/^(?:\d+|shell:\d+)$/).optional(),
   providerSessionId: z.string().min(1).max(200).optional(),
@@ -16,7 +18,8 @@ const Body = z.object({
 
 export async function registerPiStatusRoutes(app: FastifyInstance) {
   app.post('/api/pi/status', async (req) => {
-    const { cwd, status, sessionId, providerSessionId, transcriptPath } = Body.parse(req.body);
+    const { cwd, status, sessionId, providerSessionId, transcriptPath, prompt } = Body.parse(req.body);
+    const turnDone = status === 'waiting' && !prompt;
 
     // Same lexical-ownership check as /api/codex/status: cwd must be a repo
     // root or live under a repo's worktrees dir in some workspace.
@@ -50,6 +53,9 @@ export async function registerPiStatusRoutes(app: FastifyInstance) {
     // 'closed' means the agent process is gone, which is not the same as an
     // idle one: the session leaves the map so a Shell tab stops claiming it.
     if (status === 'closed') app.deps.piStatus.remove(cwd, sessionId ?? '1');
+    // A finished turn is posted as `waiting`; the person sees `waiting` as
+    // "needs you", so it is stored as idle.
+    else if (turnDone) app.deps.piStatus.set(cwd, 'idle', sessionId ?? '1', { finished: true });
     else app.deps.piStatus.set(cwd, status, sessionId ?? '1');
     // Push delivery (step 5b): `waiting` is this harness's turn-complete — its
     // Stop. It both ends the idle period (a nudge-started turn never posts
@@ -59,7 +65,7 @@ export async function registerPiStatusRoutes(app: FastifyInstance) {
     const ex = app.deps.agents.byKey(key);
     if (ex) {
       if (status === 'working') app.deps.intercomPush.turnStarted(key);
-      else if (status === 'waiting') {
+      else if (turnDone) {
         app.deps.intercomPush.turnStarted(key);
         void app.deps.intercomPush.consider(ex.scopeId, ex.agentId, 'stop');
       }

@@ -139,3 +139,61 @@ describe('mission control: interrupt', () => {
     expect((await human('/intercom/agents/nobody@x/interrupt')).status).toBe(404);
   });
 });
+
+describe('mission control: a Claude goes back to working once you answered', () => {
+  const status = (st: string) => app.inject({ method: 'POST', url: '/api/claude/status', payload: { cwd: repo, status: st, sessionId: '1' } });
+  const now = () => app.deps.claudeStatus.sessions(repo)['1'];
+
+  it('approved from the box, or answered in the tab', async () => {
+    for (const how of ['box', 'tab']) {
+      const ac = new AbortController();
+      const held = hook('/api/intercom/hook/permission', { tool_name: 'Bash', tool_input: { command: 'ls' } }, ac.signal).then((r) => r.json()).catch(() => null);
+      const s = await waitFor(station, (x) => x.approvals?.length === 1);
+      await status('waiting');
+      expect(now()).toBe('waiting');
+      if (how === 'box') await (await human(`/intercom/approvals/${s.approvals[0].id}`, { decision: 'allow' })).json();
+      else ac.abort();
+      await held;
+      await vi.waitFor(() => expect(now(), how).toBe('working'));
+    }
+  });
+
+  it('the next tool also proves it, but not while another request is open', async () => {
+    const tool = async () => (await hook('/api/intercom/hook/activity', { phase: 'tool', tool_name: 'Bash', tool_input: { command: 'ls' } })).json();
+    await status('waiting');
+    await tool();
+    expect(now()).toBe('working');
+    const ac = new AbortController();
+    const held = hook('/api/intercom/hook/permission', { tool_name: 'Bash', tool_input: { command: 'ls' } }, ac.signal).then((r) => r.json()).catch(() => null);
+    await waitFor(station, (x) => x.approvals?.length === 1);
+    await status('waiting');
+    await tool();
+    expect(now()).toBe('waiting');
+    ac.abort(); await held;
+  });
+});
+
+describe('GET /api/attention: who needs you, in every workspace', () => {
+  const attention = async () => (await (await fetch(`${base}/api/attention`)).json()) as { workspaces: { id: string; name: string; needs: Record<string, unknown>[]; finished: Record<string, unknown>[] }[] };
+
+  it('still answers when the intercom database is not available', async () => {
+    const real = app.deps.intercom.listEscalations;
+    app.deps.intercom.listEscalations = () => { throw new Error('intercom unavailable'); };
+    try { expect((await attention()).workspaces[0]!.needs).toEqual([]); } finally { app.deps.intercom.listEscalations = real; }
+  });
+
+  it('a held permission, then a finished turn, with where to go', async () => {
+    const ac = new AbortController();
+    const held = hook('/api/intercom/hook/permission', { tool_name: 'Bash', tool_input: { command: 'ls' } }, ac.signal).then((r) => r.json()).catch(() => null);
+    await waitFor(station, (x) => x.approvals?.length === 1);
+    const ws = (await attention()).workspaces.find((w) => w.id === 'default')!;
+    expect(ws.needs).toEqual([expect.objectContaining({ kind: 'permission', title: 'run a command', agentId, name: 'claude-1', mode: 'claude', sessionId: '1', worktreePath: repo, worktreeName: 'repo' })]);
+    expect(ws.finished).toEqual([]);
+    ac.abort(); await held;
+    app.deps.claudeStatus.set(repo, 'working');
+    app.deps.claudeStatus.set(repo, 'idle');
+    const after = (await attention()).workspaces.find((w) => w.id === 'default')!;
+    expect(after.needs).toEqual([]);
+    expect(after.finished).toEqual([expect.objectContaining({ agentId, at: expect.any(Number) })]);
+  });
+});

@@ -264,6 +264,85 @@ describe('DaemonTerminalManager', () => {
     manager.kill(key);
   }, 30000);
 
+  it('a snapshot asked for again is not built again until the screen changes', async () => {
+    manager.destroy();
+    let built = 0;
+    manager = await createDaemonTerminalManager({
+      stateDir, daemonScript,
+      makeEmulator: (cols, rows) => {
+        const emu = new headlessPkg.Terminal({ cols, rows, allowProposedApi: true, scrollback: 1000 });
+        const serialize = new serializePkg.SerializeAddon();
+        emu.loadAddon(serialize);
+        const real = serialize.serialize.bind(serialize);
+        serialize.serialize = (o) => { built += 1; return real(o); };
+        return { emu, serialize };
+      },
+    });
+    const key = '/tmp\0shell';
+    await manager.ensure(key, '/tmp', shSpec);
+    await vwait(() => manager.snapshot(key).includes('ready'));
+    const at = built;
+    const first = manager.snapshot(key);
+    expect(manager.snapshot(key)).toBe(first);
+    expect(built).toBe(at);
+    manager.write(key, 'more\n');
+    await vwait(() => manager.snapshot(key).includes('more'));
+    expect(built).toBeGreaterThan(at);
+    const before = built;
+    manager.resize(key, 100, 30);
+    manager.snapshot(key);
+    expect(built).toBe(before + 1);
+    manager.kill(key);
+  });
+
+  it('snapshotTail reads the end without the scrollback above it', async () => {
+    const key = '/tmp\0shell';
+    await manager.ensure(key, '/tmp', { file: '/bin/sh', args: ['-c', 'i=0; while [ $i -lt 500 ]; do echo "line-$i-"; i=$((i+1)); done; printf ready; cat'] });
+    await vwait(() => manager.snapshot(key).includes('ready'));
+    expect(manager.snapshot(key)).toContain('line-3-');
+    const tail = manager.snapshotTail(key, 10);
+    expect(tail).toContain('ready');
+    expect(tail).toContain('line-470-');
+    expect(tail).not.toContain('line-400-');
+    expect(manager.snapshotTail('/nope\0shell', 10)).toBe('');
+    manager.kill(key);
+  });
+
+  it('a tab that ended lets go of its screen, keeps a short tail, and can be opened again; a Run terminal keeps its log', async () => {
+    manager.destroy();
+    let alive = 0;
+    manager = await createDaemonTerminalManager({
+      stateDir, daemonScript,
+      makeEmulator: (cols, rows) => {
+        const emu = new headlessPkg.Terminal({ cols, rows, allowProposedApi: true, scrollback: 10_000 });
+        const serialize = new serializePkg.SerializeAddon();
+        emu.loadAddon(serialize);
+        alive += 1;
+        const dispose = emu.dispose.bind(emu);
+        let gone = false;
+        emu.dispose = () => { if (!gone) { gone = true; alive -= 1; } dispose(); };
+        return { emu, serialize };
+      },
+    });
+    const long = { file: '/bin/sh', args: ['-c', 'i=0; while [ $i -lt 4000 ]; do echo "line-$i-"; i=$((i+1)); done; echo bye'] };
+    const key = '/tmp\0shell';
+    const run = '/tmp\0run';
+    await manager.ensure(key, '/tmp', long);
+    await vwait(() => manager.status(key).status === 'exited');
+    expect(alive).toBe(0);
+    expect(manager.snapshot(key)).toContain('bye');
+    expect(manager.snapshot(key).length).toBeLessThanOrEqual(16 * 1024);
+    expect(alive).toBe(0); // looking does not bring it back
+    await manager.ensure(key, '/tmp', shSpec);
+    await vwait(() => manager.snapshot(key).includes('ready'));
+    expect(manager.snapshot(key)).not.toContain('bye');
+    manager.kill(key);
+    await manager.ensure(run, '/tmp', long);
+    await vwait(() => manager.status(run).status === 'exited');
+    await vwait(() => manager.snapshot(run).includes('bye'));
+    expect(manager.snapshot(run)).toContain('line-500-');
+  }, 30000);
+
   it('adopting a daemon does not feed replays into the screen emulator until snapshot() asks', async () => {
     // A server restart resubscribes to EVERY session with replay. Running each
     // 256 KB ring through a headless terminal at boot pegged the event loop for

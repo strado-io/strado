@@ -1,8 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { addGitExclude } from './gitExclude.js';
-import { exec } from '../shell.js';
+import { addGitExclude, gitPath } from './gitExclude.js';
 
 const HOOK_EVENTS: Record<string, 'working' | 'waiting' | 'idle'> = {
   SessionStart: 'idle',
@@ -42,12 +41,16 @@ export function piExtensionPath(): string {
 // OpenCode auto-loads plugins from `.opencode/plugin/` in the project dir.
 // Copy our status plugin there so opencode picks it up; git-exclude `.opencode`
 // so it never shows up in the user's `git status`. Best-effort.
+async function writeIfChanged(file: string, contents: string): Promise<void> {
+  if (await fsp.readFile(file, 'utf8').catch(() => null) !== contents) await fsp.writeFile(file, contents);
+}
+
 export async function installOpencodePlugin(worktreePath: string): Promise<void> {
   const src = opencodePluginSourcePath();
   const pluginDir = path.join(worktreePath, '.opencode', 'plugin');
   await fsp.mkdir(pluginDir, { recursive: true });
   const contents = await fsp.readFile(src, 'utf8');
-  await fsp.writeFile(path.join(pluginDir, 'strado-opencode-status.js'), contents);
+  await writeIfChanged(path.join(pluginDir, 'strado-opencode-status.js'), contents);
   await addGitExclude(worktreePath, '.opencode/');
 }
 
@@ -151,12 +154,10 @@ function pruneLegacyPathBakedHooks(entries: unknown[]): { kept: unknown[]; remov
 async function pruneMainCheckoutHooks(worktreePath: string): Promise<void> {
   let commonDir: string;
   try {
-    const r = await exec('git', ['-C', worktreePath, 'rev-parse', '--path-format=absolute', '--git-common-dir']);
-    commonDir = r.stdout.trim();
+    commonDir = await gitPath(worktreePath, ['--path-format=absolute', '--git-common-dir']);
   } catch {
     return;
   }
-  if (!commonDir) return;
   const mainCheckout = path.dirname(commonDir);
   if (path.resolve(mainCheckout) === path.resolve(worktreePath)) return;
   const settingsPath = path.join(mainCheckout, '.claude', 'settings.local.json');
@@ -198,7 +199,7 @@ export async function installClaudeHooks(worktreePath: string): Promise<void> {
   }
 
   await fsp.mkdir(claudeDir, { recursive: true });
-  await fsp.writeFile(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+  await writeIfChanged(settingsPath, JSON.stringify(settings, null, 2) + '\n');
 
   // The file is created by us (before Claude runs), so Claude's own auto-ignore
   // never triggers. Add it to the worktree's git exclude so it doesn't pollute

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { daemonBinaryReplaced, pruneHelperCopies, stableHelperRuntime, ensurePtyDaemon, readExpectedDaemonVersion, readManifest, releasePtyDaemon, versionLess } from './supervisor.js';
+import { daemonBinaryReplaced, helperSource, pruneHelperCopies, stableHelperRuntime, ensurePtyDaemon, readExpectedDaemonVersion, readManifest, releasePtyDaemon, versionLess } from './supervisor.js';
 import { launchdEnabled } from './launchd.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -192,6 +192,19 @@ describe.runIf(process.platform === 'darwin')('stableHelperRuntime: daemons run 
     // Same build again: the same copy.
     expect(stableHelperRuntime(node, state())).toEqual(rt);
     expect(fs.readdirSync(helpers())).toHaveLength(1);
+  });
+
+  it('the dev app, run by a plain node, borrows the installed app’s helper (else its terminals get no microphone)', () => {
+    const node = bundle('0.1.84', 'seal-a');
+    const plain = path.join(root, 'node');
+    fs.writeFileSync(plain, '#!/bin/sh\n', { mode: 0o755 });
+    const installed = [path.join(root, 'nope', 'node'), node];
+    expect(helperSource(plain, { STRADO_PROFILE: 'dev' }, installed)).toBe(node);
+    expect(stableHelperRuntime(helperSource(plain, { STRADO_PROFILE: 'dev' }, installed), state())!.node.startsWith(helpers() + path.sep)).toBe(true);
+    // Only the dev app does; its own helper wins; nothing installed: as is.
+    expect(helperSource(plain, {}, installed)).toBe(plain);
+    expect(helperSource(node, { STRADO_PROFILE: 'dev' }, [])).toBe(node);
+    expect(helperSource(plain, { STRADO_PROFILE: 'dev' }, [])).toBe(plain);
   });
 
   it('an update (a new seal) gets its own copy; the old one is retired, not deleted', () => {

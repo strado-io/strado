@@ -68,13 +68,14 @@ export default function stradoStatus(pi: any) {
     }
   }
 
-  async function report(status: string, ctx?: any) {
+  async function report(status: string, ctx?: any, prompt = false) {
     // The socket stands in for the port inside a container; either one is a
     // route to the server, and a manual `pi` run has neither.
     if (!cwd || (!port && !socketPath)) return;
     const body = JSON.stringify({
       cwd,
       status,
+      ...(prompt ? { prompt: true } : {}),
       ...(sessionId ? { sessionId } : {}),
       // Lets a handoff find THIS tab's pi session file instead of guessing
       // the newest one for the worktree.
@@ -108,7 +109,10 @@ export default function stradoStatus(pi: any) {
   // A blocking extension prompt (confirm/select/input) is the agent asking the
   // human for something — the same thing Claude's Notification hook reports.
   pi.on('ui_prompt_start', async (_event: unknown, ctx: any) => {
-    await report('waiting', ctx);
+    await report('waiting', ctx, true);
+  });
+  pi.on('ui_prompt_end', async (_event: unknown, ctx: any) => {
+    await report('working', ctx);
   });
   // `agent_end` can be followed by an auto-retry, an auto-compact, or a queued
   // message; `agent_settled` is pi's own "I will not continue on my own" signal

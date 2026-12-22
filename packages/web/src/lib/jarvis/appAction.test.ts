@@ -61,4 +61,28 @@ describe('runAppAction: one action from an agent, run like the ⌘K box runs it'
       expect((await run('tab.close', async () => false)).text).not.toContain('confirm:true');
     });
   });
+
+  it('creating a Focus opens the New focus window, filled in, and creates nothing itself', async () => {
+    const newFocus = vi.fn(); const focus = vi.fn();
+    const p = { ...ports(), app: { ...ports().app!, newFocus, focus } };
+    const c = { ...ctx, worktrees: [{ path: '/w/fix', name: 'fix' }] };
+    for (const call of [
+      { action: 'nav.newFocus', args: { name: 'Dashcam', worktrees: ['fix'] } },
+      { action: 'focus.edit', args: { op: 'create', focus: null, name: 'Dashcam', worktrees: ['fix'] } },
+    ]) {
+      const r = await runAppAction({ ...call, confirm: false }, { context: () => c, ports: () => p });
+      expect(r).toMatchObject({ ok: true, text: expect.stringMatching(/New focus window/) });
+      expect(newFocus).toHaveBeenLastCalledWith('Dashcam', ['/w/fix']);
+    }
+    await runAppAction({ action: 'focus.edit', args: { op: 'create' }, confirm: false }, { context: () => c, ports: () => p });
+    expect(newFocus).toHaveBeenLastCalledWith(null, []);
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it('closes Settings', async () => {
+    const closeSettings = vi.fn();
+    const r = await runAppAction({ action: 'settings.close', args: {}, confirm: false }, { context: () => ctx, ports: () => ({ ...ports(), app: { ...ports().app!, closeSettings } }) });
+    expect(r).toEqual({ ok: true, text: 'Close Settings' });
+    expect(closeSettings).toHaveBeenCalled();
+  });
 });

@@ -11,6 +11,7 @@ import { api } from '../api';
 import { attachDroppedImages } from '../hooks/terminalDrop';
 import { APPEARANCE_CHANGE_EVENT } from '../hooks/useAppearance';
 import { runIdOfTab } from '../lib/runTab';
+import { isProgramSync, reprintHold } from '../lib/reprintHold';
 import { isLayoutJump, isLayoutMoving, onLayoutSettled } from '../lib/layoutMotion';
 import { findFileLinks } from '../lib/fileLinks';
 import { SearchAddon } from '@xterm/addon-search';
@@ -366,7 +367,8 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
       // resize). Returning true stops the built-in handler for 2026 only; every
       // other private mode (1049 alt-screen, 25 cursor, 2004 paste, 2027
       // graphemes) returns false and is handled as usual.
-      const isSyncMode = (params: (number | number[])[]) => params[0] === 2026;
+      // Our own hold (lib/reprintHold) passes: it always ends.
+      const isSyncMode = isProgramSync;
       term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => isSyncMode(params));
       term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => isSyncMode(params));
       // Answer DECRQM (CSI [?] Ps $ p) ourselves and stop xterm's own handler.
@@ -464,6 +466,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
     };
 
     buildTerm();
+    const output = reprintHold(term);
     if (container.clientWidth > 0 && container.clientHeight > 0) fit.fit();
     // no lone blinking cursor while the pty starts; settled() shows it again
     term.write('\x1b[?25l');
@@ -607,12 +610,12 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
           // width, and answer the capability probes it blocks on. Other modes
           // pass through untouched (2026 is swallowed at the parser for all).
           if (tab.mode === 'opencode') {
-            term.write(renderSizedText(ev.data), after);
+            output.write(renderSizedText(ev.data), after);
             answerCapabilityProbes(ev.data, ws);
           } else if (tab.mode === 'claude' && terminalUsesLightTheme()) {
-            term.write(renderClaudeLight(ev.data), after);
+            output.write(renderClaudeLight(ev.data), after);
           } else {
-            term.write(ev.data, after);
+            output.write(ev.data, after);
           }
           // Server prints exactly this right before closing on pty exit; it's
           // our signal that the close is a real end, not a transport drop.
@@ -638,6 +641,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
         if (focusedRef.current && !barHoldsKeyboard()) term.focus();
       };
       ws.onclose = (ev) => {
+        output.flush();
         settled();
         if (disposed) return;
         if (processExited) { term.write('\r\n[disconnected]\r\n'); return; }
@@ -735,6 +739,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
       offSettled();
       if (resizeTimer) clearTimeout(resizeTimer);
       dropHeld();
+      output.dispose();
       window.removeEventListener('pointerup', flushResize);
       dataSub?.dispose();
       if (ws) {

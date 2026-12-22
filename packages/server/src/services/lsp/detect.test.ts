@@ -107,4 +107,12 @@ describe('createLspEnabledStore', () => {
     await fs.writeFile(file, '{nope');
     expect(await createLspEnabledStore(() => file).isEnabled('clangd')).toBe(true);
   });
+
+  it('a PATH that changed is looked through again', async () => {
+    const env: NodeJS.ProcessEnv = { PATH: '/one' };
+    const d = createDetect({ env, home: '/nohome', npmBin: async () => null });
+    expect((await d.dirs())[0]).toBe('/one');
+    env.PATH = '/two';
+    expect((await d.dirs())[0]).toBe('/two');
+  });
 });

@@ -292,6 +292,8 @@ function summarize(ctx: ParseContext, s: Step): string {
     case 'call.dismiss': return `Dismiss ${agentName(ctx, s.args.agentId)}'s call`;
     case 'nav.addRepo': return s.args.path ? `Add repo ${s.args.path}` : 'Add a repo';
     case 'nav.newWorktree': return s.args.repoPath ? `New worktree in ${ctx.repos?.find((r) => r.path === s.args.repoPath)?.name ?? s.args.repoPath}` : 'New worktree';
+    case 'nav.newFocus': return `Open the New focus window${s.args.name ? ` for "${s.args.name}"` : ''}`;
+    case 'settings.close': return 'Close Settings';
     case 'nav.page': return `Open ${PAGE_LABEL[s.args.page]}`;
     case 'settings.open': return `Open Settings → ${s.args.section}`;
     case 'agent.ask': return `Ask ${agentName(ctx, s.args.agentId)}: ${s.args.question}`;
@@ -329,6 +331,8 @@ export function planKey(p: Plan): string {
       case 'call.answer': case 'call.dismiss': return `${s.action}:${s.args.agentId}`;
       case 'nav.addRepo': return 'nav.addRepo';
       case 'nav.newWorktree': return `nav.newWorktree:${s.args.repoPath ?? ''}`;
+      case 'nav.newFocus': return `nav.newFocus:${s.args.name ?? ''}:${s.args.worktreePaths.join(',')}`;
+      case 'settings.close': return s.action;
       case 'nav.page': return `nav.page:${s.args.page}`;
       case 'settings.open': return `settings.open:${s.args.section}`;
       case 'settings.set': return `settings.set:${s.args.setting}:${s.args.value}`;

@@ -633,6 +633,33 @@ describe('Sidebar tree', () => {
       expect(screen.queryByRole('menu', { name: 'Workspaces' })).toBeNull();
     });
 
+    it('counts who needs you in every workspace, and a row goes to that agent', () => {
+      const need = (id: string, name: string, title: string, kind: 'permission' | 'input' = 'permission') => ({
+        id, kind, title, agentId: `${name}@fix`, name, mode: 'claude', sessionId: '1', worktreePath: '/w/fix', worktreeName: 'fix' });
+      const onOpenNeed = vi.fn();
+      const attention = [
+        { id: ws.id, name: ws.name, needs: [], finished: [] },
+        { id: ws2.id, name: ws2.name, needs: [need('p1', 'claude-1', 'run a command'), need('i1', 'claude-2', 'needs your input', 'input')], finished: [] },
+      ];
+      wrap(<Sidebar {...base} attention={attention} onOpenNeed={onOpenNeed} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Switch workspace, current: W, 2 agents need you' }));
+      const menu = screen.getByRole('menu', { name: 'Workspaces' });
+      expect(within(menu).getByRole('menuitem', { name: 'Second, 2 agents need you' })).toBeInTheDocument();
+      expect(within(menu).getByRole('menuitem', { name: 'W ✓' })).toBeInTheDocument();
+      const rows = within(within(menu).getByRole('group', { name: 'Needs you' })).getAllByRole('menuitem');
+      expect(rows.map((r) => r.textContent)).toEqual(['Second · fixclaude-1 wants to run a command', 'Second · fixclaude-2 needs your input']);
+      fireEvent.click(rows[0]!);
+      expect(onOpenNeed).toHaveBeenCalledWith(ws2.id, attention[1]!.needs[0]);
+      expect(screen.queryByRole('menu', { name: 'Workspaces' })).toBeNull();
+      expect(switchTo).not.toHaveBeenCalled();
+    });
+
+    it('nobody waiting: no count and no list', () => {
+      wrap(<Sidebar {...base} attention={[{ id: ws.id, name: ws.name, needs: [], finished: [] }]} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Switch workspace, current: W' }));
+      expect(screen.queryByRole('group', { name: 'Needs you' })).toBeNull();
+    });
+
     it('the dots live in the workspace popover, not in a row of their own', () => {
       wrap(<Sidebar {...base} />);
       expect(screen.queryByRole('button', { name: 'Switch to W' })).toBeNull();

@@ -60,7 +60,7 @@ describe('POST /api/opencode/status', () => {
       payload: { cwd: repo, status: 'waiting' }, // session 1 (default)
     });
     expect(app.deps.opencodeStatus.get(repo)).toBe('working');
-    expect(app.deps.opencodeStatus.sessions(repo)).toEqual({ '2': 'working', '1': 'waiting' });
+    expect(app.deps.opencodeStatus.sessions(repo)).toEqual({ '2': 'working', '1': 'idle' });
   });
 
   it('surfaces opencodeStatusById on the worktrees listing', async () => {
@@ -71,15 +71,24 @@ describe('POST /api/opencode/status', () => {
     });
     const res = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
     const row = res.json().worktrees.find((w: any) => w.path === repo);
-    expect(row.opencodeStatusById).toEqual({ '2': 'waiting' });
+    expect(row.opencodeStatusById).toEqual({ '2': 'idle' });
     expect(row.opencodeSessions).toEqual([]);
   });
 
   it('accepts a Shell-hosted agent session and drops it on close', async () => {
     await app.inject({ method: 'POST', url: '/api/opencode/status', payload: { cwd: repo, status: 'waiting', sessionId: 'shell:4' } });
-    expect(app.deps.opencodeStatus.sessions(repo)['shell:4']).toBe('waiting');
+    expect(app.deps.opencodeStatus.sessions(repo)['shell:4']).toBe('idle');
     const res = await app.inject({ method: 'POST', url: '/api/opencode/status', payload: { cwd: repo, status: 'closed', sessionId: 'shell:4' } });
     expect(res.statusCode).toBe(200);
     expect(app.deps.opencodeStatus.sessions(repo)).not.toHaveProperty('shell:4');
+  });
+
+  it('a finished turn is idle, not "needs you", and says when it finished', async () => {
+    const post = (body: Record<string, unknown>) => app.inject({ method: 'POST', url: '/api/opencode/status', payload: { cwd: repo, sessionId: '7', ...body } });
+    await post({ status: 'idle' });
+    expect(app.deps.opencodeStatus.finishedAt(repo, '7')).toBeNull();
+    await post({ status: 'waiting' });
+    expect(app.deps.opencodeStatus.sessions(repo)['7']).toBe('idle');
+    expect(app.deps.opencodeStatus.finishedAt(repo, '7')).toBeGreaterThan(0);
   });
 });

@@ -11,6 +11,7 @@ export type ActionId =
   | 'shell.run' | 'browser.open' | 'agent.message' | 'agent.wait' | 'ui.state'
   | 'server.start' | 'server.stop'
   | 'call.answer' | 'call.dismiss'
+  | 'nav.newFocus' | 'settings.close'
   | 'nav.addRepo' | 'nav.newWorktree'
   | 'nav.page' | 'settings.open' | 'settings.set'
   | 'focus.edit' | 'ui.sidebar'
@@ -24,7 +25,7 @@ export const ACTION_IDS = [
   'shell.run', 'browser.open', 'agent.message', 'agent.wait', 'ui.state',
   'server.start', 'server.stop',
   'call.answer', 'call.dismiss',
-  'nav.addRepo', 'nav.newWorktree',
+  'nav.addRepo', 'nav.newFocus', 'settings.close', 'nav.newWorktree',
   'nav.page', 'settings.open', 'settings.set',
   'focus.edit', 'ui.sidebar',
   'agent.ask', 'agent.recap', 'tab.rename',
@@ -108,6 +109,9 @@ export type ActionArgs = {
   'nav.addRepo': { path: string | null };
   /** Open the New worktree dialog, in `repoPath` when the text named a repo. */
   'nav.newWorktree': { repoPath: string | null };
+  /** Open the New focus window, filled in with the name and worktrees that were said. */
+  'nav.newFocus': { name: string | null; worktreePaths: string[] };
+  'settings.close': Record<string, never>;
   /** Open a page of the app (closes Settings). */
   'nav.page': { page: AppPage };
   /** Open Settings at a section; with 'projects', at one project (its repo path) when the text named it. */

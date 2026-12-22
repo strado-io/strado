@@ -4,6 +4,7 @@ import type { RepoConfig, Worktree } from '../../types';
 import { api } from '../../api';
 import { publishTickets } from '../../hooks/tickets';
 import { FocusComposer } from './FocusComposer';
+import { runFormAction } from '../../lib/openForm';
 import { __resetMyTickets } from './myTickets';
 
 vi.mock('../../api', () => ({ api: {
@@ -146,5 +147,65 @@ describe('FocusComposer', () => {
     expect(screen.queryByRole('menuitemradio')).toBeNull();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('opened for you with a name and worktrees: filled in, nothing made until you press Create', async () => {
+    const { onCreate } = mount({ seedName: 'Dashcam', seedPinIds: ['local:/r1/a', 'local:/r2/c'] });
+    expect(box()).toHaveValue('Dashcam');
+    expect(onCreate).not.toHaveBeenCalled();
+    enter();
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith('Dashcam', ['local:/r1/a', 'local:/r2/c'], undefined));
+  });
+
+  describe('filled in by an agent', () => {
+    const run = async (action: string, args: Record<string, unknown> = {}, confirm = false) => {
+      // Not inside act(): it would hold every render back until the whole fill is done.
+      const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      env.IS_REACT_ACT_ENVIRONMENT = false;
+      try { return await runFormAction(action, args, confirm); } finally { env.IS_REACT_ACT_ENVIRONMENT = true; }
+    };
+
+    it('text, dropdowns and the field a choice brings up, in any order; nothing is made until Create', async () => {
+      const { onCreate, onStartAgent } = mount();
+      const r = await run('form.fill', { fields: { worktree: 'FD-412', Task: 'Fix login', agent: 'codex', project: 'api' } });
+      expect(r.ok, r.text).toBe(true);
+      expect(box()).toHaveValue('Fix login');
+      expect(screen.getByRole('button', { name: 'Agent' })).toHaveTextContent('Codex');
+      expect(screen.getByRole('button', { name: 'Project' })).toHaveTextContent('api');
+      expect(screen.getByRole('button', { name: 'Worktree' })).toHaveTextContent('FD-412');
+      expect(r.text).toMatch(/Ready to create/);
+      expect(onCreate).not.toHaveBeenCalled();
+      expect((await run('form.submit')).text).toMatch(/confirm:true/);
+      expect(onCreate).not.toHaveBeenCalled();
+      expect((await run('form.submit', { behalf: 'pass-1' }, true)).ok).toBe(true);
+      expect(onCreate).toHaveBeenCalledWith('Fix login', ['local:/r1/a'], undefined);
+      expect(onStartAgent).toHaveBeenCalledWith('/r1/a', 'codex', 'Fix login', 'pass-1');
+    });
+
+    it('two worktrees with one label are told apart; the bare label is refused, not guessed', async () => {
+      const { onCreate } = mount({ seedPinIds: ['runner:x:/far'] });
+      expect(await run('form.fill', { fields: { 'Add worktrees': 'FD-412' } })).toMatchObject({ ok: false, text: expect.stringMatching(/FD-412 \(r1\/a\), FD-412 \(r2\/b\)/) });
+      expect((await run('form.fill', { fields: { Task: 'Both', 'Add worktrees': 'FD-412 (r2/b), feat/other' } })).ok).toBe(true);
+      await run('form.submit', {}, true);
+      expect(onCreate).toHaveBeenCalledWith('Both', ['runner:x:/far', 'local:/r2/b', 'local:/r2/c'], undefined);
+    });
+
+    it('what was submitted cannot be changed while it is being created', async () => {
+      const { onStartAgent } = mount({ workspaceId: 'w' });
+      await run('form.fill', { fields: { Task: 'Task A', Agent: 'codex', Project: 'api' } });
+      await run('form.submit', {}, true);
+      expect(await run('form.fill', { fields: { Task: 'Task B' } })).toMatchObject({ ok: false, text: expect.stringMatching(/already being created/) });
+      expect(box()).toHaveValue('Task A');
+      expect(onStartAgent).not.toHaveBeenCalled();
+    });
+
+    it('a wrong choice or field says what there is; submit says what is missing; cancel closes', async () => {
+      const { onClose } = mount();
+      expect(await run('form.fill', { fields: { Project: 'nope' } })).toMatchObject({ ok: false, text: expect.stringMatching(/no "nope".*api, web/s) });
+      expect(await run('form.fill', { fields: { Colour: 'red' } })).toMatchObject({ ok: false, text: expect.stringMatching(/No field "Colour".*Task, Agent, Project/s) });
+      expect(await run('form.submit', {}, true)).toEqual({ ok: false, text: "Can't create yet: it needs a task or a ticket" });
+      expect((await run('form.cancel')).ok).toBe(true);
+      expect(onClose).toHaveBeenCalled();
+    });
   });
 });

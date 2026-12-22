@@ -111,9 +111,9 @@ export async function launchAgent(agent) {
     return;
   }
 
-  // Waiting doubles as "this agent is currently open in the Shell". Its real
+  // Idle registers "this agent is currently open in the Shell". Its real
   // prompt/turn hook will move to working; closed clears the registration.
-  await report(agent, 'waiting');
+  await report(agent, 'idle');
 
   const env = { ...process.env, PATH: realPathEnv() };
   const argv = process.argv.slice(2);

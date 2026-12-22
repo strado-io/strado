@@ -14,6 +14,7 @@ import type { FocusTicket, RemoteWorktree, TicketIssueDto, TicketProviderId } fr
 import type { RepoConfig, Worktree } from '../../types';
 import { useTickets } from '../../hooks/tickets';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
+import { useOpenForm } from '../../lib/openForm';
 import { worktreeLabel } from '../sidebar/labels';
 import { createdPinId, localPinId, remotePinId } from '../sidebar/pinIds';
 import { WorktreePicker } from './WorktreePicker';
@@ -38,7 +39,14 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 /** Where the Focus's own worktree comes from, once a project is picked. */
 type Place = { kind: 'new' } | { kind: 'main' } | { kind: 'existing'; pinId: string };
 
-export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, seedPinId, onCreate, onStartAgent, onClose }: {
+/** Each worktree's label, told apart by its folder where two share one ("main" in two projects). */
+function distinctNames(list: Worktree[]): Map<string, string> {
+  const count = new Map<string, number>();
+  for (const w of list) count.set(worktreeLabel(w), (count.get(worktreeLabel(w)) ?? 0) + 1);
+  return new Map(list.map((w) => [w.path, count.get(worktreeLabel(w))! > 1 ? `${worktreeLabel(w)} (${w.path.split('/').slice(-2).join('/')})` : worktreeLabel(w)]));
+}
+
+export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, seedPinId, seedName, seedPinIds, onCreate, onStartAgent, onClose }: {
   /** Where a new worktree is made; without it, projects can't make one. */
   workspaceId?: string;
   repos: RepoConfig[];
@@ -46,9 +54,12 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   remoteWorktrees: RemoteWorktree[];
   /** A worktree to start from: a chip, and the name when nothing else gives one. */
   seedPinId?: string | null;
+  /** Opened by the app for the person ("create a Focus called …"): the text and chips to start with. */
+  seedName?: string | null;
+  seedPinIds?: string[];
   onCreate: (name: string, members: string[], ticket?: FocusTicket) => Promise<unknown> | void;
   /** After the Focus exists: start `mode` in that worktree with the task as its first prompt. */
-  onStartAgent?: (worktreePath: string, mode: AgentMode, prompt: string) => void;
+  onStartAgent?: (worktreePath: string, mode: AgentMode, prompt: string, behalf?: string) => void;
   onClose: () => void;
 }) {
   useRendererOverlay(true);
@@ -62,8 +73,8 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
     return null;
   }, [seedPinId, worktrees, remoteWorktrees]);
 
-  const [text, setText] = useState(seed?.label ?? '');
-  const [chips, setChips] = useState<Set<string>>(() => new Set(seed ? [seed.pinId] : []));
+  const [text, setText] = useState(seedName || seed?.label || '');
+  const [chips, setChips] = useState<Set<string>>(() => new Set([...(seed ? [seed.pinId] : []), ...(seedPinIds ?? [])]));
   const [ticket, setTicket] = useState<FocusTicket | null>(seed?.ticket ? { provider: seed.provider ?? 'jira', key: seed.ticket } : null);
   const [agent, setAgent] = useState<AgentMode | null>(null);
   const [repoId, setRepoId] = useState<string | null>(null);
@@ -74,6 +85,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   const [error, setError] = useState<string | null>(null);
   const progress = useJobSteps(jobId);
   const box = useRef<HTMLTextAreaElement>(null);
+  const behalf = useRef<string | undefined>(undefined); // the agent that pressed Create, if one did
 
   const repo = repos.find((r) => r.id === repoId) ?? null;
   const firstLine = text.split('\n')[0]!.trim();
@@ -115,7 +127,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
     if (made) members.add(made.pinId);
     await onCreate(name, [...members], ticket ?? undefined);
     const target = made?.path ?? agentTarget()?.path;
-    if (agent && target) onStartAgent?.(target, agent, task);
+    if (agent && target) onStartAgent?.(target, agent, task, ...(behalf.current ? [behalf.current] : []));
     onClose();
   };
   useEffect(() => {
@@ -127,8 +139,9 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
   }, [progress.done]);
   useEffect(() => { if (progress.error) setCreating(false); }, [progress.error]);
 
-  const submit = async () => {
+  const submit = async (by?: string) => {
     if (!canCreate) return;
+    behalf.current = by;
     setError(null);
     setCreating(true);
     try {
@@ -164,6 +177,39 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
     box.current?.focus();
   };
   const agentInfo = AGENTS.find((a) => a.mode === agent);
+  // The same fields, for an agent filling this in (lib/openForm).
+  const NO_AGENT = 'No agent'; const NO_PROJECT = 'No project'; const NEW = 'New worktree'; const MAIN = 'Main checkout';
+  const names = distinctNames(worktrees);
+  const repoNames = distinctNames(repoWorktrees);
+  const placed = place.kind === 'existing' ? repoWorktrees.find((w) => localPinId(w) === place.pinId) : undefined;
+  useOpenForm({
+    title: 'New focus', action: 'Create', busy: creating, error: error ?? progress.error ?? null, submit: (by) => void submit(by), cancel: () => { if (!creating) onClose(); },
+    blocked: creating ? 'it is being created' : !name ? 'it needs a task or a ticket' : needsWorktree ? `pick a project or a worktree for ${agentInfo?.label}` : null,
+    fields: [
+      { name: 'Task', value: text, set: setText },
+      { name: 'Agent', value: agentInfo?.label ?? NO_AGENT, options: [NO_AGENT, ...AGENTS.map((a) => a.label)], set: (v) => setAgent(AGENTS.find((a) => a.label === v)?.mode ?? null) },
+      { name: 'Project', value: repo?.name ?? NO_PROJECT, options: [NO_PROJECT, ...repos.map((r) => r.name)],
+        set: (v) => { setRepoId(repos.find((r) => r.name === v)?.id ?? null); setPlace({ kind: 'new' }); } },
+      ...(repo ? [{ name: 'Worktree', value: (placed && repoNames.get(placed.path)) ?? placeLabel ?? NEW, options: [NEW, ...(mainCheckout ? [MAIN] : []), ...repoNames.values()],
+        set: (v: string) => {
+          const w = repoWorktrees.find((x) => repoNames.get(x.path) === v);
+          setPlace(v === NEW ? { kind: 'new' } : w ? { kind: 'existing', pinId: localPinId(w) } : { kind: 'main' });
+        } }] : []),
+      { name: 'Add worktrees', value: worktrees.filter((w) => chips.has(localPinId(w))).map((w) => names.get(w.path)!).join(', '), options: [...names.values()], many: true,
+        // Worktrees on runners are not among the choices, so they stay.
+        set: (v) => {
+          const said = new Set(v.split(', '));
+          const local = new Set(worktrees.map(localPinId));
+          setChips((prev) => new Set([...[...prev].filter((id) => !local.has(id)), ...worktrees.filter((w) => said.has(names.get(w.path)!)).map(localPinId)]));
+        } },
+      ...(configured.length > 0 ? [{ name: 'Ticket', value: ticket?.key ?? '', set: async (v: string) => {
+        const key = v.trim();
+        if (!key) { setTicket(null); return; }
+        const mine = (await loadMyTickets(configured).catch(() => [])).find((i) => i.key.toLowerCase() === key.toLowerCase());
+        pickTicket({ provider: mine?.provider ?? configured[0]!, key: mine?.key ?? key.toUpperCase() }, mine?.summary);
+      } }] : []),
+    ],
+  });
   const iconBtn = (on: boolean) => `flex h-8 w-8 items-center justify-center rounded-lg transition ${on ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100'}`;
   const footChip = 'flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200 disabled:opacity-50';
 

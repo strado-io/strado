@@ -45,7 +45,7 @@ describe('the first prompt to a tab on the trust question', () => {
     const logs: string[] = [];
     const app = { deps: {
       agents: { list: async () => (state.me ? [state.me] : []) },
-      terminal: { snapshot: () => state.screen, write: () => undefined },
+      terminal: { snapshotTail: () => state.screen, write: () => undefined },
       intercomPush: { nudge: async (_k: string, t: string) => { nudges.push(t); return 'sent'; } },
       ptyActivity: { quiet: () => ({ input: 1e9, output: 1e9 }) },
       debugLog: { log: (_c: string, m: string) => logs.push(m) },

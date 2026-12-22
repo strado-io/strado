@@ -38,7 +38,8 @@ import type { JarvisAppPort } from '../lib/jarvis/execute';
 import { FeedbackDialog } from '../components/FeedbackDialog';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useSpaceShortcut } from '../hooks/spaceShortcut';
-import { activeFocusOf, ensureFocusesLoaded, useFocuses } from '../hooks/useFocuses';
+import { activateFocusHolding, activeFocusOf, ensureFocusesLoaded, useFocuses } from '../hooks/useFocuses';
+import { attentionAlerts, useAttention, type AttentionTarget } from '../hooks/needsYou';
 import { NEW_FOCUS_EVENT, useFocusShortcut } from '../hooks/focusShortcut';
 import { localPinId, remotePinId } from '../components/sidebar/pinIds';
 import { bumpWorktreeOpened, readWorktreeLru } from '../lib/worktreeLru';
@@ -330,12 +331,14 @@ export function Dashboard(props: {
   // Palette pick of a worktree in ANOTHER workspace: switch first, and open
   // the hub only once the workspace context has actually landed — opening
   // immediately would spawn its sessions against the old workspace.
-  const pendingOpenRef = useRef<{ wsId: string; worktree: Worktree } | null>(null);
+  const pendingOpenRef = useRef<{ wsId: string; worktree: Worktree; mode?: typeof selectedMode; sessionId?: string } | null>(null);
   useEffect(() => {
     const pending = pendingOpenRef.current;
     if (pending && pending.wsId === wsId) {
       pendingOpenRef.current = null;
-      openInlineHub(pending.worktree);
+      openInlineHub(pending.worktree, pending.mode, pending.sessionId);
+      // This open is the Focus's view: its restore (below) must not replace it.
+      if (focusGateRef.current() === 'open') restoredForRef.current = activeFocusOf(wsId)?.id ?? null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsId]);
@@ -478,6 +481,52 @@ export function Dashboard(props: {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.worktrees]);
+
+  // Agents in the OTHER workspaces: the switcher's counts, and a notification
+  // when one needs you or finishes. The open workspace has the two notifiers around this.
+  const attention = useAttention();
+  const openAgentAnywhere = async (targetWs: string, a: AttentionTarget) => {
+    try {
+      const worktree = (targetWs === wsId ? state.worktrees : await api.worktrees.list(targetWs)).find((w) => w.path === a.worktreePath);
+      if (!worktree) throw new Error('its worktree is gone');
+      const mode = a.mode as typeof selectedMode;
+      const pin = `local:${worktree.path}`;
+      if (targetWs !== wsId) {
+        await activateFocusHolding(targetWs, pin);
+        props.onCloseOverlays();
+        setSelectedPath(null);
+        pendingOpenRef.current = { wsId: targetWs, worktree, mode, sessionId: a.sessionId };
+        await switchTo(targetWs);
+      } else {
+        await ensureFocusesLoaded(wsId);
+        // Queued first: it opens as its Focus becomes the active one, so it joins no other.
+        pendingFocusOpenRef.current = { kind: 'local', w: worktree, mode, sessionId: a.sessionId };
+        if (!(await activateFocusHolding(wsId, pin))) {
+          pendingFocusOpenRef.current = null;
+          openInlineHub(worktree, mode, a.sessionId);
+        }
+      }
+    } catch (err) {
+      pendingOpenRef.current = null;
+      pendingFocusOpenRef.current = null;
+      dispatch({ type: 'error', message: `Could not open that agent: ${(err as Error).message}` });
+    }
+  };
+  const openAgentAnywhereRef = useRef(openAgentAnywhere);
+  openAgentAnywhereRef.current = openAgentAnywhere;
+  const prevAttention = useRef<typeof attention>(null);
+  useEffect(() => {
+    if (!attention) return;
+    const alerts = attentionAlerts(prevAttention.current, attention, wsId);
+    prevAttention.current = attention;
+    if (alerts.some((a) => a.kind === 'finished')) playDoneBeep();
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    for (const a of alerts) {
+      const notification = new Notification(a.title, a.body ? { body: a.body } : undefined);
+      notification.onclick = () => { window.focus(); void openAgentAnywhereRef.current(a.wsId, a.target); };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attention]);
 
   // null = not yet initialized (first loaded snapshot for this workspace);
   // distinguishes "no calls were open before" from "we haven't seen a
@@ -667,10 +716,13 @@ export function Dashboard(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPath, selectedRemote]);
   // An open that waited for a Focus goes through once one is active.
+  const justOpenedRef = useRef(false);
   useEffect(() => {
     const pending = pendingFocusOpenRef.current;
     if (!pending || !focusApi.loaded || !focusApi.active) return;
     pendingFocusOpenRef.current = null;
+    restoredForRef.current = focusApi.active.id; // this open is its view, not the saved one
+    justOpenedRef.current = true;
     if (pending.kind === 'local') openInlineHub(pending.w, pending.mode, pending.sessionId);
     else openRemoteWorktree(pending.w, pending.mode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -683,6 +735,8 @@ export function Dashboard(props: {
     if (!focusApi.loaded) return;
     const switched = focusSettledRef.current;
     focusSettledRef.current = true;
+    // The open above is not in this render's selection yet: judging the old one would close it.
+    if (justOpenedRef.current) { justOpenedRef.current = false; return; }
     const active = focusApi.active;
     const pin = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
     if (active && restoredForRef.current !== active.id) {
@@ -930,6 +984,12 @@ export function Dashboard(props: {
       // Settings open: show the new value there.
       if (settingsOpenRef.current) setSettingsNonce((n) => n + 1);
     },
+    closeSettings: () => { setSettingsSection(null); setSettingsHost(undefined); setSettingsProject(null); },
+    newFocus: (name, worktreePaths) => {
+      setSettingsSection(null);
+      const pinIds = state.worktrees.filter((w) => worktreePaths.includes(w.path)).map(localPinId);
+      window.dispatchEvent(new CustomEvent(NEW_FOCUS_EVENT, { detail: { name, pinIds } }));
+    },
     // The same state ⌘B and the collapse/open buttons use.
     sidebar: (show) => setSidebarCollapsed(!(show ?? getSidebarCollapsed())),
     // Focus edits go through the sidebar's own calls: a new Focus becomes the
@@ -1044,6 +1104,8 @@ export function Dashboard(props: {
           selected={onHome || selectedRemote || selectedWorktree ? null : activeView}
           onSelect={selectView}
           onSwitchError={(message) => dispatch({ type: 'error', message })}
+          attention={attention ?? undefined}
+          onOpenNeed={(ws, need) => void openAgentAnywhere(ws, need)}
           onOpenSettings={() => setSettingsSection('profile')}
           running={runningServers}
           onCollapse={() => setSidebarCollapsed(true)}

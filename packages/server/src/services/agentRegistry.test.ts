@@ -25,7 +25,7 @@ function fakeTerminal(): TerminalManager {
     status: (key) => live.get(key) ?? { status: 'exited', pid: null, exitCode: 0 },
     liveSessions: () => [...live.entries()].filter(([, i]) => i.status === 'running').map(([k]) => parse(k)),
     ensure: async () => ({ status: 'running', pid: 1, exitCode: null }),
-    write: () => {}, resize: () => {}, snapshot: () => '', subscribe: () => () => {},
+    write: () => {}, resize: () => {}, snapshot: () => '', snapshotTail: () => '', subscribe: () => () => {},
     onExit: () => () => {}, kill: () => {}, killUnder: () => {},
   };
 }
@@ -321,9 +321,9 @@ describe('list', () => {
     for (const k of [k5, k6, k7]) live.set(k, { status: 'running', pid: 5, exitCode: null });
     s.claude.set(WT, 'working', '1');
     s.claude.set(WT, 'waiting', '2');
-    // The hook-less harnesses post `waiting` when a turn ends — that is idle, not a prompt.
-    s.codex.set(WT, 'waiting', '2');
-    s.opencode.set(WT, 'waiting', '1');
+    // Their status routes store a finished turn as idle; `waiting` is always a prompt.
+    s.codex.set(WT, 'idle', '2');
+    s.opencode.set(WT, 'idle', '1');
     s.pi.set(WT, 'waiting', '1');
     const byId = Object.fromEntries((await r.list('default')).map((a) => [a.agentId, a]));
     expect(byId['claude-1@str-13']!.lifecycle).toBe('working');
@@ -333,7 +333,7 @@ describe('list', () => {
     expect(byId['codex-1@str-13']!.live).toBe(false);
     expect(byId['codex-2@str-13']!.lifecycle).toBe('idle');
     expect(byId['opencode-1@str-13']!.lifecycle).toBe('idle');
-    expect(byId['pi-1@str-13']!.lifecycle).toBe('idle');
+    expect(byId['pi-1@str-13']!.lifecycle).toBe('needs_input');
     expect(byId['claude-1@str-13']!.executionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(JSON.stringify(byId)).not.toContain('token');
   });
@@ -381,8 +381,8 @@ describe('list', () => {
     live.set(key, { status: 'running', pid: 1, exitCode: null });
     s.codex.set(WT, 'working', 'shell:2');
     expect((await r.list('default'))[0]!.lifecycle).toBe('working');
-    s.codex.set(WT, 'waiting', 'shell:2');
-    expect((await r.list('default'))[0]!.lifecycle).toBe('idle');   // a finished Codex turn, not a prompt
+    s.codex.set(WT, 'idle', 'shell:2');
+    expect((await r.list('default'))[0]!.lifecycle).toBe('idle');   // a finished turn
   });
 
   it('is scoped', async () => {

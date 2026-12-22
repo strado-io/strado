@@ -65,9 +65,13 @@ async function isExecutable(p: string): Promise<boolean> {
 export function createDetect(o: { env?: NodeJS.ProcessEnv; home?: string; npmBin?: () => Promise<string | null> } = {}): Detect {
   const env = o.env ?? process.env;
   const home = o.home ?? os.homedir();
+  // Kept per PATH: the desktop app can send a newer one after start.
   let dirsP: Promise<string[]> | null = null;
-  const dirs = () =>
-    (dirsP ??= (async () => {
+  let dirsFor: string | undefined;
+  const dirs = () => {
+    if (dirsP && dirsFor === env.PATH) return dirsP;
+    dirsFor = env.PATH;
+    return (dirsP = (async () => {
       const common = [
         path.join(home, '.npm-global', 'bin'),
         path.join(home, 'go', 'bin'),
@@ -81,6 +85,7 @@ export function createDetect(o: { env?: NodeJS.ProcessEnv; home?: string; npmBin
       const all = [...(env.PATH ?? '').split(path.delimiter), ...common, ...managers, ...(npm ? [npm] : [])];
       return [...new Set(all.filter((d) => d && path.isAbsolute(d)))];
     })());
+  };
   return {
     dirs,
     async which(name) {

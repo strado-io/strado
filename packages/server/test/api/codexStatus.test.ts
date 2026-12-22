@@ -60,7 +60,7 @@ describe('POST /api/codex/status', () => {
       payload: { cwd: repo, status: 'waiting' }, // session 1 (default)
     });
     expect(app.deps.codexStatus.get(repo)).toBe('working');
-    expect(app.deps.codexStatus.sessions(repo)).toEqual({ '2': 'working', '1': 'waiting' });
+    expect(app.deps.codexStatus.sessions(repo)).toEqual({ '2': 'working', '1': 'idle' });
   });
 
   it('surfaces codexStatusById on the worktrees listing', async () => {
@@ -71,7 +71,7 @@ describe('POST /api/codex/status', () => {
     });
     const res = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
     const row = res.json().worktrees.find((w: any) => w.path === repo);
-    expect(row.codexStatusById).toEqual({ '2': 'waiting' });
+    expect(row.codexStatusById).toEqual({ '2': 'idle' });
     expect(row.codexSessions).toEqual([]);
   });
 
@@ -81,5 +81,14 @@ describe('POST /api/codex/status', () => {
     const res = await app.inject({ method: 'POST', url: '/api/codex/status', payload: { cwd: repo, status: 'closed', sessionId: 'shell:3' } });
     expect(res.statusCode).toBe(200);
     expect(app.deps.codexStatus.sessions(repo)).not.toHaveProperty('shell:3');
+  });
+
+  it('a finished turn is idle, not "needs you", and says when it finished', async () => {
+    const post = (body: Record<string, unknown>) => app.inject({ method: 'POST', url: '/api/codex/status', payload: { cwd: repo, sessionId: '7', ...body } });
+    await post({ status: 'idle' });
+    expect(app.deps.codexStatus.finishedAt(repo, '7')).toBeNull();
+    await post({ status: 'waiting' });
+    expect(app.deps.codexStatus.sessions(repo)['7']).toBe('idle');
+    expect(app.deps.codexStatus.finishedAt(repo, '7')).toBeGreaterThan(0);
   });
 });

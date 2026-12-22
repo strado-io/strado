@@ -100,13 +100,14 @@ export async function agentSpawnInstallers(
 ): Promise<void> {
   // A shell tab gets both installs, like the terminal route: the user may
   // launch Claude or OpenCode inside it.
-  if (mode === 'claude' || mode === 'shell') {
-    try { await installClaudeHooks(worktreePath); } catch { /* best-effort */ }
-    try { await installClaudeMcp(worktreePath); } catch (err) { log(`claude MCP registration failed for ${worktreePath}`, err); }
-  }
-  if (mode === 'opencode' || mode === 'shell') {
-    try { await installOpencodePlugin(worktreePath); } catch { /* best-effort */ }
-  }
+  // Best-effort, and each writes its own files: side by side.
+  await Promise.all([
+    ...(mode === 'claude' || mode === 'shell' ? [
+      installClaudeHooks(worktreePath).catch(() => undefined),
+      installClaudeMcp(worktreePath).catch((err) => { log(`claude MCP registration failed for ${worktreePath}`, err); }),
+    ] : []),
+    ...(mode === 'opencode' || mode === 'shell' ? [installOpencodePlugin(worktreePath).catch(() => undefined)] : []),
+  ]);
 }
 
 export type SpawnAgentTabDeps = {

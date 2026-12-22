@@ -11,10 +11,11 @@ import { createNodeModulesLinkService, NodeModulesLinkService } from './services
 import { createProcessManager, ProcessManager } from './services/processManager.js';
 import { createDevProxy, type DevProxy } from './services/devProxy.js';
 import { createDebugLog, DebugLog } from './services/debugLog.js';
-import { createTerminalManager, isRunKey, isSetupKey, parseSessionKey, sessionsPayload, TerminalManager } from './services/terminalManager.js';
+import { createTerminalManager, isRunKey, isSetupKey, parseSessionKey, sessionKeyFor, sessionsPayload, TerminalManager } from './services/terminalManager.js';
 import { createDaemonTerminalManager } from './services/ptyDaemon/manager.js';
 import { createGitStatusService, GitStatusService } from './services/gitStatus.js';
 import { createAgentStatusStore, ClaudeStatusStore } from './services/claudeStatusStore.js';
+import { createStatusKeeper, type StatusKeeper } from './services/statusKeeper.js';
 import { createGitChangesService, GitChangesService } from './services/gitChanges.js';
 import { createLspManager, type LspManager } from './services/lsp/manager.js';
 import { createDetect } from './services/lsp/detect.js';
@@ -48,7 +49,7 @@ import { createUiClients, type UiClients } from './services/uiClients.js';
 import { createSpawnGuard, type SpawnGuard } from './services/spawnGuard.js';
 import { createJarvisModel, type JarvisModel } from './services/jarvisModel.js';
 import { createJevRouter, type JevRouter } from './services/jevRouter.js';
-import { PUSH_ENV } from './services/intercomSchema.js';
+import { PUSH_ENV, WORKING_STALE_OUTPUT_MS } from './services/intercomSchema.js';
 import { claudeProjectDir, createParkStore, hasBackgroundJobs, noTranscriptSince, parkMinutesFromEnv, processStartMs, startClaudeParkSweep, type ParkStore } from './services/claudePark.js';
 
 export type Deps = {
@@ -105,6 +106,8 @@ export type Deps = {
   lsp?: LspManager;
   /** Open in editor; built in buildApp unless a test injects one. */
   editors?: Editors;
+  /** Agent statuses across a server restart. */
+  statusKeeper: StatusKeeper;
   activity: ActivityTracker;
   activityWatch: WorktreeWatcher;
   // Worktree-list diff badges, cached on file/git changes (see diffStatsCache).
@@ -397,6 +400,20 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     bus,
     log: (message, err) => debugLog.log('intercom', `${message}: ${err instanceof Error ? err.message : String(err)}`),
   });
+  const statusKeeper = createStatusKeeper({
+    file: path.join(homeStateDir, 'agent-statuses.json'),
+    stores: { claude: claudeStatus, codex: codexStatus, opencode: opencodeStatus, pi: piStatus },
+    bus,
+    liveKeys: () => liveTerminal.liveSessions().map((s) => sessionKeyFor(s.mode, s.path, s.id)),
+    snapshot: (key) => liveTerminal.snapshotTail(key, 0),
+    quiet: (key) => ptyActivity.quiet(key).output,
+    onIdle: (key) => {
+      const ex = agents.byKey(key);
+      if (ex) void intercomPush.consider(ex.scopeId, ex.agentId, 'stop');
+    },
+    log: (message) => debugLog.log('server', message),
+  });
+  statusKeeper.restore();
   // Arrival trigger: a message queued for an idle Claude tab is pushed at once.
   bus.on(INTERCOM_CHANNEL, (evt) => {
     if (evt.type !== 'message.queued') return;
@@ -450,6 +467,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     }),
     agentHomeDir,
     gitChanges,
+    statusKeeper,
     activity,
     activityWatch,
     diffStats: createDiffStatsCache({
@@ -568,9 +586,35 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     deps.lsp ?? createLspManager({ detect, store: createLspEnabledStore(), log: (line) => app.log.warn(line) });
   const editors = deps.editors ?? createEditors({ detect, store: createEditorStore() });
 
+  // Esc or a slash command ends a Codex, OpenCode or Pi turn with no hook to
+  // say so: a tab that stopped printing is at its prompt. Claude has its own
+  // recovery (the idle_prompt Notification).
+  const SETTLE_EVERY_MS = 5_000;
+  const printing = new Set<string>();
+  const settleTimer = setInterval(() => {
+    deps.statusKeeper.tick();
+    for (const [mode, store] of [['codex', deps.codexStatus], ['opencode', deps.opencodeStatus], ['pi', deps.piStatus]] as const) {
+      const keyOf = (p: string, id: string) => (id.startsWith('shell:') ? sessionKeyFor('shell', p, id.slice('shell:'.length)) : sessionKeyFor(mode, p, id));
+      store.settleStale(WORKING_STALE_OUTPUT_MS, (p, id) => deps.ptyActivity.quiet(keyOf(p, id)).output);
+      // Printing by itself, twice running: busy after all. Echoed typing and a
+      // single redraw (a resize) are not.
+      store.unsettle((p, id) => {
+        const key = keyOf(p, id);
+        const q = deps.ptyActivity.quiet(key);
+        if (q.output >= SETTLE_EVERY_MS || q.input < q.output + 2_000) { printing.delete(key); return false; }
+        if (!printing.has(key)) { printing.add(key); return false; }
+        printing.delete(key);
+        return true;
+      });
+    }
+  }, SETTLE_EVERY_MS);
+  settleTimer.unref();
+
   // FSWatchers keep the event loop alive; close them with the app and flush
   // any activity accrued since the last debounced write.
   app.addHook('onClose', async () => {
+    clearInterval(settleTimer);
+    deps.statusKeeper.flush();
     await lsp.closeAll();
     stopParkSweep?.();
     claudeParkSweep?.stop();
@@ -752,6 +796,8 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   const { registerSshSetupTerminalRoutes } = await import('./routes/sshSetupTerminal.js');
   await registerSshSetupTerminalRoutes(app, {});
 
+  const { registerAttentionRoutes } = await import('./routes/attention.js');
+  await registerAttentionRoutes(app);
   const { registerClaudeStatusRoutes } = await import('./routes/claudeStatus.js');
   await registerClaudeStatusRoutes(app);
   const { registerActivityRoutes } = await import('./routes/activity.js');

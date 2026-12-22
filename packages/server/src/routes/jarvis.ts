@@ -73,6 +73,8 @@ const SpawnBody = z.object({
   worktreePath: z.string().min(1).max(4096),
   command: z.string().min(1).max(4096).refine((s) => !/[\r\n]/.test(s), { message: 'command must be a single line' }).optional(),
   prompt: z.string().min(1).max(8 * 1024).optional(),
+  /** The spawnGuard pass of the agent that pressed the form's button; absent: the person did. */
+  behalf: z.string().min(1).max(100).optional(),
 }).strict();
 
 const RunBody = z.object({
@@ -209,17 +211,27 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     if (b.prompt !== undefined && b.mode === 'shell') throw new AppError('VALIDATION', 'prompt is only for an agent');
     const scopeId = req.workspace!.id;
     await ops.assertWorktree(scopeId, b.worktreePath);
-    const spawned = await ops.spawnTab(scopeId, b.mode, b.worktreePath);
+    // An agent pressed Create: the tab is its child, within agent_spawn's limits.
+    const by = b.behalf === undefined ? null : app.deps.spawnGuard.redeem(scopeId, b.behalf);
+    if (b.behalf !== undefined && !by) throw new AppError('FORBIDDEN', 'this form was sent too long ago to start an agent; start it yourself');
+    const slot = by ? await app.deps.spawnGuard.admit(scopeId, by.executionId) : null;
+    let spawned;
+    try {
+      spawned = await ops.spawnTab(scopeId, b.mode, b.worktreePath);
+      slot?.commit(spawned.execution.executionId);
+    } finally {
+      slot?.release();
+    }
     const agent = await app.deps.agents.resolve(scopeId, spawned.execution.agentId);
     let command: CommandResult | undefined;
     if (b.command !== undefined) {
       await ops.shellSettled(spawned.key);
       command = await ops.runCommand(spawned.key, b.command);
     }
-    // The first prompt is the human's message too: it waits in the new agent's
+    // The first prompt is the message of whoever pressed the button: it waits in the new agent's
     // inbox, and only the notice is typed once the harness is ready.
     if (b.prompt !== undefined) {
-      app.deps.intercom.send({ scopeId, fromAgentId: HUMAN.agentId, fromExecutionId: HUMAN.executionId, toAgentId: agent.agentId, kind: 'message', replyTo: null, body: b.prompt, context: [], idempotencyKey: null, expiresInMs: null });
+      app.deps.intercom.send({ scopeId, fromAgentId: (by ?? HUMAN).agentId, fromExecutionId: (by ?? HUMAN).executionId, toAgentId: agent.agentId, kind: 'message', replyTo: null, body: b.prompt, context: [], idempotencyKey: null, expiresInMs: null });
       ops.deliverPrompt(scopeId, agent.agentId, spawned.key, b.mode, NUDGE(1));
     }
     reply.code(201);

@@ -272,7 +272,15 @@ export async function registerAppControlRoutes(app: FastifyInstance): Promise<vo
     const allowed = Array.isArray(p.enum) ? `one of: ${p.enum.join(', ')}` : '';
     return [typeof p.description === 'string' ? p.description : '', allowed].filter(Boolean).join('; ');
   };
-  const appActionIds = new Set(appActions.map((a) => a.id));
+  // The window on screen (New focus, New worktree): the dialog itself knows its
+  // fields, so these are not ⌘K actions and never go to its model.
+  const FORM_ACTIONS = [
+    { id: 'form.read', risk: 'read', description: 'What is in the form that is open: its fields, their values and choices.', args: {} },
+    { id: 'form.fill', risk: 'read', description: 'Fill in the open form (New focus, New worktree), dropdowns included. Only the fields given change; nothing is created.', args: { fields: 'object of field name to value, by the names form.read shows, e.g. {"Task":"Fix login","Agent":"Claude","Project":"strado"}; several worktrees are separated by commas' } },
+    { id: 'form.submit', risk: 'exec', description: 'Press the open form\'s button (Create). Only when the user says to create it; then send confirm:true.', args: {} },
+    { id: 'form.cancel', risk: 'read', description: 'Close the open form without creating anything.', args: {} },
+  ];
+  const appActionIds = new Set([...appActions.map((a) => a.id), ...FORM_ACTIONS.map((a) => a.id)]);
   const ActionBody = z.object({
     action: z.string().min(1).max(100),
     args: z.record(z.unknown()).default({}),
@@ -282,12 +290,12 @@ export async function registerAppControlRoutes(app: FastifyInstance): Promise<vo
   app.get('/api/intercom/ui/actions', async (req) => {
     requireAgent(app, req); assertEnabled();
     return {
-      actions: appActions.map((a) => ({
+      actions: [...appActions.map((a) => ({
         id: a.id,
         risk: a.risk,
         description: a.model!.description,
         args: Object.fromEntries(Object.entries(a.model!.properties).map(([k, v]) => [k, argHint(v)])),
-      })),
+      })), ...FORM_ACTIONS],
     };
   });
 
@@ -303,9 +311,15 @@ export async function registerAppControlRoutes(app: FastifyInstance): Promise<vo
     if (b.action === 'shell.run' && app.deps.spawnGuard.isSpawned(ex.executionId)) {
       throw new AppError('FORBIDDEN', 'a tab opened by agent_spawn cannot type into other shells', { reason: 'spawn_depth' });
     }
+    // Creating a Focus can start an agent with a prompt, as the user.
+    if (b.action === 'form.submit' && app.deps.spawnGuard.isSpawned(ex.executionId)) {
+      throw new AppError('FORBIDDEN', 'a tab opened by agent_spawn cannot submit forms; the user presses the button', { reason: 'spawn_depth' });
+    }
     if (b.action === 'tab.open' && args.prompt != null && args.prompt !== '') {
       throw new AppError('VALIDATION', 'tab.open takes no prompt from an agent; open the tab with agent_spawn and its prompt');
     }
+    // Whatever the form starts is this caller's child too (never the caller's own word for it).
+    if (b.action === 'form.submit') args.behalf = app.deps.spawnGuard.pass(ex.scopeId, { executionId: ex.executionId, agentId: ex.agentId });
     const spawn = b.action === 'tab.open' ? await app.deps.spawnGuard.admit(ex.scopeId, ex.executionId) : null;
     let r;
     try {

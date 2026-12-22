@@ -13,6 +13,12 @@ applyProfileEnv(profile);
 const { buildApp, buildDeps } = await import('./app.js');
 const { cleanupServeWeb } = await import('./services/editors/serveWebCleanup.js');
 
+// The desktop app starts us with the login shell's PATH from the last launch
+// (asking the shell takes over half a second) and sends the new one if it changed.
+process.on('message', (m: { type?: unknown; path?: unknown } | null) => {
+  if (m?.type === 'path' && typeof m.path === 'string' && m.path) process.env.PATH = m.path;
+});
+
 const PORT = profile.port;
 const HOST = '127.0.0.1';
 
