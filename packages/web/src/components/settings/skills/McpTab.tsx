@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mcpApi, type McpAgentId, type McpChange, type McpList, type McpServer } from '../../../apiMcp';
+import { AgentFilter, Empty, Fold, HEAD, LIST, Notes, Toolbar } from './AgentBits';
 import { McpForm } from './McpForm';
 import { McpRow, mcpSource, mcpSummary, type Said } from './McpRow';
-import { FIELD, Note, PRIMARY, SECONDARY } from './SkillBits';
+import { Note, SECONDARY } from './SkillBits';
 import { errorCode, say, whereKey, type SkillWhere } from './skillUi';
 
 export type McpTabProps = { host: string; worktree?: string };
@@ -17,6 +18,8 @@ export function McpTab({ host, worktree }: McpTabProps) {
   const [view, setView] = useState<View | null>(null);
   const [search, setSearch] = useState('');
   const [said, setSaid] = useState<SaidMap>({});
+  const [only, setOnly] = useState('');
+  const others = useState(false);
   const [busy, setBusy] = useState<string[]>([]);
   const [status, setStatus] = useState('');
   const root = useRef<HTMLDivElement>(null);
@@ -74,7 +77,7 @@ export function McpTab({ host, worktree }: McpTabProps) {
     if (view || back.current === null) return;
     const row = [...root.current!.querySelectorAll<HTMLElement>('[data-mcp]')].find((el) => el.dataset.mcp === back.current);
     back.current = null;
-    (row?.querySelector<HTMLElement>('[data-more]') ?? root.current!.querySelector<HTMLElement>('[data-add-mcp]') ?? root.current)?.focus();
+    (row?.querySelector<HTMLElement>('[data-more]') ?? root.current!.querySelector<HTMLElement>('[data-add]') ?? root.current)?.focus();
   }, [view]);
 
   if (view) {
@@ -86,12 +89,26 @@ export function McpTab({ host, worktree }: McpTabProps) {
   }
   const ready = loaded?.key === key ? loaded : null;
   const list = ready && 'list' in ready ? ready.list : null;
+  const has = (s: McpServer, id: string) => s.agents.some((u) => u.id === id && u.state === 'on');
+  const agent = list?.agents.some((a) => a.id === only && a.installed) ? only : '';
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = list?.servers.filter((s) => { const text = `${s.name} ${mcpSource(s)} ${s.agents.map((a) => (a.settings ? mcpSummary(a.settings) : '')).join(' ')}`.toLowerCase(); return words.every((w) => text.includes(w)); }) ?? [];
+  const shown = list?.servers.filter((s) => { const text = `${s.name} ${mcpSource(s)} ${s.agents.map((a) => (a.settings ? mcpSummary(a.settings) : '')).join(' ')}`.toLowerCase(); return words.every((w) => text.includes(w)) && (!agent || has(s, agent)); }) ?? [];
   const broken = list?.agents.filter((a) => a.problem) ?? [];
+  const rows = (title: string, servers: McpServer[]) => servers.length > 0 && ready && 'list' in ready && (
+    <section aria-label={title || 'Not yours'} className="min-w-0">
+      {title && <h3 className={HEAD}>{title}</h3>}
+      <ul className={LIST}>
+        {servers.map((s) => (
+          <McpRow key={s.id} server={s} agents={ready.list.agents} said={said[s.id] ?? {}} busy={(id) => busy.includes(`${key}\n${s.name}\n${id}`)} onEdit={(from) => show(ready.list, { server: s, from })}
+            onSwitch={(id, on, from) => void act(s.name, [id], () => mcpApi.use(s.name, id, on, from, host), `${s.name} is ${on ? 'on' : 'off'} in ${ready.list.agents.find((a) => a.id === id)?.label}.`)}
+            onRemove={(ids) => void act(s.name, ids, () => mcpApi.remove(s.name, ids, host), `Removed ${s.name}.`)} />
+        ))}
+      </ul>
+    </section>
+  );
   return (
-    <div ref={root} tabIndex={-1} className="flex min-w-0 flex-col gap-4 focus:outline-none">
-      <p role="status" className={status ? 'text-xs text-zinc-300' : 'sr-only'}>{status}</p>
+    <div ref={root} tabIndex={-1} className="flex min-w-0 flex-col gap-6 focus:outline-none">
+      <p role="status" className="sr-only">{status}</p>
       {!ready ? <p role="status" className="text-sm text-zinc-500">Loading servers…</p> : 'error' in ready ? (
         <Note tone={ready.offline ? 'warn' : 'bad'} alert>
           <p>{ready.offline ? 'This machine is offline. Its servers show up here when it’s back.' : `Couldn’t load the servers. ${ready.error}`}</p>
@@ -99,33 +116,27 @@ export function McpTab({ host, worktree }: McpTabProps) {
         </Note>
       ) : (
         <>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <input type="search" aria-label="Search servers" placeholder="Search servers…" value={search} onChange={(e) => setSearch(e.target.value)} className={`${FIELD} flex-1 basis-40`} />
-            <button type="button" data-add-mcp onClick={() => show(ready.list)} className={PRIMARY}>Add server</button>
-          </div>
+          <Toolbar
+            filter={<AgentFilter value={agent} onChange={setOnly} agents={ready.list.agents.filter((a) => a.installed).map((a) => ({ id: a.id, label: a.label, count: ready.list.servers.filter((s) => has(s, a.id)).length }))} />}
+            search={{ label: 'Search servers', value: search, onChange: setSearch }} add={{ label: 'Add server', onClick: () => show(ready.list) }} />
           {broken.map((a) => (
             <Note key={a.id} tone="warn">
               <p>{a.label}’s servers can’t be shown or changed. {a.problem}</p>
               <button type="button" onClick={() => void load()} className={`${SECONDARY} mt-2`}>Check again</button>
             </Note>
           ))}
-          {ready.list.problems.length > 0 && <Note tone="warn">{ready.list.problems.map((p) => <p key={p}>{p}</p>)}</Note>}
-          {!ready.list.servers.some((s) => s.source === 'yours') && !words.length && (
-            <Note><p className="font-medium text-zinc-100">You haven’t added any servers yet.</p><p>A server gives your agents new tools, like reading your tickets or searching your docs. The service’s own instructions tell you what to put in.</p></Note>
+          {!ready.list.servers.some((s) => s.source === 'yours') && !words.length && !agent && (
+            <Empty title="Connect your agents to the apps you use">
+              An MCP server lets an agent work in another app, like reading your tickets or opening your designs.
+            </Empty>
           )}
-          {shown.length ? (
-            <ul aria-label="MCP servers" className="flex min-w-0 flex-col gap-2">
-              {shown.map((s) => (
-                <McpRow key={s.id} server={s} agents={ready.list.agents} said={said[s.id] ?? {}} busy={(id) => busy.includes(`${key}\n${s.name}\n${id}`)} onEdit={(from) => show(ready.list, { server: s, from })}
-                  onSwitch={(id, on, from) => void act(s.name, [id], () => mcpApi.use(s.name, id, on, from, host), `${s.name} is ${on ? 'on' : 'off'} in ${ready.list.agents.find((a) => a.id === id)?.label}.`)}
-                  onRemove={(ids) => void act(s.name, ids, () => mcpApi.remove(s.name, ids, host), `Removed ${s.name}.`)} />
-              ))}
-            </ul>
-          ) : <p role="status" className="text-sm text-zinc-500">No servers match “{search.trim()}”.</p>}
-          <div className="flex flex-col gap-1 text-xs text-zinc-500">
-            <p>New agent tabs use these settings right away. In tabs already open, restart Claude and Codex, and type /reload in Pi. OpenCode 2 picks changes up by itself.</p>
-            <p>A remote server may ask you to sign in, once in each agent. Connectors from your claude.ai account and servers added by OpenCode plugins or Pi extensions aren’t listed here.</p>
-          </div>
+          {shown.length ? <>{rows('Yours', shown.filter((s) => s.source === 'yours'))}
+            <Fold label="Came with plugins, projects and Strado" count={shown.filter((s) => s.source !== 'yours').length} state={others} open={words.length > 0 || (!!agent && !shown.some((s) => s.source === 'yours'))}>{rows('', shown.filter((s) => s.source !== 'yours'))}</Fold></>
+            : (words.length > 0 || agent) && <div className="flex flex-wrap items-center gap-3 text-sm text-zinc-400"><p role="status">No servers match.</p><button type="button" onClick={() => { setSearch(''); setOnly(''); }} className={SECONDARY}>Show all</button></div>}
+          <Notes items={[...ready.list.problems,
+            'New agent tabs use changes right away. In tabs already open, restart Claude and Codex, and type /reload in Pi. OpenCode 2 picks them up by itself.',
+            'A server may ask you to sign in, once in each agent.',
+            'Connectors from your claude.ai account, and servers added by OpenCode plugins or Pi extensions, aren’t listed here.']} />
         </>
       )}
     </div>

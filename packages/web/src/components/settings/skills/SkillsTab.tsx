@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { skillsApi, type Skill, type SkillAgent, type SkillsList } from '../../../apiSkills';
+import { skillsApi, type Skill, type SkillAgent, type SkillAgentId, type SkillsList } from '../../../apiSkills';
 import { CopyButton, Note, RING, SECONDARY } from './SkillBits';
 import { NO_FILTERS, SkillBrowser, type SkillFilters } from './SkillBrowser';
 import { SkillForm } from './SkillForm';
 import { SkillView } from './SkillView';
-import { errorCode, say, whereKey, type SkillWhere } from './skillUi';
+import { draftKey, errorCode, say, skillDrafts, whereKey, type SkillWhere } from './skillUi';
 
 export type SkillsTabProps = { host: string; worktree?: string };
 
@@ -18,6 +18,8 @@ export function SkillsTab({ host, worktree }: SkillsTabProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [filters, setFilters] = useState<SkillFilters>(NO_FILTERS);
   const [view, setView] = useState<View | null>(null);
+  const [busy, setBusy] = useState<Record<string, string>>({});
+  const [failed, setFailed] = useState<Record<string, string>>({});
   const [removed, setRemoved] = useState<{ name: string; backup: string } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
@@ -44,7 +46,7 @@ export function SkillsTab({ host, worktree }: SkillsTabProps) {
   useEffect(() => {
     // Unsaved work stays open, on the machine it belongs to.
     if (!dirty.current) setView(null);
-    setRemoved(null);
+    setRemoved(null); setFailed({});
     void load();
     return () => { loads.current++; };
   }, [load]);
@@ -65,7 +67,7 @@ export function SkillsTab({ host, worktree }: SkillsTabProps) {
     if (view || !to) return;
     back.current = null;
     const row = typeof to === 'object' ? [...root.current!.querySelectorAll<HTMLElement>('[data-skill]')].find((el) => el.dataset.skill === to.id) : null;
-    const target = to === 'notice' ? notice.current : row ?? root.current!.querySelector<HTMLElement>('[data-new-skill]') ?? root.current;
+    const target = to === 'notice' ? notice.current : row ?? root.current!.querySelector<HTMLElement>('[data-add]') ?? root.current;
     target?.focus();
   }, [view]);
 
@@ -80,6 +82,23 @@ export function SkillsTab({ host, worktree }: SkillsTabProps) {
   const openSkill = useCallback((skill: Skill) => {
     if (list) show({ n: ++views.current, kind: 'skill', where: { host, worktree }, agents: list.agents, skill });
   }, [list, host, worktree]);
+
+  const flip = async (skill: Skill, agent: SkillAgentId, on: boolean) => {
+    if (busy[skill.id]) return;
+    const from: SkillWhere = { host, worktree };
+    setBusy((b) => ({ ...b, [skill.id]: agent }));
+    setFailed(({ [skill.id]: _, ...rest }) => rest);
+    try {
+      const { skill: next } = await skillsApi.use(skill.id, agent, on, from);
+      const draft = skillDrafts.get(draftKey(from, skill.id));
+      if (draft && next.id !== skill.id) { skillDrafts.delete(draftKey(from, skill.id)); skillDrafts.set(draftKey(from, next.id), draft); }
+      edit(from, (all) => all.map((s) => (s.id === skill.id ? next : s)), true);
+    } catch (err) {
+      if (whereKey(from) === current.current) setFailed((f) => ({ ...f, [skill.id]: say(err) }));
+    } finally {
+      setBusy(({ [skill.id]: _, ...rest }) => rest);
+    }
+  };
 
   if (view) {
     const shared = { key: view.n, where: view.where, agents: view.agents, moved: whereKey(view.where) !== key, onDirty };
@@ -126,7 +145,7 @@ export function SkillsTab({ host, worktree }: SkillsTabProps) {
           <button type="button" onClick={() => void load()} className={`${SECONDARY} mt-2`}>Retry</button>
         </Note>
       ) : (
-        <SkillBrowser list={loaded.list} where={where} filters={filters} onFilters={setFilters} onOpen={openSkill}
+        <SkillBrowser list={loaded.list} where={where} filters={filters} onFilters={setFilters} onOpen={openSkill} busy={busy} failed={failed} onFlip={(s, a, on) => void flip(s, a, on)}
           onNew={() => show({ n: ++views.current, kind: 'new', where, agents: loaded.list.agents, skills: loaded.list.skills })} />
       )}
     </div>

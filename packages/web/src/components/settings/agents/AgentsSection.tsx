@@ -77,10 +77,10 @@ const GROUP_HELP: Record<string, string> = {
 };
 
 // Settings → Skills has these, for every agent. Two things stay here: a
-// project's own .mcp.json, locked there because the whole project shares it,
+// project's own files, locked there because the whole project shares them,
 // and a file that can't be read, which is repaired here.
 const onSkillsPage = (s: SurfaceValue, scope: AgentScope) =>
-  !s.error && (s.kind === 'skill-list' || (s.kind === 'mcp-list' && scope === 'global'));
+  !s.error && (s.kind === 'skill-list' || (scope === 'global' && ['mcp-list', 'hook-list', 'plugin-list'].includes(s.kind)));
 
 export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = {}) {
   const workspace = useContext(WorkspaceContext);
@@ -377,7 +377,7 @@ export function AgentsSection({ onOpenSkills }: { onOpenSkills?: () => void } = 
       <div>
         <h2 className="text-xl font-semibold tracking-tight text-zinc-100">Coding agents</h2>
         <p className="text-xs text-zinc-500">
-          How each coding agent is set up. Its skills and MCP servers are in{' '}
+          How each coding agent is set up. Its skills, MCP servers, hooks and plugins are in{' '}
           {onOpenSkills
             ? <button type="button" onClick={onOpenSkills} className="rounded text-zinc-300 underline underline-offset-2 hover:text-zinc-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500">Settings → Skills</button>
             : 'Settings → Skills'}.

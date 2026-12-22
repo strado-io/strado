@@ -2,9 +2,10 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentHook, ExtrasList } from '../../../apiSkills';
 
-const list = vi.hoisted(() => vi.fn());
-vi.mock('../../../apiSkills', () => ({ extrasApi: { list } }));
+const { list, ...api } = vi.hoisted(() => ({ list: vi.fn(), addHook: vi.fn(), editHook: vi.fn(), removeHook: vi.fn() }));
+vi.mock('../../../apiSkills', () => ({ extrasApi: { list, ...api } }));
 import { brief, HooksTab } from './HooksTab';
+import { RECIPES } from './hookMoments';
 
 let n = 0;
 const hook = (over: Partial<AgentHook> = {}): AgentHook => ({
@@ -18,62 +19,120 @@ const open = async (props: { host?: string; worktree?: string } = {}) => {
 };
 const moment = (name: string) => screen.getByRole('region', { name });
 const failure = (code: string, message = 'raw') => Object.assign(new Error(message), { code });
-beforeEach(() => { list.mockReset(); });
+beforeEach(() => { for (const f of [list, ...Object.values(api)]) f.mockReset(); });
+const MOMENTS: ExtrasList['moments'] = { 'before-tool': ['claude', 'codex', 'opencode'], finish: ['claude', 'codex', 'opencode', 'pi'] };
+const mine = (over: Partial<AgentHook> = {}) => hook({ moment: 'finish', event: 'Stop', when: 'When the agent finishes', tools: undefined, editable: true, command: 'npm test', ...over });
+const managed = (hooks: AgentHook[]) => ({ ...extras(hooks), moments: MOMENTS });
+const click = async (el: HTMLElement) => { await act(async () => { fireEvent.click(el); }); };
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const toggle = (name: string) => screen.getByRole('switch', { name });
+const did = (...agents: string[]) => ({ results: agents.map((agent) => ({ agent, ok: true })) });
 
 describe('HooksTab', () => {
-  it('groups hooks by moment, saying whose they are and who added them', async () => {
-    list.mockResolvedValue(extras([
-      hook({ matcher: 'Write|Edit' }),
-      hook({ agent: 'codex', event: 'Stop', when: 'When the agent finishes', command: 'node "/x/say.mjs" done', owner: 'plugin', from: 'warp' }),
+  it('shows a chat from start to end, with what runs at each point', async () => {
+    list.mockResolvedValue(managed([
+      mine(), mine({ agent: 'codex' }),
+      hook({ event: 'SubagentStop', when: 'When a helper agent finishes', command: 'node "/x/say.mjs" done', owner: 'plugin', from: 'warp' }),
     ]));
     await open({ worktree: '/w' });
     expect(list).toHaveBeenCalledWith({ host: 'local', worktree: '/w' });
-    const before = within(moment('Before a tool runs'));
-    expect(before.getAllByText('npx lint')).toHaveLength(2);
-    expect(before.getByText('Only for Write, Edit')).toBeInTheDocument();
-    expect(before.getByText('Your settings')).toBeInTheDocument();
-    expect(before.getByText('~/.claude/settings.json')).toBeInTheDocument();
-    const after = within(moment('When the agent finishes'));
-    expect(after.getByText('Runs say.mjs')).toBeInTheDocument();
-    expect(after.getByText('node "/x/say.mjs" done')).toBeInTheDocument();
-    expect(after.getByText('Plugin: warp')).toBeInTheDocument();
-    expect(screen.getByText(/Settings → Coding agents/)).toBeInTheDocument();
+    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(['Before each action', 'When it finishes', 'When a helper agent finishes', 'From plugins and Strado']);
+    const finish = within(moment('When it finishes'));
+    expect(finish.getAllByRole('listitem')).toHaveLength(1);
+    expect(['Claude', 'Codex', 'OpenCode', 'Pi'].map((a) => toggle(`npm test in ${a}`).getAttribute('aria-checked'))).toEqual(['true', 'true', 'false', 'false']);
+    expect(screen.queryByText('Runs say.mjs')).toBeNull();
+    await click(button(/^From plugins/));
+    expect(screen.getByText('warp')).toBeInTheDocument();
+    await click(toggle('Runs say.mjs in Claude'));
+    expect(screen.getByText(/Turn the plugin off instead/)).toBeInTheDocument();
   });
 
-  it('shows the same command once per moment', async () => {
-    list.mockResolvedValue(extras([hook({ matcher: 'Bash' }), hook({ matcher: 'Read', file: '/w/.claude/settings.json' }), hook({ when: 'After a tool runs', event: 'PostToolUse' })]));
+  it('gives it to another agent, and takes it from one', async () => {
+    const [a, b] = [mine(), mine({ agent: 'codex' })];
+    list.mockResolvedValue(managed([a, b]));
+    api.addHook.mockResolvedValue({ results: [{ agent: 'pi', ok: true, note: 'Restart Pi.' }] });
+    api.removeHook.mockResolvedValue({ results: [{ agent: 'codex', ok: false, error: 'It is locked.' }] });
     await open();
-    const before = within(moment('Before a tool runs'));
-    expect(before.getAllByRole('listitem')).toHaveLength(1);
-    expect(before.getByText('Only for Bash; Read')).toBeInTheDocument();
-    expect(before.getByText('/w/.claude/settings.json')).toBeInTheDocument();
-    expect(moment('After a tool runs')).toBeInTheDocument();
+    await click(toggle('npm test in Pi'));
+    expect(api.addHook).toHaveBeenCalledWith({ moment: 'finish', agents: ['pi'], command: 'npm test' }, 'local');
+    expect(screen.getByText('Pi: Restart Pi.')).toBeInTheDocument();
+    await click(toggle('npm test in Codex'));
+    expect(api.removeHook).toHaveBeenCalledWith(b.id, 'local');
+    expect(screen.getByRole('alert')).toHaveTextContent('Codex: It is locked.');
   });
 
-  it('says nothing about limits when one of the copies has none', async () => {
-    list.mockResolvedValue(extras([hook({ matcher: 'Bash' }), hook()]));
+  it('copies one with a hidden part by its id, and never offers to change it', async () => {
+    const h = mine({ command: 'curl -H "key: ••••"', masked: true });
+    list.mockResolvedValue(managed([h]));
+    api.addHook.mockResolvedValue(did('codex'));
     await open();
-    expect(screen.queryByText(/Only for/)).toBeNull();
+    await click(toggle(`${h.command} in Codex`));
+    expect(api.addHook).toHaveBeenCalledWith({ moment: 'finish', agents: ['codex'], copy: h.id }, 'local');
+    await click(button(/^curl/));
+    expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
   });
 
-  it('filters by agent and by who added it', async () => {
-    list.mockResolvedValue(extras([hook(), hook({ agent: 'codex', command: 'codex one' }), hook({ owner: 'strado', command: 'node "$STRADO_CLAUDE_HOOK"' })]));
+  it('asks before the last agent loses it', async () => {
+    const h = mine();
+    list.mockResolvedValue(managed([h]));
+    api.removeHook.mockResolvedValue(did('claude'));
     await open();
-    expect(within(screen.getByLabelText('Agent')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Any agent', 'Claude (2)', 'Codex (1)']);
-    fireEvent.change(screen.getByLabelText('Added by'), { target: { value: 'strado' } });
-    expect(screen.getAllByRole('listitem')).toHaveLength(1);
-    expect(screen.getByText('Tells Strado what the agent is doing')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Agent'), { target: { value: 'codex' } });
-    expect(screen.getByText('No hooks match.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    await click(toggle('npm test in Claude'));
+    expect(api.removeHook).not.toHaveBeenCalled();
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('It stops running in Claude.');
+    await click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }));
+    expect(api.removeHook).toHaveBeenCalledWith(h.id, 'local');
+  });
+
+  it('adds a ready-made one at the moment picked', async () => {
+    list.mockResolvedValue(managed([]));
+    api.addHook.mockResolvedValue(did('claude', 'codex', 'opencode'));
+    await open();
+    await click(button('Add a hook: before each action'));
+    await click(button(/^Stop “rm -rf”/));
+    await click(screen.getByRole('checkbox', { name: 'Codex' }));
+    await click(button('Add hook'));
+    expect(api.addHook).toHaveBeenCalledWith({ moment: 'before-tool', tools: 'shell', agents: ['claude', 'opencode'], command: expect.stringContaining('exit 2') }, 'local');
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('adds the person’s own command, and stays with the reason when that fails', async () => {
+    list.mockResolvedValue(managed([]));
+    api.addHook.mockResolvedValue({ results: [{ agent: 'claude', ok: false, error: 'settings.json has a mistake.' }] });
+    await open();
+    await click(button('Add hook'));
+    await click(button(/^Run my own command/));
+    expect(button('Add hook')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: ' make lint ' } });
+    await click(button('Add hook'));
+    expect(api.addHook.mock.calls[0]![0]).toEqual({ moment: 'finish', command: 'make lint', agents: ['claude', 'codex', 'opencode', 'pi'] });
+    expect(screen.getByRole('alert')).toHaveTextContent('Claude: settings.json has a mistake.');
+  });
+
+  it('changes it in every agent that has it', async () => {
+    const [a, b] = [mine(), mine({ agent: 'codex' })];
+    list.mockResolvedValue(managed([a, b]));
+    api.editHook.mockResolvedValue(did('claude'));
+    await open();
+    await click(button(/^npm test/));
+    await click(button('Change'));
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'npm run lint' } });
+    await click(button('Save'));
+    expect(api.editHook.mock.calls.map((c) => c.slice(0, 2))).toEqual([[a.id, { command: 'npm run lint' }], [b.id, { command: 'npm run lint' }]]);
+  });
+
+  it('shows what a hook is limited to, unless one copy has no limit', async () => {
+    list.mockResolvedValue(extras([hook({ matcher: 'Write|Edit' }), hook({ command: 'b', matcher: 'Bash' }), hook({ command: 'b' })]));
+    await open();
+    expect(screen.getAllByText(/Only for/).map((e) => e.textContent)).toEqual(['Yours. Only for Write, Edit']);
   });
 
   it('explains hooks when there are none, and passes on what could not be read', async () => {
     list.mockResolvedValue(extras([], ["~/.codex/config.toml isn't valid TOML."]));
     await open();
-    expect(screen.getByText(/A hook is a command an agent runs by itself/)).toBeInTheDocument();
-    expect(within(moment('Worth knowing')).getByText("~/.codex/config.toml isn't valid TOML.")).toBeInTheDocument();
+    expect(screen.getByText(/A hook is a command that runs by itself/)).toBeInTheDocument();
+    await click(button(/^Note/));
+    expect(screen.getByText("~/.codex/config.toml isn't valid TOML.")).toBeInTheDocument();
   });
 
   it('offers a retry after a failure', async () => {
@@ -109,6 +168,7 @@ describe('HooksTab', () => {
 describe('brief', () => {
   it('names the only script, else shows the command on one line', () => {
     expect(brief(hook({ command: '[ -x "$H/notify.sh" ] && "$H/notify.sh" || true' }))).toBe('Runs notify.sh');
+    expect(brief(hook({ command: RECIPES[0]!.command }))).toBe('Play a sound');
     expect(brief(hook({ command: 'a.sh &&\n  b.py' }))).toBe('a.sh && b.py');
     expect(brief(hook({ command: '"/Users/me/Library/Application Support/Kit/gk" ai hook' }))).toBe('gk ai hook');
   });

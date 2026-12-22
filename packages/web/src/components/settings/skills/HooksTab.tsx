@@ -1,32 +1,28 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { extrasApi, type AgentHook, type ExtrasList, type SkillAgentId } from '../../../apiSkills';
-import { AgentIcon } from '../AgentIcon';
-import { CopyButton, FIELD, Note, RING, SECONDARY } from './SkillBits';
-import { errorCode, say, whereKey } from './skillUi';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { extrasApi, type AgentHook, type ExtraChange, type ExtraResult, type ExtrasList, type HookMoment, type SkillAgentId } from '../../../apiSkills';
+import { AgentFilter, AGENTS, agentLabel, AgentSwitches, Chevron, Empty, Fold, LIST, Notes, Toolbar } from './AgentBits';
+import { HookForm } from './HookForm';
+import { MOMENTS, MomentIcon, RECIPES, TOOLS } from './hookMoments';
+import { Ask, CopyButton, Note, RING, SECONDARY } from './SkillBits';
+import { andList, errorCode, say, useSkillEscape, whereKey } from './skillUi';
 
 export type HooksTabProps = { host: string; worktree?: string };
-
-// Shared with the Plugins tab, which reads the same list.
-export const AGENTS: { id: SkillAgentId; label: string }[] = [
-  { id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }, { id: 'opencode', label: 'OpenCode' }, { id: 'pi', label: 'Pi' },
-];
-export const agentLabel = (id: SkillAgentId) => AGENTS.find((a) => a.id === id)?.label ?? id;
 /** /Users/me/.claude/settings.json → ~/.claude/settings.json */
 export const shortPath = (p: string) => p.replace(/^(?:\/(?:Users|home)\/[^/]+|\/root)(?=\/|$)/, '~');
 
 type Loaded = { key: string; list: ExtrasList } | { key: string; error: unknown };
 
-/** Loads the list, says how that went, and hands it to `children` once it is here. */
-export function Extras({ host, worktree, what, children }: HooksTabProps & { what: 'hooks' | 'plugins'; children: (list: ExtrasList) => ReactNode }) {
+/** Loads the list, says how that went, and hands it to `children` once it is here. `reload` keeps the old one up meanwhile. */
+export function Extras({ host, worktree, what, children }: HooksTabProps & { what: 'hooks' | 'plugins'; children: (list: ExtrasList, reload: () => Promise<void>) => ReactNode }) {
   const key = whereKey({ host, worktree });
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   // Only the last load counts, whatever order the answers come in.
   const loads = useRef(0);
-  const load = useCallback(async () => {
+  const load = useCallback(async (quiet = false) => {
     const n = ++loads.current;
-    setLoaded(null);
+    if (!quiet) setLoaded(null);
     const next: Loaded = await extrasApi.list({ host, worktree }).then((list) => ({ key, list }), (error: unknown) => ({ key, error }));
-    if (n === loads.current) setLoaded(next);
+    if (n === loads.current) setLoaded((was) => (quiet && was && 'error' in next ? was : next));
   }, [host, worktree, key]);
   useEffect(() => { void load(); return () => { loads.current++; }; }, [load]);
 
@@ -42,144 +38,188 @@ export function Extras({ host, worktree, what, children }: HooksTabProps & { wha
       </Note>
     );
   }
-  const { problems } = loaded.list;
-  return (
-    <div className="flex min-w-0 flex-col gap-4">
-      {children(loaded.list)}
-      {problems.length > 0 && (
-        <section aria-label="Worth knowing" className="min-w-0 text-xs text-zinc-500">
-          <h3 className="font-medium text-zinc-400">Worth knowing</h3>
-          <ul className="mt-1 flex list-disc flex-col gap-1 pl-4">{problems.map((p) => <li key={p} className="break-words">{p}</li>)}</ul>
-        </section>
-      )}
-    </div>
-  );
+  return <div key={key} className="flex min-w-0 flex-col gap-6">{children(loaded.list, () => load(true))}</div>;
 }
 
-/** A filter that only offers what is there, and forgets a choice that is not. */
-export function Pick<T extends string>({ label, any, options, value, onChange }: {
-  label: string; any: string; options: { id: T; label: string; count: number }[]; value: string; onChange: (v: string) => void;
-}) {
-  const here = options.filter((o) => o.count > 0);
-  return (
-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={`${FIELD} sm:w-48`}>
-      <option value="">{any}</option>
-      {here.map((o) => <option key={o.id} value={o.id}>{o.label} ({o.count})</option>)}
-    </select>
-  );
-}
-export const chosen = (value: string, all: string[]) => (all.includes(value) ? value : '');
-
-const OWNERS: { id: AgentHook['owner']; label: string }[] = [
-  { id: 'you', label: 'Your settings' }, { id: 'project', label: 'This project' }, { id: 'plugin', label: 'A plugin' }, { id: 'strado', label: 'Strado' },
-];
-const ownerText = (h: AgentHook) => (h.owner === 'plugin' && h.from ? `Plugin: ${h.from}` : OWNERS.find((o) => o.id === h.owner)?.label ?? h.owner);
+const ownerText = (h: AgentHook) => (h.owner === 'plugin' && h.from ? h.from : { you: 'Yours', project: 'This project', plugin: 'A plugin', strado: 'Strado' }[h.owner]);
 
 /** One line for a command: the one script it runs, else how it starts. */
 export function brief(h: AgentHook): string {
   if (h.owner === 'strado') return 'Tells Strado what the agent is doing';
+  const ready = RECIPES.find((r) => r.command === h.command);
+  if (ready) return ready.title;
   const scripts = new Set([...h.command.matchAll(/[\w.-]+\.(?:mjs|cjs|js|ts|sh|py|rb|ps1|cmd|bat)(?![\w.-])/g)].map((m) => m[0]));
   if (scripts.size === 1) return `Runs ${[...scripts][0]}`;
   // A program's name says more than the folder it is in.
   return h.command.replace(/"[^"]*[\\/]([^"\\/]+)"/g, '$1').replace(/\s+/g, ' ');
 }
 
-type Row = { first: AgentHook; limits: string[]; files: string[]; events: string[] };
-/** The same command set up more than once for a moment is one row. */
+
+/** The same command at the same moment, in one agent or several. */
+type Row = { key: string; first: AgentHook; hooks: AgentHook[] };
 function rowsOf(hooks: AgentHook[]): Row[] {
-  const rows = new Map<string, { first: AgentHook; all: AgentHook[] }>();
+  const rows = new Map<string, Row>();
   for (const h of hooks) {
-    const k = [h.agent, h.owner, h.from ?? '', h.command].join('\n');
-    const row = rows.get(k);
-    if (row) row.all.push(h); else rows.set(k, { first: h, all: [h] });
+    // Two hidden values look the same without being the same, so those stay apart.
+    const key = h.editable && !h.masked ? ['mine', h.command, h.tools ?? h.matcher ?? ''].join('\n') : [h.agent, h.owner, h.from ?? '', h.command, h.masked ? h.id : ''].join('\n');
+    const row = rows.get(key);
+    if (row) row.hooks.push(h); else rows.set(key, { key, first: h, hooks: [h] });
   }
-  const each = (values: string[]) => [...new Set(values)];
-  return [...rows.values()].map(({ first, all }) => ({
-    first, files: each(all.map((h) => h.file)), events: each(all.map((h) => h.event)),
-    // One entry without a limit runs it every time.
-    limits: all.every((h) => h.matcher) ? each(all.map((h) => h.matcher!.replace(/(?<=\w)\|(?=\w)/g, ', '))) : [],
-  }));
+  return [...rows.values()];
+}
+const each = (values: string[]) => [...new Set(values)];
+/** What it is limited to. One copy without a limit runs it every time. */
+function limitOf({ first, hooks }: Row): string {
+  if (first.tools) return first.tools === 'any' ? '' : TOOLS.find((t) => t.id === first.tools)!.label;
+  return hooks.every((h) => h.matcher) ? `Only for ${each(hooks.map((h) => h.matcher!.replace(/(?<=\w)\|(?=\w)/g, ', '))).join('; ')}` : '';
 }
 
-function HookRow({ row: { first: h, limits, files, events } }: { row: Row }) {
+function HookRow({ row, able, busy, error, onFlip, onEdit, onRemove }: {
+  row: Row; able: SkillAgentId[]; busy?: SkillAgentId | 'all'; error?: string; onFlip: (id: SkillAgentId, on: boolean) => void; onEdit: () => void; onRemove: () => void;
+}) {
+  const { first: h, hooks } = row;
+  const [open, setOpen] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const root = useRef<HTMLLIElement>(null);
   const line = brief(h);
+  const limit = limitOf(row);
+  const waiting = each(hooks.flatMap((x) => (x.waiting ? [x.waiting] : [])));
+  const keep = () => { setAsking(false); root.current?.querySelector<HTMLElement>('[data-more]')?.focus(); };
   return (
-    <li>
-      <details className="group min-w-0">
-        <summary className={`flex cursor-pointer list-none flex-col gap-1 px-4 py-2.5 hover:bg-zinc-900 sm:flex-row sm:items-center sm:gap-4 [&::-webkit-details-marker]:hidden ${RING} focus-visible:-outline-offset-2`}>
-          <span className="flex min-w-0 flex-1 items-center gap-2">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden className="shrink-0 text-zinc-500 transition-transform group-open:rotate-90"><path d="m9 18 6-6-6-6" /></svg>
-            <span className="min-w-0">
-              <span className={`block truncate text-sm text-zinc-200 ${h.owner === 'strado' || line.startsWith('Runs ') ? '' : 'font-mono text-xs'}`}>{line}</span>
-              {limits.length > 0 && <span className="block truncate text-xs text-zinc-500">Only for {limits.join('; ')}</span>}
-            </span>
+    <li ref={root} className="min-w-0 py-2.5">
+      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+        <button type="button" data-more aria-expanded={open} onClick={() => { setOpen(!open); setAsking(false); }} className={`group flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 text-left text-zinc-500 ${RING}`}>
+          <Chevron open={open} />
+          <span className="min-w-0">
+            <span className="block truncate text-sm text-zinc-200 group-hover:text-zinc-50">{line}</span>
+            {(limit || !h.editable) && <span className="block truncate text-xs">{[h.editable ? '' : ownerText(h), limit].filter(Boolean).join('. ')}</span>}
           </span>
-          <span className="min-w-0 shrink-0 pl-5 text-xs sm:w-44 sm:pl-0 sm:text-right">
-            <span className="flex sm:justify-end"><AgentIcon id={h.agent} name={agentLabel(h.agent)} /></span>
-            <span className="mt-1 block truncate text-zinc-500">{ownerText(h)}</span>
-          </span>
-        </summary>
-        <dl className="flex min-w-0 flex-col gap-2 border-t border-zinc-800 bg-zinc-900/40 px-4 py-3 text-xs">
-          <div className="min-w-0">
-            <dt className="flex items-center gap-2 text-zinc-500">Full command <CopyButton text={h.command} label="Copy command" /></dt>
-            <dd className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-all font-mono text-zinc-300">{h.command}</dd>
+        </button>
+        <AgentSwitches name={line} onFlip={(id, on) => { if (!on && hooks.length === 1) { setAsking(true); setOpen(true); } else onFlip(id, on); }}
+          slots={AGENTS.map((a) => {
+            const on = hooks.some((x) => x.agent === a.id);
+            const wait = busy === 'all' || busy === a.id;
+            if (h.editable) return on || able.includes(a.id) ? { id: a.id, on, busy: wait } : null;
+            return on ? { id: a.id, on, fixed: h.owner === 'strado' ? 'Strado needs this one.' : h.owner === 'plugin' ? 'It comes with a plugin. Turn the plugin off instead.' : 'It’s set up outside this page.' } : null;
+          })}>
+          {waiting.map((w) => <p key={w} className="max-w-72 text-xs text-amber-600 sm:text-right">{w}</p>)}
+          {error && <p role="alert" className="max-w-72 break-words text-xs text-red-500 sm:text-right">{error}</p>}
+        </AgentSwitches>
+      </div>
+      {open && (
+        <div className="mt-2 flex min-w-0 flex-col gap-3 pl-7 text-xs">
+          <div className="flex min-w-0 items-start gap-2">
+            <code className="max-h-60 min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-all rounded-md bg-zinc-900 px-2.5 py-2 font-mono text-zinc-300">{h.command}</code>
+            <CopyButton text={h.command} label="Copy command" />
           </div>
-          <div className="min-w-0"><dt className="text-zinc-500">Set up in</dt>{files.map((f) => <dd key={f} title={f} className="break-all font-mono text-zinc-300">{shortPath(f)}</dd>)}</div>
-          <div className="min-w-0"><dt className="text-zinc-500">{agentLabel(h.agent)} calls this moment</dt><dd className="break-all font-mono text-zinc-300">{events.join(', ')}</dd></div>
-        </dl>
-      </details>
+          <p className="break-all text-zinc-500">Saved in {each(hooks.map((x) => shortPath(x.file))).join(', ')}</p>
+          {h.editable && (asking ? (
+            <Removing onEscape={keep}><Ask title="Remove this hook?" no="Keep it" yes="Remove" busy={busy === 'all'} onNo={keep} onYes={onRemove}><p>It stops running in {andList(hooks.map((x) => agentLabel(x.agent)))}.</p></Ask></Removing>
+          ) : (
+            <div className="flex gap-2">
+              {!hooks.some((x) => x.masked) && <button type="button" onClick={onEdit} className={SECONDARY}>Change</button>}
+              <button type="button" onClick={() => setAsking(true)} className={SECONDARY}>Remove</button>
+            </div>
+          ))}
+        </div>
+      )}
     </li>
   );
 }
-
-export function HooksTab(props: HooksTabProps) {
-  const [filters, setFilters] = useState({ agent: '', owner: '' });
-  return <Extras {...props} what="hooks">{(list) => <Hooks hooks={list.hooks} filters={filters} onFilters={setFilters} />}</Extras>;
+/** Closes with Escape instead of Settings. */
+export function Removing({ onEscape, children }: { onEscape: () => void; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  useSkillEscape(root, onEscape);
+  return <div ref={root}>{children}</div>;
 }
 
-function Hooks({ hooks, filters, onFilters }: { hooks: AgentHook[]; filters: { agent: string; owner: string }; onFilters: (f: { agent: string; owner: string }) => void }) {
-  const agent = chosen(filters.agent, hooks.map((h) => h.agent));
-  const owner = chosen(filters.owner, hooks.map((h) => h.owner));
-  const moments = useMemo(() => {
-    const by = new Map<string, AgentHook[]>();
-    for (const h of hooks) if ((!agent || h.agent === agent) && (!owner || h.owner === owner)) by.set(h.when, [...(by.get(h.when) ?? []), h]);
-    return [...by].map(([when, all]) => ({ when, rows: rowsOf(all) }));
-  }, [hooks, agent, owner]);
+export function HooksTab(props: HooksTabProps) {
+  return <Extras {...props} what="hooks">{(list, reload) => <Hooks list={list} reload={reload} host={props.host} />}</Extras>;
+}
 
-  const about = <p className="text-xs text-zinc-500">You can look at hooks here, not change them yet. Claude’s can be changed in Settings → Coding agents. OpenCode and Pi use plugins instead of hooks, so theirs are under Plugins.</p>;
-  if (hooks.length === 0) {
-    return (
-      <>
-        <div className="rounded-lg border border-zinc-800 px-4 py-5">
-          <p className="text-sm text-zinc-300">No hooks to show. A hook is a command an agent runs by itself at a set moment, like checking the code after every edit.</p>
-        </div>
-        {about}
-      </>
-    );
+type View = { moment?: HookMoment; edit?: AgentHook[] };
+function Hooks({ list, reload, host }: { list: ExtrasList; reload: () => Promise<void>; host: string }) {
+  const { hooks, moments = {} } = list;
+  const [only, setOnly] = useState('');
+  const [view, setView] = useState<View | null>(null);
+  const [busy, setBusy] = useState<Record<string, SkillAgentId | 'all'>>({});
+  const [failed, setFailed] = useState<Record<string, string>>({});
+  const [said, setSaid] = useState<string[]>([]);
+  const root = useRef<HTMLDivElement>(null);
+  const canAdd = MOMENTS.some((m) => moments[m.id]?.length);
+
+  const words = (results: ExtraResult[]) => results.flatMap((r) => (r.error || r.note ? [`${agentLabel(r.agent)}: ${r.error ?? r.note}`] : []));
+  const act = async (key: string, who: SkillAgentId | 'all', run: () => Promise<ExtraChange[]>) => {
+    if (busy[key]) return;
+    setBusy((b) => ({ ...b, [key]: who }));
+    setFailed(({ [key]: _, ...rest }) => rest);
+    try {
+      const results = (await run()).flatMap((c) => c.results);
+      const bad = results.filter((r) => !r.ok);
+      if (bad.length) setFailed((f) => ({ ...f, [key]: words(bad).join(' ') }));
+      setSaid(words(results.filter((r) => r.ok)));
+    } catch (err) { setFailed((f) => ({ ...f, [key]: say(err) })); }
+    await reload();
+    setBusy(({ [key]: _, ...rest }) => rest);
+  };
+  const close = () => { setView(null); requestAnimationFrame(() => (root.current?.querySelector<HTMLElement>('[data-add]') ?? root.current)?.focus()); };
+
+  if (view) return <HookForm moments={moments} moment={view.moment} edit={view.edit} host={host} onBack={close} onDone={(results) => { setSaid(words(results)); close(); void reload(); }} />;
+
+  const shown = hooks.filter((h) => !only || h.agent === only);
+  const rows = (id: string, all: AgentHook[], moment?: HookMoment) => (
+    <ul className={LIST}>
+      {rowsOf(all).map((row) => {
+        const key = `${id}\n${row.key}`;
+        return (
+          <HookRow key={key} row={row} able={moment ? moments[moment] ?? [] : []} busy={busy[key]} error={failed[key]}
+            onEdit={() => setView({ edit: row.hooks })}
+            onRemove={() => void act(key, 'all', () => Promise.all(row.hooks.map((h) => extrasApi.removeHook(h.id, host))))}
+            onFlip={(agent, on) => void act(key, agent, async () => (on
+              ? [await extrasApi.addHook({ moment: moment!, agents: [agent], ...(row.first.tools ? { tools: row.first.tools } : {}), ...(row.first.masked ? { copy: row.first.id } : { command: row.first.command }) }, host)]
+              : Promise.all(row.hooks.filter((h) => h.agent === agent).map((h) => extrasApi.removeHook(h.id, host)))))} />
+        );
+      })}
+    </ul>
+  );
+  // A line down the chat, from its start to its end, with what runs at each point.
+  const steps: { id: string; label: string; moment?: HookMoment; hooks: AgentHook[] }[] = MOMENTS
+    .map((m) => ({ id: m.id, label: m.label, moment: m.id, hooks: shown.filter((h) => h.moment === m.id) }))
+    .filter((s) => s.hooks.length || moments[s.moment]?.some((a) => !only || a === only));
+  for (const h of shown) {
+    if (h.moment) continue;
+    const step = steps.find((s) => s.id === h.when);
+    if (step) step.hooks.push(h); else steps.push({ id: h.when, label: h.when, hooks: [h] });
   }
-  const count = (key: 'agent' | 'owner', id: string) => hooks.filter((h) => h[key] === id).length;
-  const shown = moments.reduce((n, m) => n + m.rows.length, 0);
   return (
-    <>
-      {about}
-      <div className="flex flex-wrap items-center gap-2">
-        <Pick label="Agent" any="Any agent" value={agent} onChange={(v) => onFilters({ agent: v, owner })} options={AGENTS.map((a) => ({ ...a, count: count('agent', a.id) }))} />
-        <Pick label="Added by" any="Added by anyone" value={owner} onChange={(v) => onFilters({ agent, owner: v })} options={OWNERS.map((o) => ({ ...o, count: count('owner', o.id) }))} />
-      </div>
-      {shown === 0 && (
-        <div className="flex flex-wrap items-center gap-3 text-sm text-zinc-400">
-          <p role="status">No hooks match.</p>
-          <button type="button" onClick={() => onFilters({ agent: '', owner: '' })} className={SECONDARY}>Clear filters</button>
-        </div>
-      )}
-      {moments.map(({ when, rows }) => (
-        <section key={when} aria-label={when} className="min-w-0">
-          <h3 className="text-sm font-medium text-zinc-300">{when} <span className="font-normal text-zinc-500">({rows.length})</span></h3>
-          <ul className="mt-2 flex flex-col divide-y divide-zinc-800 overflow-hidden rounded-lg border border-zinc-800">
-            {rows.map((row) => <HookRow key={row.first.id} row={row} />)}
-          </ul>
-        </section>
-      ))}
-    </>
+    <div ref={root} tabIndex={-1} className="flex min-w-0 flex-col gap-6 focus:outline-none">
+      <Toolbar filter={<AgentFilter value={only} onChange={setOnly} agents={AGENTS.map((a) => ({ ...a, count: hooks.filter((h) => h.agent === a.id).length })).filter((a) => a.count || Object.values(moments).some((m) => m.includes(a.id)))} />}
+        add={canAdd ? { label: 'Add hook', onClick: () => setView({}) } : undefined} />
+      {said.length > 0 && <Note>{said.map((s) => <p key={s}>{s}</p>)}</Note>}
+      {!steps.length && <Empty title="Make things happen while an agent works">A hook is a command that runs by itself, like playing a sound when an agent finishes.</Empty>}
+      <ol aria-label="A chat, from start to end" className="min-w-0">
+        {steps.map((s, n) => {
+          const mine = s.hooks.filter((h) => h.owner === 'you');
+          const others = s.hooks.filter((h) => h.owner !== 'you');
+          return (
+            <li key={s.id} className="flex min-w-0 gap-3.5">
+              <div aria-hidden className="flex flex-col items-center">
+                <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border ${mine.length ? 'border-sky-500 text-sky-500' : 'border-zinc-700 text-zinc-500'}`}><MomentIcon id={s.moment ?? 'other'} /></span>
+                {n < steps.length - 1 && <span className="w-px flex-1 bg-zinc-800" />}
+              </div>
+              <section aria-label={s.label} className="min-w-0 flex-1 pb-6">
+                <div className="flex h-8 items-center justify-between gap-2">
+                  <h3 className={`text-sm font-medium ${s.hooks.length ? 'text-zinc-100' : 'text-zinc-500'}`}>{s.label}</h3>
+                  {s.moment && moments[s.moment]?.length ? <button type="button" aria-label={`Add a hook: ${s.label.toLowerCase()}`} title="Add a hook here" onClick={() => setView({ moment: s.moment })} className={`flex h-7 w-7 items-center justify-center rounded-md text-lg leading-none text-zinc-500 hover:bg-zinc-800 hover:text-zinc-100 ${RING}`}>+</button> : null}
+                </div>
+                {mine.length > 0 && rows(`${s.id}:mine`, mine, s.moment)}
+                <Fold label="From plugins and Strado" count={rowsOf(others).length}>{rows(`${s.id}:others`, others, s.moment)}</Fold>
+              </section>
+            </li>
+          );
+        })}
+      </ol>
+      <Notes items={list.problems} />
+    </div>
   );
 }

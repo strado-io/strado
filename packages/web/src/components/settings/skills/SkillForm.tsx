@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { skillsApi, type Skill, type SkillAgent } from '../../../apiSkills';
 import { useOpenForm } from '../../../lib/openForm';
-import { AgentIcon } from '../AgentIcon';
+import { AgentPick } from './AgentBits';
 import { Ask, BackButton, FIELD, Note, PRIMARY, SECONDARY } from './SkillBits';
 import { newSkillDraft, say, useSkillEscape, type NewSkillDraft, type SkillWhere } from './skillUi';
 
@@ -116,18 +116,7 @@ export function SkillForm({ agents, skills, where, moved, onCreated, onBack, onD
               placeholder={'1. Look at the commits since the last release.\n2. Group them into New, Improved and Fixed.\n3. Write one short line for each, in plain words.'}
               onChange={(e) => set({ instructions: e.target.value })} className={`${FIELD} resize-y`} />
           </div>
-          <fieldset className="min-w-0">
-            <legend className={label}>Agents</legend>
-            <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-2">
-              {installed.map((a) => (
-                <label key={a.id} className="flex items-center gap-2 text-sm text-zinc-300">
-                  <input type="checkbox" checked={picked.includes(a)} className="accent-sky-500"
-                    onChange={(e) => set({ agents: installed.filter((x) => (x === a ? e.target.checked : picked.includes(x))).map((x) => x.id) })} />
-                  <AgentIcon id={a.id} />{a.label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          <AgentPick agents={installed} picked={picked.map((a) => a.id)} onChange={(agents) => set({ agents })} />
           {project && (
             <div>
               <label htmlFor={`${ids}-where`} className={label}>Where</label>

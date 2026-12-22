@@ -28,17 +28,21 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const toggle = (name: string) => screen.getByRole('switch', { name });
 const row = (name: string) => screen.getAllByRole('listitem').find((li) => li.querySelector('[data-testid="mcp-name"]')?.textContent === name)!;
 async function show(props: { host: string; worktree?: string } = { host: 'local' }) { const r = render(<McpTab {...props} />); await act(async () => {}); return r; }
+const unfold = () => click(button(/^Came with/));
 const escape = () => act(async () => { fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' }); });
 
 describe('the list', () => {
   it('says what each server does, who has it and where it came from', async () => {
     await show();
-    expect(within(row('docs')).getByText('Runs npx docs-mcp')).toBeTruthy();
-    expect(within(row('plug')).getByText('Plugin: figma')).toBeTruthy();
+    expect(within(row('docs')).getByText('Runs docs-mcp')).toBeTruthy();
+    await unfold();
+    expect(within(row('plug')).getByText(/^Plugin: figma\. web\.example$/)).toBeTruthy();
     expect(toggle('docs in Claude').getAttribute('aria-checked')).toBe('true');
     expect(toggle('docs in Codex').getAttribute('aria-checked')).toBe('false');
-    expect((toggle('docs in Pi') as HTMLButtonElement).disabled).toBe(true);
-    expect((toggle('plug in Codex') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('switch', { name: 'docs in Pi' })).toBeNull();
+    await click(toggle('plug in Codex'));
+    expect(m.use).not.toHaveBeenCalled();
+    expect(within(row('plug')).getByText('It comes with the figma plugin.')).toBeTruthy();
     await type('Search servers', 'web.example figma');
     expect(screen.getAllByTestId('mcp-name').map((e) => e.textContent)).toEqual(['plug']);
     await type('Search servers', 'zzz');
@@ -51,7 +55,7 @@ describe('the list', () => {
     m.list.mockResolvedValue(all([], { agents: AGENTS.map((a) => (a.id === 'codex' ? { ...a, problem: '~/.codex/config.toml has a mistake on line 3.' } : a)) }));
     await click(button('Retry'));
     expect(screen.getByText(/mistake on line 3/)).toBeTruthy();
-    expect(screen.getByText(/haven’t added any servers/)).toBeTruthy();
+    expect(screen.getByText(/Connect your agents to the apps/)).toBeTruthy();
     m.list.mockRejectedValue(failure('CLOUD_UNREACHABLE'));
     await act(async () => { r.rerender(<McpTab host="r1" />); });
     expect(screen.getByRole('alert').textContent).toMatch(/offline/);
@@ -61,10 +65,10 @@ describe('the list', () => {
     m.list.mockReturnValueOnce(new Promise((r) => { late = r; }));
     const r = await show();
     expect(screen.getByText('Loading servers…')).toBeTruthy();
-    m.list.mockResolvedValue(all([plug]));
+    m.list.mockResolvedValue(all([mixed]));
     await act(async () => { r.rerender(<McpTab host="r1" />); });
     await act(async () => { late(all([docs])); });
-    expect(screen.getAllByTestId('mcp-name').map((e) => e.textContent)).toEqual(['plug']);
+    expect(screen.getAllByTestId('mcp-name').map((e) => e.textContent)).toEqual(['mixed']);
   });
 });
 
@@ -77,7 +81,7 @@ describe('switches', () => {
     expect(m.list).toHaveBeenCalledTimes(2);
     await click(toggle('docs in OpenCode'));
     expect(m.use).toHaveBeenLastCalledWith('docs', 'opencode', true, 'claude', 'local');
-    expect(within(row('docs')).getByRole('alert').textContent).toBe('OpenCode said no.');
+    expect(within(row('docs')).getByRole('alert').textContent).toBe('OpenCode: OpenCode said no.');
   });
   it('asks which settings to copy when they differ, and Escape closes only that', async () => {
     m.use.mockResolvedValue(ok('opencode'));
@@ -109,6 +113,7 @@ describe('removing', () => {
   });
   it('offers nothing for a locked one but the reason', async () => {
     await show();
+    await unfold();
     await click(button('Show details of plug'));
     expect(within(row('plug')).getByText('It comes with the figma plugin.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^(Edit|Remove)/ })).toBeNull();
@@ -120,6 +125,7 @@ describe('the form', () => {
     m.create.mockResolvedValue({ results: [{ agent: 'claude', ok: true }, { agent: 'codex', ok: false, error: 'Codex can’t.' }] });
     await show();
     await click(button('Add server'));
+    await click(button('Fill it in yourself'));
     await type('Name', 'docs2');
     await type('Command', 'npx -y docs-mcp');
     await click(button('Add variable'));
@@ -130,23 +136,38 @@ describe('the form', () => {
     m.list.mockResolvedValue(all([{ ...docs, id: 'yours:docs2', name: 'docs2' }]));
     await click(button('Add'));
     expect(m.create).toHaveBeenCalledWith({ name: 'docs2', agents: ['claude', 'codex'], settings: { kind: 'local', command: { text: 'npx' }, args: [{ text: '-y' }, { text: 'docs-mcp' }], env: [{ name: 'KEY', value: { text: 'invented-secret' } }] } }, 'local');
-    expect(within(row('docs2')).getByRole('alert').textContent).toBe('Codex can’t.');
+    expect(within(row('docs2')).getByRole('alert').textContent).toBe('Codex: Codex can’t.');
   });
   it('stays open with each reason when it was saved nowhere', async () => {
     m.create.mockResolvedValue({ results: [{ agent: 'claude', ok: false, error: 'No room.' }] });
     await show();
     await click(button('Add server'));
+    await click(button('Fill it in yourself'));
     await type('Name', 'x'); await type('Command', 'x');
     await click(button('Add'));
     expect(screen.getByRole('alert').textContent).toBe('Claude: No room.');
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('x');
   });
+  it('adds a popular one by only asking which agents', async () => {
+    m.create.mockResolvedValue(ok('claude'));
+    m.list.mockResolvedValue(all([{ ...docs, id: 'yours:figma', name: 'figma' }]));
+    await show();
+    await click(button('Add server'));
+    expect((button(/^Figma/) as HTMLButtonElement).disabled).toBe(true);
+    await click(button(/^Linear/));
+    expect(screen.queryByLabelText('Name')).toBeNull();
+    await escape();
+    await click(button(/^Playwright/));
+    await click(screen.getByRole('checkbox', { name: 'Codex' }));
+    await click(button('Add'));
+    expect(m.create).toHaveBeenCalledWith({ name: 'playwright', agents: ['claude', 'opencode'], settings: { kind: 'local', command: { text: 'npx' }, args: [{ text: '-y' }, { text: '@playwright/mcp@latest' }], env: [] } }, 'local');
+  });
   it('fills in from pasted JSON', async () => {
     await show();
     await click(button('Add server'));
-    await click(button('Paste JSON instead'));
-    await type(/JSON from/, '{"mcpServers":{"a":{"command":"x"},"web2":{"url":"https://w.dev/mcp","timeout":3}}}');
-    await click(button('Fill in the form'));
+    await click(button('Paste settings'));
+    await type(/^Paste the settings/, '{"mcpServers":{"a":{"command":"x"},"web2":{"url":"https://w.dev/mcp","timeout":3}}}');
+    await click(button('Next'));
     await click(button('web2'));
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('web2');
     expect((screen.getByLabelText('Address') as HTMLInputElement).value).toBe('https://w.dev/mcp');
@@ -197,6 +218,7 @@ describe('the form', () => {
     const outer = vi.fn(); window.addEventListener('keydown', outer);
     await show();
     await click(button('Add server'));
+    await click(button('Fill it in yourself'));
     await type('Name', 'x');
     await escape();
     expect(screen.getByRole('alertdialog')).toBeTruthy();
@@ -212,6 +234,7 @@ describe('the form', () => {
     m.create.mockResolvedValue(ok('claude'));
     const r = await show();
     await click(button('Add server'));
+    await click(button('Fill it in yourself'));
     await type('Name', 'x'); await type('Command', 'x');
     await act(async () => { r.rerender(<McpTab host="r1" />); });
     expect(screen.getByText(/for the machine you had open before/)).toBeTruthy();

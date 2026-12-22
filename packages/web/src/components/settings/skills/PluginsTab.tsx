@@ -1,7 +1,10 @@
-import { useState } from 'react';
-import type { AgentPlugin } from '../../../apiSkills';
-import { AgentIcon } from '../AgentIcon';
-import { AGENTS, agentLabel, chosen, Extras, Pick, shortPath } from './HooksTab';
+import { useRef, useState } from 'react';
+import { extrasApi, type AgentPlugin, type ExtraChange, type ExtrasList, type SkillAgentId } from '../../../apiSkills';
+import { AgentFilter, AGENTS, agentLabel, AgentSwitches, Chevron, Empty, LIST, Notes, Toolbar } from './AgentBits';
+import { Extras, Removing, shortPath } from './HooksTab';
+import { PluginAdd } from './PluginAdd';
+import { Ask, Note, RING, SECONDARY } from './SkillBits';
+import { say } from './skillUi';
 
 export type PluginsTabProps = { host: string; worktree?: string };
 
@@ -15,57 +18,99 @@ export function bringsText(p: AgentPlugin): string {
   return p.agent === 'opencode' || p.agent === 'pi' ? 'Runs its own code' : '';
 }
 
-function PluginRow({ plugin: p }: { plugin: AgentPlugin }) {
-  const brings = bringsText(p);
+function PluginRow({ name, plugins, busy, error, onFlip, onRemove }: {
+  name: string; plugins: AgentPlugin[]; busy?: string; error?: string; onFlip: (p: AgentPlugin, on: boolean) => void; onRemove: (p: AgentPlugin) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [asking, setAsking] = useState<string | null>(null);
+  const about = plugins.find((p) => p.description)?.description;
   return (
-    <li className="flex min-w-0 flex-col gap-1 px-4 py-3 sm:flex-row sm:items-start sm:gap-4">
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <h4 className="min-w-0 break-words text-sm font-medium text-zinc-200">{p.name}</h4>
-          {p.version && <span title={p.version} className="max-w-40 truncate text-xs text-zinc-500">{p.version}</span>}
+    <li className="min-w-0 py-2.5">
+      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+        <button type="button" aria-expanded={open} onClick={() => { setOpen(!open); setAsking(null); }} className={`group flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 text-left text-zinc-500 ${RING}`}>
+          <Chevron open={open} />
+          <span className="min-w-0"><span data-testid="plugin-name" className="block truncate text-sm font-medium text-zinc-200 group-hover:text-zinc-50">{name}</span><span className="block truncate text-xs">{about || bringsText(plugins[0]!)}</span></span>
+        </button>
+        <AgentSwitches name={name} onFlip={(id, on) => onFlip(plugins.find((p) => p.agent === id)!, on)}
+          slots={AGENTS.map((a) => { const p = plugins.find((x) => x.agent === a.id); return p ? { id: a.id, on: p.enabled, busy: busy === p.id, fixed: p.canToggle ? undefined : p.canRemove ? 'This one can’t be paused, only removed.' : `Change it in ${a.label} itself.` } : null; })}>
+          {error && <p role="alert" className="max-w-72 break-words text-xs text-red-500 sm:text-right">{error}</p>}
+        </AgentSwitches>
+      </div>
+      {open && (
+        <div className="mt-2 flex min-w-0 flex-col gap-3 pl-7 text-xs text-zinc-400">
+          {about && <p className="max-w-prose break-words">{about}</p>}
+          {plugins.map((p) => (
+            <div key={p.id} className="flex min-w-0 flex-col gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="text-zinc-300">{agentLabel(p.agent)}</span>
+                <span className="min-w-0 break-words text-zinc-500">{[bringsText(p), p.version && `Version ${p.version}`, p.from && `From ${shortPath(p.from)}`].filter(Boolean).join('. ')}</span>
+                {p.canRemove && asking !== p.id && <button type="button" aria-label={`Remove ${name} from ${agentLabel(p.agent)}`} onClick={() => setAsking(p.id)} className={`${SECONDARY} ml-auto !py-1`}>Remove</button>}
+              </div>
+              {asking === p.id && <Removing onEscape={() => setAsking(null)}><Ask title={`Remove ${name} from ${agentLabel(p.agent)}?`} no="Keep it" yes={busy === p.id ? 'Removing…' : 'Remove'} busy={busy === p.id} onNo={() => setAsking(null)} onYes={() => onRemove(p)}><p>Its skills, hooks and tools go with it. You can install it again later.</p></Ask></Removing>}
+            </div>
+          ))}
         </div>
-        {p.description && <p className="mt-0.5 line-clamp-3 break-words text-xs text-zinc-400" title={p.description}>{p.description}</p>}
-        {brings && <p className="mt-1 text-xs text-zinc-500">{brings}</p>}
-      </div>
-      <div className="min-w-0 shrink-0 text-xs sm:w-44 sm:text-right">
-        <p className={p.enabled ? 'text-zinc-300' : 'text-zinc-500'}>{p.enabled ? 'On' : 'Off'}</p>
-        {p.from && <p className="truncate text-zinc-500" title={p.from}>From {shortPath(p.from)}</p>}
-      </div>
+      )}
     </li>
   );
 }
 
 export function PluginsTab(props: PluginsTabProps) {
-  const [filter, setFilter] = useState('');
-  return <Extras {...props} what="plugins">{(list) => <Plugins plugins={list.plugins} filter={filter} onFilter={setFilter} />}</Extras>;
+  return <Extras {...props} what="plugins">{(list, reload) => <Plugins list={list} reload={reload} host={props.host} />}</Extras>;
 }
 
-function Plugins({ plugins, filter, onFilter }: { plugins: AgentPlugin[]; filter: string; onFilter: (agent: string) => void }) {
-  const about = <p className="text-xs text-zinc-500">You can look at plugins here, not change them yet. Claude’s can be turned on and off in Settings → Coding agents.</p>;
-  if (plugins.length === 0) {
-    return (
-      <>
-        <div className="rounded-lg border border-zinc-800 px-4 py-5">
-          <p className="text-sm text-zinc-300">No plugins to show. A plugin adds several things to an agent at once, such as skills, hooks and commands. You install one from inside the agent.</p>
-        </div>
-        {about}
-      </>
-    );
+function Plugins({ list, reload, host }: { list: ExtrasList; reload: () => Promise<void>; host: string }) {
+  const { plugins } = list;
+  const [only, setOnly] = useState('');
+  const [search, setSearch] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState<Record<string, string>>({});
+  const [failed, setFailed] = useState<Record<string, string>>({});
+  const [said, setSaid] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+
+  const act = async (name: string, p: AgentPlugin, run: () => Promise<ExtraChange>) => {
+    if (busy[name]) return;
+    setBusy((b) => ({ ...b, [name]: p.id })); setSaid(null);
+    setFailed(({ [name]: _, ...rest }) => rest);
+    try {
+      const { results } = await run();
+      const bad = results.find((r) => !r.ok);
+      if (bad) setFailed((f) => ({ ...f, [name]: bad.error ?? 'That didn’t work.' }));
+      setSaid(results.find((r) => r.ok && r.note)?.note ?? null);
+    } catch (err) { setFailed((f) => ({ ...f, [name]: say(err) })); }
+    await reload();
+    setBusy(({ [name]: _, ...rest }) => rest);
+  };
+  if (adding) {
+    return <PluginAdd host={host} first={(only || 'claude') as SkillAgentId} onInstalled={() => void reload()}
+      onBack={() => { setAdding(false); requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('[data-add]')?.focus()); }} />;
   }
-  const agent = chosen(filter, plugins.map((p) => p.agent));
-  const groups = AGENTS.map((a) => ({ ...a, items: plugins.filter((p) => p.agent === a.id) }));
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  // The same plugin in several agents is one row. Two of a name in one agent stay apart.
+  const rows = new Map<string, { name: string; plugins: AgentPlugin[] }>();
+  for (const p of plugins) {
+    if ((only && p.agent !== only) || !words.every((w) => `${p.name} ${p.description} ${p.from ?? ''}`.toLowerCase().includes(w))) continue;
+    let key = p.name.toLowerCase();
+    while (rows.get(key)?.plugins.some((x) => x.agent === p.agent)) key += '+';
+    const row = rows.get(key);
+    if (row) row.plugins.push(p); else rows.set(key, { name: p.name, plugins: [p] });
+  }
   return (
-    <>
-      {about}
-      <Pick label="Agent" any="Any agent" value={agent} onChange={onFilter} options={groups.map((g) => ({ id: g.id, label: g.label, count: g.items.length }))} />
-      {groups.filter((g) => g.items.length > 0 && (!agent || g.id === agent)).map((g) => (
-        <section key={g.id} aria-label={agentLabel(g.id)} className="min-w-0">
-          <h3 className="flex items-center gap-2 text-sm font-medium text-zinc-300"><AgentIcon id={g.id} />{g.label} <span className="font-normal text-zinc-500">({g.items.length})</span></h3>
-          <ul className="mt-2 flex flex-col divide-y divide-zinc-800 overflow-hidden rounded-lg border border-zinc-800">
-            {g.items.map((p) => <PluginRow key={p.id} plugin={p} />)}
+    <div ref={root} className="flex min-w-0 flex-col gap-6">
+      <Toolbar filter={<AgentFilter value={only} onChange={setOnly} agents={AGENTS.map((a) => ({ ...a, count: plugins.filter((p) => p.agent === a.id).length }))} />}
+        search={plugins.length > 8 ? { label: 'Search plugins', value: search, onChange: setSearch } : undefined} add={{ label: 'Add plugin', onClick: () => setAdding(true) }} />
+      {said && <div role="status"><Note>{said}</Note></div>}
+      {plugins.length === 0 ? <Empty title="Give an agent a whole set of abilities at once">A plugin is a bundle someone made, with skills, hooks and tools that work together.</Empty>
+        : rows.size === 0 ? <p role="status" className="text-sm text-zinc-400">No plugins match.</p>
+        : (
+          <ul aria-label="Plugins" className={LIST}>
+            {[...rows].sort(([a], [b]) => a.localeCompare(b)).map(([key, r]) => (
+              <PluginRow key={key} {...r} busy={busy[key]} error={failed[key]} onFlip={(p, on) => void act(key, p, () => extrasApi.switchPlugin(p.id, on, host))} onRemove={(p) => void act(key, p, () => extrasApi.removePlugin(p.id, host))} />
+            ))}
           </ul>
-        </section>
-      ))}
-    </>
+        )}
+      <Notes items={list.problems} />
+    </div>
   );
 }

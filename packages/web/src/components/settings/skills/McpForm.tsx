@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { mcpApi, type McpAgentUse, type McpAgentId, type McpAgent, type McpResult, type McpServer } from '../../../apiMcp';
 import { useOpenForm } from '../../../lib/openForm';
 import { AgentIcon } from '../AgentIcon';
+import { AgentPick } from './AgentBits';
+import { POPULAR, type PopularMcp } from './mcpPopular';
 import { Ask, BackButton, FIELD, Note, PRIMARY, SECONDARY, RING } from './SkillBits';
 import { andList, say, useSkillEscape, type SkillWhere } from './skillUi';
 import { draftOf, draftProblem, emptyDraft, field, mcpNameProblem, pair, readPasted, settingsOf, splitCommand, words, type Field, type McpDraft, type NamedField, type Pasted } from './mcpDraft';
@@ -56,24 +58,22 @@ function Names({ title, help, what, all, onChange }: { title: string; help: stri
   );
 }
 
-function Paste({ onPick }: { onPick: (p: Pasted) => void }) {
+function Paste({ onPick, onCancel }: { onPick: (p: Pasted) => void; onCancel: () => void }) {
   const id = useId();
-  const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [several, setSeveral] = useState<Pasted[]>([]);
   // What was pasted can hold secrets, so it isn't kept once it is read.
-  const pick = (p: Pasted) => { setOpen(false); setText(''); setSeveral([]); setError(null); onPick(p); };
+  const pick = (p: Pasted) => { setText(''); setSeveral([]); setError(null); onPick(p); };
   const read = () => {
     const found = readPasted(text);
     if (typeof found === 'string') { setError(found); return; }
     if (found.length === 1) pick(found[0]!); else { setSeveral(found); setError(null); }
   };
-  if (!open) return <button type="button" onClick={() => setOpen(true)} className={`${SECONDARY} self-start`}>Paste JSON instead</button>;
   return (
     <div className="flex min-w-0 flex-col gap-2 rounded-md border border-zinc-800 p-3">
-      <label htmlFor={id} className={LABEL}>JSON from the server’s instructions</label>
-      <p className="text-xs text-zinc-500">The block that starts with “mcpServers”. It fills in the form below; nothing is added yet.</p>
+      <label htmlFor={id} className={LABEL}>Paste the settings from the server’s instructions</label>
+      <p className="text-xs text-zinc-500">Usually a block that starts with “mcpServers”. You can check it before it’s added.</p>
       <textarea id={id} rows={6} autoFocus value={text} spellCheck={false} onChange={(e) => { setText(e.target.value); setError(null); setSeveral([]); }}
         placeholder={'{\n  "mcpServers": {\n    "docs": { "command": "npx", "args": ["-y", "docs-mcp"] }\n  }\n}'} className={`${FIELD} resize-y font-mono text-xs`} />
       {error && <Note tone="bad" alert>{error}</Note>}
@@ -84,8 +84,8 @@ function Paste({ onPick }: { onPick: (p: Pasted) => void }) {
         </div>
       )}
       <div className="flex gap-2">
-        <button type="button" disabled={!text.trim()} onClick={read} className={PRIMARY}>Fill in the form</button>
-        <button type="button" onClick={() => { setOpen(false); setText(''); setSeveral([]); setError(null); }} className={SECONDARY}>Cancel</button>
+        <button type="button" disabled={!text.trim()} onClick={read} className={PRIMARY}>Next</button>
+        <button type="button" onClick={onCancel} className={SECONDARY}>Cancel</button>
       </div>
     </div>
   );
@@ -121,6 +121,9 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<McpResult[]>([]);
   const [note, setNote] = useState<string | null>(null);
+  // Adding starts with how; a popular one is then only a question of which agents.
+  const [step, setStep] = useState<'choose' | 'paste' | 'form'>(edit ? 'form' : 'choose');
+  const [popular, setPopular] = useState<PopularMcp | null>(null);
   const set = (patch: Partial<McpDraft>) => { setD((was) => ({ ...was, ...patch })); setError(null); setResults([]); };
 
   const taken = servers.filter((s) => s.source === 'yours' || s.source === 'strado').map((s) => s.name);
@@ -128,7 +131,7 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
   const dirty = d !== start || also.length > 0;
   const blocked = busy ? 'it is being saved' : draftProblem(splitCommand(d), taken, !edit);
 
-  useEffect(() => { if (!edit) first.current?.focus(); else root.current?.focus(); }, []);
+  useEffect(() => { (first.current ?? root.current)?.focus(); }, [step]);
   useEffect(() => { onDirty(dirty || busy); }, [dirty, busy]);
   useEffect(() => { if (error || results.length) failed.current?.focus(); }, [error, results]);
 
@@ -147,7 +150,14 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
     } catch (err) { setError(say(err)); }
     setBusy(false);
   };
-  const leave = () => { if (busy) return; if (dirty) setAsking(true); else onBack(); };
+  const again = () => { setD(start); setPopular(null); setNote(null); setLeft(false); setError(null); setResults([]); setStep('choose'); };
+  const leave = () => {
+    if (busy) return;
+    if (step === 'paste' || popular) again();
+    else if (dirty) setAsking(true);
+    else if (step === 'form' && !edit) again();
+    else onBack();
+  };
   const keep = () => { setAsking(false); (first.current ?? root.current)?.focus(); };
   useSkillEscape(root, () => (asking ? keep() : leave()));
 
@@ -184,20 +194,42 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
 
   return (
     <div ref={root} tabIndex={-1} className="flex min-w-0 flex-col gap-5 focus:outline-none">
-      <BackButton onClick={leave}>All servers</BackButton>
+      <BackButton onClick={leave}>{edit || step === 'choose' ? 'All servers' : 'Back'}</BackButton>
       <div>
-        <h3 className="break-words text-lg font-semibold text-zinc-100">{title}</h3>
-        <p className="text-xs text-zinc-500">{edit ? `Changes apply in ${andList(alike.map((u) => label(u.id)))}.` : 'Set it up once, and choose which agents get it.'}</p>
+        <h3 className="break-words text-lg font-semibold text-zinc-100">{popular ? `Add ${popular.title}` : title}</h3>
+        <p className="text-xs text-zinc-500">{edit ? `Changes apply in ${andList(alike.map((u) => label(u.id)))}.` : popular ? `${popular.about}.${popular.signIn ? ' Each agent asks you to sign in the first time it uses it.' : ''}` : step === 'choose' ? 'Pick an app, or set up another server yourself.' : 'Set it up once, and choose which agents get it.'}</p>
       </div>
       {moved && <Note tone="warn">This one is for the machine you had open before. It will be saved there.</Note>}
-      {!edit && <Paste onPick={(p) => {
-        set({ ...p.draft, ...(p.name ? { name: p.name } : {}) }); setLeft(true);
+      {step === 'choose' && (
+        <>
+          <ul aria-label="Popular servers" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {POPULAR.map((p) => {
+              const added = taken.includes(p.name);
+              return (
+                <li key={p.name} className="min-w-0">
+                  <button type="button" disabled={added} onClick={() => { set({ ...p.draft(), name: p.name }); setPopular(p); setStep('form'); }}
+                    className={`flex h-full w-full min-w-0 flex-col rounded-lg border border-zinc-800 px-3 py-2.5 text-left hover:border-zinc-600 hover:bg-zinc-900 disabled:opacity-50 disabled:hover:border-zinc-800 disabled:hover:bg-transparent ${RING}`}>
+                    <span className="text-sm font-medium text-zinc-100">{p.title}</span>
+                    <span className="text-xs text-zinc-500">{added ? 'Already added' : p.about}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setStep('paste')} className={SECONDARY}>Paste settings</button>
+            <button type="button" onClick={() => setStep('form')} className={SECONDARY}>Fill it in yourself</button>
+          </div>
+        </>
+      )}
+      {step === 'paste' && <Paste onCancel={again} onPick={(p) => {
+        set({ ...p.draft, ...(p.name ? { name: p.name } : {}) }); setLeft(true); setStep('form');
         setNote(p.left.length ? `Not filled in, since it differs between agents: ${p.left.join(', ')}.` : null);
-        first.current?.focus();
       }} />}
       {note && <Note>{note}</Note>}
-      <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      {step === 'form' && <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
+          {!popular && <>
           {!edit && (
             <div>
               <label htmlFor={`${ids}-name`} className={LABEL}>Name</label>
@@ -257,6 +289,7 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
               <Names title="Headers" what="Header" help={'Only if the service gave you a key to send. Write ${NAME} to read it from your own environment.'} all={d.headers} onChange={(headers) => set({ headers })} />
             </>
           )}
+          </>}
           {edit ? others.length > 0 && (
             <fieldset className="min-w-0">
               <legend className={LABEL}>Different settings</legend>
@@ -268,17 +301,7 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
               ))}
             </fieldset>
           ) : (
-            <fieldset className="min-w-0">
-              <legend className={LABEL}>Agents</legend>
-              <div className="mt-1.5 flex flex-wrap gap-x-5 gap-y-2">
-                {installed.map((a) => (
-                  <label key={a.id} className={`flex items-center gap-2 text-sm ${a.problem ? 'text-zinc-500' : 'text-zinc-300'}`} title={a.problem}>
-                    <input type="checkbox" disabled={!!a.problem} checked={d.agents.includes(a.id)} className="accent-sky-500"
-                      onChange={(e) => set({ agents: e.target.checked ? [...d.agents, a.id] : d.agents.filter((x) => x !== a.id) })} /><AgentIcon id={a.id} />{a.label}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
+            <AgentPick agents={installed} picked={d.agents} onChange={(agents) => set({ agents })} />
           )}
           {(error || results.length > 0) && (
             <div ref={failed} tabIndex={-1} className="focus:outline-none">
@@ -295,7 +318,7 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
             </div>
           )}
         </fieldset>
-      </form>
+      </form>}
     </div>
   );
 }

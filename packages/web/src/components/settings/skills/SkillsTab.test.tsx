@@ -54,8 +54,10 @@ async function show(props: { host: string; worktree?: string } = { host: 'local'
   await act(async () => {});
   return r;
 }
+const unfold = () => click(button(/^Came with/));
 async function open(name: RegExp = /release-notes/) {
   const r = await show();
+  if (/a-review|pdf/.test(name.source)) await unfold();
   await click(button(name));
   return r;
 }
@@ -64,38 +66,52 @@ const editor = () => screen.getByRole('textbox', { name: 'SKILL.md' }) as HTMLTe
 describe('the list', () => {
   it('puts the person’s own first, and says where each came from and who has it', async () => {
     await show();
+    expect(rows()).toEqual(['release-notes', 'deploy']);
+    const own = within(screen.getByRole('region', { name: 'Yours' }));
+    expect(own.getByText(/^Project: shop\. /)).toBeInTheDocument();
+    const on = within(own.getAllByRole('listitem')[0]!).getAllByRole('switch').filter((x) => x.getAttribute('aria-checked') === 'true');
+    expect(on.map((x) => x.getAttribute('aria-label'))).toEqual(['release-notes in Claude', 'release-notes in Codex', 'release-notes in OpenCode']);
+    await unfold();
     expect(rows()).toEqual(['release-notes', 'deploy', 'a-review', 'pdf']);
-    const own = within(screen.getByRole('region', { name: /^Yours/ }));
-    expect(own.getAllByRole('listitem')).toHaveLength(2);
-    expect(own.getByText('Project: shop')).toBeInTheDocument();
-    const whose = own.getAllByRole('listitem').map((li) => within(li).queryAllByTitle(/./).map((i) => i.title.trim()).join(', '));
-    expect(whose).toContain('Claude, Codex, OpenCode');
-    const others = within(screen.getByRole('region', { name: /^From plugins/ }));
-    expect(others.getByText('Plugin: superpowers')).toBeInTheDocument();
-    expect(others.getByText('Built in')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('4 skills');
+    expect(screen.getByText(/^Plugin: superpowers\. /)).toBeInTheDocument();
+    expect(screen.getByText(/^Built in\. /)).toBeInTheDocument();
   });
 
-  it('searches name and description, filters by agent and source, and clears', async () => {
+  it('searches name and description everywhere, shows one agent’s, and clears', async () => {
     await show();
     await type(screen.getByRole('searchbox'), 'NOTES commits');
     expect(rows()).toEqual(['release-notes']);
-    expect(screen.getByRole('status')).toHaveTextContent('1 of 4 skills');
-    await type(screen.getByRole('searchbox'), '');
-    await type(screen.getByLabelText('Agent'), 'codex');
-    expect(rows()).toEqual(['release-notes', 'pdf']);
-    await type(screen.getByLabelText('Source'), 'builtin');
+    await type(screen.getByRole('searchbox'), 'pdf');
     expect(rows()).toEqual(['pdf']);
+    await type(screen.getByRole('searchbox'), '');
+    await click(button('Codex, 2'));
+    await unfold();
+    expect(rows()).toEqual(['release-notes', 'pdf']);
     await type(screen.getByRole('searchbox'), 'zzz');
     expect(screen.getByText('No skills match.')).toBeInTheDocument();
-    await click(button('Clear filters'));
-    expect(rows()).toHaveLength(4);
+    await click(button('Show all'));
+    expect(rows()).toEqual(['release-notes', 'deploy']);
   });
 
   it('never offers an agent that is not installed', async () => {
     await show();
-    expect(within(screen.getByLabelText('Agent')).queryByRole('option', { name: /Pi/ })).toBeNull();
-    expect(within(screen.getByLabelText('Agent')).getByRole('option', { name: 'Claude (3)' })).toBeInTheDocument();
+    expect(button('Claude, 3')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Pi/ })).toBeNull();
+    expect(screen.queryByRole('switch', { name: /in Pi/ })).toBeNull();
+  });
+
+  it('turns one on or off from the list, and says why a fixed one can’t be', async () => {
+    m.use.mockResolvedValueOnce({ skill: { ...deploy, agents: uses({ claude: { on: true }, codex: { on: true } }) } }).mockRejectedValueOnce(failure('VALIDATION', 'Codex said no'));
+    await show();
+    m.list.mockReturnValue(new Promise(() => {}));
+    await click(screen.getByRole('switch', { name: 'deploy in Codex' }));
+    expect(m.use).toHaveBeenCalledWith('deploy', 'codex', true, { host: 'local', worktree: undefined });
+    expect(screen.getByRole('switch', { name: 'deploy in Codex' })).toHaveAttribute('aria-checked', 'true');
+    await click(screen.getByRole('switch', { name: 'deploy in Codex' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Codex said no');
+    await click(screen.getByRole('switch', { name: 'release-notes in OpenCode' }));
+    expect(m.use).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('OpenCode also reads Claude’s folder')).toBeInTheDocument();
   });
 
   it('shows a problem on the row', async () => {
@@ -110,8 +126,8 @@ describe('the list', () => {
     await show();
     expect(screen.getByRole('status')).toHaveTextContent('Loading');
     await act(async () => l.resolve({ agents: AGENTS, skills: [] }));
-    expect(screen.getByText(/No skills yet/)).toBeInTheDocument();
-    expect(button('New skill')).toBeEnabled();
+    expect(screen.getByText(/Teach your agents/)).toBeInTheDocument();
+    expect(button('Add skill')).toBeEnabled();
   });
 
   it('a failed load can be retried; an offline machine says so', async () => {
@@ -122,26 +138,26 @@ describe('the list', () => {
     await click(button('Retry'));
     expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the skills');
     await click(button('Retry'));
-    expect(rows()).toHaveLength(4);
+    expect(rows()).toHaveLength(2);
   });
 
   it('ignores the answer for a machine that is no longer picked', async () => {
     const slow = later<SkillsList>();
     m.list.mockReturnValueOnce(slow.promise);
     const { rerender } = await show();
-    m.list.mockResolvedValueOnce({ agents: AGENTS, skills: [pdf] });
+    m.list.mockResolvedValueOnce({ agents: AGENTS, skills: [deploy] });
     rerender(<SkillsTab host="r1" />);
     await act(async () => {});
     expect(m.list).toHaveBeenLastCalledWith({ host: 'r1', worktree: undefined });
     await act(async () => slow.resolve({ agents: AGENTS, skills: [notes] }));
-    expect(rows()).toEqual(['pdf']);
+    expect(rows()).toEqual(['deploy']);
   });
 
   it('says so when no agent is installed, and offers no New skill', async () => {
     m.list.mockResolvedValue({ agents: AGENTS.map((a) => ({ ...a, installed: false })), skills: [] });
     await show();
     expect(screen.getByText(/No coding agents/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'New skill' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add skill' })).toBeNull();
   });
 });
 
@@ -344,7 +360,7 @@ describe('removing', () => {
     m.list.mockResolvedValue({ agents: AGENTS, skills: [review, pdf, deploy] });
     await click(button('Remove'));
     expect(m.remove).toHaveBeenCalledWith('release-notes', { host: 'local', worktree: undefined });
-    expect(rows()).toEqual(['deploy', 'a-review', 'pdf']);
+    expect(rows()).toEqual(['deploy']);
     expect(screen.getByText('/home/me/.strado/backups/release-notes')).toBeInTheDocument();
   });
 
@@ -393,7 +409,7 @@ describe('Escape', () => {
 });
 
 describe('New skill', () => {
-  const start = async (props?: { host: string; worktree?: string }) => { await show(props); await click(button('New skill')); };
+  const start = async (props?: { host: string; worktree?: string }) => { await show(props); await click(button('Add skill')); };
   const field = (name: string) => screen.getByRole('textbox', { name });
   const fill = async () => {
     await type(field('Name'), 'changelog');
@@ -449,13 +465,13 @@ describe('New skill', () => {
   it('warns before throwing away what was typed', async () => {
     await start();
     await click(button('Cancel'));
-    expect(button('New skill')).toHaveFocus();
-    await click(button('New skill'));
+    expect(button('Add skill')).toHaveFocus();
+    await click(button('Add skill'));
     await fill();
     await click(button('Cancel'));
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
     await click(button('Discard changes'));
-    await click(button('New skill'));
+    await click(button('Add skill'));
     expect(field('Name')).toHaveValue('');
   });
 

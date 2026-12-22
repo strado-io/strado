@@ -623,29 +623,29 @@ describe('AgentsSection', () => {
     expect(screen.queryByText('disk full')).not.toBeInTheDocument();
   });
 
-  it('leaves skills and MCP servers to the Skills page, but keeps a project’s own servers and a broken file', async () => {
+  it('leaves skills, MCP servers, hooks and plugins to the Skills page, but keeps a project’s own and a broken file', async () => {
     const of = (id: string, kind: string, group: string, extra = {}) => ({ ...surfaces[0], id, label: id, kind, group, value: kind === 'mcp-list' ? {} : [], ...extra });
     const nav = async () => within(await screen.findByRole('navigation', { name: 'Agent settings categories' })).getAllByRole('button').map((b) => b.textContent);
     const show = (list: unknown[]) => vi.mocked(api.agentConfig.read).mockResolvedValue({ agent: 'claude', scope: 'global', surfaces: list as never });
     const open = vi.fn();
-    show([of('mcp', 'mcp-list', 'MCP'), of('skills', 'skill-list', 'Skills'), of('hooks', 'hook-list', 'Hooks', { value: {} })]);
+    show([of('mcp', 'mcp-list', 'MCP'), of('skills', 'skill-list', 'Skills'), of('hooks', 'hook-list', 'Hooks', { value: {} }), of('plugins', 'plugin-list', 'Plugins', { value: {} }), of('env', 'kv', 'Environment', { value: {} })]);
     const first = render(<AgentsSection onOpenSkills={open} />);
-    expect(await nav()).toEqual(['Hooks']);
+    expect(await nav()).toEqual(['Environment']);
     fireEvent.click(screen.getByRole('button', { name: 'Settings → Skills' }));
     expect(open).toHaveBeenCalled();
     first.unmount();
 
-    show([of('mcp', 'mcp-list', 'MCP', { error: 'bad JSON' }), of('hooks', 'hook-list', 'Hooks', { value: {} })]);
+    show([of('mcp', 'mcp-list', 'MCP', { error: 'bad JSON' }), of('env', 'kv', 'Environment', { value: {} })]);
     const second = render(<AgentsSection />);
-    expect(await nav()).toEqual(['MCP', 'Hooks']);
+    expect(await nav()).toEqual(['MCP', 'Environment']);
     second.unmount();
 
     vi.mocked(api.worktrees.list).mockResolvedValue([{ path: '/w/a', meta: { title: 'a' } }] as never);
-    show([of('mcp', 'mcp-list', 'MCP'), of('skills', 'skill-list', 'Skills')]);
+    show([of('mcp', 'mcp-list', 'MCP'), of('skills', 'skill-list', 'Skills'), of('hooks', 'hook-list', 'Hooks', { value: {} })]);
     render(<WorkspaceContext.Provider value={{ workspace } as never}><AgentsSection /></WorkspaceContext.Provider>);
     await waitFor(() => expect((screen.getByRole('option', { name: 'Project' }) as HTMLOptionElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText('Scope'), { target: { value: 'project' } });
     fireEvent.change(await screen.findByLabelText('Worktree'), { target: { value: '/w/a' } });
-    await waitFor(async () => expect(await nav()).toEqual(['MCP']));
+    await waitFor(async () => expect(await nav()).toEqual(['MCP', 'Hooks']));
   });
 });

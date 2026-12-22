@@ -1,13 +1,23 @@
 import { useRef, useState } from 'react';
 import type { McpAgent, McpAgentId, McpAgentUse, McpServer, McpSettings } from '../../../apiMcp';
-import { AgentIcon } from '../AgentIcon';
-import { Ask, Note, SECONDARY, SkillSwitch, RING } from './SkillBits';
+import { AgentPick, AgentSwitches, Chevron } from './AgentBits';
+import { Ask, Note, SECONDARY, RING } from './SkillBits';
 import { andList, useSkillEscape } from './skillUi';
 
 /** What it runs or connects to, in one line. */
 export function mcpSummary(s: McpSettings | undefined): string {
   if (!s) return 'Its settings can’t be read.';
   return s.kind === 'local' ? `Runs ${[s.command, ...s.args].map((t) => t.text).join(' ')}` : `Connects to ${s.url.text}`;
+}
+/** The same for a list: the site, or the program without its flags. */
+export function mcpBrief(s: McpSettings | undefined): string {
+  if (!s) return 'Its settings can’t be read';
+  if (s.kind === 'remote') return /^\w+:\/\/([^/?#]+)/.exec(s.url.text)?.[1]?.replace(/^.*@/, '') ?? s.url.text;
+  const file = (t: string) => t.split(/[\\/]/).pop() || t;
+  const program = file(s.command.text);
+  // For a program that runs others, what it runs says more. A package keeps its @scope/.
+  const what = /^(npx|bunx|uvx|uv|node|bun|deno|python[\d.]*|sh|bash|zsh)(\.\w+)?$/.test(program) ? s.args.map((a) => a.text).find((a) => !a.startsWith('-') && a !== 'run') : undefined;
+  return `Runs ${what ? (what.startsWith('@') ? what : file(what)) : program}`;
 }
 export function mcpSource(s: McpServer): string {
   if (s.source === 'yours') return 'Yours';
@@ -61,37 +71,23 @@ export function McpRow({ server, agents, said, busy, onSwitch, onEdit, onRemove 
     else onSwitch(u.id, u.state !== 'on', u.state === 'absent' ? groups[0]?.[0]?.id : undefined);
   };
   return (
-    <li ref={row} className="flex min-w-0 flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 py-3" data-mcp={server.id}>
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 basis-60">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span data-testid="mcp-name" className="break-all text-sm font-medium text-zinc-100">{server.name}</span>
-            <span className="max-w-full truncate rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">{mcpSource(server)}</span>
-            {differ && <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-zinc-300 ring-1 ring-inset ring-amber-500/40">Settings differ</span>}
-          </div>
-          <p className="break-all text-xs text-zinc-500">{mcpSummary(groups[0]?.[0]?.settings)}</p>
-        </div>
-        <button type="button" data-more aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} details of ${server.name}`} onClick={() => { setOpen(!open); setAsking(null); }} className={`rounded px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 ${RING}`}>{open ? 'Hide details' : 'Details'}</button>
-      </div>
-      <div role="group" aria-label={`Agents that use ${server.name}`} className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
-        {server.agents.map((u) => {
-          const agent = agents.find((a) => a.id === u.id);
-          const missing = agent && !agent.installed && u.state === 'absent';
-          const word = missing ? 'Not installed' : { on: 'On', off: 'Off', absent: 'Not added', unknown: 'Can’t tell' }[u.state];
-          // A locked server and an unreadable file are each explained once, above.
-          const why = said[u.id]?.text ?? (server.locked || u.state === 'unknown' ? undefined : u.fixed) ?? u.note;
-          const id = `mcp-${server.id}-${u.id}-why`.replace(/\s/g, '_');
-          return (
-            <div key={u.id} className="min-w-0">
-              <div className="flex items-center gap-2">
-                <SkillSwitch label={`${server.name} in ${label(u.id)}`} checked={u.state === 'on'} disabled={!!server.locked || !!u.fixed || !!missing} busy={busy(u.id)} describedBy={why ? id : undefined} onChange={() => flip(u)} />
-                <AgentIcon id={u.id} name={label(u.id)} />
-                <span className="text-[11px] text-zinc-500">{word}</span>
-              </div>
-              {why && <p id={id} role={said[u.id]?.bad ? 'alert' : undefined} className={`mt-1 break-words text-[11px] ${said[u.id]?.bad ? 'text-red-500' : 'text-zinc-500'}`}>{why}</p>}
-            </div>
-          );
-        })}
+    <li ref={row} className="flex min-w-0 flex-col gap-3 py-3" data-mcp={server.id}>
+      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+        <button type="button" data-more aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} details of ${server.name}`} onClick={() => { setOpen(!open); setAsking(null); }}
+          className={`group flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 text-left text-zinc-500 ${RING}`}>
+          <Chevron open={open} />
+          <span className="min-w-0">
+            <span data-testid="mcp-name" className="block truncate text-sm font-medium text-zinc-200 group-hover:text-zinc-50">{server.name}</span>
+            <span className="block truncate text-xs">{server.source === 'yours' ? '' : `${mcpSource(server)}. `}{mcpBrief(groups[0]?.[0]?.settings)}</span>
+          </span>
+        </button>
+        <AgentSwitches name={server.name} onFlip={(id) => flip(server.agents.find((u) => u.id === id)!)}
+          slots={agents.filter((a) => a.installed || server.agents.some((u) => u.id === a.id && has(u))).map((a) => {
+            const u = server.agents.find((x) => x.id === a.id);
+            return u ? { id: a.id, on: u.state === 'on', busy: busy(a.id), fixed: server.locked ?? u.fixed ?? (u.state === 'unknown' ? 'Its settings file can’t be read.' : undefined) } : null;
+          })}>
+          {server.agents.map((u) => { const s = said[u.id]; return s && <p key={u.id} role={s.bad ? 'alert' : undefined} className={`max-w-72 break-words text-xs sm:text-right ${s.bad ? 'text-red-500' : 'text-zinc-400'}`}>{label(u.id)}: {s.text}</p>; })}
+        </AgentSwitches>
       </div>
       {asking && asking !== 'remove' && (
         <Inside onEscape={close}>
@@ -103,7 +99,9 @@ export function McpRow({ server, agents, said, busy, onSwitch, onEdit, onRemove 
         </Inside>
       )}
       {open && (
-        <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex min-w-0 flex-col gap-2 pl-6">
+          {differ && <p className="text-xs text-zinc-400">Your agents have different settings for this one.</p>}
+          {server.agents.map((u) => u.note && !said[u.id] && <p key={u.id} className="break-words text-xs text-zinc-400">{label(u.id)}: {u.note}</p>)}
           {server.locked && <Note>{server.locked}</Note>}
           {groups.map((g) => (
             <div key={g[0]!.id} className="flex min-w-0 flex-col gap-1.5">
@@ -117,14 +115,8 @@ export function McpRow({ server, agents, said, busy, onSwitch, onEdit, onRemove 
           {!server.locked && changeable.length > 0 && (asking === 'remove' ? (
             <Inside onEscape={close}>
               <Ask title={`Remove ${server.name}?`} no="Keep it" yes="Remove" onNo={close} onYes={() => { if (from.length) { onRemove(from); setAsking(null); } }}>
-                <p>Its settings are taken out of the agents you tick. A backup of each changed file, keys included, stays in a .backups folder beside it. To only pause it, use the switches instead.</p>
-                <div className="flex flex-wrap gap-x-4 gap-y-1">
-                  {changeable.map((u) => (
-                    <label key={u.id} className="flex items-center gap-1.5">
-                      <input type="checkbox" className="accent-sky-500" checked={from.includes(u.id)} onChange={(e) => setFrom(e.target.checked ? [...from, u.id] : from.filter((x) => x !== u.id))} /><AgentIcon id={u.id} />{label(u.id)}
-                    </label>
-                  ))}
-                </div>
+                <p>To only pause it, click its icons instead. A backup of each changed file, keys included, stays in a .backups folder beside it.</p>
+                <AgentPick legend="Remove it from" agents={changeable.map((u) => ({ id: u.id, label: label(u.id) }))} picked={from} onChange={setFrom} />
               </Ask>
             </Inside>
           ) : <button type="button" onClick={() => { setFrom(changeable.map((u) => u.id)); setAsking('remove'); }} className={`${SECONDARY} self-start`}>Remove…</button>)}
