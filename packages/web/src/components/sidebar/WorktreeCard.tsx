@@ -1,6 +1,6 @@
 // A worktree's row in the sidebar, under a Focus or its repo: one line, its
 // most human name and what is live on it. Its branch and
-// changes are in the row's hover card. The surface (hover, open, picked)
+// what is open in it are in the row's hover card. The surface (hover, open, picked)
 // and behaviour are the caller's; this is only the shape.
 
 /** Palette for repo avatars (tinted like the tab tiles); a repo keeps its colour by a hash of its id. */
@@ -36,7 +36,7 @@ export function RepoAvatar({ id, name }: { id: string; name: string }) {
   );
 }
 
-export function WorktreeCard({ repo, title, active, muted = false, onOpen, label, agents, agentState = null, meta }: {
+export function WorktreeCard({ repo, title, active, muted = false, onOpen, label, agent, meta }: {
   /** Named only where the heading above doesn't: in a Focus, which spans repos. */
   repo?: { id: string; name: string } | null;
   title: string;
@@ -46,11 +46,9 @@ export function WorktreeCard({ repo, title, active, muted = false, onOpen, label
   onOpen: () => void;
   /** Accessible name of the whole row's button. */
   label: string;
-  /** Who is open here (the session avatars, tinted by state). */
-  agents?: React.ReactNode;
-  /** Said to assistive tech (the avatars' tint says it to the eye). */
-  agentState?: 'working' | 'waiting' | null;
-  /** At the end: PR, run dot, runner. */
+  /** Only while an agent works or waits on you: rowBits' agentMark. */
+  agent?: React.ReactNode;
+  /** At the end: PR, changes, run dot, runner. */
   meta?: React.ReactNode;
 }) {
   const color = active ? 'text-zinc-100' : muted ? 'text-zinc-600' : 'text-zinc-400 group-hover:text-zinc-200';
@@ -62,8 +60,7 @@ export function WorktreeCard({ repo, title, active, muted = false, onOpen, label
       {/* Gives way first when the row is short. */}
       {repo && <span data-card-repo title={repo.name} className="min-w-0 shrink-[4] truncate text-[11px] text-zinc-600">{repo.name}</span>}
       <span className="flex-1" />
-      {agentState && <span role="status" aria-label={`agent ${agentState}`} className="sr-only">{agentState === 'waiting' ? 'Waiting on you' : 'Working'}</span>}
-      {agents}
+      {agent && <span className="flex shrink-0 items-center">{agent}</span>}
       {meta && <span className="flex shrink-0 items-center gap-1.5">{meta}</span>}
     </div>
   );

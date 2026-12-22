@@ -12,10 +12,9 @@ import { openInEditor, useEditors } from '../../hooks/editors';
 import type { AddRepoAnchor } from '../Sidebar';
 import { cardLines, worktreeLabel } from './labels';
 import { WorktreeCard } from './WorktreeCard';
-import { SessionAvatarStack } from './sessionAvatars';
 import { ticketRef, useTickets } from '../../hooks/tickets';
 import { WorktreeRowItem, type OpenWorktree, type WorktreeRowItemProps } from './WorktreeRowItem';
-import { HoverActions, Menu, MenuPopover, MergeRequestBadge, agentWaiting, agentWorking, isRunning, type MenuItem } from './rowBits';
+import { HoverActions, Menu, MenuPopover, MergeRequestBadge, agentMark, agentWaiting, diffBadge, isRunning, type MenuItem } from './rowBits';
 import { useFocuses } from '../../hooks/useFocuses';
 import { NEW_FOCUS_EVENT } from '../../hooks/focusShortcut';
 import { FocusList, type FocusFilter } from './FocusList';
@@ -29,9 +28,6 @@ import { AddWorktreesDialog } from '../focus/AddWorktreesDialog';
 import { AddToFocusDialog } from '../focus/AddToFocusDialog';
 export { BranchIcon, RepoIcon, type MenuItem } from './rowBits';
 import { localPinId, remotePinId } from './pinIds';
-
-/** Waiting outranks working: it is the one that needs the person. */
-const agentState = (w: Worktree) => (agentWaiting(w) ? 'waiting' : agentWorking(w) ? 'working' : null);
 
 export type SidebarBodyProps = {
   wsId: string;
@@ -141,8 +137,7 @@ rowProps: DragProps;
         muted={!reachable}
         onOpen={open}
         label={`${label} on ${w.runnerName}${reachable ? '' : ' (offline — the worktree is safe there)'}`}
-        agents={<SessionAvatarStack chips={chips} testId={`card-sessions-${testIdSuffix}`} tinted />}
-        agentState={agentState(w as unknown as Worktree)}
+        agent={agentMark(w as unknown as Worktree)}
         meta={(
           <>
             {unsandboxed && (
@@ -354,11 +349,11 @@ export function SidebarBody({
           active={activeRow}
           onOpen={() => open(w)}
           label={worktreeLabel(w)}
-          agents={<SessionAvatarStack chips={chips} testId={`card-sessions-${testIdSuffix}`} tinted />}
-          agentState={agentState(w)}
+          agent={agentMark(w)}
           meta={(
             <>
               {mr && <MergeRequestBadge worktree={w} mr={mr} onOpen={onOpenMr} testIdSuffix={testIdSuffix} showNumber />}
+              {diffBadge(w, testIdSuffix)}
               {isRunning(w) && (
                 <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center" title="running">
                   <span

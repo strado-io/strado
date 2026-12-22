@@ -196,7 +196,7 @@ describe('Sidebar tree', () => {
     expect(screen.queryByRole('status', { name: 'agent working' })).toBeNull();
   });
 
-  it('the selected row is tinted; rows carry their own session faces, not the board\'s stack', () => {
+  it('the selected row is tinted; what is open in a worktree is not on its row', () => {
     const withSession = { ...wt('/r1/FD-1', 'FD-1'), hasShellSession: true };
     const withoutSession = wt('/r1/FD-2', 'FD-2');
     wrap(
@@ -209,8 +209,7 @@ describe('Sidebar tree', () => {
     const selectedRow = screen.getByRole('button', { name: 'FD-1' }).closest('.group');
     expect(selectedRow).toHaveClass('bg-[rgb(var(--pane-edge)/0.12)]');
     expect(selectedRow).not.toHaveClass('ring-1');
-    expect(screen.getByTestId(`card-sessions-${withSession.path}`)).toBeInTheDocument();
-    expect(screen.queryByTestId(`card-sessions-${withoutSession.path}`)).toBeNull();
+    expect(document.querySelector('[data-session-avatar]')).toBeNull();
   });
 
   it('shows worktree children with a running dot when the repo is expanded', () => {
@@ -228,9 +227,13 @@ describe('Sidebar tree', () => {
     expect(screen.getByTestId('run-dot-/r1/FD-1')).toBeInTheDocument();
   });
 
-  it('a row stays short: its changes are in the hover card, not on it', () => {
-    wrap(<Sidebar {...base} worktrees={[wt('/r1/FD-1', 'FD-1', 'idle', { additions: 42, deletions: 7, files: 3 })]} />);
-    expect(screen.getByRole('button', { name: 'FD-1' }).closest('.group')).not.toHaveTextContent('+42');
+  it('a row shows its uncommitted changes; a clean one stays quiet', () => {
+    wrap(<Sidebar {...base} worktrees={[
+      wt('/r1/FD-1', 'FD-1', 'idle', { additions: 42, deletions: 7, files: 3 }),
+      wt('/r1/FD-2', 'FD-2', 'idle', { additions: 0, deletions: 0, files: 0 }),
+    ]} />);
+    expect(screen.getByTestId('diff-/r1/FD-1')).toHaveTextContent('+42-7');
+    expect(screen.queryByTestId('diff-/r1/FD-2')).toBeNull();
   });
 
   it('uses the PR state as the leading worktree icon and keeps checks in its hover card', () => {

@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { RepoAvatar, WorktreeCard } from './WorktreeCard';
 
 describe('WorktreeCard', () => {
-  it('one line: the name, the repo, then who is here and what is live; opens on click anywhere', () => {
+  it('one line: the name, the repo, then the agent state and what is live; opens on click anywhere', () => {
     const onOpen = vi.fn();
     const { container } = render(
       <WorktreeCard repo={{ id: 'r1', name: 'Fleetx Dashboard' }} title="Clarify unexplained request" active={false} onOpen={onOpen} label="FD-1"
-        agents={<span>●</span>} meta={<span>#3</span>} />,
+        agent={<span>●</span>} meta={<span>#3</span>} />,
     );
     expect(container.firstElementChild).toHaveClass('h-7');
     expect(container.firstElementChild).toHaveTextContent(/^Clarify unexplained requestFleetx Dashboard●#3$/);
@@ -25,15 +25,6 @@ describe('WorktreeCard', () => {
     expect(name()).toHaveClass('text-zinc-100');
     rerender(<WorktreeCard title="feat/x" active={false} muted onOpen={() => {}} label="feat/x" />);
     expect(name()).toHaveClass('text-zinc-600');
-  });
-
-  it('tells assistive tech when an agent works or waits', () => {
-    const { rerender } = render(<WorktreeCard title="x" active={false} onOpen={() => {}} label="x" agentState="working" />);
-    expect(screen.getByRole('status', { name: 'agent working' })).toHaveClass('sr-only');
-    rerender(<WorktreeCard title="x" active={false} onOpen={() => {}} label="x" agentState="waiting" />);
-    expect(screen.getByRole('status', { name: 'agent waiting' })).toBeInTheDocument();
-    rerender(<WorktreeCard title="x" active={false} onOpen={() => {}} label="x" />);
-    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('gives a repo a stable two-letter avatar coloured by its id', () => {
