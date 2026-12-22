@@ -106,8 +106,17 @@ export async function agentSpawnInstallers(
       installClaudeHooks(worktreePath).catch(() => undefined),
       installClaudeMcp(worktreePath).catch((err) => { log(`claude MCP registration failed for ${worktreePath}`, err); }),
     ] : []),
-    ...(mode === 'opencode' || mode === 'shell' ? [installOpencodePlugin(worktreePath).catch(() => undefined)] : []),
+    ...(mode === 'opencode' || mode === 'shell' ? [installOpencodeStatus(mode, worktreePath).catch(() => undefined)] : []),
   ]);
+}
+
+/** The status plugin for the OpenCode that is installed. A shell doesn't wait
+ * for the version check (a login shell): it gets what is known, then the answer. */
+async function installOpencodeStatus(mode: 'opencode' | 'shell', worktreePath: string): Promise<void> {
+  if (mode === 'opencode') return installOpencodePlugin(worktreePath, await probeOpencodeStandalone());
+  const known = opencodeStandaloneKnown();
+  await installOpencodePlugin(worktreePath, known);
+  if (!known) void probeOpencodeStandalone().then((v2) => (v2 ? installOpencodePlugin(worktreePath, true) : undefined)).catch(() => undefined);
 }
 
 export type SpawnAgentTabDeps = {
