@@ -1,6 +1,6 @@
-// A worktree's row in the sidebar, under a Focus or its repo: one line, its
-// most human name and what is live on it. Its branch and
-// what is open in it are in the row's hover card. The surface (hover, open, picked)
+// A worktree's row in the sidebar, under a Focus or its repo: its most
+// human name and what is live on it, and in a Focus the repo it belongs to on a
+// second line. Its branch and what is open in it are in the row's hover card. The surface (hover, open, picked)
 // and behaviour are the caller's; this is only the shape.
 
 /** Palette for repo avatars (tinted like the tab tiles); a repo keeps its colour by a hash of its id. */
@@ -52,16 +52,23 @@ export function WorktreeCard({ repo, title, active, muted = false, onOpen, label
   meta?: React.ReactNode;
 }) {
   const color = active ? 'text-zinc-100' : muted ? 'text-zinc-600' : 'text-zinc-400 group-hover:text-zinc-200';
+  const live = meta && <span className="flex shrink-0 items-center gap-1.5">{meta}</span>;
   return (
     // The whole row opens the worktree; the title button carries the
     // accessible name and keyboard focus, and its click bubbles up here.
-    <div onClick={onOpen} className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2">
-      <button type="button" aria-label={label} title={label} className={`min-w-0 truncate text-left text-[13px] leading-5 ${color}`}>{title}</button>
-      {/* Gives way first when the row is short. */}
-      {repo && <span data-card-repo title={repo.name} className="min-w-0 shrink-[4] truncate text-[11px] text-zinc-600">{repo.name}</span>}
-      <span className="flex-1" />
-      {agent && <span className="flex shrink-0 items-center">{agent}</span>}
-      {meta && <span className="flex shrink-0 items-center gap-1.5">{meta}</span>}
+    <div onClick={onOpen} className={`flex min-w-0 flex-1 cursor-pointer flex-col justify-center px-2 ${repo ? 'h-[38px]' : 'h-7'}`}>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <button type="button" aria-label={label} title={label} className={`min-w-0 flex-1 truncate text-left text-[13px] ${repo ? 'leading-[18px]' : 'leading-5'} ${color}`}>{title}</button>
+        {agent && <span className="flex shrink-0 items-center">{agent}</span>}
+        {!repo && live}
+      </div>
+      {/* The quieter line takes what is live too, so the name has the first to itself. */}
+      {repo && (
+        <div className="flex h-[14px] min-w-0 items-center gap-1.5">
+          <span data-card-repo title={repo.name} className={`min-w-0 flex-1 truncate text-[11px] leading-[14px] ${muted ? 'text-zinc-600' : 'text-zinc-500'}`}>{repo.name}</span>
+          {live}
+        </div>
+      )}
     </div>
   );
 }

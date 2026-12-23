@@ -3,14 +3,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { RepoAvatar, WorktreeCard } from './WorktreeCard';
 
 describe('WorktreeCard', () => {
-  it('one line: the name, the repo, then the agent state and what is live; opens on click anywhere', () => {
+  it('in a Focus: the name and the agent state, then its repo and what is live; opens on click anywhere', () => {
     const onOpen = vi.fn();
     const { container } = render(
       <WorktreeCard repo={{ id: 'r1', name: 'Fleetx Dashboard' }} title="Clarify unexplained request" active={false} onOpen={onOpen} label="FD-1"
         agent={<span>●</span>} meta={<span>#3</span>} />,
     );
-    expect(container.firstElementChild).toHaveClass('h-7');
-    expect(container.firstElementChild).toHaveTextContent(/^Clarify unexplained requestFleetx Dashboard●#3$/);
+    expect(container.firstElementChild).toHaveClass('h-[38px]', 'flex-col');
+    expect(container.firstElementChild).toHaveTextContent(/^Clarify unexplained request●Fleetx Dashboard#3$/);
     fireEvent.click(screen.getByRole('button', { name: 'FD-1' }));
     fireEvent.click(screen.getByText('Fleetx Dashboard'));
     expect(onOpen).toHaveBeenCalledTimes(2);
@@ -20,6 +20,7 @@ describe('WorktreeCard', () => {
     const name = () => screen.getByText('feat/x');
     const { container, rerender } = render(<WorktreeCard title="feat/x" active={false} onOpen={() => {}} label="feat/x" />);
     expect(container.querySelector('[data-card-repo]')).toBeNull();
+    expect(container.firstElementChild).toHaveClass('h-7');
     expect(name()).toHaveClass('text-[13px]', 'text-zinc-400');
     rerender(<WorktreeCard title="feat/x" active onOpen={() => {}} label="feat/x" />);
     expect(name()).toHaveClass('text-zinc-100');
