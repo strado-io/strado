@@ -3,14 +3,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { RepoAvatar, WorktreeCard } from './WorktreeCard';
 
 describe('WorktreeCard', () => {
-  it('in a Focus: the name with the agent state and what is live, its repo on a line of its own; opens on click anywhere', () => {
+  it('in a Focus: the name and the agent state, then its repo and what is live; opens on click anywhere', () => {
     const onOpen = vi.fn();
     const { container } = render(
       <WorktreeCard repo={{ id: 'r1', name: 'Fleetx Dashboard' }} title="Clarify unexplained request" active={false} onOpen={onOpen} label="FD-1"
         agent={<span>●</span>} meta={<span>#3</span>} />,
     );
-    expect(container.firstElementChild).toHaveClass('h-[42px]', 'flex-col');
-    expect(container.firstElementChild).toHaveTextContent(/^Clarify unexplained request●#3Fleetx Dashboard$/);
+    expect(container.firstElementChild).toHaveClass('h-[38px]', 'flex-col');
+    expect(container.firstElementChild).toHaveTextContent(/^Clarify unexplained request●Fleetx Dashboard#3$/);
     fireEvent.click(screen.getByRole('button', { name: 'FD-1' }));
     fireEvent.click(screen.getByText('Fleetx Dashboard'));
     expect(onOpen).toHaveBeenCalledTimes(2);

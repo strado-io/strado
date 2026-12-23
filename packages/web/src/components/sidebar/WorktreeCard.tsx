@@ -52,20 +52,23 @@ export function WorktreeCard({ repo, title, active, muted = false, onOpen, label
   meta?: React.ReactNode;
 }) {
   const color = active ? 'text-zinc-100' : muted ? 'text-zinc-600' : 'text-zinc-400 group-hover:text-zinc-200';
-  const name = (
-    <button type="button" aria-label={label} title={label} className={`min-w-0 flex-1 truncate text-left text-[13px] leading-5 ${color}`}>{title}</button>
-  );
+  const live = meta && <span className="flex shrink-0 items-center gap-1.5">{meta}</span>;
   return (
     // The whole row opens the worktree; the title button carries the
     // accessible name and keyboard focus, and its click bubbles up here.
-    <div onClick={onOpen} className={`flex min-w-0 flex-1 cursor-pointer flex-col justify-center px-2 ${repo ? 'h-[42px]' : 'h-7'}`}>
+    <div onClick={onOpen} className={`flex min-w-0 flex-1 cursor-pointer flex-col justify-center px-2 ${repo ? 'h-[38px]' : 'h-7'}`}>
       <div className="flex min-w-0 items-center gap-1.5">
-        {name}
+        <button type="button" aria-label={label} title={label} className={`min-w-0 flex-1 truncate text-left text-[13px] ${repo ? 'leading-[18px]' : 'leading-5'} ${color}`}>{title}</button>
         {agent && <span className="flex shrink-0 items-center">{agent}</span>}
-        {meta && <span className="flex shrink-0 items-center gap-1.5">{meta}</span>}
+        {!repo && live}
       </div>
-      {/* Its own line, so neither name is cut to make room for the other. */}
-      {repo && <span data-card-repo title={repo.name} className={`truncate text-[11px] leading-[14px] ${muted ? 'text-zinc-600' : 'text-zinc-500'}`}>{repo.name}</span>}
+      {/* The quieter line takes what is live too, so the name has the first to itself. */}
+      {repo && (
+        <div className="flex h-[14px] min-w-0 items-center gap-1.5">
+          <span data-card-repo title={repo.name} className={`min-w-0 flex-1 truncate text-[11px] leading-[14px] ${muted ? 'text-zinc-600' : 'text-zinc-500'}`}>{repo.name}</span>
+          {live}
+        </div>
+      )}
     </div>
   );
 }
