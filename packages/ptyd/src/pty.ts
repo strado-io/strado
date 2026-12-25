@@ -29,7 +29,8 @@ export interface Pty {
   getMasterFd(): number;
   /**
    * AdoptedPty only: release this process's copy of the master fd without
-   * signaling the shell — failed-handoff rollback in the successor.
+   * signaling the shell. The successor does this to roll back a failed
+   * handoff, the predecessor once a handoff has succeeded.
    */
   closeLocal?(): void;
 }
@@ -236,7 +237,6 @@ export function adoptFromFd(opts: AdoptOptions): Pty {
   let cols = opts.cols;
   let rows = opts.rows;
   let exited = false;
-  let exitCode: number | null = null;
   let disposed = false;
   const exitCbs: Array<(code: number | null) => void> = [];
   // Nothing is opened here, so a throw out of the ReadStream constructor
@@ -252,10 +252,10 @@ export function adoptFromFd(opts: AdoptOptions): Pty {
   function fireExit(): void {
     if (exited) return;
     exited = true;
-    exitCode = null; // no wait() channel for an adopted child — code unknowable
     clearInterval(livenessTimer);
     try { reader.destroy(); } catch { /* already closed after EOF/EIO */ }
-    for (const cb of exitCbs) cb(exitCode);
+    // null: no wait() channel for an adopted child — code unknowable
+    for (const cb of exitCbs) cb(null);
   }
   reader.on('end', fireExit);
   reader.on('error', (err) => {
@@ -328,7 +328,7 @@ export function adoptFromFd(opts: AdoptOptions): Pty {
       reader.on('data', (chunk) => cb(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk));
     },
     onExit(cb) {
-      if (exited) { cb(exitCode); return; }
+      if (exited) { cb(null); return; }
       exitCbs.push(cb);
     },
     pause() { if (!exited && !disposed) pauseReads(reader); },
@@ -338,9 +338,6 @@ export function adoptFromFd(opts: AdoptOptions): Pty {
       return fd;
     },
     closeLocal() {
-      // Rollback: release OUR copy only. The shell is not signaled; the
-      // predecessor still owns and serves the session. reader.destroy()
-      // closes the inherited descriptor (autoClose) — exactly our copy.
       if (disposed) return;
       disposed = true;
       clearInterval(livenessTimer);

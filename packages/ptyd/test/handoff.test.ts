@@ -125,17 +125,13 @@ describe('fd handoff', () => {
 
     // Trigger the handoff. Same bundle bytes — a self-swap, which is
     // exactly what a real upgrade does after the installer replaced the file.
-    a.send({ type: 'prepare-upgrade' });
-    const prepared = await a.waitFor((f) => (f.message as { type: string }).type === 'upgrade-prepared', 10000);
-    const result = (prepared.message as { result: { ok: boolean; successorPid?: number } }).result;
-    if (result.successorPid) successorPids.push(result.successorPid);
-    expect(result.ok).toBe(true);
-    expect(result.successorPid).not.toBe(predecessorPid);
+    const upgradedTo = await upgrade(a);
+    expect(upgradedTo).not.toBe(predecessorPid);
     a.close(); // predecessor is exiting; drop our conn
 
     // Reconnect — retry the full handshake until the successor answers.
     const { client: b, pid: successorPid } = await reconnectWithHello(sock);
-    expect(successorPid).toBe(result.successorPid);
+    expect(successorPid).toBe(upgradedTo);
 
     // Same session, SAME shell pid — the process was never restarted.
     b.send({ type: 'list' });
@@ -163,18 +159,14 @@ describe('fd handoff', () => {
     await startDaemon();
     const a = await connect(sock);
     await daemonPid(a);
-    a.send({ type: 'prepare-upgrade' });
-    const prepared = await a.waitFor((f) => (f.message as { type: string }).type === 'upgrade-prepared', 10000);
-    const result = (prepared.message as { result: { ok: boolean; successorPid?: number } }).result;
-    if (result.successorPid) successorPids.push(result.successorPid);
-    expect(result.ok).toBe(true);
+    const successorPid = await upgrade(a);
     a.close();
 
     // Pin the identity: a fresh daemon spawned by a racing ensurePtyDaemon
     // would also serve opens happily, so "someone answers" is not the claim —
     // the claim is that OUR successor owns the path.
     const { client: b, pid: reconnectedPid } = await reconnectWithHello(sock);
-    expect(reconnectedPid).toBe(result.successorPid);
+    expect(reconnectedPid).toBe(successorPid);
     b.send({ type: 'open', id: 'fresh', meta: { shell: '/bin/sh', argv: ['-c', ':'], cwd: '/tmp', cols: 80, rows: 24 } });
     await b.waitFor((f) => (f.message as { type: string }).type === 'open-ack');
     await b.waitFor((f) => (f.message as { type: string }).type === 'exit');
@@ -274,12 +266,7 @@ describe('fd handoff', () => {
       const predecessor = await startDaemon();
       const a = await connect(sock);
       await daemonPid(a);
-      a.send({ type: 'prepare-upgrade' });
-      const prepared = await a.waitFor((f) => (f.message as { type: string }).type === 'upgrade-prepared', 10000);
-      const result = (prepared.message as { result: { ok: boolean; successorPid?: number } }).result;
-      expect(result.ok).toBe(true);
-      const successorPid = result.successorPid!;
-      successorPids.push(successorPid);
+      const successorPid = await upgrade(a);
       a.close();
 
       const { client: b } = await reconnectWithHello(sock);
@@ -306,9 +293,9 @@ describe('fd handoff', () => {
 });
 
 /** A stand-in for strado-disclaim: records each argv, then execs it (fds and the IPC channel pass through exec). */
-function fakeLauncher(): { path: string; calls: () => string[][] } {
-  const log = path.join(dir, 'launcher.log');
-  const p = path.join(dir, 'fake-disclaim');
+function fakeLauncher(name = 'fake'): { path: string; calls: () => string[][] } {
+  const log = path.join(dir, `${name}.log`);
+  const p = path.join(dir, `${name}-disclaim`);
   fs.writeFileSync(p, `#!/bin/sh\nprintf '%s\\0' "$@" >> '${log}'\nprintf '\\n' >> '${log}'\nexec "$@"\n`, { mode: 0o755 });
   return {
     path: p,
@@ -325,16 +312,22 @@ async function openShell(c: TestClient, marker: string, script = `printf ${marke
   return { shellPid: (ack.message as { pid: number }).pid, daemon };
 }
 
+/** Hand the sessions over; the pid of the successor that took them. */
+async function upgrade(c: TestClient, runtime?: { node: string; launcher: string }): Promise<number> {
+  c.send({ type: 'prepare-upgrade', runtime });
+  const prepared = await c.waitFor((f) => (f.message as { type: string }).type === 'upgrade-prepared', 10000);
+  const { result } = prepared.message as { result: { ok: boolean; successorPid?: number } };
+  if (result.successorPid) successorPids.push(result.successorPid); // before anything can fail
+  expect(result.ok).toBe(true);
+  return result.successorPid!;
+}
+
 /** Hand off through `a` and return a client of the successor. */
 async function handOff(a: TestClient): Promise<TestClient> {
-  a.send({ type: 'prepare-upgrade' });
-  const prepared = await a.waitFor((f) => (f.message as { type: string }).type === 'upgrade-prepared', 10000);
-  const result = (prepared.message as { result: { ok: boolean; successorPid?: number } }).result;
-  if (result.successorPid) successorPids.push(result.successorPid);
-  expect(result.ok).toBe(true);
+  const successorPid = await upgrade(a);
   a.close();
   const { client, pid } = await reconnectWithHello(sock);
-  expect(pid).toBe(result.successorPid);
+  expect(pid).toBe(successorPid);
   return client;
 }
 
@@ -349,17 +342,13 @@ describe('handoff through the launcher (macOS privacy identity)', () => {
     await startDaemon([`--launcher=${launcher.path}`, '--responsible']);
     const a = await connect(sock);
     const { shellPid } = await openShell(a, 'launch-marker');
-    a.send({ type: 'prepare-upgrade' });
-    const prepared = await a.waitFor((f) => (f.message as { type: string }).type === 'upgrade-prepared', 10000);
-    const result = (prepared.message as { result: { ok: boolean; successorPid?: number } }).result;
-    if (result.successorPid) successorPids.push(result.successorPid);
-    expect(result.ok).toBe(true);
+    const successorPid = await upgrade(a);
     a.close();
     const calls = launcher.calls();
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual(expect.arrayContaining(['--handoff', '--responsible', `--launcher=${launcher.path}`]));
     const { client: b, pid } = await reconnectWithHello(sock);
-    expect(pid).toBe(result.successorPid);
+    expect(pid).toBe(successorPid);
     b.send({ type: 'list' });
     const reply = await b.waitFor((f) => (f.message as { type: string }).type === 'list-reply');
     expect((reply.message as { sessions: Array<{ pid: number }> }).sessions.map((x) => x.pid)).toEqual([shellPid]);
@@ -372,25 +361,19 @@ describe('handoff through the launcher (macOS privacy identity)', () => {
   it('prepare-upgrade with a runtime: the successor runs that node through that launcher', async () => {
     const own = fakeLauncher();
     // A second launcher and a node path standing in for the stable helper copy.
-    const target = path.join(dir, 'target-disclaim');
-    const targetLog = path.join(dir, 'target.log');
-    fs.writeFileSync(target, `#!/bin/sh\nprintf '%s\\0' "$@" >> '${targetLog}'\nprintf '\\n' >> '${targetLog}'\nexec "$@"\n`, { mode: 0o755 });
+    const target = fakeLauncher('target');
     const node = path.join(dir, 'copy-node');
     fs.symlinkSync(process.execPath, node);
     await startDaemon([`--launcher=${own.path}`, '--responsible']);
     const a = await connect(sock);
     const { shellPid } = await openShell(a, 'runtime-marker');
-    a.send({ type: 'prepare-upgrade', runtime: { node, launcher: target } });
-    const prepared = await a.waitFor((f) => (f.message as { type: string }).type === 'upgrade-prepared', 10000);
-    const result = (prepared.message as { result: { ok: boolean; successorPid?: number } }).result;
-    if (result.successorPid) successorPids.push(result.successorPid);
-    expect(result.ok).toBe(true);
+    await upgrade(a, { node, launcher: target.path });
     a.close();
     expect(own.calls()).toHaveLength(0);
-    const calls = fs.readFileSync(targetLog, 'utf8').split('\n').filter(Boolean).map((l) => l.split('\0').filter(Boolean));
+    const calls = target.calls();
     expect(calls).toHaveLength(1);
     expect(calls[0]![0]).toBe(node);
-    expect(calls[0]).toEqual(expect.arrayContaining(['--handoff', '--responsible', `--launcher=${target}`]));
+    expect(calls[0]).toEqual(expect.arrayContaining(['--handoff', '--responsible', `--launcher=${target.path}`]));
     const { client: b } = await reconnectWithHello(sock);
     b.send({ type: 'list' });
     const reply = await b.waitFor((f) => (f.message as { type: string }).type === 'list-reply');
@@ -403,11 +386,7 @@ describe('handoff through the launcher (macOS privacy identity)', () => {
     await startDaemon([`--launcher=${own.path}`, '--responsible']);
     const a = await connect(sock);
     await openShell(a, 'missing-marker');
-    a.send({ type: 'prepare-upgrade', runtime: { node: path.join(dir, 'nope-node'), launcher: path.join(dir, 'nope-disclaim') } });
-    const prepared = await a.waitFor((f) => (f.message as { type: string }).type === 'upgrade-prepared', 10000);
-    const result = (prepared.message as { result: { ok: boolean; successorPid?: number } }).result;
-    if (result.successorPid) successorPids.push(result.successorPid);
-    expect(result.ok).toBe(true);
+    await upgrade(a, { node: path.join(dir, 'nope-node'), launcher: path.join(dir, 'nope-disclaim') });
     a.close();
     expect(own.calls()).toHaveLength(1);
   }, 30000);
@@ -419,11 +398,7 @@ describe('handoff through the launcher (macOS privacy identity)', () => {
     await startDaemon(['--launcher=none', '--responsible'], { ...process.env, STRADO_PTYD_LAUNCHER: launcher.path });
     const a = await connect(sock);
     const { shellPid, daemon: first } = await openShell(a, 'rehome-marker');
-    a.send({ type: 'prepare-upgrade' });
-    const prepared = await a.waitFor((f) => (f.message as { type: string }).type === 'upgrade-prepared', 10000);
-    const result = (prepared.message as { result: { ok: boolean; successorPid?: number } }).result;
-    if (result.successorPid) successorPids.push(result.successorPid);
-    expect(result.ok).toBe(true);
+    const firstSuccessor = await upgrade(a);
     a.close();
     expect(launcher.calls()).toHaveLength(0); // hop 1 went the old way
     // Hop 2: the successor re-homes through the launcher.
@@ -434,13 +409,13 @@ describe('handoff through the launcher (macOS privacy identity)', () => {
       const r = await reconnectWithHello(sock);
       b?.close();
       b = r.client; pid = r.pid;
-      if (launcher.calls().length === 1 && pid !== result.successorPid && pid !== first) break;
+      if (launcher.calls().length === 1 && pid !== firstSuccessor && pid !== first) break;
       await new Promise((res) => setTimeout(res, 200));
     }
     successorPids.push(pid);
     expect(launcher.calls()).toHaveLength(1);
     expect(launcher.calls()[0]).toEqual(expect.arrayContaining(['--handoff', '--responsible']));
-    expect(pid).not.toBe(result.successorPid);
+    expect(pid).not.toBe(firstSuccessor);
     b!.send({ type: 'list' });
     const reply = await b!.waitFor((f) => (f.message as { type: string }).type === 'list-reply');
     expect((reply.message as { sessions: Array<{ pid: number }> }).sessions.map((x) => x.pid)).toEqual([shellPid]);
