@@ -117,7 +117,24 @@ describe('createJarvisModel', () => {
     const p = m.plan({ text: 'x', context: ctx, thread: [] }, ac.signal);
     ac.abort();
     await expect(p).rejects.toMatchObject({ details: { reason: 'cancelled' } });
-  });
+  }, 2_000);
+
+  it('an abort while the call is in flight cancels it too', async () => {
+    const ac = new AbortController();
+    const m = createJarvisModel({ readKey: async () => 'k', create: (_k, _p, signal) => new Promise((_r, rej) => {
+      signal?.addEventListener('abort', () => rej(new Error('aborted')));
+      ac.abort();
+    }) });
+    await expect(m.plan({ text: 'x', context: ctx, thread: [] }, ac.signal)).rejects.toMatchObject({ details: { reason: 'cancelled' } });
+  }, 2_000);
+
+  it('cancelled before the key is read: the model is never called', async () => {
+    let calls = 0;
+    const ac = new AbortController();
+    const m = createJarvisModel({ readKey: async () => { ac.abort(); return 'k'; }, create: async () => { calls++; throw new Error('no'); } });
+    await expect(m.plan({ text: 'x', context: ctx, thread: [] }, ac.signal)).rejects.toMatchObject({ details: { reason: 'cancelled' } });
+    expect(calls).toBe(0);
+  }, 2_000);
 });
 
 describe('the <context> block', () => {
