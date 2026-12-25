@@ -54,6 +54,15 @@ describe('safeRel', () => {
 });
 
 describe('readTree', () => {
+  it('a rename that is not staged (git add -N) does not hang the listing', async () => {
+    await fs.rename(path.join(repo, 'src/app.ts'), path.join(repo, 'src/main.ts'));
+    await git('add', '-N', 'src/main.ts');
+    expect((await git('status', '--porcelain=v1', '-z')).stdout).toBe(' R src/main.ts\0src/app.ts\0');
+    const { entries } = await readTree(repo, 'src', false);
+    expect(entries.find((e) => e.name === 'main.ts')).toMatchObject({ change: 'R' });
+    expect((await readTree(repo, '', false)).entries.filter((e) => e.change).map((e) => e.name)).toEqual(['src']);
+  });
+
   it('lists one level, dirs first then names, hiding .git and ignored', async () => {
     await write('dist/out.js', 'x');
     await write('err.log', 'x');
