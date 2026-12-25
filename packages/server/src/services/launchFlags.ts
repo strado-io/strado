@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../errors.js';
 import { AGENT_MODES, type AgentMode } from './terminalManager.js';
-import { withFileLock } from './agentConfig/engine.js';
+import { withFileLock } from './fileLock.js';
 
 // The flags a person wants an agent started with (Settings → Coding agents →
 // "When a tab opens"), kept as typed. They reach a login shell's `-c`, so they

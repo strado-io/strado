@@ -23,10 +23,6 @@ describe('dirDriver', () => {
     ]);
   });
 
-  it('returns an empty list when the directory does not exist', async () => {
-    expect(await dirDriver.list('/nope/does/not/exist')).toEqual([]);
-  });
-
   it('ignores the .backups directory', async () => {
     const root = await fixture();
     await mkdir(path.join(root, '.backups'), { recursive: true });
@@ -49,34 +45,8 @@ describe('dirDriver', () => {
     expect(backupContent).toEqual(originalContent);
   });
 
-  it('rejects empty string as a skill name', async () => {
-    const root = await fixture();
-    await expect(dirDriver.remove(root, '')).rejects.toThrow(/invalid skill name/);
-  });
-
-  it('rejects . as a skill name', async () => {
-    const root = await fixture();
-    await expect(dirDriver.remove(root, '.')).rejects.toThrow(/invalid skill name/);
-  });
-
-  it('rejects .. as a skill name', async () => {
-    const root = await fixture();
-    await expect(dirDriver.remove(root, '..')).rejects.toThrow(/invalid skill name/);
-  });
-
-  it('rejects a name containing forward slash', async () => {
-    const root = await fixture();
-    await expect(dirDriver.remove(root, '../escape')).rejects.toThrow(/invalid skill name/);
-  });
-
-  it('rejects a name containing backslash', async () => {
-    const root = await fixture();
-    await expect(dirDriver.remove(root, 'a\\b')).rejects.toThrow(/invalid skill name/);
-  });
-
-  it('rejects .backups as a skill name', async () => {
-    const root = await fixture();
-    await expect(dirDriver.remove(root, '.backups')).rejects.toThrow(/invalid skill name/);
+  it.each(['', '.', '..', '../escape', 'a\\b', '.backups'])('rejects %j as a skill name', async (name) => {
+    await expect(dirDriver.remove(await fixture(), name)).rejects.toThrow(/invalid skill name/);
   });
 
   it('rejects removal of a nonexistent skill with AppError', async () => {

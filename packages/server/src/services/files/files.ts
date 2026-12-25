@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../../errors.js';
+import { withFileLock } from '../fileLock.js';
 import {
   FILES_LIMITS,
   type BlameCommit,
@@ -282,16 +283,15 @@ export async function readFile(root: string, relIn: string): Promise<FileContent
   if (!stat.isFile()) throw new AppError('VALIDATION', 'not a file');
   // git status (a process, ~20 ms) runs while the file is read, not before it.
   const small = stat.size <= FILES_LIMITS.readBytes;
-  const [st, read] = await Promise.all([gitStatus(root, rel, true), small ? fs.readFile(real) : Promise.resolve(null)]);
+  const [st, buf] = await Promise.all([gitStatus(root, rel, true), small ? fs.readFile(real) : Promise.resolve(null)]);
   const change = changeFor(st, rel, 'file');
   const base = { path: rel, size: stat.size, language: languageFor(rel), ...(change ? { change } : {}) };
-  if (!small || !read) return { ...base, binary: false, tooLarge: true };
-  const buf = read;
+  if (!small || !buf) return { ...base, binary: false, tooLarge: true };
   if (buf.length > FILES_LIMITS.readBytes) return { ...base, size: buf.length, binary: false, tooLarge: true };
   if (isBinary(buf)) return { ...base, size: buf.length, binary: true, tooLarge: false };
   return {
-    path: rel, size: buf.length, binary: false, tooLarge: false, text: buf.toString('utf8'), language: base.language,
-    ...(change ? { change } : {}), version: versionOf(buf), ...(isUtf8(buf) ? {} : { notUtf8: true as const }),
+    ...base, size: buf.length, binary: false, tooLarge: false, text: buf.toString('utf8'),
+    version: versionOf(buf), ...(isUtf8(buf) ? {} : { notUtf8: true as const }),
   };
 }
 
@@ -326,25 +326,8 @@ export async function writeFile(root: string, relIn: string, text: string, baseV
   return withFileLock(real, () => replaceText(real, rel, text, baseVersion, force));
 }
 
-/** One write at a time per real file, from the version check to the rename:
- *  two saves from the same version give one write and one conflict, never a
- *  silently lost edit. In memory: this server is the only writer it guards. */
-const fileLocks = new Map<string, Promise<unknown>>();
-async function withFileLock<T>(real: string, fn: () => Promise<T>): Promise<T> {
-  const prev = fileLocks.get(real) ?? Promise.resolve();
-  const run = prev.then(fn, fn);
-  const tail = run.catch(() => undefined);
-  fileLocks.set(real, tail);
-  try {
-    return await run;
-  } finally {
-    if (fileLocks.get(real) === tail) fileLocks.delete(real);
-  }
-}
-
-/** Exported for the lock's test: how many files have a write queued. */
-export const fileLocksHeld = () => fileLocks.size;
-
+/** From the version check to the rename, under the file's lock: two saves from
+ *  the same version give one write and one conflict, never a silently lost edit. */
 async function replaceText(real: string, rel: string, text: string, baseVersion: string, force: boolean): Promise<WriteOutcome> {
   const stat = await fs.stat(real);
   if (!stat.isFile()) throw new AppError('VALIDATION', 'not a file');

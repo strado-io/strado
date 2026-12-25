@@ -5,18 +5,6 @@ import type { AgentDescriptor, Path, ScopeTarget } from './types.js';
 
 export type ResolveCtx = { home: string; worktree?: string };
 
-// Strado writes its own status hooks into this file (see
-// services/claudeHooks.ts). Even though it lives right next to a descriptor's
-// declared settings.json, it must never become reachable through this
-// allowlist — a descriptor declaring settings.json is not a declaration of
-// its .local sibling.
-function isStradoOwnedFile(resolved: string): boolean {
-  return (
-    path.basename(resolved) === 'settings.local.json' &&
-    path.basename(path.dirname(resolved)) === '.claude'
-  );
-}
-
 // `ctx.worktree` stands in for an untrusted <worktree> token in a descriptor's
 // declared path. It must already be a clean, fully-resolved absolute path —
 // if resolving it changes it (a `..` segment, a trailing slash, `.`
@@ -57,9 +45,7 @@ export function allowedFiles(descriptor: AgentDescriptor, ctx: ResolveCtx): stri
     for (const target of [surface.global, surface.project]) {
       if (!target) continue;
       if (target.file.includes('<worktree>') && !ctx.worktree) continue;
-      const resolved = resolveTarget(target, ctx);
-      if (isStradoOwnedFile(resolved)) continue;
-      out.add(resolved);
+      out.add(resolveTarget(target, ctx));
     }
   }
   return [...out];

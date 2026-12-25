@@ -127,7 +127,7 @@ describe('widgetFor', () => {
 
   // Reset is the counterpart the review found
   // missing entirely — Reset must stage `undefined` (a real removal via the
-  // write path's `jsonDriver.remove`), not `surface.inheritedValue` (which
+  // write path's `jsonDriver.set`), not `surface.inheritedValue` (which
   // used to convert an inherited value into an explicitly-set identical
   // copy instead of actually reverting).
   it('offers Reset for a surface set at this scope, and Reset stages undefined', async () => {
@@ -227,7 +227,7 @@ describe('widgetFor', () => {
   });
 
   // Removing the last plugin must delete `enabledPlugins` entirely on Save
-  // (`undefined`, so `jsonDriver.remove` runs) rather than leaving an
+  // (`undefined`, so `jsonDriver.set` runs) rather than leaving an
   // explicit `{}` sitting there forever.
   it('PluginList sends undefined, not {}, when the last plugin is removed', async () => {
     const onChange = vi.fn().mockResolvedValue(undefined);
@@ -270,7 +270,7 @@ describe('widgetFor', () => {
     expect(onStage).toHaveBeenCalledWith({ FOO: 'baz' });
   });
 
-  // Removing the last key must stage `undefined` (so `jsonDriver.remove`
+  // Removing the last key must stage `undefined` (so `jsonDriver.set`
   // deletes the whole `env` key on Save) rather than an explicit `{}`.
   it('KvTable stages undefined, not {}, when the last key is removed', async () => {
     const onStage = vi.fn();

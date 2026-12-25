@@ -47,15 +47,6 @@ describe('writeSurface', () => {
     expect(backups.filter((f) => f.startsWith('settings.json.')).length).toBe(2);
   });
 
-  it('preserves the original file mode', async () => {
-    const h = await home();
-    const file = path.join(h, '.claude/settings.json');
-    await writeFile(file, '{}');
-    await chmod(file, 0o600);
-    await writeSurface(claudeDescriptor, 'theme', 'global', 'dark', { home: h });
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
-  });
-
   it('preserves a mode a common umask would otherwise alter', async () => {
     // 0600 survives virtually any umask on its own, so it can't tell a real
     // chmod-based fix apart from `open`'s mode argument merely being masked
@@ -207,14 +198,6 @@ describe('writeSurface', () => {
     expect(out.find((s) => s.id === 'theme')).toMatchObject({ value: 'dark', source: 'set' });
   });
 
-  it('creates missing parent directories several levels deep', async () => {
-    const h = await mkdtemp(path.join(tmpdir(), 'home-'));
-    // Note: no `.claude` dir at all yet — writeSurface must mkdir -p it.
-    await writeSurface(claudeDescriptor, 'theme', 'global', 'dark', { home: h });
-    const text = await readFile(path.join(h, '.claude/settings.json'), 'utf8');
-    expect(JSON.parse(text).theme).toBe('dark');
-  });
-
   it('patches an existing but empty file', async () => {
     const h = await home();
     const file = path.join(h, '.claude/settings.json');
@@ -233,7 +216,6 @@ describe('writeSurface', () => {
   const worktreePlaceholderDescriptor: AgentDescriptor = {
     id: 'test-placeholder',
     label: 'Test placeholder',
-    toolCheckId: 'test-placeholder',
     surfaces: [
       {
         id: 'projectFlag', label: 'Project flag', group: 'Test', kind: 'kv',

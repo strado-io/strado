@@ -8,6 +8,7 @@ import type { AgentDescriptor, Scope, ScopeTarget, Surface, SurfaceValue } from 
 import { backupBeforeWrite } from '../../backups.js';
 import { AppError } from '../../errors.js';
 import { addGitExclude } from '../gitExclude.js';
+import { withFileLock } from '../fileLock.js';
 
 // Only "missing" reads as null: an unreadable file must not be shown as unset,
 // or be replaced by a new one.
@@ -38,18 +39,11 @@ async function readTarget(target: ScopeTarget, file: string, ctx: ResolveCtx): P
     if (!stat.isDirectory()) {
       return { value: undefined, exists: true, error: `${file} exists but is not a directory` };
     }
-    // `dirDriver.list` swallows every readdir failure (ENOENT, EACCES, ...)
-    // into `[]` — that's the right contract for a "does this dir have
-    // skills" caller, but it makes an unreadable directory look identical
-    // to an empty one here. Probe readdir ourselves first so a permission
-    // error surfaces as `error` instead of a silent empty list.
     try {
-      await fsp.readdir(file);
+      return { value: await dirDriver.list(file), exists: true };
     } catch (err) {
       return unreadable(file, err);
     }
-    const entries = await dirDriver.list(file);
-    return { value: entries, exists: true };
   }
   let text: string | null;
   try {
@@ -59,10 +53,6 @@ async function readTarget(target: ScopeTarget, file: string, ctx: ResolveCtx): P
   }
   if (text == null) return { value: undefined, exists: false };
   if (target.format === 'text') return { value: text, exists: true };
-  // 'json' and 'jsonc' share one driver here — `jsonDriver` is already
-  // backed by `jsonc-parser` and tolerates comments/trailing commas either
-  // way — so reaching this point for either format is the two formats'
-  // declared contract, not an accidental fallthrough.
   try {
     return { value: jsonDriver.get(text, resolvePath(target, ctx)), exists: true };
   } catch (err) {
@@ -117,19 +107,6 @@ export async function readSurfaces(
     });
   }
   return out;
-}
-
-// One promise chain per (resolved) file. Two surfaces in the same
-// settings.json patched concurrently would otherwise both read the original
-// text, and the second write would drop the first one's key.
-const locks = new Map<string, Promise<unknown>>();
-
-/** For a writer with its own way of writing (claudeMcp.ts). `file` comes from `resolveWriteTarget`. */
-export function withFileLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
-  const prev = locks.get(file) ?? Promise.resolve();
-  const next = prev.then(fn, fn);
-  locks.set(file, next.catch(() => undefined));
-  return next;
 }
 
 // Symlinks are followed by policy (see targets.ts assertAllowedFile): a
@@ -282,6 +259,7 @@ async function gitExcludeBackups(file: string, worktree: string | undefined): Pr
 // lock itself, so nesting two calls for the same file would deadlock
 // against `withFileLock`'s per-file promise chain.
 async function commitWrite(file: string, text: string, worktree?: string): Promise<void> {
+  // A symlink's target can live under directories that don't exist yet.
   await fsp.mkdir(path.dirname(file), { recursive: true });
   await backupBeforeWrite(file, { minIntervalMs: 0 });
   // Preserve the target's existing mode (some of these files are 0600, e.g.
@@ -377,15 +355,7 @@ export async function writeSurface(
   const targetPath = resolvePath(target, ctx);
 
   try {
-    await fsp.mkdir(path.dirname(declaredFile), { recursive: true });
-
     const file = await resolveWriteTarget(declaredFile);
-    if (file !== declaredFile) {
-      // The symlink's resolved target can live under directories that don't
-      // exist yet (a dangling link into an as-yet-uncreated tree).
-      await fsp.mkdir(path.dirname(file), { recursive: true });
-    }
-
     await withFileLock(file, async () => {
       const existing = (await readText(file)) ?? '';
 
@@ -406,14 +376,8 @@ export async function writeSurface(
         }
         next = value;
       } else {
-        // 'dir' was already rejected above, so the only formats reaching
-        // here are 'json' and 'jsonc' — sharing `jsonDriver` by contract,
-        // same as the read side in `readTarget`.
         try {
-          next =
-            value === undefined
-              ? jsonDriver.remove(existing, targetPath)
-              : jsonDriver.set(existing, targetPath, value);
+          next = jsonDriver.set(existing, targetPath, value);
         } catch (err) {
           if (err instanceof ConfigParseError) {
             // Report the path the caller declared, never the post-symlink-

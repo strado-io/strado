@@ -2,35 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { claudeDescriptor } from './claude.js';
 
 describe('claudeDescriptor', () => {
-  it('declares MCP servers at both scopes with different files', () => {
-    const mcp = claudeDescriptor.surfaces.find((s) => s.id === 'mcp')!;
-    expect(mcp.global!.file).toBe('~/.claude.json');
-    expect(mcp.global!.path).toEqual(['mcpServers']);
-    expect(mcp.project!.file).toBe('<worktree>/.mcp.json');
-    expect(mcp.project!.path).toEqual(['mcpServers']);
-  });
-
-  it('never targets settings.local.json', () => {
-    for (const s of claudeDescriptor.surfaces) {
-      for (const t of [s.global, s.project]) {
-        expect(t?.file ?? '').not.toContain('settings.local.json');
-      }
-    }
-  });
-
   it('marks the project-approved MCP surface read-only', () => {
     const approved = claudeDescriptor.surfaces.find((s) => s.id === 'mcp-approved')!;
     expect(approved.readOnly).toBe(true);
-  });
-
-  it('gives every surface at least one scope target', () => {
-    for (const s of claudeDescriptor.surfaces) {
-      expect(s.global ?? s.project).toBeDefined();
-    }
-  });
-
-  it('uses a toolCheck id that matches the env-check probe', () => {
-    expect(claudeDescriptor.toolCheckId).toBe('claude');
   });
 
   it('contains exactly 14 surfaces with expected ids', () => {

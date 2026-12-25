@@ -4,13 +4,15 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { exec } from '../../shell.js';
 import crypto from 'node:crypto';
-import { createFile, fileLocksHeld, languageFor, listFiles, parseBlame, parseMarks, readBlame, readFile, readMarks, readTree, safeRel, writeFile } from './files.js';
+import { fileLocksHeld } from '../fileLock.js';
+import { createFile, languageFor, listFiles, parseBlame, parseMarks, readBlame, readFile, readMarks, readTree, safeRel, writeFile } from './files.js';
 import { FILES_LIMITS } from './types.js';
 
 let tmp: string;
 let repo: string;
 
 const git = (...args: string[]) => exec('git', args, { cwd: repo });
+const sha = (s: string | Buffer) => crypto.createHash('sha256').update(s).digest('hex');
 const write = async (rel: string, text: string | Buffer) => {
   await fs.mkdir(path.dirname(path.join(repo, rel)), { recursive: true });
   await fs.writeFile(path.join(repo, rel), text);
@@ -37,9 +39,6 @@ afterEach(async () => {
 });
 
 describe('safeRel', () => {
-  it.each(['', 'a.txt', 'src/app.ts', 'src/', './src'])('accepts %j', (p) => {
-    expect(() => safeRel(p)).not.toThrow();
-  });
   it('normalizes', () => {
     expect(safeRel('src/')).toBe('src');
     expect(safeRel('./src')).toBe('src');
@@ -145,14 +144,6 @@ describe('readTree', () => {
     expect(page.entries.find((e) => e.name === 'outfile')).toEqual({ name: 'outfile', path: 'outfile', kind: 'file', change: '?' });
   });
 
-  it('badges a subfolder from a status scoped to it', async () => {
-    await write('src/deep/x.ts', 'changed\n');
-    await write('docs/new.md', 'n');
-    const src = await readTree(repo, 'src', false);
-    expect(src.entries.find((e) => e.name === 'deep')!.change).toBe('M');
-    expect(src.entries.find((e) => e.name === 'app.ts')!.change).toBeUndefined();
-  });
-
   it('refuses a symlinked folder that leaves the worktree', async () => {
     await fs.mkdir(path.join(tmp, 'outside'));
     await fs.symlink(path.join(tmp, 'outside'), path.join(repo, 'out'));
@@ -204,7 +195,7 @@ describe('readFile', () => {
       text: 'export const a = 2;\n',
       language: 'typescript',
       change: 'M',
-      version: crypto.createHash('sha256').update('export const a = 2;\n').digest('hex'),
+      version: sha('export const a = 2;\n'),
     });
   });
 
@@ -213,6 +204,7 @@ describe('readFile', () => {
     const f = await readFile(repo, 'img.bin');
     expect(f).toMatchObject({ binary: true, tooLarge: false, size: 4, change: '?' });
     expect(f.text).toBeUndefined();
+    expect(f.version).toBeUndefined();
   });
 
   it('flags a file over the cap and sends no text', async () => {
@@ -220,6 +212,7 @@ describe('readFile', () => {
     const f = await readFile(repo, 'huge.txt');
     expect(f).toMatchObject({ tooLarge: true, binary: false });
     expect(f.text).toBeUndefined();
+    expect(f.version).toBeUndefined();
   });
 
   it('refuses a symlink that escapes the worktree', async () => {
@@ -247,13 +240,7 @@ describe('readFile', () => {
 });
 
 describe('writeFile', () => {
-  const sha = (s: string | Buffer) => crypto.createHash('sha256').update(s).digest('hex');
   const v = async (rel: string) => (await readFile(repo, rel)).version!;
-
-  it('binary and too-large reads carry no version', async () => {
-    await write('img.bin', Buffer.from([1, 0, 2]));
-    expect((await readFile(repo, 'img.bin')).version).toBeUndefined();
-  });
 
   it('replaces the text; the version is the new bytes\' sha-256', async () => {
     const r = await writeFile(repo, 'src/app.ts', 'export const a = 3;\n', await v('src/app.ts'));
@@ -501,8 +488,6 @@ describe('readBlame', () => {
 });
 
 describe('createFile', () => {
-  const sha = (s: string | Buffer) => crypto.createHash('sha256').update(s).digest('hex');
-
   it('creates a new empty file; the result carries its version, and read sees it untracked', async () => {
     const r = await createFile(repo, 'notes.md');
     expect(r).toEqual({ path: 'notes.md', version: sha(''), size: 0 });

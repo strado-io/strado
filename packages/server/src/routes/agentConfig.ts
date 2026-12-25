@@ -30,12 +30,12 @@ const RawBody = z.object({ file: z.string().min(1), text: z.string() });
 // /agents` must list every one of these — not just `Object.values(descriptors)`
 // — or an agent Strado can run but can't yet configure (Codex today) simply
 // vanishes from the panel instead of showing up as "not yet supported".
-const KNOWN_AGENTS: { id: string; label: string; toolCheckId: string }[] = [
-  { id: 'claude', label: 'Claude', toolCheckId: 'claude' },
-  { id: 'codex', label: 'Codex', toolCheckId: 'codex' },
-  { id: 'opencode', label: 'OpenCode', toolCheckId: 'opencode' },
-  { id: 'pi', label: 'Pi', toolCheckId: 'pi' },
-  { id: 'antigravity', label: 'Antigravity', toolCheckId: 'antigravity' },
+const KNOWN_AGENTS: { id: string; label: string }[] = [
+  { id: 'claude', label: 'Claude' },
+  { id: 'codex', label: 'Codex' },
+  { id: 'opencode', label: 'OpenCode' },
+  { id: 'pi', label: 'Pi' },
+  { id: 'antigravity', label: 'Antigravity' },
 ];
 
 function descriptorOr404(agent: string) {
@@ -121,8 +121,8 @@ export async function registerAgentConfigRoutes(
       const descriptor = descriptors[known.id];
       return {
         id: known.id,
-        label: descriptor?.label ?? known.label,
-        installed: tools.find((t) => t.id === known.toolCheckId)?.found ?? false,
+        label: known.label,
+        installed: tools.find((t) => t.id === known.id)?.found ?? false,
         supported: descriptor !== undefined,
         // No descriptor means no declared config surfaces to read files
         // from — an empty list, never a guess.

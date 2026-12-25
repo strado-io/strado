@@ -98,7 +98,7 @@ describe('surgical write safety', () => {
   it('tail-bound fix prevents under-reporting large deletions', () => {
     const before = readFileSync(FIXTURE, 'utf8');
     // Remove an entire project entry — a substantial deletion
-    const after = jsonDriver.remove(before, ['projects', '/Users/x/repo0']);
+    const after = jsonDriver.set(before, ['projects', '/Users/x/repo0'], undefined);
 
     // The changed region must reflect the size of the deleted content.
     // Without the maxTail bound fix, the buggy scan `tail < before.length - head`

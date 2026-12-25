@@ -4,7 +4,7 @@ export type SurfaceKind =
   | 'mcp-list' | 'skill-list' | 'plugin-list' | 'hook-list'
   | 'permissions' | 'kv' | 'enum' | 'toggle' | 'markdown' | 'raw';
 
-export type Format = 'json' | 'jsonc' | 'text' | 'dir';
+export type Format = 'json' | 'text' | 'dir';
 
 export type ScopeTarget = { file: string; path: Path; format: Format };
 
@@ -22,7 +22,6 @@ export type Surface = {
 export type AgentDescriptor = {
   id: string;
   label: string;
-  toolCheckId: string;
   surfaces: Surface[];
 };
 
@@ -49,12 +48,6 @@ export type SurfaceValue = {
   exists: boolean;
   error?: string;
 };
-
-export interface FormatDriver {
-  get(text: string, path: Path): unknown;
-  set(text: string, path: Path, value: unknown): string;
-  remove(text: string, path: Path): string;
-}
 
 // The wire shape of one entry in `GET /api/agent-config/agents` (see
 // routes/agentConfig.ts). Named and exported — rather than left as an

@@ -1,7 +1,8 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveWriteTarget, withFileLock } from './agentConfig/engine.js';
+import { resolveWriteTarget } from './agentConfig/engine.js';
+import { withFileLock } from './fileLock.js';
 import { hooksDir } from './claudeHooks.js';
 
 /** The one MCP server Strado registers for Claude: `strado`, spawned from the

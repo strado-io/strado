@@ -220,7 +220,7 @@ describe('AgentSetup', () => {
     await openClaude({ worktree: '/wt/project' });
     await userEvent.click(await screen.findByLabelText('Remove figma'));
     // Removing the only server sends `undefined` (not `{}`) so the write
-    // path's `jsonDriver.remove` deletes the `mcpServers` key entirely
+    // path's `jsonDriver.set` deletes the `mcpServers` key entirely
     // rather than leaving an explicitly-empty object behind.
     expect(api.agentConfig.patch).toHaveBeenCalledWith(
       'claude',
