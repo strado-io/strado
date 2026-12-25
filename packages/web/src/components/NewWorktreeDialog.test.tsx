@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { NewWorktreeDialog, dominantProjectKey } from './NewWorktreeDialog';
+import { NewWorktreeDialog } from './NewWorktreeDialog';
 import { publishTickets } from '../hooks/tickets';
 
 type JobHandler = (evt: { type: 'progress' | 'done' | 'error'; data: unknown }) => void;
@@ -45,18 +45,6 @@ const repos = [
     cloneUrl: 'https://github.com/acme/r.git',
   },
 ];
-
-describe('dominantProjectKey', () => {
-  it('ignores Linear tickets when picking the dominant Jira project', () => {
-    const worktrees = [
-      { meta: { ticketId: 'ENG-1', ticketProvider: 'linear' } },
-      { meta: { ticketId: 'ENG-2', ticketProvider: 'linear' } },
-      { meta: { ticketId: 'ENG-3', ticketProvider: 'linear' } },
-      { meta: { ticketId: 'FD-9', ticketProvider: 'jira' } },
-    ] as any;
-    expect(dominantProjectKey(worktrees)).toBe('FD');
-  });
-});
 
 describe('NewWorktreeDialog', () => {
   it('accepts a free-form (non-Jira) ticket id', () => {

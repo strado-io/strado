@@ -207,7 +207,6 @@ export type PeerDto = {
 
 export type TicketProviderId = 'jira' | 'linear';
 export type TicketIssueDto = JiraIssueDto & { provider: TicketProviderId; url: string };
-export type TicketSprintDto = { id: string; name: string; state: 'active' | 'future'; startDate: string | null; endDate: string | null };
 export type TicketTransitionDto = { id: string; name: string; toStatus: string; toCategory: 'new' | 'indeterminate' | 'done' };
 
 export type ToolStatus = {
@@ -376,10 +375,6 @@ export const api = {
         '/api/tickets/issues', { method: 'POST', body: JSON.stringify({ refs }) }),
     myIssues: (provider: TicketProviderId) =>
       request<{ issues: TicketIssueDto[] }>(`/api/tickets/${provider}/my-issues`).then((b) => b.issues),
-    sprints: (provider: TicketProviderId, project?: string) =>
-      request<{ sprints: TicketSprintDto[] }>(`/api/tickets/${provider}/sprints${project ? `?project=${encodeURIComponent(project)}` : ''}`).then((b) => b.sprints),
-    sprintIssues: (provider: TicketProviderId, sprintId: string, onlyMine = false) =>
-      request<{ issues: TicketIssueDto[] }>(`/api/tickets/${provider}/sprint/${encodeURIComponent(sprintId)}/issues${onlyMine ? '?mine=1' : ''}`).then((b) => b.issues),
     transitions: (provider: TicketProviderId, key: string) =>
       request<{ transitions: TicketTransitionDto[] }>(`/api/tickets/${provider}/issue/${encodeURIComponent(key)}/transitions`).then((b) => b.transitions),
     transition: (provider: TicketProviderId, key: string, transitionId: string) =>

@@ -97,10 +97,10 @@ and MR creation. Arrow keys walk the file list.
 
 ### Jira, live — and honest time tracking
 
-Ticket badges tinted by real Jira status, sprint-scoped pickers, one-click
-sprint import that scaffolds worktrees from tickets. Hands-on time per
-worktree measured from real signals (keystrokes, agent turns, file saves),
-sessionized with a 15-minute idle gap — no timers, no worklogs to remember.
+Ticket badges tinted by real Jira status, and your open tickets to pick from
+when you start a worktree. Hands-on time per worktree measured from real
+signals (keystrokes, agent turns, file saves), sessionized with a 15-minute
+idle gap — no timers, no worklogs to remember.
 
 </td>
 <td width="50%">

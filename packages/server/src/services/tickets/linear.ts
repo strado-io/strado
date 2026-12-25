@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { AppError } from '../../errors.js';
-import type { TicketIssue, TicketProvider, TicketSprint, TicketTransition, TicketBatchResult } from './types.js';
+import type { TicketIssue, TicketProvider, TicketTransition, TicketBatchResult } from './types.js';
 
 const ConfigSchema = z.object({ accessToken: z.string().min(1), workspaceName: z.string() });
 export type LinearConfig = z.infer<typeof ConfigSchema>;
@@ -128,30 +128,6 @@ export function createLinearTicketProvider(): TicketProvider {
       const body = await gqlRaw(cfg.accessToken, `{ viewer { assignedIssues(first: 50, orderBy: updatedAt, filter: { state: { type: { nin: ["completed", "canceled"] } } }) { nodes { ${ISSUE_FIELDS} } } } }`);
       const nodes = ((body.data?.viewer as { assignedIssues?: { nodes?: IssueNode[] } } | undefined)?.assignedIssues?.nodes) ?? [];
       return nodes.map(toIssue);
-    },
-
-    getSprints: async () => {
-      const cfg = await requireConfig();
-      const body = await gqlRaw(cfg.accessToken, '{ cycles(first: 50, filter: { or: [{ isActive: { eq: true } }, { isFuture: { eq: true } }] }) { nodes { id name number startsAt endsAt isActive team { key } } } }');
-      type CycleNode = { id: string; name: string | null; number: number; startsAt: string | null; endsAt: string | null; isActive: boolean; team?: { key?: string } };
-      const nodes = ((body.data?.cycles as { nodes?: CycleNode[] } | undefined)?.nodes) ?? [];
-      const day = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
-      return nodes.map((c): TicketSprint => ({
-        id: c.id,
-        name: c.name ?? `${c.team?.key ?? 'Team'} Cycle ${c.number}`,
-        state: c.isActive ? 'active' : 'future',
-        startDate: day(c.startsAt),
-        endDate: day(c.endsAt),
-      })).sort((a, b) => (a.state === b.state ? a.name.localeCompare(b.name) : a.state === 'active' ? -1 : 1));
-    },
-
-    getSprintIssues: async (sprintId, onlyMine) => {
-      const cfg = await requireConfig();
-      if (!/^[A-Za-z0-9-]{8,64}$/.test(sprintId)) throw new AppError('VALIDATION', `invalid cycle id: ${sprintId}`);
-      const filter = onlyMine ? ', filter: { assignee: { isMe: { eq: true } } }' : '';
-      const body = await gqlRaw(cfg.accessToken, `query($id: String!) { cycle(id: $id) { issues(first: 100${filter}) { nodes { ${ISSUE_FIELDS} } } } }`, { id: sprintId });
-      const nodes = ((body.data?.cycle as { issues?: { nodes?: IssueNode[] } } | undefined)?.issues?.nodes) ?? [];
-      return nodes.map(toIssue).filter((i) => i.category !== 'done');
     },
 
     getIssue: async (key) => {

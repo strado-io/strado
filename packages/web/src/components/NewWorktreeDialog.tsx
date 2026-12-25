@@ -8,21 +8,6 @@ import { useTickets } from '../hooks/tickets';
 import { SearchSelect } from './SearchSelect';
 import { useOpenForm } from '../lib/openForm';
 
-
-// Most common ticket prefix across the workspace ("FD-123" → "FD") — used to
-// find the Jira project's boards without any configuration.
-export function dominantProjectKey(worktrees: Pick<Worktree, 'meta'>[]): string | null {
-  const counts = new Map<string, number>();
-  for (const w of worktrees) {
-    if ((w.meta?.ticketProvider ?? 'jira') !== 'jira') continue; // Linear keys never look like a Jira project prefix
-    const m = /^([A-Za-z]+)-\d+$/.exec(w.meta?.ticketId ?? '');
-    if (m) counts.set(m[1]!.toUpperCase(), (counts.get(m[1]!.toUpperCase()) ?? 0) + 1);
-  }
-  let best: string | null = null;
-  for (const [k, n] of counts) if (best === null || n > counts.get(best)!) best = k;
-  return best;
-}
-
 /** A repo's real default branch: the one its main worktree is on (main, master, anything). */
 export function mainBranchOf(worktrees: Worktree[], r?: RepoConfig): string | null | undefined {
   return worktrees.find((w) => !!r && w.path === r.path)?.branch;

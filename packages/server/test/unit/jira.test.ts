@@ -114,57 +114,6 @@ describe('jira service', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('getOpenSprints merges board sprints, dedupes, and puts active first', async () => {
-    const { getOpenSprints } = await import('../../src/services/jira');
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { values: [{ id: 1 }, { id: 2 }] })) // boards
-      .mockResolvedValueOnce(
-        jsonResponse(200, {
-          values: [
-            { id: 100, name: 'FMS 36', state: 'future' },
-            { id: 99, name: 'FMS 35', state: 'active', startDate: '2026-07-06T03:33:00.000Z', endDate: '2026-07-17T03:33:00.000Z' },
-          ],
-        }),
-      )
-      .mockResolvedValueOnce(jsonResponse(200, { values: [{ id: 99, name: 'FMS 35', state: 'active' }] })); // dupe on board 2
-    const sprints = await getOpenSprints(cfg, 'FD');
-    expect(sprints).toEqual([
-      { id: 99, name: 'FMS 35', state: 'active', startDate: '2026-07-06', endDate: '2026-07-17' },
-      { id: 100, name: 'FMS 36', state: 'future', startDate: null, endDate: null },
-    ]);
-    expect(fetchMock.mock.calls[0]![0]).toContain('/rest/agile/1.0/board?projectKeyOrId=FD');
-  });
-
-  it('getOpenSprints rejects a malformed project key without calling Jira', async () => {
-    const { getOpenSprints } = await import('../../src/services/jira');
-    await expect(getOpenSprints(cfg, 'FD OR 1=1')).rejects.toThrow(/invalid project key/);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('getSprintIssues asks the Agile endpoint (current members only), not JQL sprint history', async () => {
-    const { getSprintIssues } = await import('../../src/services/jira');
-    fetchMock.mockResolvedValue(
-      jsonResponse(200, {
-        issues: [{ key: 'FD-3', fields: { summary: 'c', status: { name: 'To Do', statusCategory: { key: 'new' } } } }],
-      }),
-    );
-    const issues = await getSprintIssues(cfg, 99);
-    expect(issues[0]!.key).toBe('FD-3');
-    const url = fetchMock.mock.calls[0]![0] as string;
-    expect(url).toContain('/rest/agile/1.0/sprint/99/issue');
-    expect(url).toContain(encodeURIComponent('statusCategory != Done'));
-    expect(url).not.toContain(encodeURIComponent('currentUser()'));
-  });
-
-  it('getSprintIssues narrows to the caller with onlyMine', async () => {
-    const { getSprintIssues } = await import('../../src/services/jira');
-    fetchMock.mockResolvedValue(jsonResponse(200, { issues: [] }));
-    await getSprintIssues(cfg, 99, true);
-    expect(fetchMock.mock.calls[0]![0] as string).toContain(
-      encodeURIComponent('assignee = currentUser() AND statusCategory != Done'),
-    );
-  });
-
   it('getMyOpenIssues queries currentUser open issues sorted by recency', async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(200, {

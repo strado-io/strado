@@ -28,8 +28,6 @@ function makeProvider(id: 'jira' | 'linear', overrides: Partial<import('../../sr
     id, label: id === 'jira' ? 'Jira' : 'Linear',
     configured: async () => true,
     getMyOpenIssues: async () => [],
-    getSprints: async () => [],
-    getSprintIssues: async () => [],
     getIssue: vi.fn(), getIssues: vi.fn(), getTransitions: async () => [], doTransition: vi.fn(),
     ...overrides,
   } as import('../../src/services/tickets/types').TicketProvider;
