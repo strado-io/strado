@@ -55,6 +55,11 @@ const defaultSchedule: NonNullable<ShellRunnerDeps['schedule']> = (fn, ms) => {
 const defaultMarker = (): string => `${RUN_MARKER_PREFIX}${randomBytes(4).toString('hex')}__`;
 
 const ECHO_PREFIX = '; echo ';
+/** A command `; echo …` cannot simply follow: one that ends in `&` or `;` (bash
+ * rejects `&;`), or one with a comment, which would swallow the echo. */
+const NEEDS_EVAL = /[;&]\s*$|(?:^|[\s;&|()])#/;
+const typedForm = (command: string): string =>
+  NEEDS_EVAL.test(command) ? `eval '${command.replaceAll("'", `'\\''`)}'` : command;
 /** How far back the echo guard looks. Comfortably more than ECHO_PREFIX, so a
  * line editor's wrap breaks inside it are still covered. */
 const PRE_WINDOW = 24;
@@ -180,7 +185,7 @@ export function createShellRunner(deps: ShellRunnerDeps): ShellRunner {
       });
       cap = schedule(() => finish(false), opts.timeoutMs);
       try {
-        terminal.write(key, `${command}${echoed}\r`);
+        terminal.write(key, `${typedForm(command)}${echoed}\r`);
       } catch (err) {
         log(`shell run: write failed for ${key}`, err);
         finish(false, new ShellRunError('NOT_RUNNING'));

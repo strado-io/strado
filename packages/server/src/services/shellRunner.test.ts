@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createEventBus, type BusEvent } from '../events/bus.js';
 import { RUN_MARKER_PREFIX, RUN_OUTPUT_MAX, RUN_TRUNCATED_MARKER } from './intercomSchema.js';
@@ -73,6 +74,13 @@ describe('shellRunner.run', () => {
     expect(subscribers()).toBe(0);
     expect(live(CAP)).toEqual([]);
     expect(events).toEqual([{ type: 'shell.run', data: { key: KEY, settled: true, durationMs: 1200, outputBytes: 8 } }]);
+  });
+
+  it.each(['true &', 'echo hi # note', "echo 'it''s' # it's", 'true;'])('bash still reaches the sentinel after `%s`', (command) => {
+    void runner.run(KEY, command, { timeoutMs: CAP });
+    const typed = writes[0]![1].replace(/\r$/, '');
+    expect(typed.endsWith(`; echo ${M}`)).toBe(true);
+    expect(execFileSync('/bin/bash', ['-c', typed], { encoding: 'utf8' })).toContain(M);
   });
 
   it('finds the sentinel when it is split across two chunks', async () => {
