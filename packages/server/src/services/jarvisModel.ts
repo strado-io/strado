@@ -163,6 +163,9 @@ export function createJarvisModel(deps: { create?: CreateFn; readKey?: () => Pro
 
   /** One Messages call with the box's timeout, cancel and error mapping. */
   async function call(key: string, params: Anthropic.MessageCreateParamsNonStreaming, signal?: AbortSignal): Promise<{ res: Anthropic.Message; ms: number }> {
+    // Cancelled while the key was being read: 'abort' has already fired and a
+    // listener added now never hears it, so the call would run to its timeout.
+    if (signal?.aborted) throw new AppError('UNAVAILABLE', 'cancelled', { reason: 'cancelled' });
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), timeoutMs);
     const onAbort = () => timeout.abort();
