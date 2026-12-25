@@ -30,6 +30,9 @@ describe('FeedbackDialog', () => {
     await waitFor(() => expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({ category: 'bug', message: 'it broke', includeDiagnostics: true, context: 'tasks' }),
     ));
+    // Sent: no second click while it says thanks.
+    await screen.findByText(/thanks/i);
+    expect(screen.getByRole('button', { name: /send/i })).toBeDisabled();
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 

@@ -766,7 +766,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
       .optional(),
     note: z.string().nullable().optional(),
     order: z.number().nullable().optional(),
-    ticketId: z.string().min(1).optional(),
+    ticketId: z.string().optional(), // '' = no ticket
     startCommand: z.string().nullable().optional(),
     previewUrl: z.string().nullable().optional(),
   });

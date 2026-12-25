@@ -24,7 +24,7 @@ export function AddWorktreesDialog({ focus, repos, worktrees, remoteWorktrees, o
       <div role="dialog" aria-label={`Add worktrees to ${focus.name}`} onMouseDown={(e) => e.stopPropagation()}
         className="flex w-full max-w-lg flex-col gap-3 rounded-xl border border-zinc-800 bg-zinc-950 p-4 shadow-2xl">
         <h2 className="text-sm font-medium text-zinc-100">Add worktrees to {focus.name}</h2>
-        <WorktreePicker repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees} selected={selected} autoFocus
+        <WorktreePicker repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees} selected={selected}
           onToggle={(pinId, on) => setSelected((prev) => { const next = new Set(prev); on ? next.add(pinId) : next.delete(pinId); return next; })} />
         <div className="flex items-center gap-2">
           <span className="flex-1" />

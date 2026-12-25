@@ -28,7 +28,7 @@ const LIGHTS_WIDTH = 72;
 export const TITLE_BAR_HEIGHT = 46;
 
 /** Lucide "panel-left". */
-function PanelIcon() {
+export function PanelIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect width="18" height="18" x="3" y="3" rx="2" />
@@ -37,7 +37,7 @@ function PanelIcon() {
   );
 }
 // Lucide "panel-left-close": the same panel, with an arrow pointing it shut.
-function PanelCloseIcon() {
+export function PanelCloseIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect width="18" height="18" x="3" y="3" rx="2" />

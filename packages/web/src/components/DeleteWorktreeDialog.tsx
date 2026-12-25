@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Worktree } from '../types';
-import { useJobSteps } from '../hooks/jobSteps';
+import { useJobDialog } from '../hooks/useJobDialog';
 import { JobSteps } from './JobSteps';
 
 export function DeleteWorktreeDialog({
@@ -17,32 +17,7 @@ export function DeleteWorktreeDialog({
 }) {
   const [force, setForce] = useState(false);
   const [deleteBranch, setDeleteBranch] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const progress = useJobSteps(jobId);
-  useEffect(() => {
-    if (progress.done) onDone?.();
-  }, [progress.done, onDone]);
-  useEffect(() => {
-    if (!progress.error) return;
-    // Starting the HTTP request succeeded, but the background job did not.
-    // JobSteps owns the failure text; restore both Retry and Cancel so a fast
-    // remote failure cannot leave this modal permanently on "Deleting…".
-    setBusy(false);
-  }, [progress.error]);
-
-  const confirm = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const { jobId: id } = await onConfirm({ force, deleteBranch });
-      setJobId(id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete');
-      setBusy(false);
-    }
-  };
+  const { busy, jobId, error, progress, confirm } = useJobDialog({ start: () => onConfirm({ force, deleteBranch }), onDone, failed: 'Failed to delete' });
 
   return (
     // z-50 like every other dialog: the hub's toolbar and panes are

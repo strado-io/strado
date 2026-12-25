@@ -51,41 +51,32 @@ class FakeEventSource {
   }
 }
 
+beforeEach(() => {
+  FakeEventSource.instances = [];
+  vi.stubGlobal('EventSource', FakeEventSource);
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+
 describe('subscribeJob', () => {
   it('stops listening once the job is over, so the browser does not reconnect and replay the end', () => {
-    vi.stubGlobal('EventSource', FakeEventSource);
-    try {
-      const handler = vi.fn();
-      subscribeJob('j1', handler);
-      const es = FakeEventSource.instances.at(-1)!;
-      es.emit('progress', { message: 'x' });
-      es.emitRaw('error', undefined as unknown as string); // the connection dropped: it reconnects
-      expect(es.closed).toBe(false);
-      es.emit('done', { result: 1 });
-      expect(es.closed).toBe(true);
-      expect(handler.mock.calls.map(([e]) => e.type)).toEqual(['progress', 'done']);
-    } finally {
-      vi.unstubAllGlobals();
-      FakeEventSource.instances = [];
-    }
+    const handler = vi.fn();
+    subscribeJob('j1', handler);
+    const es = FakeEventSource.instances.at(-1)!;
+    es.emit('progress', { message: 'x' });
+    es.emitRaw('error', undefined as unknown as string); // the connection dropped: it reconnects
+    expect(es.closed).toBe(false);
+    es.emit('done', { result: 1 });
+    expect(es.closed).toBe(true);
+    expect(handler.mock.calls.map(([e]) => e.type)).toEqual(['progress', 'done']);
   });
 });
 
 describe('subscribeIntercom', () => {
-  let real: typeof globalThis.EventSource;
   // The stream is shared per workspace: each test lets go of what it took.
   const unsubs: (() => void)[] = [];
   const sub = (ws: string, h: Parameters<typeof subscribeIntercom>[1]) => { const u = subscribeIntercom(ws, h); unsubs.push(u); return u; };
 
-  beforeEach(() => {
-    real = globalThis.EventSource;
-    FakeEventSource.instances = [];
-    (globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
-  });
-  afterEach(() => {
-    for (const u of unsubs.splice(0)) u();
-    (globalThis as unknown as { EventSource: unknown }).EventSource = real;
-  });
+  afterEach(() => { for (const u of unsubs.splice(0)) u(); });
 
   it('opens /events/intercom with the encoded workspace id and registers exactly these event types (an agent answering you is message.queued)', () => {
     sub('a b', vi.fn());
@@ -140,16 +131,6 @@ describe('subscribeIntercom', () => {
 });
 
 describe('subscribeUi', () => {
-  let real: typeof globalThis.EventSource;
-  beforeEach(() => {
-    real = globalThis.EventSource;
-    FakeEventSource.instances = [];
-    (globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
-  });
-  afterEach(() => {
-    (globalThis as unknown as { EventSource: unknown }).EventSource = real;
-  });
-
   it('opens /events/ui with workspace and client, forwards ui.command, drops malformed or id-less ones, closes on unsub', () => {
     const onCommand = vi.fn();
     const onReady = vi.fn();
@@ -169,16 +150,6 @@ describe('subscribeUi', () => {
 });
 
 describe('subscribeWorktrees (one shared stream)', () => {
-  let real: typeof globalThis.EventSource;
-  beforeEach(() => {
-    real = globalThis.EventSource;
-    FakeEventSource.instances = [];
-    (globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
-  });
-  afterEach(() => {
-    (globalThis as unknown as { EventSource: unknown }).EventSource = real;
-  });
-
   // Browsers allow 6 HTTP/1.1 connections per host; every EventSource holds
   // one for good, so three subscribers must not mean three streams.
   it('every subscriber shares one EventSource, each gets every event, and it closes after the last unsubscribe', () => {

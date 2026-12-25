@@ -11,7 +11,7 @@ describe('file tabs', () => {
     let s = run(
       { type: 'open', pane: 0, path: 'a', mode: 'permanent' },
       { type: 'open', pane: 0, path: 'b', mode: 'permanent' },
-      { type: 'activate', pane: 0, path: 'a' },
+      { type: 'open', pane: 0, path: 'a', mode: 'preview' },
       { type: 'open', pane: 0, path: 'c', mode: 'permanent' },
     );
     expect(paths(s)).toEqual(['a', 'c', 'b']);
@@ -24,14 +24,14 @@ describe('file tabs', () => {
     let s = run({ type: 'open', pane: 0, path: 'a', mode: 'permanent' }, { type: 'cursor', pane: 0, path: 'a', line: 30, col: 2 });
     expect(activeTab(s)!.go).toEqual({ line: 1, col: 1 }); // a cursor move doesn't re-ask the viewer
     s = run(...[{ type: 'open', pane: 0, path: 'a', mode: 'permanent' }, { type: 'cursor', pane: 0, path: 'a', line: 30, col: 2 },
-      { type: 'open', pane: 0, path: 'b', mode: 'permanent' }, { type: 'activate', pane: 0, path: 'a' }] as TabsAction[]);
+      { type: 'open', pane: 0, path: 'b', mode: 'permanent' }, { type: 'open', pane: 0, path: 'a', mode: 'preview' }] as TabsAction[]);
     expect(activeTab(s)!.go).toEqual({ line: 30, col: 2 });
   });
 
   it(`keeps ${TABS_CAP} tabs, closing the least recently used`, () => {
     let s = emptyTabs();
     for (let i = 0; i < TABS_CAP; i++) s = tabsReducer(s, { type: 'open', pane: 0, path: `f${i}`, mode: 'permanent' });
-    s = tabsReducer(s, { type: 'activate', pane: 0, path: 'f0' });
+    s = tabsReducer(s, { type: 'open', pane: 0, path: 'f0', mode: 'preview' });
     s = tabsReducer(s, { type: 'open', pane: 0, path: 'new', mode: 'permanent' });
     expect(s.panes[0]!.tabs).toHaveLength(TABS_CAP);
     expect(paths(s)).toContain('f0');

@@ -905,7 +905,6 @@ export function Dashboard(props: {
       onOpen={(w) => openInlineHub(w, typeof window !== 'undefined' && window.strado ? 'browser' : 'shell')}
       onStop={handleStop}
       onKillExternal={handleKillExternal}
-      placement="up"
     />
   );
 

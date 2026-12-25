@@ -3,9 +3,8 @@
 // The worktree itself is fine and stays usable throughout; only the container
 // is rebuilt. Named steps rather than a spinner: a first build on a runner
 // pulls a base image and installs four agent CLIs, which is minutes.
-import { useEffect, useState } from 'react';
 import type { RemoteWorktree } from '../api';
-import { useJobSteps } from '../hooks/jobSteps';
+import { useJobDialog } from '../hooks/useJobDialog';
 import { JobSteps } from './JobSteps';
 
 export function RebuildSandboxDialog({
@@ -19,28 +18,7 @@ export function RebuildSandboxDialog({
   onConfirm: () => Promise<{ jobId: string }>;
   onDone?: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const progress = useJobSteps(jobId);
-  useEffect(() => {
-    if (progress.done) onDone?.();
-  }, [progress.done, onDone]);
-  useEffect(() => {
-    if (progress.error) setBusy(false);
-  }, [progress.error]);
-
-  const confirm = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const { jobId: id } = await onConfirm();
-      setJobId(id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not start the rebuild');
-      setBusy(false);
-    }
-  };
+  const { busy, jobId, error, progress, confirm } = useJobDialog({ start: onConfirm, onDone, failed: 'Could not start the rebuild' });
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Rebuild sandbox">

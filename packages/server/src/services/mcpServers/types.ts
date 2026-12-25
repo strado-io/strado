@@ -1,5 +1,5 @@
 // Settings → Skills → MCP: one list of the MCP servers of every agent. The web
-// package mirrors these in src/apiMcp.ts (mcpTypesParity.test.ts).
+// package uses these types too (src/apiMcp.ts), so no imports here.
 //
 // Where each agent keeps them. Checked against Claude Code 2.1.355, Codex
 // 0.179.0, OpenCode 2.4.3 and Pi 1.1.0: their own `mcp add`/`mcp list` in a

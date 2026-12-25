@@ -19,9 +19,6 @@ const worktree = (over: Partial<Worktree> = {}): Worktree =>
 
 const chip = (over: Partial<SessionChip> & Pick<SessionChip, 'mode' | 'sessionId'>): SessionChip => ({
   path: '/r1/FD-1',
-  modeLabel: over.mode,
-  label: 'FD-1',
-  title: null,
   ...over,
 } as SessionChip);
 

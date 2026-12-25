@@ -33,7 +33,6 @@ export const emptyTabs = (): TabsState => ({ panes: [{ id: 0, tabs: [], active: 
 export type OpenMode = 'preview' | 'permanent';
 export type TabsAction =
   | { type: 'open'; pane: PaneIndex; path: string; line?: number; col?: number; mode: OpenMode }
-  | { type: 'activate'; pane: PaneIndex; path: string }
   | { type: 'pin'; pane: PaneIndex; path: string }
   | { type: 'close'; pane: PaneIndex; path: string }
   | { type: 'cursor'; pane: PaneIndex; path: string; line: number; col: number }
@@ -74,8 +73,7 @@ export function tabsReducer(s: TabsState, a: TabsAction): TabsState {
   switch (a.type) {
     case 'open': {
       // Opening into the side pane makes it (at most two).
-      const pane: PaneIndex = a.pane === 1 && s.panes.length < 2 ? 1 : (Math.min(a.pane, s.panes.length - 1) as PaneIndex);
-      const next = withPane({ ...s, clock, focus: pane }, pane, (p) => {
+      return withPane({ ...s, clock, focus: a.pane }, a.pane, (p) => {
         const line = a.line ?? 1;
         const col = a.col ?? 1;
         const have = p.tabs.find((t) => t.path === a.path);
@@ -102,14 +100,7 @@ export function tabsReducer(s: TabsState, a: TabsAction): TabsState {
         tabs.splice(at + 1, 0, tab);
         return capTabs({ tabs, active: a.path });
       });
-      return next;
     }
-    case 'activate':
-      return withPane({ ...s, clock, focus: a.pane }, a.pane, (p) => ({
-        // Shown again: back where its cursor was.
-        tabs: p.tabs.map((t) => (t.path === a.path ? { ...t, used: clock, go: p.active === a.path ? t.go : { line: t.line, col: t.col } } : t)),
-        active: p.tabs.some((t) => t.path === a.path) ? a.path : p.active,
-      }));
     case 'pin':
       return withPane(s, a.pane, (p) => ({ ...p, tabs: p.tabs.map((t) => (t.path === a.path ? { ...t, preview: false } : t)) }));
     case 'close': {

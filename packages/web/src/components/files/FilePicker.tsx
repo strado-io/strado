@@ -46,16 +46,17 @@ export function FilePicker({ load, onPick, onClose, cacheKey }: {
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Once per worktree: the hub passes a new `load` each time it renders.
   useEffect(() => {
     let alive = true;
     load().then(
-      (r) => { if (cacheKey) lastList.set(cacheKey, r); if (alive) setList(r); },
+      (r) => { if (cacheKey) lastList.set(cacheKey, r); if (alive) { setList(r); setFailed(false); } },
       // A cached list stays usable when the refresh fails.
       () => { if (alive && !(cacheKey && lastList.has(cacheKey))) setFailed(true); },
     );
     inputRef.current?.focus();
     return () => { alive = false; };
-  }, [load]);
+  }, [cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // "util:42" → the name to match, and the line to land on.
   const lineMatch = /^(.*?):(\d+)$/.exec(query.trim());
