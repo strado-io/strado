@@ -18,6 +18,11 @@ describe('resolveTarget', () => {
       .toBe('/wt/repo/.mcp.json');
   });
 
+  it('takes a worktree path holding $ patterns as it is', () => {
+    expect(resolveTarget({ file: '<worktree>/.mcp.json', path: [], format: 'json' }, { home: '/home/u', worktree: '/wt/a$$b$&' }))
+      .toBe('/wt/a$$b$&/.mcp.json');
+  });
+
   it('throws when <worktree> is used with no worktree in context', () => {
     expect(() =>
       resolveTarget({ file: '<worktree>/.mcp.json', path: [], format: 'json' }, { home: '/home/u' }),

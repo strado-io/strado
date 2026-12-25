@@ -2,12 +2,11 @@
 // and read/write a raw config file directly. Device-global (registered at
 // root, not under /api/w/:wsId) — an agent's config lives under its own
 // home or a worktree, never inside a Strado workspace.
-import fsp from 'node:fs/promises';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
 import { descriptors } from '../services/agentConfig/descriptors/claude.js';
-import { readSurfaces, writeSurface, writeFileGuarded, resolveWriteTarget } from '../services/agentConfig/engine.js';
+import { readSurfaces, readText, writeSurface, writeFileGuarded, resolveWriteTarget } from '../services/agentConfig/engine.js';
 import { dirDriver } from '../services/agentConfig/formats/dir.js';
 import { resolveAllowedFile, resolveTarget, allowedFiles, type ResolveCtx } from '../services/agentConfig/targets.js';
 import { readLaunchFlags, saveLaunchFlags } from '../services/launchFlags.js';
@@ -234,8 +233,11 @@ export async function registerAgentConfigRoutes(
       // A declared-but-not-yet-created config file (e.g. no .mcp.json in a
       // brand new project) reads as empty rather than 404 — the raw editor
       // opens on a blank file the user can fill in and save.
-      const text = await fsp.readFile(resolved, 'utf8').catch(() => '');
-      return { file, text };
+      // One that can't be read must not look empty: saving would replace it.
+      const text = await readText(resolved).catch((err: Error) => {
+        throw new AppError('VALIDATION', `could not read ${file}: ${err.message}`);
+      });
+      return { file, text: text ?? '' };
     },
   );
 

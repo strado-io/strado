@@ -41,7 +41,8 @@ export function resolveTarget(target: ScopeTarget, ctx: ResolveCtx): string {
   let file = target.file;
   if (file.startsWith('~/')) file = path.join(ctx.home, file.slice(2));
   if (file.includes('<worktree>')) {
-    file = file.replace('<worktree>', resolveWorktree(ctx));
+    // A function: in a replacement string, a `$&` or `$$` in the path is special.
+    file = file.replace('<worktree>', () => resolveWorktree(ctx));
   }
   return path.resolve(file);
 }
