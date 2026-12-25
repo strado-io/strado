@@ -45,6 +45,19 @@ describe('listMarkdownFiles', () => {
     expect(files[0]!.mtimeMs).toBeGreaterThan(0);
   });
 
+  it('still leaves out ignored files when the worktree has a submodule', async () => {
+    const sub = tmpWorktree();
+    const root = tmpWorktree();
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.email=x@y.z', '-c', 'user.name=x', '-c', 'protocol.file.allow=always', ...args], { cwd, stdio: 'pipe' });
+    write(sub, 'a.md');
+    git(sub, 'init', '-q'); git(sub, 'add', '.'); git(sub, 'commit', '-q', '-m', 'a');
+    git(root, 'init', '-q'); git(root, 'submodule', '--quiet', 'add', sub, 'lib');
+    write(root, '.gitignore', 'notes/\n');
+    write(root, 'notes/n.md');
+    write(root, 'r.md');
+    expect((await listMarkdownFiles(root)).files.map((f) => f.path)).toEqual(['lib/a.md', 'r.md']);
+  });
+
   it('ignores non-markdown files and matches extensions case-insensitively', async () => {
     const root = tmpWorktree();
     write(root, 'a.md');

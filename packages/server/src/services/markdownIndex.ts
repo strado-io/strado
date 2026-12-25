@@ -40,7 +40,7 @@ async function gitIgnoredPaths(
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn('git', ['check-ignore', '-z', '--stdin'], { cwd: worktreePath });
+      child = spawn('git', ['check-ignore', '-z', '--stdin'], { cwd: worktreePath, env: { ...process.env, LC_ALL: 'C' } });
     } catch (err) {
       debugLog?.log('kb', `git check-ignore failed to spawn for ${worktreePath}: ${(err as Error).message}`);
       resolve(new Set());
@@ -63,6 +63,13 @@ async function gitIgnoredPaths(
     });
     child.on('close', (code) => {
       if (code !== 0 && code !== 1) {
+        // One path in a submodule fails the whole run: ask again without that submodule's.
+        const submodule = /is in submodule '(.+)'/.exec(errOut)?.[1];
+        const rest = submodule ? relPaths.filter((p) => !p.startsWith(`${submodule}/`)) : relPaths;
+        if (rest.length < relPaths.length) {
+          resolve(gitIgnoredPaths(worktreePath, rest, debugLog));
+          return;
+        }
         const reason = errOut.trim().slice(0, 500) || '(no stderr)';
         debugLog?.log('kb', `git check-ignore exited ${code} for ${worktreePath}: ${reason}`);
         resolve(new Set());
