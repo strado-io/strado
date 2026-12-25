@@ -916,6 +916,9 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
       for (const turn of turns) {
         const existing = stmts.turnByIdentity.get(agentId, providerSessionId, turn.turnIndex) as { id: string; reply: string } | undefined;
         if (!existing) {
+          // Past retention: the sweep dropped it, and a re-read of the
+          // transcript must not bring it back as the agent's newest turn.
+          if (turn.endedAt < t - RETENTION_MS) continue;
           const id = newMessageId(t);
           stmts.insertTurn.run(
             id, scopeId, agentId, providerSessionId, turn.turnIndex,

@@ -610,6 +610,16 @@ describe('turns', () => {
     expect(store.listTurns('ws', B, { limit: 100 })).toHaveLength(1);
   });
 
+  it('a turn older than the retention window is not recorded again after the sweep dropped it', () => {
+    const old = turn({ prompt: 'last week' });
+    store.recordTurns('ws', A, 'conv1', [old]);
+    clock.now += RETENTION_MS + 1;
+    store.sweep();
+    const recent = turn({ turnIndex: 1, prompt: 'today' });
+    expect(store.recordTurns('ws', A, 'conv1', [old, recent]).inserted).toHaveLength(1);
+    expect(store.listTurns('ws', A, { limit: 5 }).map((t) => t.prompt)).toEqual(['today']);
+  });
+
   it('disabled store: turn methods throw UNAVAILABLE, sweep reports zeros', () => {
     const d = createDisabledIntercomStore('x');
     expect(() => d.recordTurns('ws', A, 'c', [])).toThrow(/unavailable/);
