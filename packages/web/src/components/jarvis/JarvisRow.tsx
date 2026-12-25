@@ -135,13 +135,9 @@ export function JarvisModelRow({ view, selected, onPick, onHover, onSettings, mo
           <div className="absolute inset-y-0 left-0 w-1/3 animate-pulse rounded-full bg-violet-400/70" />
         </div>
       )}
-      {view.kind !== 'unknown' && view.kind !== 'no_key' && (
-        <div className="mt-0.5 flex gap-2 pl-5 text-[10px] text-zinc-500">
-          {/* Jev and Haiku race on the server: no name until one has answered. */}
-          {view.kind !== 'thinking' && <span className="text-violet-300/80">{viaText(model, ms)}</span>}
-          {view.kind === 'thinking' && <span>esc to cancel</span>}
-        </div>
-      )}
+      {/* Jev and Haiku race on the server: no name until one has answered. */}
+      {view.kind === 'thinking' && <div className="mt-0.5 pl-5 text-[10px] text-zinc-500">esc to cancel</div>}
+      {view.kind !== 'thinking' && model && <div className="mt-0.5 pl-5 text-[10px] text-violet-300/80">{viaText(model, ms)}</div>}
     </div>
   );
 }

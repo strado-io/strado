@@ -223,6 +223,22 @@ describe('CommandPalette — natural language', () => {
     await waitFor(() => expect(s.server.run).toHaveBeenCalledTimes(1));
   });
 
+  it('"via Haiku" only under what a model said: not on the paste check, nor on text that was not sent', async () => {
+    const s = setup();
+    s.type('use token=abc123 for the deploy');
+    s.key('Enter');
+    expect(screen.getByTestId('jarvis-model-row')).not.toHaveTextContent(/via/);
+    fireEvent.paste(s.input);
+    s.type('put the dev server under claude');
+    s.key('Enter');
+    expect(screen.getByTestId('jarvis-model-row')).toHaveTextContent(/send pasted text to haiku/i);
+    expect(screen.getByTestId('jarvis-model-row')).not.toHaveTextContent(/via/);
+    s.toPlan.mockReturnValueOnce(plan([], { source: 'model', summary: 'No tab "x"', executable: false }));
+    s.key('Enter');
+    await answer(s.asks[0]!, { kind: 'plan', steps: [], model: 'typesafe/jev-1.14', ms: 400 });
+    expect(screen.getByTestId('jarvis-model-row')).toHaveTextContent('via Jev · 0.4 s');
+  });
+
   it('a shell found busy at arrival is never closed on its own: the plan waits for a confirm', async () => {
     const s = setup();
     s.jarvis.isBusy = vi.fn().mockResolvedValue(true);
