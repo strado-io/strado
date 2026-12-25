@@ -25,36 +25,8 @@ describe('proxyTarget', () => {
     });
   });
 
-  it('ignores an empty value rather than resolving to port 0', () => {
-    expect(proxyTarget({ STRADO_SERVER_PORT: '' })).toEqual({
-      http: 'http://127.0.0.1:7777',
-      ws: 'ws://127.0.0.1:7777',
-    });
-  });
-
-  it('ignores a non-numeric value', () => {
-    expect(proxyTarget({ STRADO_SERVER_PORT: 'abc' })).toEqual({
-      http: 'http://127.0.0.1:7777',
-      ws: 'ws://127.0.0.1:7777',
-    });
-  });
-
-  it('rejects port 0 and falls back to 7777', () => {
-    expect(proxyTarget({ STRADO_SERVER_PORT: '0' })).toEqual({
-      http: 'http://127.0.0.1:7777',
-      ws: 'ws://127.0.0.1:7777',
-    });
-  });
-
-  it('rejects negative ports and falls back to 7777', () => {
-    expect(proxyTarget({ STRADO_SERVER_PORT: '-1' })).toEqual({
-      http: 'http://127.0.0.1:7777',
-      ws: 'ws://127.0.0.1:7777',
-    });
-  });
-
-  it('rejects non-integer ports and falls back to 7777', () => {
-    expect(proxyTarget({ STRADO_SERVER_PORT: '7877.5' })).toEqual({
+  it.each(['', 'abc', '0', '-1', '7877.5'])('falls back to 7777 for %j', (port) => {
+    expect(proxyTarget({ STRADO_SERVER_PORT: port })).toEqual({
       http: 'http://127.0.0.1:7777',
       ws: 'ws://127.0.0.1:7777',
     });

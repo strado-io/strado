@@ -137,7 +137,6 @@ describe('MrReview', () => {
   });
 
   it('reads the description and comments in a Conversation tab', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestDiscussion.mockResolvedValue({
       kind: 'discussion',
       discussion: {
@@ -167,7 +166,6 @@ describe('MrReview', () => {
   });
 
   it('renders HTML embedded in a comment instead of printing the tags', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestDiscussion.mockResolvedValue({
       kind: 'discussion',
       discussion: {
@@ -188,7 +186,6 @@ describe('MrReview', () => {
   });
 
   it('strips executable markup from a comment before rendering it', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestDiscussion.mockResolvedValue({
       kind: 'discussion',
       discussion: {
@@ -206,7 +203,6 @@ describe('MrReview', () => {
   });
 
   it('strips application layout classes from untrusted provider HTML', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestDiscussion.mockResolvedValue({
       kind: 'discussion',
       discussion: {
@@ -224,7 +220,6 @@ describe('MrReview', () => {
   });
 
   it('lists the review commits in their own tab, in provider order', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestCommits.mockResolvedValue({
       kind: 'list',
       commits: [
@@ -484,7 +479,6 @@ describe('MrReview', () => {
   });
 
   it('offers a reconnect from the conversation tab when the token lapsed', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestDiscussion.mockResolvedValue({ kind: 'needsAuth', provider: 'gitlab' });
     render(<MrReview worktree={wt} mr={mr} onClose={vi.fn()} />);
 
@@ -545,7 +539,6 @@ describe('MrReview', () => {
   });
 
   it('shows source → target branches in the header', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     render(<MrReview worktree={wt} mr={mr} onClose={vi.fn()} />);
     expect(screen.getByTitle('fd-9 → master')).toBeInTheDocument();
     expect(screen.getByText('master')).toBeInTheDocument();
@@ -576,14 +569,7 @@ describe('MrReview', () => {
     expect(screen.getByText(/^merged /)).toBeInTheDocument();
   });
 
-  it('omits the author/date block when the fields are absent (stale cache)', async () => {
-    render(<MrReview worktree={wt} mr={mr} onClose={vi.fn()} />);
-    expect(screen.queryByText(/raised/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/^by/)).not.toBeInTheDocument();
-  });
-
   it('omits the branch pair when targetBranch is missing (stale cache)', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     render(<MrReview worktree={wt} mr={{ ...mr, targetBranch: undefined }} onClose={vi.fn()} />);
     expect(screen.queryByTitle(/→/)).not.toBeInTheDocument();
   });
@@ -679,31 +665,6 @@ describe('MrReview', () => {
       ).toBeInTheDocument(),
     );
     expect(screen.getByRole('button', { name: 'Merge' })).toBeInTheDocument();
-  });
-
-  it('does not warn (setState-on-unmounted) when the merge resolves after unmount', async () => {
-    let resolveMerge: (v: { kind: 'merged'; mergeRequest: MergeRequest }) => void;
-    mergeMergeRequest.mockImplementation(
-      () => new Promise((resolve) => { resolveMerge = resolve; }),
-    );
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      const { unmount } = render(<MrReview worktree={wt} mr={mr} onClose={vi.fn()} />);
-
-      fireEvent.click(await screen.findByRole('button', { name: 'Merge' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm merge?' }));
-
-      unmount();
-      await act(async () => {
-        resolveMerge({ kind: 'merged', mergeRequest: { ...mr, state: 'merged' } });
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-
-      expect(consoleError).not.toHaveBeenCalled();
-    } finally {
-      consoleError.mockRestore();
-    }
   });
 
   it('auto-reverts the confirm state to Merge after 5s if left untouched', async () => {

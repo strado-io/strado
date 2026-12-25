@@ -3,7 +3,7 @@ import { placeLeaf, readPaneLayouts } from '../hooks/paneLayout';
 import { rememberActiveTab } from '../hooks/tabOrder';
 import { readClosedAgents, rememberClosedAgent } from '../hooks/agentTabs';
 import { readBrowserTabIds, readBrowserTabs, readBrowserUrls, rememberBrowserTab } from '../hooks/browserTabs';
-import { applyStoredBrowserOpen, applyStoredPlace, hubKeyOf, nextTabId, parseUiCommand } from './uiCommands';
+import { applyStoredBrowserOpen, applyStoredPlace, nextTabId, parseUiCommand } from './uiCommands';
 
 const ref = (mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi', sessionId: string, worktreePath = '/w/a') => ({ worktreePath, mode, sessionId });
 
@@ -30,11 +30,6 @@ describe('placeLeaf', () => {
 
 describe('uiCommands', () => {
   beforeEach(() => localStorage.clear());
-
-  it('hubKeyOf: a TabRef as the hub tab key', () => {
-    expect(hubKeyOf(ref('claude', '1'))).toBe('claude:1');
-    expect(hubKeyOf(ref('shell', '3'))).toBe('shell:3');
-  });
 
   it('parseUiCommand validates place and browser.open, and names the target worktree', () => {
     expect(parseUiCommand({ id: 'C', op: 'place', args: { tab: ref('shell', '2'), split: 'right', anchor: ref('claude', '1'), focus: false } })).toEqual({
