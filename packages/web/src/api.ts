@@ -866,15 +866,6 @@ export const api = {
     launchFlags: (host?: string) => request<{ flags: LaunchFlags }>(`/api/agent-config/launch-flags${host && host !== 'local' ? `?host=${encodeURIComponent(host)}` : ''}`),
     setLaunchFlags: (agent: AgentMode, flags: string, host?: string) =>
       request<{ flags: LaunchFlags }>(`/api/agent-config/launch-flags/${agent}${host && host !== 'local' ? `?host=${encodeURIComponent(host)}` : ''}`, { method: 'PUT', body: JSON.stringify({ flags }) }),
-    // Removes one skill directory at the given scope (moved into
-    // `.backups` server-side, never destroyed — see dirDriver.remove).
-    // Directory surfaces have no JSON key to PATCH, so this is a dedicated
-    // route rather than `patch` with `surfaceId: 'skills'`.
-    removeSkill: (agent: string, name: string, opts: AgentReadOpts) =>
-      request<{ agent: string; scope: AgentScope; surfaces: SurfaceValue[] }>(
-        `/api/agent-config/${encodeURIComponent(agent)}/skills/${encodeURIComponent(name)}?${agentQuery(opts)}`,
-        { method: 'DELETE' },
-      ),
   },
   // The model API key runs on runners. The GET only ever discloses presence and
   // the last four — the server never returns the key itself.

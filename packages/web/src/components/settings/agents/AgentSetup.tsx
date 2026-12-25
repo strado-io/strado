@@ -175,22 +175,6 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
     [active, scope, worktree, host],
   );
 
-  // `skill-list`'s own removal path: a directory surface has no JSON key for
-  // `commit`'s PATCH to target, so this goes through the dedicated skills
-  // route instead, then reloads surfaces the same way `commit` does.
-  const removeSkill = useCallback(
-    async (name: string) => {
-      setSaveError(null);
-      try {
-        const res = await api.agentConfig.removeSkill(active, name, { scope, worktree, host });
-        setState({ status: 'ready', surfaces: res.surfaces });
-      } catch (err) {
-        setSaveError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [active, scope, worktree, host],
-  );
-
   // Scalar surfaces (enum, toggle, kv, permissions, markdown, raw) stage an
   // edit locally; nothing is sent until the group's Save button flushes it.
   const stage = useCallback((surfaceId: string, value: unknown) => {
@@ -342,7 +326,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
                     {GROUP_HELP[group] && <p className="text-xs text-zinc-500">{GROUP_HELP[group]}</p>}
                     <div className="flex min-w-0 flex-col gap-5">
                       {groupSurfaces.map((surface) => {
-                        const Widget = widgetFor(surface.kind);
+                        const Widget = surface.error ? undefined : widgetFor(surface.kind);
                         return (
                           <div key={surface.id} data-testid={`surface-${surface.id}`} className="flex min-w-0 flex-col gap-2">
                             {(groupSurfaces.length > 1 || surface.label !== group) && <span className="text-xs text-zinc-400">{surface.label}</span>}
@@ -443,12 +427,11 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
                                 )}
                               </div>
                             )}
-                            {!surface.error && (
+                            {Widget && (
                               <Widget
                                 surface={surface}
                                 onChange={(value) => commit(surface.id, value)}
                                 onStage={(value) => stage(surface.id, value)}
-                                onRemoveSkill={removeSkill}
                               />
                             )}
                           </div>
