@@ -380,6 +380,10 @@ export class PtydServer {
         if (other !== conn && other.pausedSessions.has(id)) { heldElsewhere = true; break; }
       }
       if (heldElsewhere) continue;
+      // Frozen for a handoff: a client draining or dropping now must not
+      // restart our reads, they would take output from the successor. If the
+      // handoff fails, its resumeAll lifts the freeze.
+      if (this.upgradeInFlight) continue;
       const s = this.store.get(id) as LiveSession | undefined;
       if (s && !s.exited) s.pty.resume();
     }
