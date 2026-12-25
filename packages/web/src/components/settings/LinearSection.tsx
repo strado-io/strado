@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { publishTickets } from '../../hooks/tickets';
 import { ConnectionStatus, TestConnection } from './IntegrationStatus';
+import { LoadFailed } from './LoadFailed';
 
 // OAuth runs through api.strado.io (the broker holds the client secret); the
 // token this exchanges for lands in ~/.strado/linear.json on this machine
@@ -16,24 +17,26 @@ function refreshConfiguredProviders(): void {
 export function LinearSection() {
   const [connected, setConnected] = useState<boolean | null>(null);
   const [workspace, setWorkspace] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoadFailed(false);
     api.tickets.linearConfig()
       .then((c) => {
         setConnected(c.connected);
         setWorkspace(c.workspaceName);
       })
-      .catch(() => {
-        setConnected(false);
-        setError('Could not load the Linear connection.');
-      });
+      .catch(() => setLoadFailed(true));
+  }, []);
+  useEffect(() => {
+    load();
     return () => {
       if (timer.current) clearInterval(timer.current);
     };
-  }, []);
+  }, [load]);
 
   const connect = async () => {
     setError(null);
@@ -81,6 +84,8 @@ export function LinearSection() {
       setError(err instanceof Error ? err.message : 'Failed to disconnect Linear');
     }
   };
+
+  if (loadFailed) return <div className="max-w-xl"><LoadFailed what="the Linear connection" onRetry={load} /></div>;
 
   return (
     <div className="max-w-xl space-y-5">

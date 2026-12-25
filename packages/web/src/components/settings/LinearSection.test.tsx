@@ -91,11 +91,13 @@ describe('LinearSection', () => {
     expect(readTickets().configured).toEqual([]);
   });
 
-  it('a failed load says so and still offers Connect', async () => {
-    vi.spyOn(api.api.tickets, 'linearConfig').mockRejectedValue(new Error('down'));
+  it('a failed load is not taken for "not connected", and Retry reads it again', async () => {
+    vi.spyOn(api.api.tickets, 'linearConfig').mockRejectedValueOnce(new Error('down')).mockResolvedValue({ connected: true, workspaceName: 'Acme' });
     render(<LinearSection />);
-    expect(await screen.findByText('Could not load the Linear connection.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /connect linear/i })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load the Linear connection.');
+    expect(screen.queryByRole('button', { name: /connect linear/i })).toBeNull();
+    act(() => screen.getByRole('button', { name: 'Retry' }).click());
+    expect(await screen.findByText('Acme')).toBeInTheDocument();
   });
 
   it('a failed Disconnect says why and stays connected', async () => {
