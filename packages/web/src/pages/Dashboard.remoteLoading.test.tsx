@@ -41,7 +41,6 @@ vi.mock('./TerminalView', () => ({ TerminalView: () => <div data-testid="inline-
 
 import { api } from '../api';
 import { Dashboard } from './Dashboard';
-import { openSidebarIfHome, showSidebarOnHome } from './dashboardTestHome';
 
 const noop = vi.fn();
 function dashboard(remoteRefreshKey = 0) {
@@ -59,7 +58,6 @@ function renderDashboard(remoteRefreshKey = 0) {
   const view = render(
     dashboard(remoteRefreshKey),
   );
-  showSidebarOnHome();
   return view;
 }
 
@@ -99,7 +97,6 @@ describe('Dashboard runner loading state', () => {
       />,
     );
     await act(async () => {}); // ws-b local load lands; its remote fetch hangs
-    openSidebarIfHome(); // home hides it again in the new workspace
 
     expect(screen.getByText('Checking runners…')).toBeInTheDocument();
   });

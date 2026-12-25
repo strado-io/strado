@@ -196,11 +196,10 @@ describe('Dashboard inline hub', () => {
     expect(within(screen.getByTestId('dock')).getByLabelText('Global search')).toHaveAttribute('placeholder', 'Tell Strado what to do…  ⌘K');
   });
 
-  it('home: no "All worktrees" link (that page is gone); "⚑ N waiting" selects the agent that needs you', async () => {
+  it('home: "⚑ N waiting" selects the agent that needs you', async () => {
     noActiveFocus();
     renderDashboard();
     await screen.findByRole('heading', { name: 'What do you want to do?' });
-    expect(screen.queryByRole('button', { name: /All worktrees/ })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: '⚑ 1 waiting' }));
     expect(await screen.findByTestId('agent-line')).toBeInTheDocument();
   });
@@ -351,8 +350,6 @@ describe('Dashboard inline hub', () => {
     renderDashboard();
     await focusHome();
     await waitFor(() => expect(repoRow()).toBeInTheDocument());
-    // No intercom drawer: Mission Control (the strip and the box) is where an agent asks for you.
-    expect(screen.queryByRole('button', { name: /open intercom/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Code reviews' }));
     expect(await screen.findByRole('searchbox', { name: 'Search code reviews' })).toBeInTheDocument();

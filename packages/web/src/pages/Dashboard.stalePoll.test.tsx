@@ -72,7 +72,6 @@ vi.mock('./TerminalView', () => ({ TerminalView: () => <div data-testid="inline-
 
 import { Dashboard } from './Dashboard';
 import { __resetFocuses } from '../hooks/useFocuses';
-import { openSidebarIfHome, showSidebarOnHome } from './dashboardTestHome';
 
 const noop = vi.fn();
 function renderDashboard() {
@@ -84,7 +83,6 @@ function renderDashboard() {
       update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
     />,
   );
-  showSidebarOnHome();
   return view;
 }
 
@@ -127,7 +125,6 @@ describe('Dashboard poll vs workspace switch', () => {
       />,
     );
     await act(async () => {}); // ws-b's own load lands
-    openSidebarIfHome(); // home hides it again in the new workspace
     expect(within(workingOn()).getByText('B-1')).toBeInTheDocument();
 
     // Old workspace's poll finally answers — it must be dropped, not painted.

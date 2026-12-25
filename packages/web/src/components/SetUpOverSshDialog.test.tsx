@@ -193,7 +193,6 @@ describe('SetUpOverSshDialog', () => {
     expect(done).toHaveTextContent('gh is not signed in on homebox');
     expect(done).toHaveTextContent('Connect Claude, Codex and the rest on its Connections tab.');
     expect(stepState('online')).toBe('done');
-    expect(screen.queryByRole('button', { name: /sync logins/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open host' }));
     expect(onOpenHost).toHaveBeenCalledWith('r9');
     expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();

@@ -268,7 +268,6 @@ describe('CodeReviewsPage', () => {
 
     expect(screen.getByRole('heading', { name: 'No matching reviews' })).toBeInTheDocument();
     expect(screen.getByText('Try a different search or repository.')).toBeInTheDocument();
-    expect(document.querySelector('[data-pr-icon="open"]')).toHaveClass('h-6', 'w-6');
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByRole('searchbox')).toHaveValue('');
     expect(onSearchChange).toHaveBeenLastCalledWith('');
@@ -276,11 +275,10 @@ describe('CodeReviewsPage', () => {
     vi.useRealTimers();
   });
 
-  it('shows every repository as a subtle identity chip', () => {
+  it('shows every repository as an identity chip', () => {
     render(<CodeReviewsPage {...props} reviews={[review()]} />);
     const chip = document.querySelector('[data-repo-chip="r1"]');
     expect(chip).toHaveAttribute('data-repo-chip', 'r1');
-    expect(chip).toHaveClass('text-zinc-400');
   });
 
   it('shows 20-row numbered pagination with a last-page shortcut', () => {

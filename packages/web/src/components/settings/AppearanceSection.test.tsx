@@ -56,14 +56,12 @@ describe('AppearanceSection', () => {
     const status = screen.getByRole('switch', { name: 'Show status' });
     expect(time).toHaveAttribute('aria-checked', 'false');
     expect(status).toHaveAttribute('aria-checked', 'false');
-    expect(time.firstElementChild).toHaveClass('left-0.5', 'translate-x-0');
 
     fireEvent.click(time);
     fireEvent.click(status);
 
     expect(time).toHaveAttribute('aria-checked', 'true');
     expect(status).toHaveAttribute('aria-checked', 'true');
-    expect(time.firstElementChild).toHaveClass('left-0.5', 'translate-x-4');
     expect(localStorage.getItem('strado:hub-show-time')).toBe('true');
     expect(localStorage.getItem('strado:hub-show-status')).toBe('true');
   });

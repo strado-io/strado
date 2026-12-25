@@ -42,7 +42,6 @@ import { Dashboard } from './Dashboard';
 
 (globalThis as unknown as { EventSource: unknown }).EventSource = class { addEventListener() {} removeEventListener() {} close() {} };
 import { __resetFocuses } from '../hooks/useFocuses';
-import { showSidebarOnHome } from './dashboardTestHome';
 
 const noop = vi.fn();
 /** The Focus was left on this worktree (stored per Focus, across launches). */
@@ -52,7 +51,6 @@ function renderDashboard() {
     <Dashboard onNewWorktree={noop} onMenu={noop} onOpenDiff={noop} onCloseOverlays={noop} onDeleteWorktree={noop}
       update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }} />,
   );
-  showSidebarOnHome();
 }
 
 describe('Dashboard: a Focus with nothing open', () => {

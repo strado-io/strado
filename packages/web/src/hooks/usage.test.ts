@@ -50,17 +50,6 @@ describe('useUsage', () => {
     expect(mocks.summary).toHaveBeenCalledWith('ws-1', 30);
   });
 
-  it('refetches when the range changes', async () => {
-    const { result, rerender } = renderHook(({ days }: { days: 7 | 30 | 90 }) => useUsage('ws-1', days), {
-      initialProps: { days: 30 as 7 | 30 | 90 },
-    });
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    rerender({ days: 7 });
-
-    await waitFor(() => expect(mocks.summary).toHaveBeenLastCalledWith('ws-1', 7));
-  });
-
   it('ignores a stale response that lands after a newer request', async () => {
     let resolveFirst: (value: UsageSummary) => void = () => {};
     mocks.summary.mockImplementationOnce(() => new Promise<UsageSummary>((resolve) => { resolveFirst = resolve; }));

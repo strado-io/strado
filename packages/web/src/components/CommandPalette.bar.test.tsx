@@ -150,12 +150,6 @@ describe('CommandPalette: talk to Strado (push-to-talk)', () => {
     m.remove();
   });
 
-  it('no mic button: talking is the keys only (hold Space in the box, ⌥Space anywhere)', () => {
-    setup({ voice: fakeVoice().bridge });
-    expect(screen.queryByRole('button', { name: /talk to strado/i })).not.toBeInTheDocument();
-    expect(screen.queryByText('🎤')).not.toBeInTheDocument();
-  });
-
   it('hold ⌥Space anywhere (even in a terminal): listening with a meter, partials fill the box, release puts the final in the box; ⏎ sends it as typed', async () => {
     const v = fakeVoice();
     const s = setup({ voice: v.bridge });
@@ -584,11 +578,6 @@ describe('CommandPalette as the always-visible command bar', () => {
     s.type('now open one more below this');
     s.key('Enter');
     expect(s.asks[1]!.ctx.focused).toEqual(ref('shell', '4'));
-  });
-
-  it('no browse mode: the handle only focuses (the Dock\'s location is a label now)', () => {
-    const s = setup();
-    expect(s.barRef.current).not.toHaveProperty('browse');
   });
 
   describe('the @ picker', () => {

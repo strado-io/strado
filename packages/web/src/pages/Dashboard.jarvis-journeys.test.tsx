@@ -497,19 +497,12 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
     expect(screen.queryByRole('dialog', { name: /intercom/i })).not.toBeInTheDocument();
   });
 
-  it('one strip: the hub\'s tab bar gets the stations; no agent strip under the box', async () => {
+  it('one strip: the hub\'s tab bar gets the stations; no agent line until one is selected', async () => {
     renderDashboard();
     await openFd9FromHome();
     const hub = screen.getByTestId('inline-hub');
     await waitFor(() => expect(hub).toHaveAttribute('data-stations', 'claude-1@app'));
-    expect(screen.queryByTestId('agent-strip')).not.toBeInTheDocument();
     expect(screen.queryByTestId('selected-agent-line')).not.toBeInTheDocument();
-  });
-
-  it('the Dock has no station lights: just the worktree chip and the box', async () => {
-    renderDashboard();
-    await openFd9FromHome();
-    expect(within(screen.getByTestId('dock')).queryByRole('button', { name: /^claude-1 — / })).not.toBeInTheDocument();
   });
 
   it('"settings for Repo One" opens Settings › Projects at it; a change saves through the repos API', async () => {

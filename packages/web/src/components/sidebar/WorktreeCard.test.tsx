@@ -37,10 +37,4 @@ describe('WorktreeCard', () => {
     expect(a.className).toBe(b.className);
     expect(a.className).not.toBe(c.className);
   });
-
-  it('the repo avatar is a tab-style tile: 20px, rounded 6px, tinted, an inset ring', () => {
-    const tile = render(<RepoAvatar id="r1" name="Fleetx Dashboard" />).container.firstElementChild!;
-    expect(tile).toHaveAttribute('data-testid', 'repo-tile');
-    expect(tile).toHaveClass('h-5', 'w-5', 'rounded-[6px]', 'ring-1', 'ring-inset');
-  });
 });

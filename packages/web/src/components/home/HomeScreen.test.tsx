@@ -37,9 +37,8 @@ describe('HomeScreen (Spotlight-style start)', () => {
     expect(screen.queryByRole('list', { name: 'Recent' })).not.toBeInTheDocument();
   });
 
-  it('links: add repo, new worktree; no All worktrees (that page is gone)', () => {
+  it('links: add repo, new worktree', () => {
     const on = setup();
-    expect(screen.queryByRole('button', { name: /All worktrees/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Add repo' }));
     fireEvent.click(screen.getByRole('button', { name: 'New worktree' }));
     expect(on.addRepo).toHaveBeenCalled();

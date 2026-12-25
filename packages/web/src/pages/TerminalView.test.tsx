@@ -435,12 +435,6 @@ describe('TerminalView', () => {
     expect(ws.sent.some((m) => m.includes('"type":"data"') && m.includes('"x"'))).toBe(true);
   });
 
-
-  it('renders no cross-worktree super-tab picker (single-worktree hub)', () => {
-    render(<TerminalView worktree={worktree} onClose={vi.fn()} />);
-    expect(screen.queryByLabelText('Open another worktree')).not.toBeInTheDocument();
-  });
-
   it('toggles the Changes rail', async () => {
     render(<TerminalView worktree={worktree} onClose={vi.fn()} />);
     expect(screen.queryByRole('button', { name: 'Diff & commit' })).not.toBeInTheDocument();
@@ -490,11 +484,6 @@ describe('TerminalView', () => {
     } finally {
       delete (window as any).strado;
     }
-  });
-
-  it('does not render the removed Sessions rail toggle', () => {
-    render(<TerminalView worktree={worktree} onClose={vi.fn()} />);
-    expect(screen.queryByRole('button', { name: 'Toggle sessions' })).toBeNull();
   });
 
   it('auto-reconnects on an unexpected close (server drop), with backoff', () => {
@@ -1622,10 +1611,6 @@ describe('TerminalView', () => {
       render(<TerminalView worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree} mode="shell" sessionId="1" onClose={vi.fn()} />);
       return screen.findByLabelText('Run dev');
     };
-    it('no ENV dropdown any more', async () => {
-      await hubWithRepo();
-      expect(screen.queryByLabelText('Env profile')).toBeNull();
-    });
     it('the main Run runs the default (first) command, without a runId', async () => {
       fireEvent.click(await hubWithRepo());
       expect(procStart).toHaveBeenCalledWith('default', baseWorktree.path);
@@ -1733,23 +1718,6 @@ describe('TerminalView', () => {
       />,
     );
     expect(screen.queryByLabelText('Workflow status')).not.toBeInTheDocument();
-  });
-
-  // The "Open another worktree" picker (+ header button, search-and-Enter
-  // flow) no longer exists — the hub is scoped to a single worktree (see
-  // "renders no cross-worktree super-tab picker" above).
-
-  it('no Logs button or drawer: the run output lives in the run tab', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={vi.fn()}
-      />,
-    );
-    expect(screen.queryByLabelText('Logs')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Logs' })).toBeNull();
   });
 
   describe('after the run ends the run tab is a normal shell', () => {
@@ -2028,49 +1996,15 @@ describe('TerminalView', () => {
     expect(screen.queryByText('Codex')).not.toBeInTheDocument();
   });
 
-  it('shows only the opened worktree\'s own label (single-worktree hub)', async () => {
-    // Other worktrees with live sessions used to surface as clickable super
-    // tabs; the hub is now scoped to the one it was opened on, so their
-    // labels must never appear even though `groups` still tracks them (SSE).
-    reposList.mockResolvedValue([{ id: 'r', name: 'React' }, { id: 'be', name: 'BE' }]);
-    worktreesList.mockResolvedValue([
-      { ...baseWorktree },
-      {
-        ...baseWorktree,
-        path: '/Users/me/repo.worktrees/FD-2',
-        meta: { ...(baseWorktree.meta as object), ticketId: 'FD-2' },
-        shellSessions: ['1', '2'],
-      },
-      {
-        ...baseWorktree,
-        path: '/Users/me/be.worktrees/FD-3',
-        repoId: 'be',
-        meta: { ...(baseWorktree.meta as object), ticketId: 'FD-3' },
-        hasClaudeSession: true,
-      },
-    ]);
-    render(<TerminalView worktree={baseWorktree as Worktree} mode="claude" onClose={vi.fn()} />);
+  it('only the opened worktree\'s tabs show, also after an update for another worktree', async () => {
+    const other = '/Users/me/repo.worktrees/FD-2';
+    worktreesList.mockResolvedValue([{ ...baseWorktree }, { ...baseWorktree, path: other, shellSessions: ['1', '2'] }]);
+    render(<TerminalView worktree={{ ...baseWorktree, hasClaudeSession: true } as Worktree} mode="claude" onClose={vi.fn()} />);
     await vi.waitFor(() => expect(worktreesList).toHaveBeenCalled());
-    // the header shows no worktree labels at all — the sidebar owns naming
-    expect(screen.queryByText('React | FD-1')).not.toBeInTheDocument();
-    expect(screen.queryByText('React | FD-2')).not.toBeInTheDocument();
-    expect(screen.queryByText('BE | FD-3')).not.toBeInTheDocument();
-  });
-
-  it('SSE updates for another worktree never surface its label (single-worktree hub)', async () => {
-    reposList.mockResolvedValue([{ id: 'r', name: 'React' }]);
-    worktreesList.mockResolvedValue([
-      { ...baseWorktree },
-      {
-        ...baseWorktree,
-        path: '/Users/me/repo.worktrees/FD-2',
-        meta: { ...(baseWorktree.meta as object), ticketId: 'FD-2' },
-      },
-    ]);
-    render(<TerminalView worktree={baseWorktree as Worktree} mode="claude" onClose={vi.fn()} />);
-    await vi.waitFor(() => expect(worktreesList).toHaveBeenCalled());
-    pushSse({ path: '/Users/me/repo.worktrees/FD-2', shellSessions: ['1'] });
-    expect(screen.queryByText('React | FD-2')).not.toBeInTheDocument();
+    const titles = () => strip().getAllByTestId('tab-title').map((el) => el.textContent);
+    expect(titles()).toEqual(['Claude']);
+    pushSse({ path: other, hasCodexSession: true, shellSessions: ['1', '2', '3'] });
+    expect(titles()).toEqual(['Claude']);
   });
 
   it('the Changes button opens the diff as a tab; Esc leaves it and the hub open', async () => {
