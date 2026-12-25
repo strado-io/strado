@@ -15,6 +15,7 @@ import fsp from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import type { Socket } from 'node:net';
+import { RUN_TIMEOUT_MAX_MS } from '../intercomSchema.js';
 
 /** Method + path pairs a sandboxed hook may reach. Every entry answers behind
  * its own bearer token, never the socket's own authority — a hook reports, or
@@ -113,6 +114,8 @@ function withUmask(mask: number): number | undefined {
  */
 /** How long a held permission request may sit idle (just over Claude's 600s hook timeout). */
 const PERMISSION_HOLD_MS = 610_000;
+/** The longest a shell command may run before its route answers, plus a margin. */
+const SHELL_RUN_HOLD_MS = RUN_TIMEOUT_MAX_MS + 10_000;
 
 export async function startHookSocket(opts: {
   socketPath: string;
@@ -135,8 +138,10 @@ export async function startHookSocket(opts: {
     }
     // A permission request is held open while the agent's own dialog waits
     // for the person (up to Claude's 600s hook limit): it may sit idle longer
-    // than any other hook post, so only it gets the long deadline.
+    // than any other hook post. A shell command answers only once it settles
+    // or hits its own cap.
     if (req.url === '/api/intercom/hook/permission') req.socket.setTimeout(PERMISSION_HOLD_MS);
+    if (req.url === '/api/intercom/shell/run') req.socket.setTimeout(SHELL_RUN_HOLD_MS);
     const headers: http.OutgoingHttpHeaders = { host: `127.0.0.1:${opts.targetPort}` };
     for (const [k, v] of Object.entries(req.headers)) {
       if (k !== 'host' && !STRIPPED.has(k)) headers[k] = v;

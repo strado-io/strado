@@ -25,7 +25,7 @@ afterEach(async () => {
 });
 
 /** A stand-in for the real server, on loopback like the real one. */
-async function startTarget(reply?: { code: number; body: string }): Promise<{ port: number; hits: Hit[] }> {
+async function startTarget(reply?: { code: number; body: string; delayMs?: number }): Promise<{ port: number; hits: Hit[] }> {
   const hits: Hit[] = [];
   const server = http.createServer((req, res) => {
     let body = '';
@@ -38,8 +38,10 @@ async function startTarget(reply?: { code: number; body: string }): Promise<{ po
         contentType: req.headers['content-type'],
         headers: req.headers,
       });
-      res.writeHead(reply?.code ?? 200, { 'content-type': 'application/json' });
-      res.end(reply?.body ?? '{"ok":true}');
+      setTimeout(() => {
+        res.writeHead(reply?.code ?? 200, { 'content-type': 'application/json' });
+        res.end(reply?.body ?? '{"ok":true}');
+      }, reply?.delayMs ?? 0);
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -231,6 +233,15 @@ describe('startHookSocket', () => {
     expect(hit?.headers['x-real-ip']).toBeUndefined();
     expect(hit?.headers['forwarded']).toBeUndefined();
     expect(hit?.headers['host']).toBe(`127.0.0.1:${target.port}`);
+  });
+
+  it('waits for a shell command that outlives the idle deadline', async () => {
+    const target = await startTarget({ code: 200, body: '{"settled":true}', delayMs: 900 });
+    const socketPath = await tmpSocketPath();
+    cleanups.push(await startHookSocket({ socketPath, targetPort: target.port, idleTimeoutMs: 300 }));
+
+    expect((await call(socketPath, 'POST', '/api/intercom/shell/run', '{}')).body).toBe('{"settled":true}');
+    await expect(call(socketPath, 'POST', '/api/claude/status', '{}')).rejects.toThrow();
   });
 
   it('destroys a connection that opens and then stalls mid-request', async () => {
