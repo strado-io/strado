@@ -40,11 +40,8 @@ export function SpaceDots({
         {spaces.map((s) => {
             const active = s.id === activeId;
             return (
-              // The visible dot is 6px — demanding the cursor TIP be inside
-              // those 6px is why hover used to register only once you were
-              // halfway across it. The button is a 16px zone centered on the
-              // dot and hover binds HERE: the dot lights up and magnifies the
-              // moment the pointer reaches it, not after crossing it.
+              // A 16px hit zone centered on the 6px dot: hover binds here, so the
+              // dot lights up as soon as the pointer reaches it.
               <button
                 key={s.id}
                 type="button"

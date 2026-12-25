@@ -1,7 +1,7 @@
 import { percent, untilReset } from './format';
 import type { QuotaAgent, UsageQuotaWindow } from '../../types';
 
-export const AGENT_FILL: Record<QuotaAgent, string> = {
+export const AGENT_DOT: Record<QuotaAgent, string> = {
   claude: 'bg-sky-500',
   codex: 'bg-blue-400',
   antigravity: 'bg-violet-400',
@@ -27,7 +27,7 @@ export function QuotaBar({ window: quotaWindow, agent }: { window: UsageQuotaWin
         className="h-[3px] min-w-0 flex-1 rounded-full bg-zinc-800"
       >
         <div
-          className={`h-full rounded-full ${AGENT_FILL[agent]}`}
+          className={`h-full rounded-full ${AGENT_DOT[agent]}`}
           style={{ width: `${Math.max(used, 1.5)}%` }}
         />
       </div>

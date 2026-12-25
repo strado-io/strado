@@ -7,7 +7,7 @@
 // - beside the agent, the projects it touches (any number) and a worktree in
 //   each: a new one (its branch named from the first line), an existing one, or
 //   the main checkout. No project: a Focus with just what's chipped (or nothing).
-// A seed worktree (the hub gate's pending open) arrives as a chip and names it.
+// A seed worktree arrives as a chip and names it.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { FocusTicket, RemoteWorktree, TicketIssueDto, TicketProviderId } from '../../api';

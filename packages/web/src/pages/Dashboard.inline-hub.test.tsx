@@ -1,54 +1,9 @@
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 
-// The workspace a test sees.
-const wsMock = vi.hoisted(() => ({
-  id: 'default',
-  all: [] as { id: string; name: string }[],
-  switchTo: (() => {}) as (id: string) => void,
-}));
-vi.mock('../hooks/useWorkspace', () => ({
-  useWorkspace: () => ({
-    workspace: { id: wsMock.id, name: wsMock.id === 'default' ? 'Default' : 'Other', color: 'zinc', icon: 'DF', defaultPortBase: 3000, logDir: null },
-    allWorkspaces: wsMock.all,
-    switchTo: (id: string) => wsMock.switchTo(id),
-  }),
-}));
-// Dashboard now reads intercom state for the escalation badge/notification;
-// these tests don't exercise Intercom, so stub a quiet, "loaded" context.
-vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: [], loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
-}));
-// An in-memory Focus store standing in for the server's, so opens can be
-// seen landing in the active Focus.
-const fakeFocuses = vi.hoisted(() => {
-  type F = { id: string; name: string; members: string[]; createdAt: string; lastActiveAt: string };
-  const state = { focuses: [] as F[] };
-  return {
-    state,
-    reset(focuses: F[] = []) { state.focuses = focuses; for (const fn of Object.values(this.api)) fn.mockClear(); },
-    api: {
-      list: vi.fn(async () => state.focuses),
-      create: vi.fn(async (_ws: string, body: { name: string; members?: string[] }) => {
-        const f: F = { id: `f${state.focuses.length + 1}`, name: body.name, members: [...new Set(body.members ?? [])], createdAt: 't', lastActiveAt: 't' };
-        state.focuses = [...state.focuses, f];
-        return f;
-      }),
-      update: vi.fn(async (_ws: string, id: string, patch: { name?: string; addMembers?: string[]; removeMembers?: string[]; touch?: boolean }) => {
-        const f = state.focuses.find((x) => x.id === id);
-        if (!f) throw new Error(`focus ${id} not found`);
-        const drop = new Set(patch.removeMembers ?? []);
-        const next = { ...f, name: patch.name ?? f.name, members: [...new Set([...f.members, ...(patch.addMembers ?? [])])].filter((m) => !drop.has(m)) };
-        state.focuses = state.focuses.map((x) => (x.id === id ? next : x));
-        return next;
-      }),
-      remove: vi.fn(async (_ws: string, id: string) => { state.focuses = state.focuses.filter((x) => x.id !== id); }),
-    },
-  };
-});
+const { fakeFocuses, home, noActiveFocus, seedFocus, workspaceModule, wsMock } = await vi.hoisted(() => import('./dashboardTestFakes'));
+vi.mock('../hooks/useWorkspace', () => workspaceModule);
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }) }));
 vi.mock('../api', () => ({
   api: {
     focuses: fakeFocuses.api,
@@ -111,62 +66,23 @@ vi.mock('./TerminalView', () => ({
   ),
 }));
 
-import { Dashboard } from './Dashboard';
+import { dashboard, noop } from './dashboardTestHelp';
 import { useUiHubBridge } from '../contexts/UiControlContext';
 import { __resetFocuses } from '../hooks/useFocuses';
 import { releaseKeyboard } from '../components/CommandPalette';
 
 afterEach(() => releaseKeyboard());
 
-const noop = vi.fn();
-const dashboard = () => (
-  <Dashboard
-    onNewWorktree={noop}
-    onMenu={noop} onOpenDiff={noop}
-    onCloseOverlays={noop} onDeleteWorktree={noop}
-    update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
-  />
-);
 function renderDashboard() {
   return render(dashboard());
 }
 
-// The Worktrees page (the landing view) heads a section with the repo's
-// name, so waiting on it means the tree has loaded.
-// The Focus pill lives in the sidebar, which home hides: show it first.
-const focusPill = (name: string) => {
-  if (!screen.queryByRole('region', { name: 'Focuses' })) fireEvent.keyDown(window, { key: 'b', metaKey: true });
-  // The open Focus in the sidebar's list ("none": nothing open, the list still there).
-  if (name === 'none') {
-    expect(screen.queryByTestId('focus-open')).toBeNull();
-    return screen.getByRole('region', { name: 'Focuses' });
-  }
-  return within(screen.getByTestId('focus-open')).getByRole('heading', { name });
-};
+const focusPill = (name: string) => within(screen.getByTestId('focus-open')).getByRole('heading', { name });
 /** A collapsed Focus row in the sidebar's list. */
 const focusRow = (name: string) => screen.getByRole('button', { name: `Switch to ${name}` });
-// Home hides the sidebar; these tests drive it, so show it (idempotent).
-const repoRow = () => {
-  if (!screen.queryByRole('region', { name: 'Focuses' })) fireEvent.keyDown(window, { key: 'b', metaKey: true });
-  return screen.getAllByText('Repo One')[0]!;
-};
-// With a Focus active and nothing open, the main area is home too.
-const focusHome = () => screen.findByRole('heading', { name: 'What do you want to do?' });
-// No Focus active: the global home; its question means the tree has loaded.
-const home = () => screen.findByRole('heading', { name: 'What do you want to do?' });
-/** No Focus active on this device: the global home. */
-const noActiveFocus = () => localStorage.removeItem('strado:active-focus-by-ws');
+const repoRow = () => screen.getAllByText('Repo One')[0]!;
 // The ticket id on the sidebar's Focus card (it lands once the Focus list has loaded).
-// Home hides the sidebar, so open it (⌘B) when it is not there.
-const sidebarRow = async () => {
-  if (!screen.queryByRole('region', { name: 'Focuses' })) fireEvent.keyDown(window, { key: 'b', metaKey: true });
-  return within(await screen.findByRole('region', { name: 'Focus' })).findByText('FD-9');
-};
-// A Focus holding the one worktree, active on this device.
-function seedFocus() {
-  fakeFocuses.reset([{ id: 'f1', name: 'Working on', members: ['local:/wt/FD-9'], createdAt: 't', lastActiveAt: 't' }]);
-  localStorage.setItem('strado:active-focus-by-ws', JSON.stringify({ default: 'f1' }));
-}
+const sidebarRow = async () => within(await screen.findByRole('region', { name: 'Focus' })).findByText('FD-9');
 
 describe('Dashboard inline hub', () => {
   beforeEach(() => {
@@ -221,7 +137,7 @@ describe('Dashboard inline hub', () => {
     hubPlace.mockResolvedValue({ ok: true });
     askModel.mockResolvedValueOnce({ kind: 'plan', steps: [{ action: 'tab.open', args: { mode: 'claude', worktree: 'FD-9', place: { split: 'right' } } }], model: 'm', ms: 1 });
     renderDashboard();
-    await focusHome();
+    await home();
     const box = screen.getByLabelText('Global search');
     act(() => box.focus());
     fireEvent.change(box, { target: { value: 'open claude in FD-9' } });
@@ -266,7 +182,7 @@ describe('Dashboard inline hub', () => {
     // From the sidebar's Focus list: the hub closes, the sidebar stays under the hand.
     fireEvent.pointerDown(focusRow('Perf'));
     fireEvent.click(focusRow('Perf'));
-    await focusHome();
+    await home();
     expect(screen.queryByTestId('inline-hub')).toBeNull();
     expect(screen.getByRole('region', { name: 'Focus' })).toBeInTheDocument();
   });
@@ -277,7 +193,8 @@ describe('Dashboard inline hub', () => {
     await screen.findByTestId('inline-hub');
     fireEvent.pointerDown(screen.getByRole('button', { name: '‹ Back' }));
     fireEvent.click(screen.getByRole('button', { name: '‹ Back' }));
-    await focusHome();
+    await home();
+    expect(screen.queryByTestId('inline-hub')).toBeNull();
     expect(screen.getByRole('region', { name: 'Focuses' })).toBeInTheDocument();
   });
 
@@ -302,7 +219,7 @@ describe('Dashboard inline hub', () => {
 
   it('the Dock follows the open worktree: its location names it (with its project)', async () => {
     renderDashboard();
-    await focusHome();
+    await home();
     // Home has no Dock location.
     expect(screen.queryByLabelText('No worktree open')).not.toBeInTheDocument();
     fireEvent.click(await sidebarRow());
@@ -310,30 +227,14 @@ describe('Dashboard inline hub', () => {
     expect(screen.getByLabelText('Worktree: Repo One / FD-9 · fd-9')).toBeInTheDocument();
   });
 
-  it('shows the Worktrees page and no hub initially', async () => {
-    renderDashboard();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
-    expect(screen.queryByTestId('inline-hub')).not.toBeInTheDocument();
-  });
-
   it('opens the inline hub when a worktree is selected in the tree', async () => {
     renderDashboard();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
     fireEvent.click(await sidebarRow());      // open worktree
     expect(await screen.findByTestId('inline-hub')).toHaveTextContent('hub:/wt/FD-9');
   });
 
-  it('Back returns to the Worktrees page', async () => {
-    renderDashboard();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
-    fireEvent.click(await sidebarRow());
-    fireEvent.click(await screen.findByText('‹ Back'));
-    await waitFor(() => expect(screen.queryByTestId('inline-hub')).not.toBeInTheDocument());
-  });
-
   it('tells the hub to detach native previews while the Add repo modal is open', async () => {
     renderDashboard();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
     fireEvent.click(await sidebarRow());
     const hub = await screen.findByTestId('inline-hub');
     expect(hub).toHaveAttribute('data-modal-open', 'false');
@@ -348,9 +249,7 @@ describe('Dashboard inline hub', () => {
 
   it('opens the workspace-level code reviews page from the sidebar', async () => {
     renderDashboard();
-    await focusHome();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
-
+    await home();
     fireEvent.click(screen.getByRole('button', { name: 'Code reviews' }));
     expect(await screen.findByRole('searchbox', { name: 'Search code reviews' })).toBeInTheDocument();
   });
@@ -373,7 +272,6 @@ describe('Dashboard inline hub', () => {
 
   it('picking a repo in the command palette starts a new worktree in it', async () => {
     renderDashboard();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
     fireEvent.click(await sidebarRow());
     await screen.findByTestId('inline-hub');
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
@@ -402,7 +300,7 @@ describe('Dashboard inline hub', () => {
   it('opening a worktree that is in no Focus adds it to none: the active one steps aside', async () => {
     fakeFocuses.reset([{ id: 'f1', name: 'Working on', members: [], createdAt: 't', lastActiveAt: 't' }]);
     renderDashboard();
-    await focusHome();
+    await home();
     fireEvent.click(await within(await screen.findByRole('region', { name: 'Worktrees' })).findByText('FD-9'));
     expect(await screen.findByTestId('inline-hub')).toHaveTextContent('hub:/wt/FD-9');
     expect(fakeFocuses.state.focuses[0]!.members).toEqual([]);
@@ -410,7 +308,7 @@ describe('Dashboard inline hub', () => {
     // Opened again, then a switch to the Focus: still its own (empty) view.
     fireEvent.click(within(screen.getByRole('region', { name: 'Worktrees' })).getByText('FD-9'));
     fireEvent.click(focusRow('Working on'));
-    await focusHome();
+    await home();
     expect(screen.queryByTestId('inline-hub')).toBeNull();
   });
 
@@ -452,7 +350,6 @@ describe('Dashboard inline hub', () => {
 
   it('persists selection and restores it on remount', async () => {
     const { unmount } = renderDashboard();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
     fireEvent.click(await sidebarRow());
     await screen.findByTestId('inline-hub');
     unmount();
@@ -460,7 +357,7 @@ describe('Dashboard inline hub', () => {
     expect(await screen.findByTestId('inline-hub')).toHaveTextContent('hub:/wt/FD-9');
   });
 
-  it('a stale persisted path (for this Focus) resolves to the Worktrees page', async () => {
+  it('a stale persisted path (for this Focus) resolves to home', async () => {
     localStorage.setItem('strado:selected-by-focus', JSON.stringify({ f1: '/wt/GONE' }));
     renderDashboard();
     await waitFor(() => expect(repoRow()).toBeInTheDocument());
@@ -472,7 +369,7 @@ describe('Dashboard inline hub', () => {
     localStorage.setItem('strado:active-focus-by-ws', JSON.stringify({ default: 'f1' }));
     localStorage.setItem('strado:selected-by-focus', JSON.stringify({ f1: '/wt/FD-9' }));
     renderDashboard();
-    await focusHome();
+    await home();
     await waitFor(() => focusPill('Billing'));
     expect(screen.queryByTestId('inline-hub')).toBeNull();
     expect(JSON.parse(localStorage.getItem('strado:selected-by-focus')!)).toEqual({ f1: '/wt/FD-9' });
@@ -484,7 +381,6 @@ describe('Dashboard inline hub', () => {
       { id: 'f2', name: 'Perf', members: [], createdAt: 't', lastActiveAt: '2026-01-01' },
     ]);
     renderDashboard();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
     fireEvent.click(await sidebarRow());
     await screen.findByTestId('inline-hub');
     fireEvent.click(focusRow('Perf'));
@@ -513,7 +409,6 @@ describe('Dashboard inline hub', () => {
       { id: 'f2', name: 'Perf', members: [], createdAt: 't', lastActiveAt: '2026-01-01' },
     ]);
     renderDashboard();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
     fireEvent.click(await sidebarRow());
     await screen.findByTestId('inline-hub');
     fireEvent.click(focusRow('Perf'));
@@ -543,8 +438,6 @@ describe('Dashboard sidebar hover card', () => {
 
   it('opens the hub on the exact session picked in the card', async () => {
     renderDashboard();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
-
     const row = (await sidebarRow()).closest('.group')!;
     fireEvent.pointerEnter(row);
     act(() => { vi.advanceTimersByTime(250); });
@@ -558,7 +451,6 @@ describe('Dashboard sidebar hover card', () => {
 
   it('tells the hub to detach native previews while a card is showing', async () => {
     renderDashboard();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
     fireEvent.click(await sidebarRow());
     const hub = await screen.findByTestId('inline-hub');
     expect(hub).toHaveAttribute('data-modal-open', 'false');
@@ -579,8 +471,6 @@ describe('Dashboard sidebar hover card', () => {
 
   it('opens diff & commit from the card', async () => {
     renderDashboard();
-    await waitFor(() => expect(repoRow()).toBeInTheDocument());
-
     fireEvent.pointerEnter((await sidebarRow()).closest('.group')!);
     act(() => { vi.advanceTimersByTime(250); });
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Changes' }));

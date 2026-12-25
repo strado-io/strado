@@ -8,7 +8,7 @@ const BOX = { width: 1000, height: 420 };
 // its gridline and would otherwise be clipped by the viewBox.
 const PAD = { left: 8, right: 8, top: 20, bottom: 22 };
 
-const axisLabel = (value: number, metric: ChartMetric) => (
+const metricLabel = (value: number, metric: ChartMetric) => (
   metric === 'cost' ? money(value) : tokens(value)
 );
 
@@ -24,8 +24,6 @@ export function UsageChart({ series, metric }: { series: UsageDayPoint[]; metric
   const plot = { width: BOX.width - PAD.left - PAD.right, height: BOX.height - PAD.top - PAD.bottom };
   const geometry = stackedSeries(series, metric, plot);
   const hovered = hover === null ? null : series[hover] ?? null;
-
-  const format = (value: number) => (metric === 'cost' ? money(value) : tokens(value));
 
   return (
     <div className="relative">
@@ -44,7 +42,7 @@ export function UsageChart({ series, metric }: { series: UsageDayPoint[]; metric
                 <line x1={0} x2={plot.width} y1={y} y2={y} stroke="currentColor" className="text-zinc-900" strokeWidth={1} />
                 {index > 0 && (
                   <text x={0} y={y - 6} className="fill-zinc-600 font-mono text-[13px]">
-                    {axisLabel(tick, metric)}
+                    {metricLabel(tick, metric)}
                   </text>
                 )}
               </g>
@@ -104,11 +102,11 @@ export function UsageChart({ series, metric }: { series: UsageDayPoint[]; metric
           <div className="mb-0.5 text-zinc-400">{shortDate(hovered.date)}</div>
           <div className="flex items-center gap-2 font-mono tabular-nums text-zinc-300">
             <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-sky-500" />
-            {format(hovered.claude[metric])}
+            {metricLabel(hovered.claude[metric], metric)}
           </div>
           <div className="flex items-center gap-2 font-mono tabular-nums text-zinc-300">
             <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-blue-400" />
-            {format(hovered.codex[metric])}
+            {metricLabel(hovered.codex[metric], metric)}
           </div>
         </div>
       )}
