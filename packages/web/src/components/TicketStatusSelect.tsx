@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, JiraTransitionDto } from '../api';
+import { api, type TicketTransitionDto } from '../api';
 import { providerLabel, publishTickets, ticketRef, type TicketIssue } from '../hooks/tickets';
 
 // Done is the quiet state — a board full of finished work should not glow.
@@ -17,7 +17,7 @@ const CHIP: Record<TicketIssue['category'], string> = {
 // one is optimistic and confirmed by re-reading the issue server-side.
 export function TicketStatusSelect({ issue }: { issue: TicketIssue }) {
   const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
-  const [transitions, setTransitions] = useState<JiraTransitionDto[] | null>(null);
+  const [transitions, setTransitions] = useState<TicketTransitionDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const provider = providerLabel(issue.provider);
@@ -40,7 +40,7 @@ export function TicketStatusSelect({ issue }: { issue: TicketIssue }) {
       .catch((err) => setError((err as Error).message));
   };
 
-  const pick = async (t: JiraTransitionDto) => {
+  const pick = async (t: TicketTransitionDto) => {
     setBusy(true);
     setError(null);
     // Optimistic: show the target state now, reconcile with the provider's answer.
@@ -51,6 +51,9 @@ export function TicketStatusSelect({ issue }: { issue: TicketIssue }) {
       close();
     } catch (err) {
       publishTickets({ issues: { [ref]: issue } }); // revert
+      // Closed meanwhile: open it again, or nobody learns the move was refused.
+      setAnchor(anchor);
+      setTransitions(transitions);
       setError((err as Error).message);
     } finally {
       setBusy(false);

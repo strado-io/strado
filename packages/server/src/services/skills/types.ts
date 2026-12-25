@@ -1,5 +1,5 @@
 // Settings → Skills: every skill on this machine, once, with the agents that
-// load it. The web package mirrors these in src/apiSkills.ts.
+// load it. The web package imports these types (src/apiSkills.ts).
 export type SkillAgentId = 'claude' | 'codex' | 'opencode' | 'pi';
 
 /** Where it came from. Only `personal` and `project` skills are the person's own to change. */

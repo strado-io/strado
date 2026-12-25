@@ -387,7 +387,7 @@ export async function createCodeView(parent: HTMLElement, o: {
         highlightField,
         changeGutter,
         highlightActiveLine(),
-        search({ top: true, createPanel: createFindPanel, scrollToMatch: centerMatch }),
+        search({ top: true, literal: true, createPanel: createFindPanel, scrollToMatch: centerMatch }),
         highlightSelectionMatches(),
         keymap.of([
           // Read-only, plain letters are free: n/p walk the changes. Editable,

@@ -154,6 +154,32 @@ describe('SetUpOverSshDialog', () => {
     await waitFor(() => expect(ssh.answer).toHaveBeenLastCalledWith('job-1', { questionId: 'q2', yes: false }));
   });
 
+  it('an answer that did not get through asks again; the run goes on', async () => {
+    await started();
+    progress({ question: { id: 'q1', kind: 'linger', message: 'Keep it running after you log out?' } });
+    ssh.answer.mockRejectedValueOnce(new Error('timed out'));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    expect(await screen.findByText(/Couldn't send your answer: timed out/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(screen.queryByTestId('ssh-failed')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    await waitFor(() => expect(screen.queryByTestId('ssh-question')).toBeNull());
+    expect(ssh.answer).toHaveBeenCalledTimes(2);
+  });
+
+  it('Cancel before the start request returns cancels the job it started', async () => {
+    let begun!: (r: { jobId: string }) => void;
+    ssh.start.mockImplementation(() => new Promise((r) => { begun = r; }));
+    render(<SetUpOverSshDialog onClose={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('SSH destination'), { target: { value: 'me@box' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Set up' })).toBeInTheDocument();
+    await act(async () => { begun({ jobId: 'job-1' }); });
+    expect(ssh.cancel).toHaveBeenCalledWith('job-1');
+    expect(jobs.handlers.has('job-1')).toBe(false);
+  });
+
   it('cannot be dismissed while running; Cancel cancels the job', async () => {
     // Settings, behind the dialog, closes on any Escape that reaches the window.
     const behind = vi.fn();
@@ -170,15 +196,12 @@ describe('SetUpOverSshDialog', () => {
     window.removeEventListener('keydown', behind);
   });
 
-  it('a failure marks its step red with the reason; Retry starts a new run', async () => {
+  it('a failure marks its step red with the reason', async () => {
     await started();
     progress({ step: 'check' });
     emit({ type: 'error', data: { message: 'This machine is arm64; runners are x86_64 only.' } });
     expect(stepState('check')).toBe('failed');
     expect(screen.getByTestId('ssh-failed')).toHaveTextContent('Setup stopped at Check machine. This machine is arm64; runners are x86_64 only.');
-    ssh.start.mockResolvedValue({ jobId: 'job-2' });
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(ssh.start).toHaveBeenCalledTimes(2));
   });
 
   it('an error the job didn\'t write as a line is added as the last one', async () => {

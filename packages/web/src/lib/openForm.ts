@@ -13,8 +13,8 @@ export type FormField = {
   options?: string[];
   /** Takes several of `options`, separated by commas. */
   many?: boolean;
-  /** Gets one of `options` as written there (a comma list when `many`), or the text. */
-  set: (value: string) => void | Promise<void>;
+  /** Gets one of `options` as written there, or the text. When `many`: `picked` is the options (one can hold a comma). */
+  set: (value: string, picked: string[]) => void | Promise<void>;
 };
 export type OpenForm = {
   title: string;
@@ -84,9 +84,10 @@ export async function fillForm(values: Record<string, unknown>): Promise<string 
       if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) return `${field.name} takes text`;
       if (said.length > VALUE_MAX) return `${field.name} is too long`;
       let value = said;
+      const picked: string[] = [];
       if (field.options) {
-        const parts = field.many ? said.split(',').map((p) => p.trim()).filter(Boolean) : [said];
-        const picked: string[] = [];
+        const list = Array.isArray(raw) ? raw.map(String) : field.options.some((o) => same(o, said)) ? [said] : said.split(',');
+        const parts = field.many ? list.map((p) => p.trim()).filter(Boolean) : [said];
         for (const p of parts) {
           const o = pick(field.options, p);
           if (o === null) return `${field.name} has no "${p}". Choices: ${field.options.slice(0, OPTIONS_SHOWN).join(', ') || 'none'}`;
@@ -94,7 +95,7 @@ export async function fillForm(values: Record<string, unknown>): Promise<string 
         }
         value = picked.join(', ');
       }
-      await field.set(value);
+      await field.set(value, picked);
       await settle();
     }
     // A slow render may still be bringing it up.

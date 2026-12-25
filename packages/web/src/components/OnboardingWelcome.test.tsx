@@ -32,11 +32,11 @@ vi.mock('../eventStream', () => ({
 import { OnboardingWelcome } from './OnboardingWelcome';
 
 describe('OnboardingWelcome', () => {
-  it('blocks continue while any tool is missing, with install hints', async () => {
+  it('blocks continue while a required tool is missing (an optional one does not stand in for it), with install hints', async () => {
     envCheck.mockResolvedValue([
       { id: 'git', label: 'git', found: true, version: 'git version 2.44.0', optional: false, hint: null },
       { id: 'claude', label: 'Claude Code', found: false, version: null, optional: false, hint: 'npm i -g @anthropic-ai/claude-code' },
-      { id: 'codex', label: 'Codex CLI', found: false, version: null, optional: true, hint: 'npm i -g @openai/codex — the Codex button hides until installed' },
+      { id: 'codex', label: 'Codex CLI', found: true, version: '0.1.0', optional: true, hint: null },
     ]);
     const onContinue = vi.fn();
     render(<OnboardingWelcome onContinue={onContinue} />);
@@ -180,16 +180,5 @@ describe('OnboardingWelcome', () => {
     expect(screen.getAllByText('optional')).toHaveLength(2);
     fireEvent.click(cta);
     expect(onContinue).toHaveBeenCalled();
-  });
-
-  it('still blocks on a missing required tool even when the optional ones are fine', async () => {
-    envCheck.mockResolvedValue([
-      { id: 'git', label: 'git', found: true, version: 'git version 2.44.0', optional: false, hint: null, installable: false, installCommand: null },
-      { id: 'claude', label: 'Claude Code', found: false, version: null, optional: false, hint: 'npm i -g @anthropic-ai/claude-code', installable: true, installCommand: 'npm install -g @anthropic-ai/claude-code' },
-      { id: 'codex', label: 'Codex CLI', found: true, version: '0.1.0', optional: true, hint: null, installable: true, installCommand: 'npm install -g @openai/codex' },
-    ]);
-    render(<OnboardingWelcome onContinue={() => {}} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: /set up my first repo/i })).toBeDisabled());
-    expect(screen.getByText(/install the missing tools above/i)).toBeInTheDocument();
   });
 });

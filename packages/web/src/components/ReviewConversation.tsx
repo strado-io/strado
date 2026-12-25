@@ -6,7 +6,7 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import rehypeHighlight from 'rehype-highlight';
 import type { ReviewComment, ReviewDiscussion } from '../types';
 import { relativeTime } from '../lib/relativeTime';
-import { PrStateIcon } from './sidebar/prVisuals';
+import { ReviewProbeState } from './ReviewProbeState';
 
 export type ReviewSubmission = { body: string; event: 'comment' | 'approve' | 'request-changes' };
 
@@ -215,29 +215,11 @@ export function ReviewConversation({
   /** Paths present in the loaded diff — the only ones a jump can land on. */
   jumpablePaths?: string[];
 }) {
-  if (probe.kind === 'loading') {
+  if (probe.kind !== 'ready') {
     return (
-      <div role="status" aria-label="Loading conversation" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4">
-        <span className="animate-pulse text-zinc-400" aria-hidden>
-          <PrStateIcon state="open" className="h-9 w-9" />
-        </span>
-        <span className="text-sm text-zinc-500">Loading conversation…</span>
-      </div>
+      <ReviewProbeState kind={probe.kind} loading="Loading conversation" reconnectTo="read this conversation" failed="Couldn’t load the conversation."
+        providerName={providerName} onConnect={onConnect} />
     );
-  }
-  if (probe.kind === 'needsAuth') {
-    return (
-      <div className="min-h-0 flex-1 overflow-auto p-4 text-xs text-zinc-400">
-        Reconnect {providerName} to read this conversation.
-        <button
-          onClick={onConnect}
-          className="ml-2 rounded bg-zinc-800 px-2 py-1 text-zinc-200 hover:bg-zinc-700"
-        >Connect {providerName}</button>
-      </div>
-    );
-  }
-  if (probe.kind === 'error') {
-    return <div className="min-h-0 flex-1 overflow-auto p-4 text-xs text-red-300">Couldn’t load the conversation.</div>;
   }
 
   const { description, comments } = probe.discussion;

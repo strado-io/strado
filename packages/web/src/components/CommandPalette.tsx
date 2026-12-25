@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { agentCardKey, type CardKey } from './mission/AgentCard';
+import { isMac } from '../lib/platform';
 import { leadingAgent, setLeadingAgent, type AgentChip } from './mission/agentChip';
 import { useRendererOverlay } from '../contexts/RendererOverlay';
 import type { StationDto } from '../api';
@@ -1121,7 +1122,7 @@ export function CommandPalette({
         setQuery(n.text); setChips(n.chips);
         return;
       }
-      const card = agentCardKey(e);
+      const card = agentCardKey(e, { mac: isMac(), selected: e.currentTarget.selectionStart !== e.currentTarget.selectionEnd });
       if (card === 'send' || card === 'steer') {
         e.preventDefault();
         if (lead.rest && agentKey!(card, lead.rest)) {

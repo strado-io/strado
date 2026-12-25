@@ -6,8 +6,8 @@ import { useOutsideClick } from '../hooks/useDismiss';
 import { api, ApiClientError } from '../api';
 import { parseUnifiedDiff, hunkPatch, type ParsedDiff, type DiffHunk, type DiffLine } from '../lib/diff';
 import { SearchSelect } from '../components/SearchSelect';
-import { GitTreePanel } from '../components/GitTreePanel';
-import { GIT_REFRESH_EVENT } from '../components/GitPill';
+import { GitTreePanel, STATUS_CHIP } from '../components/GitTreePanel';
+import { announceGitChange, GIT_REFRESH_EVENT } from '../components/GitPill';
 import { MrReviewModal } from '../components/MrReviewModal';
 import { MrReview } from '../components/MrReview';
 import { PrStateIcon } from '../components/sidebar/prVisuals';
@@ -44,15 +44,6 @@ const PIPE_GLYPH: Record<NonNullable<MergeRequest['pipeline']>, string> = {
 };
 type ChangeFile = Awaited<ReturnType<typeof api.worktrees.git.changes>>['files'][number];
 type BranchFile = Awaited<ReturnType<typeof api.worktrees.git.branchChanges>>['files'][number];
-
-// Bare colored monograms (VS Code style) — the letter is the signal, no box.
-const STATUS_CHIP: Record<string, string> = {
-  A: 'text-emerald-400',
-  M: 'text-amber-400',
-  D: 'text-red-400',
-  R: 'text-blue-400',
-  U: 'text-blue-400',
-};
 
 function errMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -391,7 +382,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     setShowTree(true);
     setMrsOpen(false);
   }, [treeSeq]);
-  // The Git pill pulled, pushed or refreshed this worktree: reload what's shown.
+  // This toolbar or the Git pill pulled, pushed or refreshed this worktree: reload what's shown.
   const refreshRef = useRef<() => void>(() => {});
   refreshRef.current = () => { void refreshAll(tab); };
   useEffect(() => {
@@ -618,7 +609,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     try {
       const res = await api.worktrees.git.pull(wsId, worktree.path, remote);
       setNotice(`Pulled from ${remote}${res.output ? ` — ${res.output.split('\n')[0]}` : ''}`);
-      await refreshAll(tab);
+      announceGitChange(worktree.path);
     } catch (e) {
       setNotice(null);
       setError(errMessage(e));
@@ -1005,7 +996,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
           />
           <button
             className="shrink-0 rounded-md px-2.5 py-1 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
-            onClick={() => void refreshAll(tab)}
+            onClick={() => announceGitChange(worktree.path)}
             title="Refresh"
             aria-label="Refresh"
           >

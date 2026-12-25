@@ -74,6 +74,7 @@ import { useHubDisplayPreferences } from '../hooks/useHubDisplayPreferences';
 import { XtermPane, type PtyTab, type RemoteTarget } from '../components/XtermPane';
 import { useActivityBeacon } from '../hooks/useActivityBeacon';
 import { openInEditor as openEditor, useEditors } from '../hooks/editors';
+import { isMac } from '../lib/platform';
 import { OpenInEditorButton, type OpenWith } from '../components/hub/OpenInEditorButton';
 import { useIntercom } from '../contexts/IntercomContext';
 import { useUiHubBridge, type JarvisHubContext } from '../contexts/UiControlContext';
@@ -81,7 +82,6 @@ import type { JarvisHubPort } from '../lib/jarvis/execute';
 import type { TabInfo as JTabInfo, TabRef as JTabRef } from '../lib/jarvis/types';
 import { hubKeyOf, nextTabId, type ParsedUiCommand, type UiPlace } from '../lib/uiCommands';
 
-const isMacPlatform = () => window.strado?.platform === 'darwin' || /Mac/i.test(navigator.platform);
 
 type Tab = {
   path: string;
@@ -1864,7 +1864,7 @@ export function TerminalView({
       }
       // Cmd+P (Ctrl+P off a Mac): go to a file in the active worktree, in the
       // Files tab. Only with focus in the hub (never forwarded from an embed).
-      if (filePickerKey(e, isMacPlatform())) {
+      if (filePickerKey(e, isMac())) {
         if (e.repeat) return;
         e.preventDefault();
         e.stopPropagation();
@@ -1874,7 +1874,7 @@ export function TerminalView({
       // Cmd+Shift+F (Ctrl+Shift+F off a Mac): search the worktree's files,
       // from any tab (a terminal, an agent, Files itself), as in VS Code. A
       // dialog keeps its keys. Cmd+F stays each pane's own find.
-      if (filesSearchKey(e, isMacPlatform())) {
+      if (filesSearchKey(e, isMac())) {
         if ((e.target as Element | null)?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
         if (e.repeat) return;
         e.preventDefault();

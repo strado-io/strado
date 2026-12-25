@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { parseUnifiedDiff, type ParsedDiff } from '../lib/diff';
+import { shortRelativeTime } from '../lib/relativeTime';
 import { buildGraph, type GraphSegment } from './commitGraph';
+import { GIT_REFRESH_EVENT } from './GitPill';
 
 type LogCommit = Awaited<ReturnType<typeof api.worktrees.git.log>>['commits'][number];
 type CommitInfo = Awaited<ReturnType<typeof api.worktrees.git.commitInfo>>;
@@ -11,12 +13,13 @@ const ROW = 30;
 const LANE_W = 13;
 const LANE_COLORS = ['#38bdf8', '#a78bfa', '#34d399', '#fbbf24', '#f87171', '#f472b6', '#22d3ee', '#a3e635'];
 
-// Bare colored monograms, same grammar as DiffView's file list.
-const STATUS_CHIP: Record<string, string> = {
+// Bare colored monograms (VS Code style) — the letter is the signal, no box.
+export const STATUS_CHIP: Record<string, string> = {
   A: 'text-emerald-400',
   M: 'text-amber-400',
   D: 'text-red-400',
   R: 'text-blue-400',
+  U: 'text-blue-400',
 };
 
 function laneX(lane: number): number {
@@ -37,15 +40,10 @@ function segPath(s: GraphSegment, dotLane: number): string {
   return `M ${x1} ${y1} C ${x1} ${ym}, ${x2} ${ym}, ${x2} ${y2}`;
 }
 
+/** History goes back years: past a month "3mo" / "2y", where a day and month alone would be ambiguous. */
 function relTime(iso: string): string {
-  const ms = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(ms / 60_000);
-  if (mins < 1) return 'now';
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d`;
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+  if (days < 30) return shortRelativeTime(iso);
   const months = Math.floor(days / 30);
   if (months < 12) return `${months}mo`;
   return `${Math.floor(months / 12)}y`;
@@ -67,10 +65,19 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
   const [query, setQuery] = useState('');
   // Server search results while a query is active; null = no active search.
   const [results, setResults] = useState<LogCommit[] | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  // Bumped when a pull, push or Refresh changed this worktree's history.
+  const [refreshSeq, setRefreshSeq] = useState(0);
+  useEffect(() => {
+    const onChange = (e: Event) => { if ((e as CustomEvent<{ path: string }>).detail?.path === worktreePath) setRefreshSeq((n) => n + 1); };
+    window.addEventListener(GIT_REFRESH_EVENT, onChange);
+    return () => window.removeEventListener(GIT_REFRESH_EVENT, onChange);
+  }, [worktreePath]);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setError(null);
     api.worktrees.git
       .log(wsId, worktreePath, 100)
       .then((r) => {
@@ -83,12 +90,13 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
     return () => {
       alive = false;
     };
-  }, [wsId, worktreePath]);
+  }, [wsId, worktreePath, refreshSeq]);
 
   useEffect(() => {
     if (!selected) return;
     let alive = true;
     setInfo(null);
+    setError(null);
     setFile(null);
     setDiff(null);
     api.worktrees.git
@@ -103,6 +111,7 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
   useEffect(() => {
     if (!selected || !file) return;
     let alive = true;
+    setError(null);
     setDiff(null);
     api.worktrees.git
       .commitDiff(wsId, worktreePath, selected, file)
@@ -124,14 +133,14 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
     const t = setTimeout(() => {
       api.worktrees.git
         .log(wsId, worktreePath, 100, q)
-        .then((r) => alive && setResults(r.commits))
-        .catch(() => alive && setResults([]));
+        .then((r) => { if (alive) { setResults(r.commits); setSearchError(null); } })
+        .catch((e) => { if (alive) { setResults([]); setSearchError(e instanceof Error ? e.message : String(e)); } });
     }, 200);
     return () => {
       alive = false;
       clearTimeout(t);
     };
-  }, [wsId, worktreePath, query]);
+  }, [wsId, worktreePath, query, refreshSeq]);
 
   // Search results lose their parent chains, so they render as a flat list
   // (dots only, no edges); the full graph returns when the query clears.
@@ -153,9 +162,9 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
-        {loading && <div className="p-3 text-xs text-zinc-600">Loading history…</div>}
+        {loading && commits.length === 0 && <div className="p-3 text-xs text-zinc-600">Loading history…</div>}
         {!loading && visible.length === 0 && (
-          <div className="p-3 text-xs text-zinc-600">{searching ? 'No matching commits' : 'No commits'}</div>
+          <div className="p-3 text-xs text-zinc-600">{!searching ? 'No commits' : searchError ? `Couldn't search: ${searchError}` : 'No matching commits'}</div>
         )}
         {visible.map((c, i) => {
           const row = searching ? null : rows[i]!;

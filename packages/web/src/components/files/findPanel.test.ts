@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { EditorView } from '@codemirror/view';
 import { createCodeView } from './codeView';
 import { countMatches } from './findCount';
 import { COUNT_DEBOUNCE_MS, setFindCounter } from './findPanel';
@@ -18,10 +19,10 @@ const settle = () => new Promise((r) => setTimeout(r, COUNT_DEBOUNCE_MS + 30));
 
 const DOC = 'const fetchGroups = 1;\nfetchGroups();\nFetchGroups;\nfetchGroupsAll;\n';
 
-async function setUp(onChange?: (text: string) => void) {
+async function setUp(onChange?: (text: string) => void, doc = DOC) {
   const parent = document.createElement('div');
   document.body.append(parent);
-  const view = await createCodeView(parent, { doc: DOC, path: 'x.ts', language: null, marks: null, onSelection: vi.fn(), onChange });
+  const view = await createCodeView(parent, { doc, path: 'x.ts', language: null, marks: null, onSelection: vi.fn(), onChange });
   const content = parent.querySelector<HTMLElement>('.cm-content')!;
   content.focus();
   content.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
@@ -44,6 +45,7 @@ describe('find bar', () => {
     expect(document.activeElement).toBe(input);
     expect(bar!.querySelectorAll('input')).toHaveLength(1);
     expect(bar!.textContent).not.toMatch(/replace|all/i);
+    expect(bar!.querySelector('button[aria-label="Toggle replace"]')).toBeNull();
     for (const name of ['Match case', 'Regular expression', 'Whole word']) expect(btn(bar!, name)).toHaveAttribute('aria-pressed', 'false');
   });
 
@@ -65,6 +67,22 @@ describe('find bar', () => {
     expect(count.textContent).toBe('2 of 4');
     btn(bar!, 'Previous match').click();
     expect(count.textContent).toBe('1 of 4');
+  });
+
+  it('a backslash is searched as typed; ⌘F on several lines finds them', async () => {
+    const doc = 'cd C:\\new\nnext\nnext\n';
+    const { bar, content } = await setUp(undefined, doc.replaceAll('\n', '\r\n'));
+    const input = bar!.querySelector('input')!;
+    const count = bar!.querySelector('.cm-find-count')!;
+    await type(input, 'C:\\new');
+    key(input, 'Enter');
+    expect(count.textContent).toBe('1 of 1');
+    content.focus();
+    EditorView.findFromDOM(content)!.dispatch({ selection: { anchor: doc.indexOf('next'), head: doc.length - 1 } });
+    key(content, 'f', { ctrlKey: true });
+    await settle();
+    expect(input.value).toBe('next␤next');
+    expect(count.textContent).toBe('1 of 1');
   });
 
   it('toggles: match case, whole word, regex', async () => {
@@ -133,11 +151,6 @@ describe('find bar', () => {
     content.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
     btn(parent.querySelector('.cm-find')!, 'Close find').click();
     expect(parent.querySelector('.cm-find')).toBeNull();
-  });
-
-  it('read-only: no replace row', async () => {
-    const { bar } = await setUp();
-    expect(bar!.querySelector('button[aria-label="Toggle replace"]')).toBeNull();
   });
 
   it('editable: › shows the replace row; Enter replaces the next, ⌘Enter all; one undo per replace', async () => {

@@ -23,7 +23,8 @@ function load(force = false): Promise<EditorsAnswer | null> {
   if (!cache || force) {
     cache = Promise.resolve().then(() => api.editors.list()).then(
       (a) => { current = a; for (const l of listeners) l(a); return a; },
-      () => null,
+      // Not kept: the next user of the hook asks again.
+      () => { cache = null; return null; },
     );
   }
   return cache;
