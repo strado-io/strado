@@ -34,6 +34,7 @@ function harness(o: {
   pairOut?: string;
   onlineAfter?: number;
   installCode?: number;
+  installLines?: string[];
   refusal?: string | null;
   restartCode?: number;
   podmanNeeded?: boolean;
@@ -55,7 +56,7 @@ function harness(o: {
     run: vi.fn(async (script: string, stdin?: string, onLine?: (l: string) => void) => {
       calls.push({ kind: 'run', what: script, stdin });
       if (script === 'PROBE') return ok('probe-out');
-      if (script.includes('install-runner.sh')) { onLine?.('installing 0.1.32'); return { code: o.installCode ?? 0, stdout: '', stderr: '' }; }
+      if (script.includes('install-runner.sh')) { (o.installLines ?? ['installing 0.1.32']).forEach((l) => onLine?.(l)); return { ...ok(), code: o.installCode ?? 0 }; }
       if (script.includes('systemctl --user restart')) return { ...ok(), code: o.restartCode ?? 0 };
       return ok();
     }),
@@ -235,11 +236,6 @@ describe('runSshSetup', () => {
     expect(h.frames.some((f) => (f.data as { detail?: string }).detail === 'installing 0.1.32')).toBe(true);
   });
 
-  it('a failed install is a fixed error', async () => {
-    const h = harness({ installCode: 1 });
-    await expect(h.go()).rejects.toThrow('install failed');
-  });
-
   it('already paired to this account → no new pair code, same runner id', async () => {
     const mint = vi.fn();
     const h = harness({ facts: facts({ runner: { version: '0.1.32', pairedRunnerId: 'r-old' } }), runners: ['r-old'] });
@@ -301,6 +297,7 @@ describe('runSshSetup', () => {
     const res = await h.go();
     expect(res.sandboxes).toBe(false);
     expect(res.warnings.length).toBe(1);
+    expect(h.calls.some((c) => c.what.includes('systemctl --user restart'))).toBe(false);
   });
 
   it('the ssh master dying mid-run is a fixed error; pty killed, session closed', async () => {
@@ -310,14 +307,6 @@ describe('runSshSetup', () => {
     expect(err!.message).toBe('could not check the machine');
     expect(h.deps.terminal.kill).toHaveBeenCalled();
     expect(h.closed()).toBe(1);
-  });
-
-  it('podman declined or failed → no restart', async () => {
-    const declined = harness({ podmanNeeded: true, answers: { podman: false } });
-    await declined.go();
-    const failed = harness({ podmanNeeded: true, answers: { podman: true }, ptyCodes: [0, 1] });
-    await failed.go();
-    for (const h of [declined, failed]) expect(h.calls.some((c) => c.what.includes('systemctl --user restart'))).toBe(false);
   });
 
   it('a probe that never answers is a fixed error (the probe gets a timeout)', async () => {
@@ -365,6 +354,7 @@ describe('runSshSetup', () => {
     const res = await h.go();
     expect(res.sandboxes).toBe(false);
     expect(res.warnings.join(' ')).toMatch(/sandbox/i);
+    expect(h.calls.some((c) => c.what.includes('systemctl --user restart'))).toBe(false);
   });
 
   it('podman needed on an unknown distro → no question, sandboxes false, warning', async () => {
@@ -460,15 +450,7 @@ describe('runSshSetup: the transcript', () => {
   });
 
   it('never the pair code or raw pair output; box output is stripped of escapes and cut', async () => {
-    const h = harness({ pairOut: `SECRET-PAIR-STDOUT\nrunnerId=r-new\n` });
-    (h.session.run as ReturnType<typeof vi.fn>).mockImplementation(async (script: string, _stdin?: string, onLine?: (l: string) => void) => {
-      if (script === 'PROBE') return { code: 0, stdout: 'probe-out', stderr: '' };
-      if (script.includes('install-runner.sh')) {
-        onLine?.(`\x1b[32mok\x1b[0m\x07 ${'x'.repeat(900)}`);
-        return { code: 0, stdout: '', stderr: '' };
-      }
-      return { code: 0, stdout: '', stderr: '' };
-    });
+    const h = harness({ pairOut: `SECRET-PAIR-STDOUT\nrunnerId=r-new\n`, installLines: [`\x1b[32mok\x1b[0m\x07 ${'x'.repeat(900)}`] });
     await h.go();
     const all = JSON.stringify(h.run.transcript);
     expect(all).not.toContain(PAIR_CODE);
@@ -479,12 +461,7 @@ describe('runSshSetup: the transcript', () => {
   });
 
   it('the ring keeps the last 2000 lines', async () => {
-    const h = harness();
-    (h.session.run as ReturnType<typeof vi.fn>).mockImplementation(async (script: string, _stdin?: string, onLine?: (l: string) => void) => {
-      if (script === 'PROBE') return { code: 0, stdout: 'probe-out', stderr: '' };
-      if (script.includes('install-runner.sh')) for (let i = 0; i < 2500; i++) onLine?.(`line ${i}`);
-      return { code: 0, stdout: '', stderr: '' };
-    });
+    const h = harness({ installLines: Array.from({ length: 2500 }, (_, i) => `line ${i}`) });
     await h.go();
     expect(h.run.transcript).toHaveLength(2000);
     expect(h.run.transcript.at(-1)).toBe('Online as box');

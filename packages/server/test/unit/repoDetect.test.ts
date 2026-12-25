@@ -94,7 +94,12 @@ describe('detectRepo', () => {
     expect(d.path).toBe(tmp);
     expect(d.startCommand).toBe('');
     expect(d.defaultPort).toBe(8080);
-    expect(d.warnings.some((w) => w.includes('package.json'))).toBe(false);
+    expect(d.warnings).toEqual([]);
+  });
+
+  it('detects a Rust project', async () => {
+    await fs.writeFile(path.join(tmp, 'Cargo.toml'), '[package]\nname = "service"\nversion = "0.1.0"\n');
+    expect(await detectRepo(tmp)).toMatchObject({ startCommand: 'cargo run', warnings: [] });
   });
 
   it('rejects a directory outside any git repo', async () => {
