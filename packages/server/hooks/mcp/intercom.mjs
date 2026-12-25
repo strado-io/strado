@@ -70,7 +70,7 @@ export async function renderInbox(messages, ack) {
   return out.join('\n');
 }
 
-export function intercomTools(env = process.env) {
+export function intercomTools(env = process.env, wroteAt = new Map()) {
   const call = makeCall(env);
   return [
     {
@@ -93,7 +93,9 @@ export function intercomTools(env = process.env) {
         const kind = a.kind ?? 'message';
         if (kind === 'reply' && !a.replyTo) throw new Error('replyTo is required for kind=reply');
         if (kind !== 'reply' && a.replyTo) throw new Error('replyTo is only allowed with kind=reply');
+        const at = Date.now();
         const receipt = await call('POST', '/api/intercom/messages', { to: a.to, body: a.body, kind, ...(a.replyTo ? { replyTo: a.replyTo } : {}), ...(a.context ? { context: a.context } : {}) });
+        wroteAt.set(a.to.trim().toLowerCase(), at);
         return text(`sent ${receipt.id} to ${a.to} (${kind})`);
       }),
     },

@@ -11,7 +11,10 @@ import { appTools } from './mcp/app.mjs';
 export const VERSION = '0.5.0';
 
 export function allTools(env = process.env) {
-  return [...previewTools(env), ...intercomTools(env), ...appTools(env)];
+  // When this tab last wrote to each peer (by the name it used): agent_wait
+  // must not hand back an answer from before that.
+  const wroteAt = new Map();
+  return [...previewTools(env), ...intercomTools(env, wroteAt), ...appTools(env, wroteAt)];
 }
 
 // No top-level await: the packagers bundle this file to CommonJS, which esbuild

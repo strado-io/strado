@@ -54,7 +54,7 @@ const placeProps = {
   focus: { type: 'boolean', description: 'bring it to front (default false: never steal the user\'s focus)' },
 };
 
-export function appTools(env = process.env) {
+export function appTools(env = process.env, wroteAt = new Map()) {
   const call = makeCall(env);
   // Per agent, the end of the last turn the caller already has, so agent_wait
   // can tell a turn that finished before the wait began from an old one. For a
@@ -217,7 +217,9 @@ export function appTools(env = process.env) {
         const status = () => call('GET', `/api/intercom/agents/${a.agent}/status`);
         const first = await status();
         if (first.mode === 'shell') return text(`${a.agent} is a shell; it has no turns to wait on — use read_tab or run_in_shell`);
-        const startTurn = seenTurn.get(first.agentId) ?? (first.lastTurn ? first.lastTurn.endedAt : 0);
+        const asked = Math.max(0, ...[a.agent, first.agentId, first.alias].map((ref) => wroteAt.get(ref?.toLowerCase()) ?? 0));
+        const seen = seenTurn.get(first.agentId) ?? (asked ? 0 : first.lastTurn?.endedAt ?? 0);
+        const startTurn = Math.max(asked, seen);
         const deadline = Date.now() + timeoutMs;
         let s = first;
         while (Date.now() < deadline) {
