@@ -4,7 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { exec } from '../../shell.js';
-import { classifyDefinitions, isDefinition, resetRgProbe, searchFiles, searchWord } from './search.js';
+import { isDefinition, resetRgProbe, searchFiles, searchWord } from './search.js';
 import type { NavHit } from '../lsp/types.js';
 
 let tmp: string;
@@ -89,6 +89,16 @@ describe.each(['rg', 'git-grep'] as const)('searchFiles (%s)', (engine) => {
     expect([...new Set(r.hits.map((h) => h.path))]).toEqual(['README.md']);
   });
 
+  it('no glob brings back .git or ignored files', async () => {
+    await write('.git/needle', 'loadUser\n');
+    await write('src/dist/x.js', 'loadUser\n');
+    await write('odd[1]/dist/x.js', 'loadUser\n');
+    for (const glob of ['*', '**/*', '*.js', 'dist/**', 'src/**', 'odd*/**']) {
+      const { hits } = await searchFiles(repo, { q: 'loadUser', glob }, { engine });
+      expect(hits.filter((h) => /^\.git\/|dist\//.test(h.path)), glob).toEqual([]);
+    }
+  });
+
   it('caps at the limit and says truncated', async () => {
     const r = await searchFiles(repo, { q: 'loadUser' }, { engine, limit: 3 });
     expect(r.hits).toHaveLength(3);
@@ -140,21 +150,17 @@ describe('searchFiles input', () => {
   });
 });
 
-describe('searchWord + classifyDefinitions (the LSP fallback)', () => {
-  it('whole word, case-sensitive; definitions float to the top', async () => {
-    const r = await searchWord(repo, 'loadUser');
-    const sorted = classifyDefinitions(r.hits, 'loadUser');
-    expect(sorted[0]!.path).toBe('src/user.ts');
-    expect(sorted[0]!.line).toBe(1);
-    expect(sorted.filter((h) => isDefinition(h, 'loadUser'))).toHaveLength(1);
-    expect(sorted.map((h) => h.path)).not.toContain('src/userLoader.ts');
+describe('searchWord + isDefinition (the LSP fallback)', () => {
+  it('whole word, case-sensitive; the definition is told from the uses', async () => {
+    const { hits } = await searchWord(repo, 'loadUser');
+    expect(where(hits.filter((h) => isDefinition(h, 'loadUser')))).toEqual(['src/user.ts:1:17']);
+    expect(hits.map((h) => h.path)).not.toContain('src/userLoader.ts');
   });
 
   it('python def and class', async () => {
-    const hits = classifyDefinitions((await searchWord(repo, 'Account')).hits, 'Account');
-    expect(where(hits)[0]).toBe('py/models.py:1:7');
-    expect(isDefinition(hits[0]!, 'Account')).toBe(true);
-    expect(isDefinition(hits[1]!, 'Account')).toBe(false);
+    const { hits } = await searchWord(repo, 'Account');
+    expect(hits).toHaveLength(2);
+    expect(where(hits.filter((h) => isDefinition(h, 'Account')))).toEqual(['py/models.py:1:7']);
   });
 
   const hit = (p: string, preview: string): NavHit => ({ path: p, line: 1, col: 1, preview });
@@ -189,8 +195,7 @@ describe('searchWord + classifyDefinitions (the LSP fallback)', () => {
   });
 
   it('a name that is not an identifier classifies nothing, and never builds a pattern from it', () => {
-    const hits = [hit('a.ts', 'function a.b() {'), hit('a.ts', 'x')];
-    expect(classifyDefinitions(hits, 'a.b')).toEqual(hits);
+    expect(isDefinition(hit('a.ts', 'function a.b() {'), 'a.b')).toBe(false);
     expect(isDefinition(hit('a.ts', 'function (.*) {'), '(.*)')).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveInside, safeRel } from '../files/files.js';
 import { FILES_LIMITS } from '../files/types.js';
-import { classifyDefinitions, isDefinition, searchWord } from '../files/search.js';
+import { isDefinition, searchWord } from '../files/search.js';
 import type { SearchAnswer } from './types.js';
 import { AppError } from '../../errors.js';
 import { redact } from '../hostTabs/redact.js';
@@ -36,7 +36,6 @@ import {
 export type SearchFallback = {
   searchWord(root: string, sym: string): Promise<SearchAnswer>;
   isDefinition(hit: NavHit, sym: string): boolean;
-  classifyDefinitions(hits: NavHit[], sym: string): NavHit[];
 };
 
 export type LspManagerDeps = {
@@ -72,7 +71,8 @@ export type LspRunning = {
   lastUsedAt: string;
 };
 
-export type OutlineAnswer = { server: LspServerId; symbols: OutlineSymbol[] } | { server: null; symbols: [] };
+/** `provisional`: found by pattern while the server loads; ask again. */
+export type OutlineAnswer = { server: LspServerId; symbols: OutlineSymbol[]; provisional?: true } | { server: null; symbols: [] };
 
 export type LspManager = {
   definition(worktree: string, rel: string, line: number, col: number): Promise<NavAnswer>;
@@ -210,9 +210,6 @@ type Entry = {
   startedAt: number;
   lastUsedAt: number;
   stopping: boolean;
-  /** Its failure was already counted: an initialize error and the exit that
-   *  follows it (or the other way round) are one failure. */
-  failed: boolean;
 };
 
 class Fallback extends Error {
@@ -229,10 +226,11 @@ export function createLspManager(deps: LspManagerDeps): LspManager {
   const limits = { ...LSP_LIMITS, ...deps.limits };
   const now = deps.now ?? Date.now;
   const sample = deps.sample ?? sampleProcesses;
-  const search: SearchFallback = deps.search ?? { searchWord, isDefinition, classifyDefinitions };
+  const search: SearchFallback = deps.search ?? { searchWord, isDefinition };
   const entries = new Map<string, Entry>();
   /** A start in flight, so concurrent first requests share one server. */
   const starting = new Map<string, Promise<Entry>>();
+  let closed = false;
   /** Crashes per key since its last good answer: one retry, then 'failed'. */
   const crashes = new Map<string, number>();
   /** The binary and options a key failed with: a change (an install, a new
@@ -292,11 +290,11 @@ export function createLspManager(deps: LspManagerDeps): LspManager {
   }
 
   /** Counts one failure (crash or failed initialize) and frees the slot at
-   *  once, so the very next request gets its retry. */
+   *  once, so the very next request gets its retry. An initialize error and the
+   *  exit that follows it (or the other way round) are one failure. */
   function fail(entry: Entry, why: string): void {
+    if (entry.state === 'failed') return;
     entry.state = 'failed';
-    if (entry.failed) return;
-    entry.failed = true;
     if (entries.get(entry.key) === entry) entries.delete(entry.key);
     crashes.set(entry.key, (crashes.get(entry.key) ?? 0) + 1);
     recordError(entry.spec.id, why);
@@ -313,7 +311,7 @@ export function createLspManager(deps: LspManagerDeps): LspManager {
     const key = `${root}\0${spec.id}`;
     const t = now();
     const entry: Entry = {
-      key, spec, root, state: 'starting', startedAt: t, lastUsedAt: t, stopping: false, failed: false,
+      key, spec, root, state: 'starting', startedAt: t, lastUsedAt: t, stopping: false,
       ready: Promise.resolve(),
       client: new LspClient({
         argv: [binary, ...spec.cmd.slice(1)],
@@ -367,7 +365,10 @@ export function createLspManager(deps: LspManagerDeps): LspManager {
             crashes.delete(key);
           }
           failedConfig.set(key, config);
-          return start(spec, realRoot, binary, await serverEnv(binary), options);
+          const env = await serverEnv(binary);
+          // Turned off, or shut down, while this was being looked up.
+          if (closed || !(await deps.store.isEnabled(spec.id))) throw new Fallback('disabled', spec);
+          return start(spec, realRoot, binary, env, options);
         })();
         starting.set(key, pending);
         void pending.finally(() => starting.delete(key)).catch(() => {});
@@ -375,7 +376,6 @@ export function createLspManager(deps: LspManagerDeps): LspManager {
       entry = await pending;
     }
     entry.lastUsedAt = now();
-    if (entry.state === 'failed') throw new Fallback('failed', spec);
     if (entry.state === 'starting') {
       let timer: NodeJS.Timeout | undefined;
       const wait = Math.min(limits.requestMs, deadline - Date.now());
@@ -468,7 +468,7 @@ export function createLspManager(deps: LspManagerDeps): LspManager {
     const { hits } = await search.searchWord(worktree, word);
     if (!defs) return { ...base, hits };
     const only = hits.filter((h) => search.isDefinition(h, word));
-    return { ...base, hits: only.length ? only : search.classifyDefinitions(hits, word) };
+    return { ...base, hits: only.length ? only : hits };
   }
 
   async function navigate(method: string, worktree: string, rel: string, line: number, col: number, defs: boolean): Promise<NavAnswer> {
@@ -541,7 +541,7 @@ export function createLspManager(deps: LspManagerDeps): LspManager {
     async outline(worktree, rel) {
       // As definitions: a warm server answers in a few ms; one still loading
       // the project loses to the declarations found by pattern, which show at
-      // once (the panel asks again as the file is reopened or edited).
+      // once (the panel asks again until the server's own come).
       const viaServer = askOutline(worktree, rel);
       viaServer.catch(() => undefined);
       const SLOW = Symbol('slow');
@@ -549,7 +549,7 @@ export function createLspManager(deps: LspManagerDeps): LspManager {
       if (first !== SLOW && first.server !== null) return first;
       const { spec } = specFor(rel);
       const quick = spec ? await resolveInside(worktree, safeRel(rel)).then(({ real }) => quickOutline(real)).catch(() => null) : null;
-      if (spec && quick?.length) return { server: spec.id, symbols: quick };
+      if (spec && quick?.length) return { server: spec.id, symbols: quick, ...(first === SLOW ? { provisional: true as const } : {}) };
       return first === SLOW ? viaServer : first;
     },
 
@@ -634,6 +634,7 @@ export function createLspManager(deps: LspManagerDeps): LspManager {
     sweep,
 
     async closeAll() {
+      closed = true;
       clearInterval(sweepTimer);
       await Promise.all([...entries.values()].map(stopEntry));
     },

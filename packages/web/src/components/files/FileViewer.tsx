@@ -317,7 +317,7 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
         <div className="flex min-h-0 flex-1">
           <div ref={host} className="min-h-0 min-w-0 flex-1 overflow-hidden" data-testid="code-host" />
           {outlineOpen && outline && (
-            <OutlinePanel path={path} load={outline} onClose={() => { setOutlineOpen(false); viewRef.current?.focus(); }}
+            <OutlinePanel path={path} diskText={blameBase()} load={outline} onClose={() => { setOutlineOpen(false); viewRef.current?.focus(); }}
               onPick={(s) => { viewRef.current?.goToLine(s.line, s.col); cursorLine.current = s.line; onCursor?.({ path, line: s.line, col: s.col }); }} />
           )}
         </div>

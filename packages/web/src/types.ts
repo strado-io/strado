@@ -482,7 +482,8 @@ export type NavFallback = 'no-server' | 'not-installed' | 'disabled' | 'starting
 export type NavAnswer = { source: 'lsp' | 'search'; server?: LspServerId; fallback?: NavFallback; hits: NavHit[]; exact?: true };
 export type HoverAnswer = { server: LspServerId; markdown: string } | null;
 export type OutlineSymbol = { name: string; kind: string; line: number; col: number; children?: OutlineSymbol[] };
-export type OutlineAnswer = { server: LspServerId; symbols: OutlineSymbol[] } | { server: null; symbols: [] };
+/** `provisional`: found by pattern while the server loads; ask again. */
+export type OutlineAnswer = { server: LspServerId; symbols: OutlineSymbol[]; provisional?: true } | { server: null; symbols: [] };
 export type SearchQuery = { q: string; word?: boolean; case?: boolean; regex?: boolean; glob?: string };
 export type SearchAnswer = { hits: NavHit[]; truncated: boolean; engine: 'rg' | 'git-grep' };
 
