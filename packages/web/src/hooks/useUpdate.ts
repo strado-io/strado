@@ -69,6 +69,7 @@ export function useUpdate() {
     }
     if (!info.sha256) return;
     setError(null);
+    setProgress(0);
     setPhase('downloading');
     void window.strado?.update?.('download', { url: info.url, sha256: info.sha256 });
   }, [info, mode]);
