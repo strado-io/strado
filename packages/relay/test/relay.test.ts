@@ -65,10 +65,10 @@ function req(path: string, opts: { method?: string; headers?: Record<string, str
   });
 }
 
-async function startClient(): Promise<TunnelClient> {
+async function startClient(port = relayPort): Promise<TunnelClient> {
   let connected = false;
   const c = new TunnelClient({
-    relayUrl: `ws://127.0.0.1:${relayPort}`,
+    relayUrl: `ws://127.0.0.1:${port}`,
     runnerId: 'r1',
     token: RUNNER_TOKEN,
     accessKey: ACCESS_KEY,
@@ -581,6 +581,63 @@ describe('tunnel credential lifecycle', () => {
     );
     expect(closed).toEqual({ code: 1011, reason: 'Auth timeout' });
     expect(tunnels2.list()).not.toContain('r3');
+  });
+});
+
+describe('bytes sent while the ticket is still being verified', () => {
+  // Its own relay whose ticket check waits until the test lets it through.
+  let app3: ReturnType<typeof buildRelayApp>['app'];
+  let port3 = 0;
+  let c3: TunnelClient;
+  let release: () => void = () => {};
+
+  beforeAll(async () => {
+    const built = buildRelayApp({
+      domain: DOMAIN,
+      auth: {
+        ...staticAuth(RUNNER_TOKEN),
+        authorizeSocket: () => new Promise<boolean>((resolve) => { release = () => resolve(true); }),
+      },
+      cookieSecret: 'cookie-secret',
+      log: () => {},
+    });
+    app3 = built.app;
+    await app3.listen({ host: '127.0.0.1', port: 0 });
+    port3 = (app3.server.address() as { port: number }).port;
+    c3 = await startClient(port3);
+  });
+  afterAll(async () => {
+    c3.stop();
+    await app3.close();
+  });
+
+  async function open(): Promise<WebSocket> {
+    const ws = new WebSocket(`ws://127.0.0.1:${port3}/__strado_tcp?port=${echoPort}&ticket=t`, {
+      headers: { host: HOST_HEADER },
+    });
+    ws.on('error', () => {});
+    await new Promise<void>((resolve) => ws.on('open', () => resolve()));
+    return ws;
+  }
+
+  it('forwards every early chunk of a TCP stream, in order', async () => {
+    const ws = await open();
+    const got: Buffer[] = [];
+    ws.on('message', (d) => got.push(d as Buffer));
+    const sent = Buffer.from(Array.from({ length: 200 }, (_, i) => i));
+    for (const byte of sent) ws.send(Buffer.from([byte]));
+    await new Promise((r) => setTimeout(r, 100));
+    release();
+    await waitFor(() => Buffer.concat(got).length >= sent.length);
+    expect(Buffer.concat(got).equals(sent)).toBe(true);
+    ws.close();
+  });
+
+  it('closes instead of leaving a gap when there is too much to hold', async () => {
+    const ws = await open();
+    const closed = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)));
+    for (let i = 0; i < 6; i++) ws.send(Buffer.alloc(1024 * 1024));
+    expect(await closed).toBe(1011);
   });
 });
 

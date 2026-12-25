@@ -24,7 +24,8 @@ import {
 } from './protocol.js';
 
 export interface RelayAuth {
-  /** Validate a runner's registration credential (its runnerToken). */
+  /** Validate a runner's registration credential (its runnerToken). False is a
+   * denial; throws when the credential could not be checked. */
   verifyRunner(runnerId: string, token: string): Promise<boolean>;
   /**
    * Authorize a browser's ?key= credential for this runner. Static mode
@@ -449,8 +450,9 @@ function readCookie(header: string | undefined, name: string): string | null {
 
 /** Query param carrying a socket ticket. Relay-only — never forwarded. */
 const TICKET_PARAM = 'ticket';
-/** Frames a client may send while ticket verification is still in flight. */
-const MAX_EARLY_FRAMES = 64;
+/** What a client may send while ticket verification is still in flight. */
+const MAX_EARLY_FRAMES = 1024;
+const MAX_EARLY_BYTES = 4 * 1024 * 1024;
 
 function readParam(query: string, name: string): string | null {
   const prefix = `${name}=`;
@@ -584,13 +586,18 @@ export function buildRelayApp(opts: RelayOptions): { app: FastifyInstance; tunne
             }
             authing = true;
             void (async () => {
-              let ok = false;
+              let ok: boolean;
               try {
                 ok = await opts.auth.verifyRunner(runnerId, token);
               } catch (err) {
                 log(`verifyRunner error for ${runnerId}: ${(err as Error).message}`);
+                // Not 1008: the runner takes that as a rejected credential and
+                // waits a minute. Any other code is redialed within seconds.
+                socket.close(1011, 'Cannot verify runner right now');
+                return;
+              } finally {
+                authing = false;
               }
-              authing = false;
               if (socket.readyState !== 1) return;
               if (!ok) {
                 log(`tunnel auth failed for ${runnerId}`);
@@ -646,6 +653,7 @@ export function buildRelayApp(opts: RelayOptions): { app: FastifyInstance; tunne
       // is exactly the bug the client works around by passing cols/rows in the
       // URL.
       const early: { data: Buffer; isBinary: boolean }[] = [];
+      let earlyBytes = 0;
 
       const forward = (data: Buffer, isBinary: boolean) => {
         if (tcp) tunnels.sendTcpData(runnerId, channelId!, data);
@@ -653,8 +661,20 @@ export function buildRelayApp(opts: RelayOptions): { app: FastifyInstance; tunne
       };
 
       clientWs.on('message', (data, isBinary) => {
-        if (channelId) forward(data as Buffer, isBinary);
-        else if (early.length < MAX_EARLY_FRAMES) early.push({ data: data as Buffer, isBinary });
+        if (channelId) {
+          forward(data as Buffer, isBinary);
+          return;
+        }
+        if (gone) return;
+        earlyBytes += (data as Buffer).length;
+        if (early.length >= MAX_EARLY_FRAMES || earlyBytes > MAX_EARLY_BYTES) {
+          // Dropping only the excess would leave a silent gap in the stream.
+          gone = true;
+          early.length = 0;
+          clientWs.close(1011, 'Too much data before authorization');
+          return;
+        }
+        early.push({ data: data as Buffer, isBinary });
       });
       clientWs.on('close', () => {
         gone = true;
