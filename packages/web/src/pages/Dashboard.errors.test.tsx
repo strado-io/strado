@@ -57,6 +57,17 @@ describe('Dashboard: when a request fails', () => {
     expect(screen.queryByText('server restarting')).toBeNull();
   });
 
+  it('a load error that was dismissed does not come back at the next retry', async () => {
+    h.repos.mockRejectedValue(new Error('server restarting'));
+    render(<App />);
+    await screen.findByText('server restarting');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    const loads = h.repos.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(7_000); });
+    expect(h.repos.mock.calls.length).toBeGreaterThan(loads);
+    expect(screen.queryByText('server restarting')).toBeNull();
+  });
+
   it('a failed action stays said while the list refreshes, until it is dismissed', async () => {
     h.stop.mockRejectedValue(new Error('could not stop it'));
     render(<App />);

@@ -783,14 +783,19 @@ export function Dashboard(props: {
   useEffect(() => {
     let alive = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    // Said once, not at every retry: a dismissed banner stays away.
+    let said: string | null = null;
     const loadAll = async () => {
       clearTimeout(retry);
       try {
         const [repos, worktrees] = await Promise.all([api.repos.list(wsId), api.worktrees.list(wsId)]);
+        said = null;
         if (alive) commitTree(repos, worktrees);
       } catch (err) {
         if (!alive) return;
-        dispatch({ type: 'error', message: (err as Error).message, load: true });
+        const { message } = err as Error;
+        if (message !== said) dispatch({ type: 'error', message, load: true });
+        said = message;
         // The poll below only starts once a first load has worked.
         retry = setTimeout(() => void loadAll(), LOAD_RETRY_MS);
       }
