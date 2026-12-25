@@ -196,20 +196,11 @@ describe('Sidebar tree', () => {
     expect(screen.queryByRole('status', { name: 'agent working' })).toBeNull();
   });
 
-  it('the selected row is tinted; what is open in a worktree is not on its row', () => {
-    const withSession = { ...wt('/r1/FD-1', 'FD-1'), hasShellSession: true };
-    const withoutSession = wt('/r1/FD-2', 'FD-2');
-    wrap(
-      <Sidebar {...base} worktrees={[withSession, withoutSession]}
-        activeWorktreePath={withSession.path} />,
-    );
-
-    expect(screen.queryByTestId(`session-stack-${withSession.path}`)).toBeNull();
-    expect(screen.queryByTestId(`session-stack-${withoutSession.path}`)).toBeNull();
+  it('the selected row is tinted', () => {
+    wrap(<Sidebar {...base} activeWorktreePath="/r1/FD-1" />);
     const selectedRow = screen.getByRole('button', { name: 'FD-1' }).closest('.group');
     expect(selectedRow).toHaveClass('bg-[rgb(var(--pane-edge)/0.12)]');
     expect(selectedRow).not.toHaveClass('ring-1');
-    expect(document.querySelector('[data-session-avatar]')).toBeNull();
   });
 
   it('shows worktree children with a running dot when the repo is expanded', () => {

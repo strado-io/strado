@@ -575,9 +575,6 @@ body {
 }
 .tab-bar [data-testid='tab-tile'] { --tw-ring-color: transparent; }
 .tab-divider { background-color: rgb(255 255 255 / 0.16); }
-/* An agent's permission request above the box: a card like the panes, amber-edged. */
-.approval-card { background-color: rgb(18 18 20); border: 1px solid rgb(251 191 36 / 0.28); box-shadow: 0 8px 24px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.04); }
-:root[data-theme='light'] .approval-card { background-color: #fff; border-color: rgb(217 119 6 / 0.35); box-shadow: 0 6px 18px rgb(0 0 0 / 0.08); }
 :root[data-theme='light'] .tab-divider { background-color: rgb(0 0 0 / 0.12); }
 :root[data-theme='light'] .tab-bar { background-color: rgb(0 0 0 / 0.03); border-color: rgb(0 0 0 / 0.08); }
 :root[data-theme='light'] .tab-pill { background-color: #fff; border-color: rgb(0 0 0 / 0.1); box-shadow: none; }

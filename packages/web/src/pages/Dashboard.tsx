@@ -102,11 +102,11 @@ function reducer(state: State, action: Action): State {
 // Tasks remains the initial destination; code reviews is the second
 // workspace-level view. We intentionally do not restore the old retired view
 // values from `strado:view`.
-// No hub open: the Worktrees page, every repo and worktree in the space.
+// No hub open: the home screen.
 const INITIAL_VIEW: SidebarView = { kind: 'worktrees' };
 
 // Per-Focus memory of the open worktree, so switching Focus (or space) brings
-// back what each Focus had open instead of the Worktrees page (the tab WITHIN
+// back what each Focus had open instead of the home screen (the tab WITHIN
 // a worktree is already remembered per-worktree by TerminalView). Keyed by
 // Focus id, which is unique across spaces; with no Focus active, by the space
 // (looseView). Remote hubs aren't persisted yet.
@@ -211,7 +211,7 @@ export function Dashboard(props: {
   onMenu: (w: Worktree) => void;
   onOpenNote: (w: Worktree) => void;
   onOpenDiff: (w: Worktree) => void;
-  // in-app MR review modal for task-board chip clicks; optional so plain
+  // in-app MR review modal for a row's PR badge; optional so plain
   // renders (tests) fall back to the chip's external link
   onOpenMr?: (w: Worktree, mr: MergeRequest) => void;
   // closes whatever dialog/hub is open (used before a workspace switch — the
@@ -844,7 +844,6 @@ export function Dashboard(props: {
   const missionShellRef = useRef<MissionBoxDeps['shell'] | null>(null);
   // The bar's mission stack height: its popover opens above all of it (the strip stays visible).
   const [stackHeight, setStackHeight] = useState(0);
-  // A repo's run-command editor (from the Worktrees page's repo menu).
   const missionScoped = useMemo(
     () => missionStations(stations, 'focus', focusWorktreesOf(focusApi.active ?? null)),
     [stations, focusApi.active],

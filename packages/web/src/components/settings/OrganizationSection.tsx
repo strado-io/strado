@@ -4,8 +4,23 @@
 // email from api.license.get() — the org view itself never asserts which
 // member the caller is.
 import { useEffect, useState } from 'react';
-import { api, ApiClientError, type OrgView } from '../../api';
-import { PlanBadge } from '../OrgChip';
+import { api, ApiClientError, type OrgView, type PlanName } from '../../api';
+
+/** Small Free/Pro pill so the active plan is visible at a glance. */
+function PlanBadge({ plan }: { plan?: PlanName }) {
+  if (!plan) return null;
+  const pro = plan === 'pro';
+  return (
+    <span
+      title={pro ? 'Pro plan — cloud features enabled' : 'Free plan — local features only'}
+      className={`shrink-0 rounded px-1 py-px text-[9px] font-semibold uppercase leading-none tracking-wide ring-1 ring-inset ${
+        pro ? 'bg-sky-500/15 text-sky-300 ring-sky-500/30' : 'bg-zinc-800 text-zinc-500 ring-zinc-700'
+      }`}
+    >
+      {plan}
+    </span>
+  );
+}
 
 type LeaveRefusal =
   | { kind: 'orphans_runners'; runners: string[] }
@@ -172,8 +187,7 @@ export function OrganizationSection({ reload = () => window.location.reload() }:
       // Accepting moves the accepting device's active org server-side (same
       // as switch), and runners/remote worktrees are cached per-org in other
       // components' state — reload is the only honest guarantee none of that
-      // survives, same reasoning as OrgChip's switch and AccountSection's
-      // sign-out.
+      // survives, same reasoning as AccountSection's sign-out.
       reload();
     } catch (e) {
       setError(describeInviteActionError(e, 'Failed to accept invitation'));
@@ -209,8 +223,7 @@ export function OrganizationSection({ reload = () => window.location.reload() }:
       await api.org.leave();
       // Leaving changes the device's active org server-side just like
       // switching does — runners, remote worktrees and their polls are
-      // org-scoped and cached in component state, so this reloads for the
-      // same reason OrgChip's switch does.
+      // org-scoped and cached in component state, so this reloads.
       reload();
     } catch (e) {
       setLeaveRefusal(parseLeaveRefusal(e));

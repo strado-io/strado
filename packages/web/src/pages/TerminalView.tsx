@@ -44,7 +44,7 @@ import { TicketStatusSelect } from '../components/TicketStatusSelect';
 import { filePickerKey, filesSearchKey } from '../components/TerminalSearchBar';
 import { SavePromptHost, SavePromptProvided, askSaveChanges } from '../components/files/savePrompt';
 import { discardBuffer, dirtyFiles, saveAll } from '../components/files/buffers';
-import { formatActiveTime } from '../components/WorktreeRow';
+import { formatActiveTime } from '../lib/relativeTime';
 import { KnowledgeBasePanel } from '../components/KnowledgeBasePanel';
 import {
   ArrowLeftIcon, ArrowRightIcon, BookIcon, CameraIcon, ClaudeIcon, ClockIcon,

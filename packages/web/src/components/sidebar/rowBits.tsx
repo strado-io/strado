@@ -1,5 +1,4 @@
-// The building blocks a sidebar worktree row is made of, shared by the
-// Focus cards and the Worktrees page: status helpers, the small
+// The building blocks a sidebar worktree row is made of: status helpers, the small
 // icons, the hover-only action slot, the PR badge, and the ⋯ menu.
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
