@@ -11,6 +11,11 @@ describe('exec', () => {
     expect(result.stderr).toBe('');
   });
 
+  it('keeps a character that arrives in two pieces whole', async () => {
+    const result = await exec('sh', ['-c', "printf '\\303'; sleep 0.1; printf '\\251'"]);
+    expect(result.stdout).toBe('é');
+  });
+
   it('throws AppError SHELL_FAILED on non-zero exit', async () => {
     await expect(exec('sh', ['-c', 'exit 7'])).rejects.toMatchObject({
       code: 'SHELL_FAILED',
