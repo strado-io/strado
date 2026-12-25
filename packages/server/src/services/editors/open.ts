@@ -9,7 +9,7 @@ import { AppError } from '../../errors.js';
 import { resolveInside, safeRel } from '../files/files.js';
 import type { Detect } from '../lsp/detect.js';
 import { envAllowed } from '../lsp/manager.js';
-import { editorLabel, findEditor, listEditors, type FoundEditor } from './detect.js';
+import { editorLabel, findEditor, listEditors, type FoundEditor, type EditorDetectDeps } from './detect.js';
 import { editorIcon, type IconDeps } from './icons.js';
 import type { EditorStore } from './store.js';
 import { EDITORS, type EditorId, type EditorsAnswer, type OpenInEditorBody } from './types.js';
@@ -36,6 +36,7 @@ export type EditorsDeps = {
   store: EditorStore;
   platform?: NodeJS.Platform;
   appDirs?: string[];
+  developerDir?: EditorDetectDeps['developerDir'];
   spawn?: SpawnFn;
   /** For icons: the converter and its cache (tests fake them). */
   icons?: Pick<IconDeps, 'run' | 'cacheDir' | 'finderApp'>;
@@ -89,7 +90,7 @@ export function editorArgv(
 export function createEditors(deps: EditorsDeps): Editors {
   const platform = deps.platform ?? process.platform;
   const spawn = deps.spawn ?? realSpawn;
-  const detectDeps = { detect: deps.detect, platform, appDirs: deps.appDirs };
+  const detectDeps = { detect: deps.detect, platform, appDirs: deps.appDirs, developerDir: deps.developerDir };
 
   async function env(): Promise<NodeJS.ProcessEnv> {
     const out: NodeJS.ProcessEnv = {};
