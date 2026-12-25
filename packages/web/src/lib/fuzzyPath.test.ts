@@ -38,4 +38,11 @@ describe('fuzzyFiles', () => {
     expect(fuzzyFiles('', files, 2).map((m) => m.path)).toEqual(files.slice(0, 2));
     expect(fuzzyFiles('s', files, 3)).toHaveLength(3);
   });
+
+  it('a letter the path has only once, at its start, does not match twice', () => {
+    for (const [q, p] of [['pp', 'package.json'], ['rreadme', 'readme.md'], ['aa', 'abc.ts']] as const) {
+      expect(fuzzyFiles(q, [p])).toEqual([]);
+    }
+    expect(fuzzyFiles('aa', ['a/a.ts'])[0]!.positions).toEqual([0, 2]);
+  });
 });
