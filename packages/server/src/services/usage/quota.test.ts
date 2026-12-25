@@ -306,16 +306,10 @@ describe('codex account card', () => {
   });
 
   it('reads the plan from the namespaced claim object', async () => {
-    await fsp.mkdir(path.join(home, '.codex'), { recursive: true });
-    const body = Buffer.from(JSON.stringify({
-      email: 'dev@example.com',
-      'https://api.openai.com/auth': { chatgpt_plan_type: 'plus', chatgpt_account_id: 'acct' },
-    })).toString('base64url');
-    await fsp.writeFile(
-      path.join(home, '.codex', 'auth.json'),
-      JSON.stringify({ tokens: { id_token: `h.${body}.s` } }),
-      'utf8',
-    );
+    await writeCodexAuth({
+      'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' },
+      'https://api.openai.com/auth.chatgpt_plan_type': undefined,
+    });
 
     const cards = await service().accounts();
 
@@ -564,6 +558,5 @@ describe('antigravity does not hold up the other cards', () => {
     release(AGY_SAMPLE);
     expect((await fresh).some((c) => c.agent === 'antigravity')).toBe(true);
     expect(calls).toBe(2);
-    vi.useRealTimers();
   });
 });
