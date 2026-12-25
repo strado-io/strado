@@ -2,7 +2,7 @@
 // focus, layout version), the agent registry (who each tab is) and the board
 // (worktrees, Focuses, workspaces, repos, scripts). Pure, so it is tested
 // apart from the React host.
-import type { Focus, JarvisScripts, PeerDto, RemoteWorktree, StationDto } from '../../api';
+import type { Focus, JarvisScripts, PeerDto, StationDto } from '../../api';
 import type { JarvisHubContext } from '../../contexts/UiControlContext';
 import type { ParseContext, TabRef } from '../../lib/jarvis/types';
 import { scriptsContext } from '../../lib/jarvis/serverPort';
@@ -27,7 +27,6 @@ export function buildParseContext(input: {
   activeWorkspaceId?: string | null;
   repos: RepoConfig[];
   scripts: JarvisScripts | null;
-  remoteWorktrees?: RemoteWorktree[];
   /** The strip's own tab names (hooks/shellNames): a renamed session is called by its name everywhere. */
   shellNames?: Record<string, string>;
   /** The intercom stations feed: its open calls to the human ("answer claude-1 …"). */

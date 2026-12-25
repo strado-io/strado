@@ -86,7 +86,7 @@ describe('"wt/name" tab and agent prefixes use the unique names', () => {
     expect(resolveAgent('strado website/claude', ctx())).toEqual({ kind: 'ok', agentId: 'claude-1@website-main' });
   });
   it('a tab the same way', () => {
-    const r = resolveTarget('Strado/main/shell-1', ctx(), null);
+    const r = resolveTarget('Strado/main/shell-1', ctx());
     expect(r.kind === 'ok' && r.target.kind === 'tab' && r.target.ref.worktreePath).toBe(SMAIN);
   });
   it('the model\'s tab names for other worktrees carry the unique name', () => {

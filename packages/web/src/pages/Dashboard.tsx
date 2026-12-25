@@ -858,7 +858,7 @@ export function Dashboard(props: {
     openAgent: (id) => openAgentRef.current?.(id),
     message: (id, text) => missionServer.message(id, text),
     interrupt: (id) => api.intercom.interrupt(wsId, id),
-    recap: missionServer.recap ? (ids) => missionServer.recap!(ids) : undefined,
+    recap: (ids) => missionServer.recap(ids),
     dismissCall: (ws, id) => api.intercom.escalations.dismiss(ws, id),
     answerCall: (ws, id, text) => api.intercom.escalations.resolve(ws, id, text),
     shell: {

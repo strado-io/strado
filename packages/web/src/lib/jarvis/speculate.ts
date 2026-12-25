@@ -52,8 +52,6 @@ export function createSpeculator(ask: Ask) {
     });
   };
 
-  /** The user let go without asking (cancel, Esc): drop whatever is in flight. */
-  const cancel = (): void => drop();
-
-  return { speculate, take, cancel };
+  // cancel: the user let go without asking (Esc), so whatever is in flight goes.
+  return { speculate, take, cancel: drop };
 }

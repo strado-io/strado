@@ -2,14 +2,14 @@
 // the model's answer becomes an ordinary Plan. The model only ever sees and
 // says NAMES (tabs, worktrees, agents); paths, session slots and execution ids
 // stay here, and a name the window can't resolve is refused, never guessed.
-// Everything after planFromModel is P0 unchanged: chips, safety, preview, ⏎.
+// The plan then goes the same way a typed one does: chips, safety, preview, ⏎.
 // Spec: docs/specs/2026-10-17-jarvis-natural-language-design.md (private repo).
 import { looksSecret } from './history';
 import {
-  agentName, callStep, explain, interruptStep, runLabel, steerStep, findWorktree, worktreeLabel, focusedTarget, here, isAgentMode, messageStep, mk, OPEN_MODES, openStep, placeChip, plan, resolveAgent, resolveTarget, runScript, runStep,
+  agentName, callStep, explain, interruptStep, runLabel, steerStep, findWorktree, worktreeLabel, focusedTarget, here, isAgentMode, messageStep, mk, OPEN_MODES, openStep, placeChip, plan, refOnly, resolveAgent, resolveTarget, runStep,
   shellCommand, tabStep, targetChip, normaliseUrl, type Resolved,
 } from './parse';
-import { withSafety } from './safety';
+import { sameRef, withSafety } from './safety';
 import type { AgentMode, ParseContext, Place, Plan, Split, Step, TabInfo, TabMode, TabRef, Target } from './types';
 import { APP_PAGES, FOCUS_OPS, SETTINGS, SETTINGS_SECTIONS, type AppPage, type FocusOp, type SettingsSectionId } from './types';
 
@@ -127,7 +127,7 @@ export function buildModelContext(ctx: ParseContext): ModelContext {
   const cur = here(ctx);
   const nameOfTab = (t: TabInfo | undefined) => (t ? index.find((e) => e.info === t)?.name ?? null : null);
   const focusedInfo = ctx.focused
-    ? ctx.tabs.find((t) => t.worktreePath === ctx.focused!.worktreePath && t.mode === ctx.focused!.mode && t.sessionId === ctx.focused!.sessionId)
+    ? ctx.tabs.find((t) => sameRef(t, ctx.focused!))
     : undefined;
   const agents: ModelContext['agents'] = [];
   for (const p of ctx.peers) {
@@ -168,7 +168,7 @@ export function buildModelContext(ctx: ParseContext): ModelContext {
       const name = scrub(f.name);
       if (!name) return [];
       const worktrees = (f.worktreePaths ?? []).filter((p) => ctx.worktrees.some((w) => w.path === p))
-        .flatMap((p) => { const n = scrub(worktreeName(ctx, p)); return n ? [n] : []; }).slice(0, FOCUS_MEMBERS_MAX);
+        .map((p) => worktreeName(ctx, p)).slice(0, FOCUS_MEMBERS_MAX);
       return [{ name, worktrees }];
     }).slice(0, MODEL_CAPS.focuses),
     focus: (() => { const n = scrub(ctx.currentFocus?.name); return n ? { name: n } : null; })(),
@@ -272,7 +272,7 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
   // assistant's turns: those hold commands the model wrote.
   const userTexts = [opts.text, ...(opts.thread ?? []).filter((t) => t.role === 'user').map((t) => t.text)];
   /** A model-written command the user did not type needs their confirm. */
-  const suggested = (step: Step, _ctx: ParseContext): Step => {
+  const suggested = (step: Step): Step => {
     const command = step.action === 'shell.run' || step.action === 'tab.open' ? step.args.command : undefined;
     return command && userTexts.some((t) => typedLiterally(command, t, ctx)) ? step : { ...step, suggested: true };
   };
@@ -299,29 +299,36 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
     return planWt;
   };
 
+  const out: Step[] = [];
+  /** Per step of the plan, the kind of tab it opens. */
+  const opened: (AgentMode | 'shell' | null)[] = [];
+  /** Per step of the model's, its place in the plan; null when there was nothing to do. */
+  const stepAt: (number | null)[] = [];
+
   /** A tab ref: an exact model-facing name, "this" (the focus), "#N" (the tab
    * step N of this plan opens, 1-based), or loosely what the P0 parser accepts. */
-  const tabName = (name: string, at: number, opened: (AgentMode | 'shell' | null)[]): Resolved => {
+  const tabName = (name: string): Resolved => {
     const step = /^#(\d+)$/.exec(name);
     if (step) {
-      const i = Number(step[1]) - 1;
-      return i >= 0 && i < at && opened[i] ? { kind: 'ok', target: { kind: 'step', index: i } } : { kind: 'none', message: `"${name}" is not a tab an earlier step opens` };
+      const i = stepAt[Number(step[1]) - 1] ?? -1;
+      return opened[i] ? { kind: 'ok', target: { kind: 'step', index: i } } : { kind: 'none', message: `"${name}" is not a tab an earlier step opens` };
     }
     const hit = index.find((e) => e.name.toLowerCase() === name.toLowerCase());
-    if (hit) return { kind: 'ok', target: { kind: 'tab', ref: refOf(hit.info) } };
-    return resolveTarget(name, ctx, null);
+    if (hit) return { kind: 'ok', target: { kind: 'tab', ref: refOnly(hit.info) } };
+    return resolveTarget(name, ctx);
   };
 
   /** Flat split/anchor args. split null = right; anchor null = the focus, or
    * (opening into another worktree) that worktree's active pane. */
-  const place = (args: Record<string, unknown>, at: number, opened: (AgentMode | 'shell' | null)[], wt: string | null): Place | Resolved => {
+  const place = (args: Record<string, unknown>, wt: string | null): Place => {
     const split = (args.split ?? 'right') as Split;
     if (!SPLITS.includes(split)) refuse(`split must be one of ${SPLITS.join(', ')}`);
     const anchorName = str(args, 'anchor', { max: 200 });
     let anchor: Target = wt !== null && wt !== here(ctx) ? { kind: 'none' } : focusedTarget(ctx);
     if (anchorName) {
-      const r = tabName(anchorName, at, opened);
-      if (r.kind !== 'ok') return r;
+      const r = tabName(anchorName);
+      if (r.kind === 'none') return refuse(r.message);
+      if (r.kind === 'ambiguous') return refuse(`Which ${r.what}? Name the anchor exactly`);
       anchor = r.target;
     }
     return { split, anchor, focus: split === 'tab' };
@@ -329,13 +336,10 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
 
   const withTab = (r: Resolved, build: (t: Target) => Step): Out => {
     if (r.kind === 'ok') return { kind: 'ok', step: build(r.target) };
-    if (r.kind === 'ambiguous') return { kind: 'ambiguous', options: r.options.map((o) => build({ kind: 'tab', ref: refOf(o) })), what: r.what };
+    if (r.kind === 'ambiguous') return { kind: 'ambiguous', options: r.options.map((o) => build({ kind: 'tab', ref: refOnly(o) })), what: r.what };
     return { kind: 'error', message: r.message };
   };
-  const isPlace = (v: Place | Resolved): v is Place => 'split' in v;
-  const placeOr = (v: Place | Resolved): Place => (isPlace(v) ? v : v.kind === 'none' ? refuse(v.message) : refuse(`Which ${v.kind === 'ambiguous' ? v.what : 'tab'}? Name the anchor exactly`));
 
-  /** A Focus by its name (any case), or "this focus" / "the focus" for the one open here. */
   // The worktrees a Focus action names, as paths.
   const worktreeList = (v: unknown): string[] => {
     const raw = v ?? null;
@@ -350,6 +354,7 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
     }
     return worktreePaths;
   };
+  /** A Focus by its name (any case), or "this focus" / "the focus" for the one open here. */
   const focusNamed = (name: string): ParseContext['focuses'][number] => {
     if (/^(this|the|current|this current)( focus)?$/i.test(name.trim())) {
       const cur = ctx.currentFocus ?? refuse('No Focus is open here');
@@ -361,8 +366,6 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
     return hits[0]!;
   };
 
-  /** An agent named by the model: an exact model-facing name first, then the
-   * box's own rules (a bare kind is the focused one, other worktrees only as "wt/name"). */
   /** A run command the model named, in worktree `wt`: here, one of ours (by
    * name or id, any case) or a refusal listing them; elsewhere the name as
    * said, for the server to resolve. null = the default. */
@@ -375,6 +378,8 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
       ?? refuse(`No run command "${name}" here (${known.map((r) => r.name).join(', ')})`);
   };
 
+  /** An agent named by the model: an exact model-facing name first, then the
+   * box's own rules (a bare kind is the focused one, other worktrees only as "wt/name"). */
   const toAgent = (name: string, build: (agentId: string) => Step): Out => {
     const bare = name.replace(/^@/, '').toLowerCase();
     const exact = index.find((e) => e.name.toLowerCase() === bare)?.info.agentId;
@@ -385,7 +390,14 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
     return refuse(r.kind === 'none' ? r.message : `No agent "${name}"`);
   };
 
-  const convert = (ms: ModelStep, at: number, opened: (AgentMode | 'shell' | null)[]): Out => {
+  /** A repo's path, by its name or its folder's. */
+  const repoNamed = (name: string, noun: 'repo' | 'project'): string => {
+    const n = name.toLowerCase();
+    const repos = ctx.repos ?? [];
+    return (repos.find((x) => x.name.toLowerCase() === n) ?? repos.find((x) => x.path.split('/').pop()?.toLowerCase() === n))?.path ?? refuse(`No ${noun} "${name}"`);
+  };
+
+  const convert = (ms: ModelStep): Out => {
     const action = typeof ms?.action === 'string' ? ms.action : refuse('a step has no action');
     const a = obj(ms.args ?? {});
     switch (action) {
@@ -397,8 +409,8 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         if (command && mode !== 'shell') refuse('a command needs a shell; give an agent a prompt');
         if (prompt && mode === 'shell') refuse('a prompt needs an agent; give a shell a command');
         const wt = worktree(str(a, 'worktree', { max: 200 }));
-        const step = openStep(ctx, mode, wt, placeOr(place(a, at, opened, wt)), command ? { command } : prompt ? { prompt } : undefined);
-        return { kind: 'ok', step: command ? suggested(step, ctx) : step };
+        const step = openStep(ctx, mode, wt, place(a, wt), command ? { command } : prompt ? { prompt } : undefined);
+        return { kind: 'ok', step: command ? suggested(step) : step };
       }
       case 'shell.run': {
         const command = str(a, 'command', { required: true, max: COMMAND_MAX, line: true })!;
@@ -406,27 +418,27 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         if (!name) {
           // Elsewhere than the shown worktree (or on home): a new shell there.
           if (planWt !== null && planWt !== here(ctx)) {
-            return { kind: 'ok', step: suggested(openStep(ctx, 'shell', planWt, { split: 'tab', anchor: { kind: 'none' }, focus: true }, { command }), ctx) };
+            return { kind: 'ok', step: suggested(openStep(ctx, 'shell', planWt, { split: 'tab', anchor: { kind: 'none' }, focus: true }, { command })) };
           }
           const s = shellCommand(ctx, command);
-          return typeof s === 'string' ? { kind: 'error', message: s } : { kind: 'ok', step: suggested(s, ctx) };
+          return typeof s === 'string' ? { kind: 'error', message: s } : { kind: 'ok', step: suggested(s) };
         }
-        const r = tabName(name, at, opened);
+        const r = tabName(name);
         const shellOnly = (t: Target) => (t.kind === 'tab' ? t.ref.mode === 'shell' : t.kind === 'step' ? opened[t.index] === 'shell' : false);
         if (r.kind === 'ok' && !shellOnly(r.target)) refuse(`${name} is not a shell`);
         if (r.kind === 'ambiguous') r.options = r.options.filter((o) => o.mode === 'shell');
-        return withTab(r, (t) => suggested(runStep(ctx, command, t), ctx));
+        return withTab(r, (t) => suggested(runStep(ctx, command, t)));
       }
       case 'tab.close': case 'tab.focus': case 'tab.interrupt': {
         const name = str(a, 'tab', { required: true, max: 200 })!;
         const verb = action.slice(4) as 'close' | 'focus' | 'interrupt';
-        return withTab(tabName(name, at, opened), (t) => tabStep(ctx, verb, t));
+        return withTab(tabName(name), (t) => tabStep(ctx, verb, t));
       }
       case 'tab.rename': {
         const name = str(a, 'tab', { required: true, max: 200 })!;
         const label = (str(a, 'name', { max: 2000, line: true }) ?? '').slice(0, TAB_NAME_MAX).trim();
         if (looksSecret(label)) refuse('That name looks like a secret');
-        return withTab(tabName(name, at, opened), (t) => {
+        return withTab(tabName(name), (t) => {
           const mode = t.kind === 'tab' ? t.ref.mode : t.kind === 'step' ? opened[t.index] : null;
           if (mode === 'browser') refuse('Only terminal and agent tabs can be renamed');
           return mk('tab.rename', { name: label }, t, { risk: 'layout', where: 'hub', undoable: true }, [targetChip(ctx, t, (n) => `Rename ${n}`)], ctx);
@@ -434,10 +446,10 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
       }
       case 'tab.place': {
         const name = str(a, 'tab', { required: true, max: 200 })!;
-        const p = placeOr(place(a, at, opened, null));
-        return withTab(tabName(name, at, opened), (t) => {
+        const p = place(a, null);
+        return withTab(tabName(name), (t) => {
           if (t.kind === 'tab' && p.anchor.kind === 'tab') {
-            if (t.ref.worktreePath === p.anchor.ref.worktreePath && t.ref.mode === p.anchor.ref.mode && t.ref.sessionId === p.anchor.ref.sessionId) refuse('A tab cannot be placed beside itself');
+            if (sameRef(t.ref, p.anchor.ref)) refuse('A tab cannot be placed beside itself');
             if (t.ref.worktreePath !== p.anchor.ref.worktreePath) refuse('Tabs can only be placed beside a tab of the same worktree');
           }
           return mk('tab.place', { place: p }, t, { risk: 'layout', where: 'hub', undoable: true }, [targetChip(ctx, t, (n) => `Move ${n}`), placeChip(ctx, p)], ctx);
@@ -447,9 +459,9 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         const raw = str(a, 'url', { required: true, max: 4096, line: true })!;
         const url = normaliseUrl(raw) ?? refuse('Only http(s) URLs can be opened');
         const wt = worktree(str(a, 'worktree', { max: 200 }));
-        const pl = placeOr(place(a, at, opened, wt));
+        const pl = place(a, wt);
         return { kind: 'ok', step: mk('browser.open', { url, worktreePath: wt, place: pl }, { kind: 'none' },
-          { risk: 'layout', where: 'hub', undoable: true }, [{ arg: 'url', label: url, candidates: [] }, placeChip(ctx, pl)], ctx) };
+          { risk: 'layout', where: 'hub', undoable: true }, [{ label: url }, placeChip(ctx, pl)], ctx) };
       }
       case 'agent.message': {
         const name = str(a, 'to', { required: true, max: 200 })!;
@@ -469,13 +481,13 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         const name = str(a, 'to', { required: true, max: 200 })!;
         const question = str(a, 'question', { required: true, max: TEXT_MAX })!;
         return toAgent(name, (agentId) => mk('agent.ask', { agentId, question }, { kind: 'none' }, { risk: 'exec', where: 'server', undoable: false },
-          [{ arg: 'agentId', label: `Ask ${agentName(ctx, agentId)}`, candidates: [] }, { arg: 'question', label: question, candidates: [] }], ctx));
+          [{ label: `Ask ${agentName(ctx, agentId)}` }, { label: question }], ctx));
       }
       case 'agent.recap': {
         const name = str(a, 'agent', { required: true, max: 200 })!;
         const question = opts.text?.trim().slice(0, RECAP_QUESTION_MAX) || null;
         const recap = (agentIds: string[] | 'all', focus?: string) => mk('agent.recap', { agentIds, question, ...(focus ? { focus } : {}) }, { kind: 'none' }, { risk: 'read', where: 'server', undoable: false },
-          [{ arg: 'agentIds', label: focus ? `Recap the agents in ${focus}` : agentIds === 'all' ? 'Recap all agents' : `Recap ${agentIds.map((id) => agentName(ctx, id)).join(', ')}`, candidates: [] }], ctx);
+          [{ label: focus ? `Recap the agents in ${focus}` : agentIds === 'all' ? 'Recap all agents' : `Recap ${agentIds.map((id) => agentName(ctx, id)).join(', ')}` }], ctx);
         if (/^(all|everyone|every agent|all agents)$/i.test(name)) {
           const focusName = str(a, 'focus', { max: 200 });
           if (!focusName) return { kind: 'ok', step: recap('all') };
@@ -489,12 +501,12 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
       }
       case 'nav.worktree': {
         const path = worktree(str(a, 'name', { required: true, max: 200 }));
-        return { kind: 'ok', step: mk('nav.worktree', { path }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: true }, [{ arg: 'path', label: `Go to ${worktreeName(ctx, path)}`, candidates: [] }], ctx) };
+        return { kind: 'ok', step: mk('nav.worktree', { path }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: true }, [{ label: `Go to ${worktreeName(ctx, path)}` }], ctx) };
       }
       case 'nav.focus': {
         const name = str(a, 'name', { required: true, max: 200 })!;
-        const f = ctx.focuses.find((x) => x.name.toLowerCase() === name.toLowerCase()) ?? refuse(`No Focus "${name}"`);
-        return { kind: 'ok', step: mk('nav.focus', { focusId: f.id }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: true }, [{ arg: 'focusId', label: `Focus ${f.name}`, candidates: [] }], ctx) };
+        const f = focusNamed(name);
+        return { kind: 'ok', step: mk('nav.focus', { focusId: f.id }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: true }, [{ label: `Focus ${f.name}` }], ctx) };
       }
       case 'nav.workspace': {
         const name = str(a, 'name', { required: true, max: 200 })!;
@@ -504,25 +516,23 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         const w = all.find((x) => x.name === name) ?? pick(all.filter((x) => x.name.toLowerCase() === lower)) ?? pick(all.filter((x) => x.name.toLowerCase().startsWith(lower)))
           ?? refuse(`No workspace "${name}"${all.length > 0 ? ` (workspaces: ${all.map((x) => x.name).join(', ')})` : ''}`);
         if (w.id === ctx.currentWorkspace?.id) return { kind: 'said', text: `Already in ${w.name}` };
-        return { kind: 'ok', step: mk('nav.workspace', { wsId: w.id }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: true }, [{ arg: 'wsId', label: `Workspace ${w.name}`, candidates: [] }], ctx) };
+        return { kind: 'ok', step: mk('nav.workspace', { wsId: w.id }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: true }, [{ label: `Workspace ${w.name}` }], ctx) };
       }
       case 'nav.repo': {
         const name = str(a, 'name', { required: true, max: 200 })!;
         const r = (ctx.repos ?? []).find((x) => x.name.toLowerCase() === name.toLowerCase()) ?? refuse(`No repo "${name}"`);
-        return { kind: 'ok', step: mk('nav.repo', { repoPath: r.path }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: true }, [{ arg: 'repoPath', label: `Repo ${r.name}`, candidates: [] }], ctx) };
+        return { kind: 'ok', step: mk('nav.repo', { repoPath: r.path }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: true }, [{ label: `Repo ${r.name}` }], ctx) };
       }
       case 'server.start': {
         const wt = worktree(str(a, 'worktree', { max: 200 }));
         const run = runNamed(wt, str(a, 'run', { max: 80, line: true }));
-        const script = !run && wt === here(ctx) ? ['dev', 'start', 'serve'].find((k) => k in ctx.packageScripts) ?? null : null;
-        const command = script ? runScript(ctx, script) : 'the configured dev command';
-        return { kind: 'ok', step: mk('server.start', { worktreePath: wt, script, command, run: run?.id ?? null }, { kind: 'none' }, { risk: 'spawn', where: 'server', undoable: false },
-          [{ arg: 'command', label: run ? `Start ${run.name}` : 'Start dev server', candidates: [] }], ctx) };
+        return { kind: 'ok', step: mk('server.start', { worktreePath: wt, run: run?.id ?? null }, { kind: 'none' }, { risk: 'spawn', where: 'server', undoable: false },
+          [{ label: run ? `Start ${run.name}` : 'Start dev server' }], ctx) };
       }
       case 'server.stop': {
         const wt = worktree(str(a, 'worktree', { max: 200 }));
         const run = runNamed(wt, str(a, 'run', { max: 80, line: true }));
-        return { kind: 'ok', step: mk('server.stop', { worktreePath: wt, run: run?.id ?? null }, { kind: 'none' }, { risk: 'exec', where: 'server', undoable: false }, [{ arg: 'worktreePath', label: run ? `Stop ${run.name}` : 'Stop dev server', candidates: [] }], ctx) };
+        return { kind: 'ok', step: mk('server.stop', { worktreePath: wt, run: run?.id ?? null }, { kind: 'none' }, { risk: 'exec', where: 'server', undoable: false }, [{ label: run ? `Stop ${run.name}` : 'Stop dev server' }], ctx) };
       }
       case 'call.answer': case 'call.dismiss': {
         // Always confirmed (safety.ts): the model words it, the user says yes.
@@ -544,53 +554,43 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
       }
       case 'nav.addRepo': {
         const path = str(a, 'path', { max: 4096, line: true }) ?? null;
-        return { kind: 'ok', step: mk('nav.addRepo', { path }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ arg: 'path', label: path ? `Add repo ${path}` : 'Add a repo', candidates: [] }], ctx) };
+        return { kind: 'ok', step: mk('nav.addRepo', { path }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ label: path ? `Add repo ${path}` : 'Add a repo' }], ctx) };
       }
       case 'nav.newWorktree': {
         const name = str(a, 'repo', { max: 200 });
-        let repoPath: string | null = null;
-        if (name) {
-          const n = name.toLowerCase();
-          const r = (ctx.repos ?? []).find((x) => x.name.toLowerCase() === n) ?? (ctx.repos ?? []).find((x) => (x.path.split('/').pop() ?? '').toLowerCase() === n);
-          repoPath = r?.path ?? refuse(`No repo "${name}"`);
-        }
-        return { kind: 'ok', step: mk('nav.newWorktree', { repoPath }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ arg: 'repoPath', label: 'New worktree', candidates: [] }], ctx) };
+        const repoPath = name ? repoNamed(name, 'repo') : null;
+        return { kind: 'ok', step: mk('nav.newWorktree', { repoPath }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ label: 'New worktree' }], ctx) };
       }
       case 'nav.newFocus': {
         const name = str(a, 'name', { max: 60, line: true });
         return { kind: 'ok', step: mk('nav.newFocus', { name: name || null, worktreePaths: worktreeList(a.worktrees) }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false },
-          [{ arg: 'name', label: `Opened the New focus window${name ? ` for "${name}"` : ''}`, candidates: [] }], ctx) };
+          [{ label: `Opened the New focus window${name ? ` for "${name}"` : ''}` }], ctx) };
       }
       case 'settings.close':
-        return { kind: 'ok', step: mk('settings.close', {}, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ arg: 'section', label: 'Close Settings', candidates: [] }], ctx) };
+        return { kind: 'ok', step: mk('settings.close', {}, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ label: 'Close Settings' }], ctx) };
       case 'nav.page': {
         const page = str(a, 'page', { required: true, max: 20 })!;
         if (!(APP_PAGES as readonly string[]).includes(page)) refuse(`No page "${page}"`);
-        return { kind: 'ok', step: mk('nav.page', { page: page as AppPage }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ arg: 'page', label: `Open ${page}`, candidates: [] }], ctx) };
+        return { kind: 'ok', step: mk('nav.page', { page: page as AppPage }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ label: `Open ${page}` }], ctx) };
       }
       case 'settings.open': {
         const section = str(a, 'section', { required: true, max: 30 })!;
         if (!(SETTINGS_SECTIONS as readonly string[]).includes(section)) refuse(`No Settings section "${section}"`);
         // A project named: Settings › Projects › that one.
         const project = section === 'projects' ? str(a, 'project', { max: 200 }) : null;
-        let projectPath: string | null = null;
-        if (project) {
-          const n = project.toLowerCase();
-          const r = (ctx.repos ?? []).find((x) => x.name.toLowerCase() === n) ?? (ctx.repos ?? []).find((x) => (x.path.split('/').pop() ?? '').toLowerCase() === n);
-          projectPath = r?.path ?? refuse(`No project "${project}"`);
-        }
-        return { kind: 'ok', step: mk('settings.open', { section: section as SettingsSectionId, ...(projectPath ? { projectPath } : {}) }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ arg: 'section', label: `Settings → ${section}`, candidates: [] }], ctx) };
+        const projectPath = project ? repoNamed(project, 'project') : null;
+        return { kind: 'ok', step: mk('settings.open', { section: section as SettingsSectionId, ...(projectPath ? { projectPath } : {}) }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false }, [{ label: `Settings → ${section}` }], ctx) };
       }
       case 'ui.sidebar': {
         const v = a.show ?? null;
         if (v !== null && typeof v !== 'boolean') refuse('show must be true, false or null');
         const show = v as boolean | null;
         return { kind: 'ok', step: mk('ui.sidebar', { show }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: false },
-          [{ arg: 'show', label: `${show === null ? 'Toggle' : show ? 'Show' : 'Hide'} the sidebar`, candidates: [] }], ctx) };
+          [{ label: `${show === null ? 'Toggle' : show ? 'Show' : 'Hide'} the sidebar` }], ctx) };
       }
       case 'focus.edit': {
         const op = str(a, 'op', { required: true, max: 10 })!;
-        if (!(FOCUS_OPS as readonly string[]).includes(op)) refuse(`A Focus can be ${FOCUS_OPS.join(', ')}d`);
+        if (!(FOCUS_OPS as readonly string[]).includes(op)) refuse('A Focus can be created, renamed or deleted, and worktrees added to it or removed');
         const byName = (n: string) => ctx.focuses.filter((f) => f.name.toLowerCase() === n.toLowerCase());
         const focusName = str(a, 'focus', { max: 200 });
         let focusId: string | null = null;
@@ -603,30 +603,28 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         const worktreePaths = worktreeList(a.worktrees);
         if ((op === 'add' || op === 'remove') && worktreePaths.length === 0) refuse(`Name the worktrees to ${op}`);
         return { kind: 'ok', step: mk('focus.edit', { op: op as FocusOp, focusId, name, worktreePaths }, { kind: 'none' }, { risk: 'layout', where: 'hub', undoable: false },
-          [{ arg: 'op', label: `${op[0]!.toUpperCase()}${op.slice(1)} Focus`, candidates: [] }], ctx) };
+          [{ label: `${op[0]!.toUpperCase()}${op.slice(1)} Focus` }], ctx) };
       }
       case 'settings.set': {
         const setting = str(a, 'setting', { required: true, max: 40 })!;
         // Own keys only: "constructor" or "__proto__" must not pass as a setting.
         const def = Object.hasOwn(SETTINGS, setting) ? SETTINGS[setting]! : refuse(`No setting "${setting}"`);
-        let value = str(a, 'value', { required: true, max: def.max ?? 40, line: true })!.trim();
+        let value = str(a, 'value', { required: true, max: def.max ?? 40, line: true })!;
         if (def.values) {
           const v = value.toLowerCase().replace(/\s+/g, '-');
           value = ({ true: 'on', yes: 'on', enabled: 'on', false: 'off', no: 'off', disabled: 'off' } as Record<string, string>)[v] ?? v;
           if (!def.values.includes(value)) refuse(`${def.label} can be ${def.values.join(', ')}`);
-        } else if (!value) refuse(`${def.label} needs a value`);
-        return { kind: 'ok', step: mk('settings.set', { setting, value }, { kind: 'none' }, { risk: 'layout', where: 'hub', undoable: false }, [{ arg: 'value', label: `${def.label}: ${value}`, candidates: [] }], ctx) };
+        }
+        return { kind: 'ok', step: mk('settings.set', { setting, value }, { kind: 'none' }, { risk: 'layout', where: 'hub', undoable: false }, [{ label: `${def.label}: ${value}` }], ctx) };
       }
       default:
         return refuse(`Unknown action "${action}"`);
     }
   };
 
-  const out: Step[] = [];
-  const opened: (AgentMode | 'shell' | null)[] = [];
   for (const [i, ms] of steps.entries()) {
     let r: Out;
-    try { r = convert(ms, i, opened); } catch (err) {
+    try { r = convert(ms); } catch (err) {
       if (!(err instanceof Refusal)) throw err;
       r = { kind: 'error', message: err.message };
     }
@@ -635,12 +633,14 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
     }
     if (r.kind === 'said') {
       if (steps.length === 1) return explain(r.text, 'model');
+      stepAt.push(null);
       continue;
     }
     if (r.kind !== 'ok') {
       const why = r.kind === 'ambiguous' ? `which ${r.what}?` : r.message;
       return explain(steps.length > 1 ? `Can't use step ${i + 1} of the model's plan: ${why}` : `Can't use the model's plan: ${why}`, 'model');
     }
+    stepAt.push(out.length);
     out.push(mark(r.step));
     opened.push(r.step.action === 'tab.open' ? r.step.args.mode : null);
   }
@@ -651,20 +651,19 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
 
 export type RunOutcome = { done: number; failed?: { index: number; reason: string }; opened: (TabRef | null)[] };
 
+/** "a", "a and b", "a, b and c". */
+const andList = (xs: string[]): string => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
 /** What a model plan actually did, with real tab names ("Ran: opened shell-3
  * below reviewer; ran git status in shell-3"). Stored as the assistant turn so
  * a follow-up's "this"/"it"/"that shell" resolve to the tabs just opened.
  * `ctx` is read after the run. */
-/** "a", "a and b", "a, b and c". */
-const andList = (xs: string[]): string => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-
 export function describeRun(plan: Plan, run: RunOutcome, ctx: ParseContext): string {
   const index = nameIndex(ctx);
   const cur = here(ctx);
-  const same = (a: TabRef, b: TabRef) => a.worktreePath === b.worktreePath && a.mode === b.mode && a.sessionId === b.sessionId;
   const nameOf = (r: TabRef | null): string => {
     if (!r) return 'a tab';
-    const hit = index.find((e) => same(e.info, r));
+    const hit = index.find((e) => sameRef(e.info, r));
     if (hit) return hit.name;
     const slot = `${r.mode}-${r.sessionId}`;
     return r.worktreePath === cur ? slot : `${worktreeName(ctx, r.worktreePath)}/${slot}`;
@@ -712,7 +711,6 @@ export function describeRun(plan: Plan, run: RunOutcome, ctx: ParseContext): str
           case 'add': return [`added ${wts} to ${focus}`, `add ${wts} to ${focus}`];
           case 'remove': return [`removed ${wts} from ${focus}`, `remove ${wts} from ${focus}`];
         }
-        return [s.action, s.action];
       }
       default: { const label = s.chips[0]?.label ?? s.action; return [label, label]; }
     }
@@ -725,6 +723,3 @@ export function describeRun(plan: Plan, run: RunOutcome, ctx: ParseContext): str
   if (f.index + 1 < plan.steps.length) parts.push('did not run the rest');
   return `Partly ran: ${parts.join('; ')}`;
 }
-
-/** A TabInfo as a bare ref, keeping the execution id that pins it. */
-const refOf = (t: TabRef) => ({ worktreePath: t.worktreePath, mode: t.mode, sessionId: t.sessionId, ...(t.executionId ? { executionId: t.executionId } : {}) });

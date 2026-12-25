@@ -9,12 +9,11 @@ import type { TabInfo, TabRef } from '../lib/jarvis/types';
 /** Runs an agent's `app.action` in this window, the way the ⌘K box would (JarvisPaletteHost registers it). */
 export type AppActionHandler = (args: { action: string; args: Record<string, unknown>; confirm: boolean }) => Promise<{ ok: boolean; text: string; opened?: TabRef }>;
 
-/** What the mounted hub exposes to app control: the worktree it shows, the
- * PTY panes on screen, and how to apply a command there. */
-/** What the hub knows for the Jarvis parser: its strip, the focused tab, and a
- * counter bumped on every layout/focus change (safety binds previews to it). */
+/** What the hub knows for the Jarvis parser: its strip and the focused tab. */
 export type JarvisHubContext = { tabs: TabInfo[]; focused: TabRef | null };
 
+/** What the mounted hub exposes to app control: the worktree it shows, the
+ * PTY panes on screen, and how to apply a command there. */
 export type UiHubBridge = {
   path: string;
   /** The human's ⌘K box drives the hub through this (no human_active guard). */

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ComponentProps, type MutableRefObject } from 'react';
 import { CommandPalette, type JarvisPaletteProps } from '../CommandPalette';
-import { api } from '../../api';
+import { api, type StationDto } from '../../api';
 import { useAppActionHandler, useUiHub } from '../../contexts/UiControlContext';
 import { runAppAction } from '../../lib/jarvis/appAction';
 import { useIntercom } from '../../contexts/IntercomContext';
-import { parse } from '../../lib/jarvis/parse';
+import { parse, runStep, tabStep } from '../../lib/jarvis/parse';
 import { jarvisServerPort } from '../../lib/jarvis/serverPort';
 import { buildParseContext } from './jarvisContext';
 import { buildModelContext, planFromModel } from '../../lib/jarvis/model';
@@ -14,11 +14,8 @@ import { voiceBridge } from '../../hooks/voice';
 import { useVoiceEngine } from '../../hooks/voiceEngine';
 import { readShellNames } from '../../hooks/shellNames';
 import { readWorktreeLru } from '../../lib/worktreeLru';
-import { runUndo, type JarvisAppPort, type JarvisNavPort, type UndoOp } from '../../lib/jarvis/execute';
+import { runPlan, runUndo, type JarvisAppPort, type JarvisNavPort, type UndoOp } from '../../lib/jarvis/execute';
 import type { ParseContext, TabRef } from '../../lib/jarvis/types';
-import type { StationDto } from '../../api';
-import { runPlan } from '../../lib/jarvis/execute';
-import { runStep, tabStep } from '../../lib/jarvis/parse';
 import type { MissionBoxDeps } from '../mission/useMissionBox';
 
 /** `notice`: a success that still has news the screen doesn't show (a message queued for a busy agent). */
@@ -77,7 +74,7 @@ export function JarvisPaletteHost({ wsId, nav, app, lastActedOn, onRan, onOpenCo
   // (package.json may have changed); parsing uses whatever is cached meanwhile.
   const refreshScripts = () => {
     const path = hub()?.path;
-    if (path) void jarvisServerPort(wsId).loadScripts(path, { refresh: true }).catch(() => {});
+    if (path) void jarvisServerPort(wsId).loadScripts(path).catch(() => {});
   };
   const onOpen = () => {
     readModelStatus();
@@ -173,7 +170,7 @@ export function JarvisPaletteHost({ wsId, nav, app, lastActedOn, onRan, onOpenCo
   // Push-to-talk: ElevenLabs when its key is saved (and Local only is off; any
   // window with a microphone), else the desktop app's on-device engine (macOS).
   const engine = useVoiceEngine(voiceBridge());
-  return <CommandPalette {...palette} activeWorkspaceId={palette.activeWorkspaceId} jarvis={jarvis} onOpen={onOpen} voice={palette.voice ?? engine} />;
+  return <CommandPalette {...palette} jarvis={jarvis} onOpen={onOpen} voice={palette.voice ?? engine} />;
 }
 
 const TOAST_MS = 8_000;

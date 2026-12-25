@@ -2,31 +2,30 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandPalette, releaseKeyboard, type CommandBarHandle, type JarvisPaletteProps } from './CommandPalette';
 import type { ParseContext, Plan } from '../lib/jarvis/types';
+import { navStub, P, serverStub } from '../lib/jarvis/testKit';
 import type { RepoConfig, Workspace, Worktree } from '../types';
 
 afterEach(() => releaseKeyboard());
 beforeEach(() => localStorage.clear());
 
-const P = '/wt/FD-1';
 const empty: Plan = { steps: [], source: 'fallback', summary: '', executable: false };
 function setup(over: { popoverLift?: number } = {}) {
   const parse = vi.fn(() => empty);
   const agentKey = vi.fn(() => true);
   const onAgentChip = vi.fn();
-  const onPopover = vi.fn();
   const ctx = (): ParseContext => ({ tabs: [], focused: null, lastActedOn: null, currentWorktree: P, worktrees: [], focuses: [], packageScripts: {}, peers: [] });
   const jarvis: JarvisPaletteProps = {
     wsId: 'w1', parse, context: ctx, onRan: vi.fn(), onActed: vi.fn(),
-    ports: () => ({ hub: null, server: { spawn: vi.fn(), run: vi.fn(), interrupt: vi.fn(), close: vi.fn(), message: vi.fn(), startServer: vi.fn(), stopServer: vi.fn(), answerCall: vi.fn(), dismissCall: vi.fn() }, nav: { worktree: vi.fn(), focus: vi.fn(), workspace: vi.fn(), repo: vi.fn(), addRepo: vi.fn(), newWorktree: vi.fn() } }),
+    ports: () => ({ hub: null, server: serverStub(), nav: navStub() }),
   };
   const barRef: { current: CommandBarHandle | null } = { current: null };
   render(<CommandPalette barRef={barRef} repos={[] as RepoConfig[]} worktrees={[] as Worktree[]} workspaces={[{ id: 'w1', name: 'Personal' }] as Workspace[]} activeWorkspaceId="w1"
-    onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} jarvis={jarvis} agentKey={agentKey} onAgentChip={onAgentChip} onPopover={onPopover} popoverLift={over.popoverLift} />);
+    onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} jarvis={jarvis} agentKey={agentKey} onAgentChip={onAgentChip} popoverLift={over.popoverLift} />);
   const input = screen.getByLabelText('Global search') as HTMLTextAreaElement;
   act(() => { input.focus(); });
   const type = (v: string) => fireEvent.change(input, { target: { value: v } });
   const key = (k: string, mods: Record<string, boolean> = {}) => fireEvent.keyDown(input, { key: k, ...mods });
-  return { input, type, key, parse, agentKey, onAgentChip, onPopover, barRef };
+  return { input, type, key, parse, agentKey, onAgentChip, barRef };
 }
 const c2 = { agentId: 'claude-2@x', label: 'claude-2' };
 
@@ -107,16 +106,14 @@ describe('CommandPalette: Enter goes to an agent only when the box says so (a le
     expect(screen.queryByTestId('command-bar-popover')).not.toBeInTheDocument();
     b.type('@shell-1 ls -la');
     expect(screen.queryByTestId('command-bar-popover')).not.toBeInTheDocument();
-    expect(b.onPopover).toHaveBeenLastCalledWith(false);
   });
 
-  it('without a chip the popover opens as usual, and the host hears about it (the mission stack yields)', () => {
+  it('without a chip the popover opens as usual, and Esc closes it', () => {
     const b = setup();
     b.type('open');
     expect(screen.getByTestId('command-bar-popover')).toBeInTheDocument();
-    expect(b.onPopover).toHaveBeenLastCalledWith(true);
     b.key('Escape');
-    expect(b.onPopover).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByTestId('command-bar-popover')).not.toBeInTheDocument();
   });
 
   it('in the bar the popover opens above the whole mission stack (lifted by its height), not over the strip', () => {

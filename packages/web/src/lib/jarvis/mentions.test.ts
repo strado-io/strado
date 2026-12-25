@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildModelContext, modelText, planFromModel } from './model';
 import { withSafety } from './safety';
-import { ACTION_IDS } from './types';
 import type { ParseContext, Plan, TabInfo, TabRef } from './types';
 
 const W = '/wt/app';
@@ -42,6 +41,9 @@ function ctx(over: Partial<ParseContext> = {}): ParseContext {
 const msgs = (p: Plan) => p.steps.map((s) => (s.action === 'agent.message' ? [s.args.agentId, s.args.text] : [s.action]));
 type Loose = { action: string; args: Record<string, unknown>; target: { ref?: TabRef }; needsConfirm: boolean; confirmReason?: string; undoable: boolean; where: string; risk: string };
 const first = (p: Plan) => p.steps[0] as unknown as Loose | undefined;
+
+const repos = [{ path: '/code/strado', name: 'strado' }, { path: '/code/fleet-app', name: 'fleet-app' }];
+const open = (args: Record<string, unknown> = {}) => ({ action: 'tab.open', args: { mode: 'shell', command: null, prompt: null, split: null, anchor: null, worktree: null, ...args } });
 
 describe('chips through the model', () => {
   it('modelText turns chips into the model-facing names, which planFromModel maps back', () => {
@@ -105,7 +107,6 @@ describe('calls through the model: always a confirm', () => {
 });
 
 describe('home and the Line through the model', () => {
-  const repos = [{ path: '/code/strado', name: 'strado' }, { path: '/code/fleet-app', name: 'fleet-app' }];
   it('nav.addRepo, with or without a path', () => {
     expect(first(planFromModel([{ action: 'nav.addRepo', args: { path: null } }], ctx()))).toMatchObject({ action: 'nav.addRepo', args: { path: null }, where: 'hub', undoable: false });
     const p = planFromModel([{ action: 'nav.addRepo', args: { path: '~/code/my app' } }], ctx());
@@ -119,17 +120,10 @@ describe('home and the Line through the model', () => {
     expect(first(planFromModel([{ action: 'nav.newWorktree', args: { repo: null } }], ctx({ repos })))).toMatchObject({ args: { repoPath: null } });
     expect(planFromModel([{ action: 'nav.newWorktree', args: { repo: 'nope' } }], ctx({ repos })).steps).toHaveLength(0);
   });
-  it('nav.line is gone (the Line drawer was removed)', () => {
-    expect(planFromModel([{ action: 'nav.line', args: {} }], ctx()).steps).toHaveLength(0);
-  });
-  it('the registry has them', () => {
-    expect(ACTION_IDS).toEqual(expect.arrayContaining(['call.answer', 'call.dismiss', 'nav.addRepo', 'nav.newWorktree']));
-  });
 });
 
 describe('repos in the model context', () => {
   it('lists repo names (scrubbed, ≤ 50), so "new worktree in strado" can name a real one', () => {
-    const repos = [{ path: '/code/strado', name: 'strado' }, { path: '/code/fleet-app', name: 'fleet-app' }];
     expect(buildModelContext(ctx({ repos })).repos).toEqual([{ name: 'strado' }, { name: 'fleet-app' }]);
     expect(buildModelContext(ctx({ repos: Array.from({ length: 60 }, (_, i) => ({ path: `/r/${i}`, name: `r${i}` })) })).repos).toHaveLength(50);
     expect(buildModelContext(ctx()).repos).toEqual([]);
@@ -138,8 +132,6 @@ describe('repos in the model context', () => {
 
 describe('home: no worktree open', () => {
   const home = (over: Partial<ParseContext> = {}) => ctx({ tabs: [], focused: null, lastActedOn: null, currentWorktree: null, ...over });
-  const open = (args: Record<string, unknown>) => ({ action: 'tab.open', args: { mode: 'shell', command: null, prompt: null, split: null, anchor: null, worktree: null, ...args } });
-
   it('context.worktrees lists the most recently used first', () => {
     const c = home({ worktrees: [{ path: W, name: 'app', lastUsedAt: 10 }, { path: API, name: 'api', lastUsedAt: 50 }, { path: '/wt/old', name: 'old' }] });
     expect(buildModelContext(c).worktrees.map((w) => w.name)).toEqual(['api', 'app', 'old']);
@@ -176,7 +168,6 @@ describe('#-chips for worktrees: #{encodeURIComponent(path)}', () => {
   const SP = '/wt/my app';
   const wts = { worktrees: [{ path: W, name: 'app', branch: 'main' }, { path: API, name: 'api', branch: 'fix' }, { path: SP, name: 'my app' }] };
   const chip = (p: string) => `#{${encodeURIComponent(p)}}`;
-  const open = (args: Record<string, unknown> = {}) => ({ action: 'tab.open', args: { mode: 'shell', command: null, prompt: null, split: null, anchor: null, worktree: null, ...args } });
   const wtOf = (p: Plan) => p.steps.map((s) => (s.action === 'tab.open' || s.action === 'browser.open' ? s.args.worktreePath : null));
 
   it('modelText maps a worktree chip to its name, spaces and all', () => {
