@@ -551,7 +551,7 @@ describe('turns', () => {
   });
 
   it('recordTurns inserts, updates only a changed reply, ignores identical rows, and emits per outcome', () => {
-    listen();
+    const off = listen();
     const first = store.recordTurns('ws', A, 'conv1', [turn(), turn({ turnIndex: 1, prompt: 'next', reply: "I'll look" })]);
     expect(first.inserted).toHaveLength(2);
     expect(first.updated).toEqual([]);
@@ -559,6 +559,7 @@ describe('turns', () => {
     const second = store.recordTurns('ws', A, 'conv1', [turn(), turn({ turnIndex: 1, prompt: 'next', reply: 'Found it: the redirect.', endedAt: clock.now })]);
     expect(second.inserted).toEqual([]);
     expect(second.updated).toEqual([first.inserted[1]]);
+    off();
     const rows = store.listTurns('ws', A, { limit: 10 });
     expect(rows.map((t) => t.turnIndex)).toEqual([1, 0]);
     expect(rows[0]).toMatchObject({ id: first.inserted[1], reply: 'Found it: the redirect.', prompt: 'next', recordedAt: clock.now - 10, endedAt: clock.now });
@@ -633,7 +634,9 @@ describe('tasks', () => {
   const exB = { agentId: B, executionId: 'exB' };
   const task = (over: Partial<TaskInput> = {}): TaskInput => ({ scopeId: 'ws', by: exA, title: 'write tests', ...over });
 
-  beforeEach(async () => { store = await open(); });
+  let off: () => void;
+  beforeEach(() => { off = listen(); });
+  afterEach(() => off());
 
   it('creates with defaults and emits task.created without the body', () => {
     const t = store.createTask(task({ body: 'secret body', ticketKey: 'FLT-1' }));
@@ -756,7 +759,9 @@ describe('escalations', () => {
   const exB = { agentId: B, executionId: 'exB' };
   const esc = (over: Partial<EscalationInput> = {}): EscalationInput => ({ scopeId: 'ws', from: exA, to: 'human', title: 'which db?', body: 'postgres or sqlite?', context: [], ...over });
 
-  beforeEach(async () => { store = await open(); });
+  let off: () => void;
+  beforeEach(() => { off = listen(); });
+  afterEach(() => off());
 
   it('timeoutMs is rejected with a human target, including 0 (not just a truthy check)', () => {
     expect(() => store.createEscalation(esc({ timeoutMs: 0 }))).toThrow(expect.objectContaining({ code: 'VALIDATION' }));
@@ -875,7 +880,6 @@ describe('escalations', () => {
 
 describe('schema v5 (the removed fork feature)', () => {
   const exA = { agentId: A, executionId: 'exA' };
-  beforeEach(async () => { store = await open(); });
 
   it('migrating a version-4 store keeps rows and still creates the unused forks table + messages.fork_id', async () => {
     store.send(msg()); store.createTask({ scopeId: 'ws', by: exA, title: 't' });
