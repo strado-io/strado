@@ -93,6 +93,9 @@ describe('formatInboxContext', () => {
     expect(asked).toContain('1 new message in this workspace, from the person using Strado');
     expect(asked).toContain('[1] from the person using Strado (human) · request');
     expect(asked).toContain('Answer it with an intercom reply (to=human kind=reply replyTo=Q1): they read it in the command box, not in this terminal.');
+    // The server refuses a plain message to the person, so none is suggested.
+    expect(renderHint([m({ from: human })], 'port')).not.toContain('to=human');
+    expect(renderHint([m(), m({ from: human })], 'port')).toContain('to=claude-2@repo');
     const mixed = formatInboxContext([m(), m({ from: human, id: 'X2' })], { transport: 'port' })!;
     expect(mixed).toContain('2 new messages in this workspace, from the person using Strado and agents');
     expect(mixed).not.toContain('Answer it with an intercom reply');

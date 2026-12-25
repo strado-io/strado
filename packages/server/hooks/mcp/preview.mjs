@@ -83,6 +83,9 @@ export class Cdp {
   }
 }
 
+/** Why a tab can't be reached: reopening one never helps a Node that is too old. */
+const whyNot = (err, stale) => (globalThis.WebSocket ? stale : err.message);
+
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '0.0.0.0']);
 
 /** True when `url` points at the Strado server itself. Its hub routes are the
@@ -145,10 +148,9 @@ export function previewTools(env = process.env) {
     const cdp = new Cdp(`ws://127.0.0.1:${t.cdpPort}/devtools/page/${t.targetId}`);
     try {
       await cdp.connect();
-    } catch {
-      throw new Error(
-        'Preview target is stale (page was closed or the shell restarted). Reopen the Browser tab and retry.',
-      );
+    } catch (err) {
+      throw new Error(whyNot(err,
+        'Preview target is stale (page was closed or the shell restarted). Reopen the Browser tab and retry.'));
     }
     try {
       return await fn(cdp, t);
@@ -209,8 +211,8 @@ export function previewTools(env = process.env) {
             await cdp.connect();
             const r = await evalIn(cdp, '({ url: location.href, title: document.title })');
             lines.push(`tab ${t.tabId}: ${r.value.url} — ${r.value.title || '(untitled)'}`);
-          } catch {
-            lines.push(`tab ${t.tabId}: (stale — reopen this Browser tab)`);
+          } catch (err) {
+            lines.push(`tab ${t.tabId}: (${whyNot(err, 'stale — reopen this Browser tab')})`);
           } finally {
             cdp.close();
           }
