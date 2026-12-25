@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { codexRolloutFiles, readCodexEvents } from './codexLogs.js';
+import { readCodexEvents } from './codexLogs.js';
 
 let dir = '';
 
@@ -157,19 +157,5 @@ describe('readCodexEvents', () => {
     const second = await readCodexEvents(file, first.offset, { cwd: first.cwd, model: 'gpt-5.6' });
     expect(second.events).toHaveLength(1);
     expect(second.events[0]).toMatchObject({ cwd: '/repo/wt', model: 'gpt-5.6' });
-  });
-});
-
-describe('codexRolloutFiles', () => {
-  it('finds rollouts nested under year/month/day', async () => {
-    await write(path.join('2026', '08', '31', 'rollout-a.jsonl'), [meta]);
-    await write(path.join('2026', '09', '01', 'rollout-b.jsonl'), [meta]);
-    await write(path.join('2026', '09', '01', 'notes.txt'), ['x']);
-    const files = await codexRolloutFiles(dir);
-    expect(files.map((f) => path.basename(f)).sort()).toEqual(['rollout-a.jsonl', 'rollout-b.jsonl']);
-  });
-
-  it('returns nothing when the root is missing', async () => {
-    expect(await codexRolloutFiles(path.join(dir, 'missing'))).toEqual([]);
   });
 });

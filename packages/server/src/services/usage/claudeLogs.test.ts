@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { claudeProjectDirs, claudeTranscripts, encodeProjectDir, matchProjectDir, readClaudeEvents } from './claudeLogs.js';
+import { claudeProjectDirs, encodeProjectDir, jsonlFiles, matchProjectDir, readClaudeEvents } from './claudeLogs.js';
 
 let dir = '';
 
@@ -148,7 +148,7 @@ describe('readClaudeEvents', () => {
   });
 });
 
-describe('claudeTranscripts', () => {
+describe('jsonlFiles', () => {
   it('includes nested subagent transcripts, not just the session files', async () => {
     const project = path.join(dir, '-repo-wt');
     await fsp.mkdir(path.join(project, 'session-1', 'subagents'), { recursive: true });
@@ -156,7 +156,7 @@ describe('claudeTranscripts', () => {
     await fsp.writeFile(path.join(project, 'session-1', 'subagents', 'agent-a.jsonl'), `${line()}\n`, 'utf8');
     await fsp.writeFile(path.join(project, 'notes.md'), 'x', 'utf8');
 
-    const files = await claudeTranscripts(project);
+    const files = await jsonlFiles(project);
 
     expect(files.map((file) => path.relative(project, file)).sort()).toEqual([
       'session-1.jsonl',
@@ -165,7 +165,7 @@ describe('claudeTranscripts', () => {
   });
 
   it('returns nothing for a directory that is not there', async () => {
-    expect(await claudeTranscripts(path.join(dir, 'missing'))).toEqual([]);
+    expect(await jsonlFiles(path.join(dir, 'missing'))).toEqual([]);
   });
 });
 

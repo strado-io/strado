@@ -4,13 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   loadTranscript,
-  parseClaudeConversation,
   parseClaudeMessages,
-  parseCodexConversation,
   parseCodexMessages,
-  parseOpenCodeConversation,
   parseOpenCodeMessages,
-  parsePiConversation,
   parsePiMessages,
 } from './agentConversation';
 
@@ -27,9 +23,9 @@ describe('provider conversation extraction', () => {
       { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'terminal output' }] } },
     ].map((entry) => JSON.stringify(entry)).join('\n');
 
-    expect(parseClaudeConversation(raw)).toEqual([
-      { role: 'user', content: 'Fix login' },
-      { role: 'assistant', content: 'The redirect is fixed.' },
+    expect(parseClaudeMessages(raw)).toEqual([
+      { role: 'user', content: 'Fix login', timestamp: null, meta: false },
+      { role: 'assistant', content: 'The redirect is fixed.', timestamp: null, meta: false },
     ]);
   });
 
@@ -42,9 +38,9 @@ describe('provider conversation extraction', () => {
       { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Added two tests.' }] } },
     ].map((entry) => JSON.stringify(entry)).join('\n');
 
-    expect(parseCodexConversation(raw)).toEqual([
-      { role: 'user', content: 'Add tests' },
-      { role: 'assistant', content: 'Added two tests.' },
+    expect(parseCodexMessages(raw)).toEqual([
+      { role: 'user', content: 'Add tests', timestamp: null, meta: false },
+      { role: 'assistant', content: 'Added two tests.', timestamp: null, meta: false },
     ]);
   });
 
@@ -58,9 +54,9 @@ describe('provider conversation extraction', () => {
       ] },
     ] });
 
-    expect(parseOpenCodeConversation(raw)).toEqual([
-      { role: 'user', content: 'Build handoff' },
-      { role: 'assistant', content: 'The API is ready.' },
+    expect(parseOpenCodeMessages(raw)).toEqual([
+      { role: 'user', content: 'Build handoff', timestamp: null, meta: false },
+      { role: 'assistant', content: 'The API is ready.', timestamp: null, meta: false },
     ]);
   });
 
@@ -77,14 +73,14 @@ describe('provider conversation extraction', () => {
       { type: 'message', message: { role: 'toolResult', content: [{ type: 'text', text: 'terminal bytes' }] } },
     ].map((entry) => JSON.stringify(entry)).join('\n');
 
-    expect(parsePiConversation(raw)).toEqual([
-      { role: 'user', content: 'Ship the migration' },
-      { role: 'assistant', content: 'Migration written, tests still pending.' },
+    expect(parsePiMessages(raw)).toEqual([
+      { role: 'user', content: 'Ship the migration', timestamp: null, meta: false },
+      { role: 'assistant', content: 'Migration written, tests still pending.', timestamp: null, meta: false },
     ]);
   });
 });
 
-describe('uncompacted messages for the turn diary', () => {
+describe('messages for the turn diary', () => {
   const claudeRaw = [
     { type: 'user', timestamp: '2026-09-06T10:00:00.000Z', message: { role: 'user', content: [{ type: 'text', text: 'Fix login' }] } },
     { type: 'user', isMeta: true, timestamp: '2026-09-06T10:00:00.100Z', message: { role: 'user', content: '<command-name>/clear</command-name>' } },
@@ -106,18 +102,11 @@ describe('uncompacted messages for the turn diary', () => {
     ]);
   });
 
-  it('leaves the handoff wrapper unchanged: same messages, meta entries kept, no timestamps', () => {
-    expect(parseClaudeConversation(claudeRaw)).toEqual(
-      parseClaudeMessages(claudeRaw).map(({ role, content }) => ({ role, content })),
-    );
-  });
-
   it('never compacts: 40 messages stay 40', () => {
     const raw = Array.from({ length: 40 }, (_, i) => JSON.stringify({
       type: i % 2 ? 'assistant' : 'user', message: { role: i % 2 ? 'assistant' : 'user', content: [{ type: 'text', text: `m${i}` }] },
     })).join('\n');
     expect(parseClaudeMessages(raw)).toHaveLength(40);
-    expect(parseClaudeConversation(raw)).toHaveLength(20);
   });
 
   it('gives Codex, OpenCode and Pi messages a timestamp when the entry has one, else null', () => {

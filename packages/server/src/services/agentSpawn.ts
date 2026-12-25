@@ -13,7 +13,7 @@ import { sessionKeyFor, sessionsPayload, type AgentMode, type LiveSession, type 
 
 // The agent-tab spawn the terminal WebSocket route has always done, lifted
 // out of the route so agent_spawn can open a tab with no client attached.
-// The route still owns the socket, the handoff branch and the reattach path;
+// The route still owns the socket and the reattach path;
 // everything here is what BOTH callers need to agree on, byte for byte.
 
 export type { AgentMode } from './terminalManager.js';
@@ -43,8 +43,7 @@ export function codexConfigFlags(worktreePath: string): string {
   return overrides.map((o) => `-c ${shQuote(o)}`).join(' ');
 }
 
-/** The command a harness tab runs. `handoff` prompts belong to the route (and
- * to the branch that deletes them), so this is the plain-launch form only.
+/** The command a harness tab runs.
  * `codexFlags` is the full `-c …` override string from `codexConfigFlags`;
  * `flags` the person's own, from `launchFlagsFor` (quoted, with a leading space);
  * `agy` what `prepareAntigravity` found, for an Antigravity tab. */
@@ -143,16 +142,11 @@ export type SpawnAgentTabInput = {
   /** `shell` opens a plain shell tab (app control's `agent_spawn mode=shell`). */
   mode: AgentMode | 'shell';
   worktreePath: string;
-  size?: { cols: number; rows: number };
   /** The person's launch flags (`launchFlagsFor`). Left out when an agent opens the tab: "skip all permissions" is not its to pass on. */
   flags?: string;
 };
 
 export type SpawnAgentTabResult = { key: string; sessionId: string; execution: Execution };
-
-/** A caller-visible alias for the injectable spawn: `spawnAgentTab` bound to
- * its process-wide dependencies. */
-export type SpawnAgentTab = (input: SpawnAgentTabInput) => Promise<SpawnAgentTabResult>;
 
 // No client is attached when agent_spawn opens a tab, so there is no fitted size to
 // honour. 120x40 is a readable default that every harness TUI lays out at.
@@ -190,7 +184,7 @@ export async function spawnAgentTab(deps: SpawnAgentTabDeps, input: SpawnAgentTa
     const installers = deps.installers ?? (() => agentSpawnInstallers(input.mode, input.worktreePath));
     try { await installers(); } catch { /* best-effort, exactly like the route */ }
     try {
-      await deps.terminal.ensure(key, input.worktreePath, spec, input.size ?? { ...SPAWN_DEFAULT_SIZE });
+      await deps.terminal.ensure(key, input.worktreePath, spec, { ...SPAWN_DEFAULT_SIZE });
     } catch (err) {
       await deps.agents.release(key);
       throw err;

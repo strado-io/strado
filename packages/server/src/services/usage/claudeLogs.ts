@@ -51,12 +51,12 @@ export async function claudeProjectDirs(root: string): Promise<string[]> {
 }
 
 /**
- * Every transcript under a project directory, including the nested
+ * Every .jsonl file under a folder. For a Claude project that includes the nested
  * `<sessionId>/subagents/*.jsonl` files. Subagent turns are their own API calls
  * — on a Task-heavy machine they are a third of the spend — so a shallow read
  * of the project directory silently undercounts.
  */
-export async function claudeTranscripts(projectDir: string): Promise<string[]> {
+export async function jsonlFiles(root: string): Promise<string[]> {
   const found: string[] = [];
   async function visit(dir: string): Promise<void> {
     let entries: import('node:fs').Dirent[];
@@ -71,7 +71,7 @@ export async function claudeTranscripts(projectDir: string): Promise<string[]> {
       else if (entry.isFile() && entry.name.endsWith('.jsonl')) found.push(full);
     }
   }
-  await visit(projectDir);
+  await visit(root);
   return found;
 }
 
