@@ -86,6 +86,21 @@ describe('useMissionBox', () => {
     expect(screen.getByTestId('agent-line-note')).toHaveTextContent("Couldn't send: codex-2 is offline");
   });
 
+  it('a slow answer for one agent never shows on another\'s line; a late failure names its agent', async () => {
+    let recap!: (r: { text: string }) => void;
+    let fail!: (e: Error) => void;
+    const both = [st(), st({ agentId: 'claude-1@x', name: 'claude-1', mode: 'claude', sessionId: '1' })];
+    const d = deps({ stations: both, recap: () => new Promise((r) => { recap = r; }), message: () => new Promise((_r, no) => { fail = no; }) });
+    const { rerender } = render(<Harness d={d} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Summarize' }));
+    act(() => { api.agentKey!('send', 'hi'); });
+    rerender(<Harness d={{ ...d, selectedAgentId: 'claude-1@x' }} />);
+    await act(async () => { recap({ text: 'codex is testing' }); });
+    expect(screen.queryByTestId('agent-line-note')).toBeNull();
+    await act(async () => { fail(new Error('offline')); });
+    expect(screen.getByTestId('agent-line-note')).toHaveTextContent("codex-2: Couldn't send: offline");
+  });
+
   it('Recap puts the answer on the line', async () => {
     const d = deps();
     render(<Harness d={d} />);
