@@ -78,6 +78,14 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+it('every vendor call gives up on a server that never answers', async () => {
+  await writeClaudeAccount();
+  const signals: unknown[] = [];
+  const fetchImpl = (async (_url: string, init: RequestInit) => { signals.push(init.signal); throw new Error('offline'); }) as unknown as typeof fetch;
+  await service({ fetchImpl }).accounts();
+  expect(signals).toEqual([expect.any(AbortSignal)]);
+});
+
 describe('dropRolledOverWindows', () => {
   const now = Date.parse('2026-09-01T18:00:00Z');
 

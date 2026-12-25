@@ -313,6 +313,7 @@ export function createQuotaService({
           'anthropic-beta': CLAUDE_OAUTH_BETA,
           accept: 'application/json',
         },
+        signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) return [];
       payload = await res.json();
