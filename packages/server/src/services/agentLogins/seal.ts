@@ -35,23 +35,16 @@ const publicFromRaw = (raw: Buffer, crv: 'X25519' | 'Ed25519' = 'X25519'): KeyOb
 const privateFromDer = (b64: string): KeyObject =>
   createPrivateKey({ key: Buffer.from(b64, 'base64'), format: 'der', type: 'pkcs8' });
 
+const encodePair = ({ publicKey, privateKey }: { publicKey: KeyObject; privateKey: KeyObject }) => ({
+  publicKey: rawPublic(publicKey).toString('base64'),
+  privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
+});
+
 /** publicKey: base64 raw 32 bytes. privateKey: base64 pkcs8 DER — never leaves the runner. */
-export function generateBoxKey(): { publicKey: string; privateKey: string } {
-  const { publicKey, privateKey } = generateKeyPairSync('x25519');
-  return {
-    publicKey: rawPublic(publicKey).toString('base64'),
-    privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
-  };
-}
+export const generateBoxKey = () => encodePair(generateKeyPairSync('x25519'));
 
 /** The laptop's signing key. Same encodings as the box key: raw 32-byte public, pkcs8 private. */
-export function generateSenderKey(): { publicKey: string; privateKey: string } {
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-  return {
-    publicKey: rawPublic(publicKey).toString('base64'),
-    privateKey: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
-  };
-}
+export const generateSenderKey = () => encodePair(generateKeyPairSync('ed25519'));
 
 /** First 16 hex chars of sha256(raw pubkey), grouped for reading aloud. */
 export function fingerprintOf(publicKey: string): string {
