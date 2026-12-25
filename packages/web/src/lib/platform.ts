@@ -1,2 +1,4 @@
-/** On a Mac: ⌘ is the app's modifier; elsewhere it is Ctrl. */
-export const isMac = (): boolean => window.strado?.platform === 'darwin' || /Mac/i.test(navigator.platform);
+export const isMac = () => window.strado?.platform === 'darwin' || /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** What to call the machine the app runs on, beside runner names. */
+export const thisMachine = () => (isMac() ? 'This Mac' : 'This machine');
