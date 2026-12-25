@@ -17,11 +17,6 @@ const MARKDOWN_EXT = /\.(md|mdx|markdown)$/i;
 // (163KB) parses in ~183ms, so typical docs are unaffected.
 const MAX_RENDER_BYTES = 200_000;
 
-// Plugin arrays must be stable references. react-markdown does its own
-// parse/transform work on every render regardless of prop identity, so
-// giving it a fresh array literal here would still be fine correctness-wise,
-// but keeping these at module scope costs nothing and pairs with the
-// content-keyed memoization below.
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeSlug, rehypeHighlight];
 
@@ -48,25 +43,17 @@ export function MarkdownView({
   content,
   currentDir,
   onNavigate,
-  size = 0,
+  size,
 }: {
   content: string;
   currentDir: string;
   onNavigate: (relPath: string) => void;
-  // Byte size of `content`, if known — the caller already has it from the
-  // read response or listing, so this never triggers a new request.
-  size?: number;
+  // Byte size of `content`, from the read response.
+  size: number;
 }) {
-  // A future caller that forgets to pass `size` (it defaults to 0, i.e.
-  // "unknown") falls back to content.length — UTF-16 code units, which are
-  // always <= the real UTF-8 byte count (ASCII: equal; BMP: 1 unit -> 2-3
-  // bytes; astral: 2 units -> 4 bytes) — so this can only ever UNDER-trigger
-  // the gate, never spuriously trip it. Free backstop against the one
-  // failure mode that matters: failing open into the freeze this gates.
-  const effectiveSize = size || content.length;
-  const oversized = effectiveSize > MAX_RENDER_BYTES;
-  // Scopes in-document anchor lookups to this pane. Task 7 keeps panes for
-  // multiple worktrees of the same repo mounted while hidden, and identical
+  const oversized = size > MAX_RENDER_BYTES;
+  // Scopes in-document anchor lookups to this pane. Panes for
+  // multiple worktrees of the same repo stay mounted while hidden, and identical
   // heading text produces identical rehype-slug ids across them —
   // document.getElementById would happily scroll a different pane's heading.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -184,7 +171,7 @@ export function MarkdownView({
     return (
       <div ref={rootRef}>
         <p className="mb-3 text-xs text-amber-500/80">
-          This document is {formatBytes(effectiveSize)} — too large to render
+          This document is {formatBytes(size)} — too large to render
           as formatted markdown without risking a long freeze. Shown as plain
           text; use "Open in editor" to view it formatted.
         </p>

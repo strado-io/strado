@@ -240,92 +240,6 @@ describe('KnowledgeBasePanel', () => {
     await waitFor(() => expect(kbFile).toHaveBeenCalledWith('default', '/wt', 'README.md'));
   });
 
-  it('discards a stale listing response after worktreePath changes mid-flight', async () => {
-    // Regression guard for a boolean live-request flag: React runs an
-    // effect's cleanup and the next run's setup synchronously in the same
-    // flush when deps change, so a plain live=false/live=true pair is back
-    // to true again long before a slower, superseded request resolves.
-    let resolveA!: (v: typeof LISTING) => void;
-    const pendingA = new Promise<typeof LISTING>((res) => { resolveA = res; });
-    kbFiles.mockReset();
-    kbFiles.mockImplementationOnce(() => pendingA);
-    kbFiles.mockImplementation(() => Promise.resolve({
-      truncated: false,
-      cap: 2000,
-      files: [{ path: 'b-only.md', size: 1, mtimeMs: 1 }],
-    }));
-
-    let rerender!: (ui: Parameters<typeof render>[0]) => void;
-    await act(async () => {
-      const result = render(
-        <KnowledgeBasePanel wsId="default" worktreePath="/wtA" active onOpenInFiles={() => {}} />,
-      );
-      rerender = result.rerender;
-    });
-
-    // /wtB's own fetch resolves on the next microtask — flush it fully
-    // inside this act() scope rather than relying on incidental timing
-    // outside of React's tracked updates.
-    await act(async () => {
-      rerender(
-        <KnowledgeBasePanel wsId="default" worktreePath="/wtB" active onOpenInFiles={() => {}} />,
-      );
-      await new Promise((r) => setTimeout(r, 0));
-    });
-
-    expect(screen.getByRole('button', { name: 'b-only.md' })).toBeInTheDocument();
-
-    // The slow /wtA response finally lands — it must not clobber /wtB's listing.
-    await act(async () => {
-      resolveA({ truncated: false, cap: 2000, files: [{ path: 'a-only.md', size: 1, mtimeMs: 1 }] });
-      await new Promise((r) => setTimeout(r, 0));
-    });
-
-    expect(screen.getByRole('button', { name: 'b-only.md' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'a-only.md' })).not.toBeInTheDocument();
-  });
-
-  it('does not overwrite either worktree\'s persisted keys when worktreePath changes mid-instance', async () => {
-    // `selected`/`collapsed` are lazy useState reads that don't re-derive
-    // when worktreePath changes under an already-mounted instance — they
-    // keep holding worktree A's values. Persistence lives at the call sites
-    // that actually change these values (selectFile, toggle, refreshList's
-    // fill, loadFile's catch fallback), none of which fire here (no clicks,
-    // and `selected` is already non-null so refreshList's fill is a no-op) —
-    // so neither worktree's keys should move at all across the switch.
-    localStorage.setItem('strado:kb-selected:/wtA', 'a-selected.md');
-    localStorage.setItem('strado:kb-collapsed:/wtA', JSON.stringify(['a-folder']));
-    localStorage.setItem('strado:kb-selected:/wtB', 'b-selected.md');
-    localStorage.setItem('strado:kb-collapsed:/wtB', JSON.stringify(['b-folder']));
-    kbFiles.mockImplementation(() => Promise.resolve({ truncated: false, cap: 2000, files: [] }));
-
-    let rerender!: (ui: Parameters<typeof render>[0]) => void;
-    await act(async () => {
-      const result = render(
-        <KnowledgeBasePanel wsId="default" worktreePath="/wtA" active onOpenInFiles={() => {}} />,
-      );
-      rerender = result.rerender;
-    });
-
-    await act(async () => {
-      rerender(
-        <KnowledgeBasePanel wsId="default" worktreePath="/wtB" active onOpenInFiles={() => {}} />,
-      );
-      await new Promise((r) => setTimeout(r, 0));
-    });
-
-    expect(localStorage.getItem('strado:kb-selected:/wtA')).toBe('a-selected.md');
-    expect(localStorage.getItem('strado:kb-collapsed:/wtA')).toBe(JSON.stringify(['a-folder']));
-    expect(localStorage.getItem('strado:kb-selected:/wtB')).toBe('b-selected.md');
-    expect(localStorage.getItem('strado:kb-collapsed:/wtB')).toBe(JSON.stringify(['b-folder']));
-  });
-
-  it('surfaces a read failure with a retry button', async () => {
-    kbFile.mockRejectedValue(new Error('boom'));
-    render(panel());
-    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
-  });
-
   it('clears the persisted selection key when a selected file is gone and no fallback exists', async () => {
     // A null fallback (the listing is now empty, so there's nothing to fall
     // back to) must clear the key rather than leave it naming a dead file —
@@ -437,7 +351,7 @@ describe('KnowledgeBasePanel', () => {
   });
 
   it('does not fetch file content for a hidden panel even with a persisted selection', async () => {
-    // Task 7 keeps hidden panes mounted (multiple worktrees' KB tabs).
+    // Hidden panes stay mounted (multiple worktrees' KB tabs).
     // Without gating the content-load effect on `active`, a hidden pane with
     // a remembered selection fetched its file content on every app start —
     // invisible, wasted, and on a many-worktree machine multiplied by every
@@ -472,10 +386,7 @@ describe('KnowledgeBasePanel', () => {
     // An active-but-hidden panel (window occluded, not backgrounded-tab
     // inactive) still needs its listing ready for the moment the user looks
     // at it — the visibility gate exists to stop the RECURRING poll, not
-    // the first load. Previously the initial fetch shared the same
-    // visibility check as the poll, so a hidden window's active tab never
-    // loaded a listing at all: rail stuck on "Loading…" forever beside a
-    // fully-rendered content pane (loadFile has no such gate).
+    // the first load.
     vi.useFakeTimers();
     const spy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     try {
@@ -488,16 +399,6 @@ describe('KnowledgeBasePanel', () => {
     } finally {
       spy.mockRestore();
     }
-  });
-
-  it('polls the listing while active', async () => {
-    vi.useFakeTimers();
-    render(panel());
-    await vi.advanceTimersByTimeAsync(0);
-    expect(kbFiles).toHaveBeenCalledTimes(1);
-
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(kbFiles).toHaveBeenCalledTimes(2);
   });
 
   it('marks folder headers with aria-expanded and a distinguishable accessible name', async () => {

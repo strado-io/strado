@@ -6,6 +6,7 @@ describe('MarkdownView', () => {
   it('renders headings, GFM tables and fenced code', () => {
     render(
       <MarkdownView
+        size={100}
         currentDir=""
         onNavigate={() => {}}
         content={[
@@ -43,6 +44,7 @@ describe('MarkdownView', () => {
     // destructured out, never spread onto the DOM element.
     render(
       <MarkdownView
+        size={100}
         currentDir=""
         onNavigate={() => {}}
         content={['| a | b |', '| - | - |', '| 1 | 2 |'].join('\n')}
@@ -56,6 +58,7 @@ describe('MarkdownView', () => {
     const onNavigate = vi.fn();
     render(
       <MarkdownView
+        size={100}
         currentDir="docs/specs"
         onNavigate={onNavigate}
         content="[sibling](./other.md) and [up](../guide.md)"
@@ -71,7 +74,7 @@ describe('MarkdownView', () => {
 
   it('links with spaces and non-ASCII letters reach the real file and heading', () => {
     const onNavigate = vi.fn();
-    render(<MarkdownView currentDir="docs" onNavigate={onNavigate} content={'[doc](<./My Döc.md>) [odd](./100%.md) [jump](#über)\n\n## Über'} />);
+    render(<MarkdownView size={100} currentDir="docs" onNavigate={onNavigate} content={'[doc](<./My Döc.md>) [odd](./100%.md) [jump](#über)\n\n## Über'} />);
     fireEvent.click(screen.getByRole('link', { name: 'doc' }));
     expect(onNavigate).toHaveBeenLastCalledWith('docs/My Döc.md');
     fireEvent.click(screen.getByRole('link', { name: 'odd' }));
@@ -89,7 +92,7 @@ describe('MarkdownView', () => {
     // the existing setWindowOpenHandler -> shell.openExternal instead.
     const onNavigate = vi.fn();
     render(
-      <MarkdownView currentDir="" onNavigate={onNavigate} content="[ext](https://example.com/a.md)" />,
+      <MarkdownView size={100} currentDir="" onNavigate={onNavigate} content="[ext](https://example.com/a.md)" />,
     );
 
     const link = screen.getByRole('link', { name: 'ext' });
@@ -107,7 +110,7 @@ describe('MarkdownView', () => {
     // miss it and let it fall through to a plain anchor — the same
     // whole-window navigation C1 was about.
     const onNavigate = vi.fn();
-    render(<MarkdownView currentDir="" onNavigate={onNavigate} content="[h](https:example.com)" />);
+    render(<MarkdownView size={100} currentDir="" onNavigate={onNavigate} content="[h](https:example.com)" />);
 
     const link = screen.getByRole('link', { name: 'h' });
     expect(link).toHaveAttribute('target', '_blank');
@@ -117,7 +120,7 @@ describe('MarkdownView', () => {
 
   it('leaves non-markdown relative links alone', () => {
     const onNavigate = vi.fn();
-    render(<MarkdownView currentDir="" onNavigate={onNavigate} content="[code](./src/index.ts)" />);
+    render(<MarkdownView size={100} currentDir="" onNavigate={onNavigate} content="[code](./src/index.ts)" />);
 
     fireEvent.click(screen.getByRole('link', { name: 'code' }));
     expect(onNavigate).not.toHaveBeenCalled();
@@ -127,6 +130,7 @@ describe('MarkdownView', () => {
     const onNavigate = vi.fn();
     render(
       <MarkdownView
+        size={100}
         currentDir="docs"
         onNavigate={onNavigate}
         content={['[jump](#the-section)', '', '## The Section', '', 'body'].join('\n')}
@@ -152,8 +156,8 @@ describe('MarkdownView', () => {
     const content = ['[jump](#dup)', '', '## Dup', '', 'body'].join('\n');
     render(
       <>
-        <MarkdownView currentDir="" onNavigate={() => {}} content={content} />
-        <MarkdownView currentDir="" onNavigate={() => {}} content={content} />
+        <MarkdownView size={100} currentDir="" onNavigate={() => {}} content={content} />
+        <MarkdownView size={100} currentDir="" onNavigate={() => {}} content={content} />
       </>,
     );
 
@@ -174,6 +178,7 @@ describe('MarkdownView', () => {
   it('turns on syntax highlighting token classes (regression guard: removing the plugin must fail this)', () => {
     const { container } = render(
       <MarkdownView
+        size={100}
         currentDir=""
         onNavigate={() => {}}
         content={['```ts', 'const x: number = 1;', '```'].join('\n')}
@@ -187,6 +192,7 @@ describe('MarkdownView', () => {
     const onNavigate = vi.fn();
     const { container } = render(
       <MarkdownView
+        size={100}
         currentDir=""
         onNavigate={onNavigate}
         content={[

@@ -123,27 +123,18 @@ export function KnowledgeBasePanel({
   // Only the very first listing response may set a user-visible error —
   // once we have any good data, later poll failures keep it silently.
   const hasLoadedOnceRef = useRef(false);
-  // Monotonic guard against a request whose wsId/worktreePath changed
-  // underneath it while in flight, in case this instance is ever reused
-  // across worktrees rather than remounted (see the assumption noted
-  // above). A boolean can't do this: React runs an effect's cleanup and the
-  // next run's setup synchronously in the same flush when deps change, so a
-  // plain `live = false` (cleanup) / `live = true` (setup) pair is back to
-  // true again long before a slower, superseded request resolves — nothing
-  // is actually distinguishing "this generation" from "the next one". An
-  // ever-incrementing counter never gets un-done by a later generation's
-  // setup, so a call that captured an older epoch stays stale forever once
-  // a newer one has started.
-  const epochRef = useRef(0);
+  // Set on unmount: closing the tab forgets its saved selection, and a late
+  // reply must not write one back.
+  const goneRef = useRef(false);
   useEffect(() => {
-    return () => { epochRef.current += 1; };
-  }, [wsId, worktreePath]);
+    goneRef.current = false;
+    return () => { goneRef.current = true; };
+  }, []);
 
   const loadList = useCallback(async () => {
-    const epoch = epochRef.current;
     try {
       const r = await api.kb.files(wsId, worktreePath);
-      if (epochRef.current !== epoch) return null; // superseded mid-flight
+      if (goneRef.current) return null;
       filesRef.current = r.files;
       setFiles(r.files);
       setTruncated(r.truncated);
@@ -153,7 +144,7 @@ export function KnowledgeBasePanel({
       setFilesLoaded(true);
       return r.files;
     } catch (e) {
-      if (epochRef.current !== epoch) return null;
+      if (goneRef.current) return null;
       if (!hasLoadedOnceRef.current) {
         setListError(e instanceof Error ? e.message : 'Failed to load files');
       }
@@ -163,9 +154,8 @@ export function KnowledgeBasePanel({
   }, [wsId, worktreePath]);
 
   const loadFile = useCallback(async (rel: string) => {
-    const epoch = epochRef.current;
     // Another file was picked since (or the panel is gone): its text is not ours to replace.
-    const stale = () => epochRef.current !== epoch || selectedRef.current !== rel;
+    const stale = () => goneRef.current || selectedRef.current !== rel;
     setError(null);
     try {
       const r = await api.kb.file(wsId, worktreePath, rel);
@@ -202,10 +192,6 @@ export function KnowledgeBasePanel({
         const fallback = filesRef.current[0]?.path ?? null;
         setSelected(fallback);
         selectedRef.current = fallback;
-        // Persisted here, at the point selected actually changes, rather
-        // than from an effect keyed on worktreePath — see the note on the
-        // component's assumption above for why an effect can't do this
-        // correctly (it can't tell which path a stale value belongs to).
         // A null fallback (no files left at all) still needs the key
         // cleared, not skipped — otherwise it keeps naming a dead file
         // forever, and the next mount wastes a load on it and flashes Retry.
@@ -226,7 +212,6 @@ export function KnowledgeBasePanel({
       selectedRef.current = first;
       rememberKbSelection(worktreePath, instanceId, first);
     }
-    return next;
   }, [loadList, worktreePath, instanceId]);
 
   // First load + polling, gated on `active` (an inactive panel does
@@ -235,47 +220,31 @@ export function KnowledgeBasePanel({
   // 10s nobody can see the result of — but the INITIAL load is not: an
   // active-but-hidden panel (window occluded, tab still active) still needs
   // its listing ready for the moment the user looks at it, and it's one
-  // ~20ms request, not a repeating poll. Gating the first load on
-  // visibility too meant a hidden window's active tab never fetched a
-  // listing at all — rail stuck on "Loading…" forever, right next to a
-  // fully-rendered content pane (loadFile isn't visibility-gated), until
-  // the visibilitychange listener below finally fired. An existing
-  // selection is never reconsidered here just because the newest listing
-  // doesn't include it — see loadFile's catch for why.
+  // ~20ms request, not a repeating poll. An existing selection is never reconsidered
+  // here just because the newest listing doesn't include it — see loadFile's
+  // catch for why.
   useEffect(() => {
     if (!active) return;
     void refreshList();
-    const tick = async () => {
-      if (document.visibilityState !== 'visible') return;
-      await refreshList();
-    };
-    const timer = window.setInterval(() => void tick(), POLL_MS);
+    const tick = () => { if (document.visibilityState === 'visible') void refreshList(); };
+    const timer = window.setInterval(tick, POLL_MS);
     // Refresh immediately on refocus instead of waiting up to POLL_MS.
-    const onVisible = () => { if (document.visibilityState === 'visible') void tick(); };
-    document.addEventListener('visibilitychange', onVisible);
+    document.addEventListener('visibilitychange', tick);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('visibilitychange', tick);
     };
   }, [active, refreshList]);
 
   // Load on selection change, and reload when the open file changed on disk.
-  // Gated on `active` — Task 7 keeps hidden panes mounted, and without this
+  // Gated on `active` — hidden panes stay mounted, and without this
   // a hidden pane with a persisted selection fetched its file content on
   // every app start regardless of whether the user ever looks at it: a
   // 33-worktree machine with 33 remembered KB tabs would fire 33 reads of
   // up to 2MB into 33 offscreen React trees.
   //
-  // Persistence for `selected` does NOT live here — it lives at each call
-  // site that actually changes it (selectFile below, refreshList's fill,
-  // loadFile's catch fallback), each of which closes over the exact
-  // worktreePath its own new value belongs to. An effect keyed on
-  // worktreePath can't do this correctly: `selected` is a lazy useState that
-  // never re-derives for a new path, so on a path change this effect would
-  // still be holding the OLD worktree's value with no way to tell it apart
-  // from a legitimately-current one — a single-run guard only delays that
-  // write to the next time `files` changes (which happens moments later, as
-  // soon as the new worktree's listing loads), it doesn't prevent it.
+  // `selected` is saved where it changes (selectFile below, refreshList's fill,
+  // loadFile's catch fallback), not here.
   useEffect(() => {
     if (!active) return;
     if (!selected) { setContent(null); contentPathRef.current = null; return; }
@@ -287,9 +256,8 @@ export function KnowledgeBasePanel({
     void loadFile(selected);
   }, [selected, files, loadFile, active]);
 
-  // Selects a file and persists it under the worktree this closure was
-  // created for — the one unambiguous answer to "which path does this
-  // belong to" (see the note above).
+  // Stable, as MarkdownView needs of its onNavigate: a new one re-parses the
+  // whole document, on every keystroke in the filter.
   const selectFile = useCallback((path: string) => {
     setSelected(path);
     selectedRef.current = path;
@@ -303,10 +271,8 @@ export function KnowledgeBasePanel({
 
   const groups = useMemo(() => groupByDir(shown), [shown]);
 
-  // Persisted here, next to the state update, rather than from an effect
-  // (same reasoning as selectFile above) or inside the updater passed to
-  // setCollapsed (that updater must stay pure — StrictMode double-invokes
-  // it, which would double the write).
+  // Saved here, not inside an updater passed to setCollapsed: that must stay
+  // pure (StrictMode double-invokes it).
   const toggle = (dir: string) => {
     const next = new Set(collapsed);
     if (next.has(dir)) next.delete(dir);
@@ -314,15 +280,6 @@ export function KnowledgeBasePanel({
     setCollapsed(next);
     saveStored(collapsedKey(instancePath), JSON.stringify([...next]));
   };
-
-  // Stable identity required by MarkdownView, which memoizes its component
-  // map (and thus its whole parsed render) on [currentDir, onNavigate] — an
-  // inline arrow here would rebuild that map, and re-parse the document, on
-  // every keystroke in the filter input above. Depending on selectFile (and
-  // transitively on worktreePath) doesn't break that: worktreePath is
-  // constant across keystroke-driven re-renders, so this stays stable for
-  // exactly the case the memo cares about.
-  const handleNavigate = useCallback((rel: string) => selectFile(rel), [selectFile]);
 
   return (
     <div className="flex h-full w-full min-h-0">
@@ -439,7 +396,7 @@ export function KnowledgeBasePanel({
                 content={content}
                 size={contentSize}
                 currentDir={dirOf(selected ?? '')}
-                onNavigate={handleNavigate}
+                onNavigate={selectFile}
               />
             </div>
           )}
