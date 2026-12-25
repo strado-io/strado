@@ -185,7 +185,10 @@ const INSTANCE_IDENTITY_KEYS = [
 export function sessionEnv(key: string, cwd: string): Record<string, string> {
   const env = { ...process.env };
   for (const k of INSTANCE_IDENTITY_KEYS) delete env[k];
-  const session = parseSessionKey(key);
+  // A Run terminal is no tab. Its id is one the status routes refuse, so an
+  // agent typed there once the run ended is not taken for a tab's agent
+  // (without an id it would be tab 1).
+  const session = isRunKey(key) ? { id: 'run', mode: 'run' } : parseSessionKey(key);
   return {
     ...env,
     // STRADO_WORKTREE lets tools inside the session (the per-worktree
