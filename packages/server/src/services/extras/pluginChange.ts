@@ -13,6 +13,7 @@ import path from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { AppError } from '../../errors.js';
 import { editFileGuarded } from '../agentConfig/engine.js';
+import { withFileLock } from '../fileLock.js';
 import { setJson } from '../mcpServers/jsonEdit.js';
 import { setToml, TomlError } from '../mcpServers/toml.js';
 import type { SkillAgentId } from '../skills/types.js';
@@ -51,11 +52,9 @@ export function checkRef(agent: SkillAgentId, typed: string): string {
   return NPM.test(ref) ? `npm:${ref}` : bad('Pi takes an npm package, like npm:package-name, or a git address, like git:github.com/owner/repo.');
 }
 
-const turns = new Map<string, Promise<unknown>>();
 /** One change at a time for each agent: they all rewrite the same few files. */
 async function change({ home }: Ctx, agent: SkillAgentId, work: () => Promise<Note>): Promise<ExtraChange> {
-  const key = `${agent}:${home}`;
-  const mine = (turns.get(key) ?? Promise.resolve()).then(async (): Promise<ExtraResult> => {
+  const result = await withFileLock(`plugins:${agent}:${home}`, async (): Promise<ExtraResult> => {
     try {
       const note = await work();
       return { agent, ok: true, ...(note ? { note } : {}) };
@@ -63,9 +62,6 @@ async function change({ home }: Ctx, agent: SkillAgentId, work: () => Promise<No
       return { agent, ok: false, error: explain(err, agent) };
     } finally { forgetCatalog(home, agent); }
   });
-  turns.set(key, mine);
-  const result = await mine;
-  if (turns.get(key) === mine) turns.delete(key);
   return { results: [result] };
 }
 function explain(err: unknown, agent: SkillAgentId): string {

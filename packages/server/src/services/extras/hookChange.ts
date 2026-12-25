@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { AppError } from '../../errors.js';
+import { withFileLock } from '../fileLock.js';
 import { editDoc, type File } from '../mcpServers/files.js';
 import { setJson } from '../mcpServers/jsonEdit.js';
 import { LABELS, Refusal } from '../mcpServers/values.js';
@@ -33,12 +34,7 @@ const pluginFile = (home: string, agent: PluginAgent): File => ({ path: listFile
 const UNSAFE = 'can’t be changed safely. Change it in the file';
 
 /** One after another: each looks at the files the one before it wrote. */
-let last: Promise<unknown> = Promise.resolve();
-function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  const next = last.then(work, work);
-  last = next.catch(() => undefined);
-  return next;
-}
+const inTurn = <T>(work: () => Promise<T>): Promise<T> => withFileLock('agent-hooks', work);
 
 // ---- What is there
 
