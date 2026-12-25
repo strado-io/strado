@@ -109,13 +109,14 @@ export function assertHubRequest(headers: Record<string, string | string[] | und
   }
 }
 
-/** Only http(s) URLs; a bare host (`google.com`, `myserver:3000`) is read as
- * http(s). `blockedPorts`: loopback ports an agent may not open — Strado's own
- * server, whose unauthenticated hub routes are the human's. */
+/** Only http(s) URLs. A bare host is read as https (`google.com`), or http for
+ * a local name (`localhost`, `myserver:3000`). `blockedPorts`: loopback ports
+ * an agent may not open — Strado's own server, whose unauthenticated hub
+ * routes are the human's. */
 export function normaliseUrl(raw: string, blockedPorts: ReadonlySet<number> = new Set()): string {
   const s = raw.trim();
   const withScheme = /^[a-z][a-z0-9+.-]*:(?!\d+([/?#]|$))/i.test(s) ? s
-    : `${/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(s) ? 'http' : 'https'}://${s}`;
+    : `${/^((localhost|127\.0\.0\.1|\[::1\])(:\d+)?|[a-z0-9-]+:\d+)([/?#]|$)/i.test(s) ? 'http' : 'https'}://${s}`;
   let u: URL;
   try { u = new URL(withScheme); } catch { throw new AppError('VALIDATION', 'url is not a valid URL'); }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new AppError('VALIDATION', 'url must be http or https');

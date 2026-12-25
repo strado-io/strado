@@ -235,7 +235,7 @@ const cases: Case[] = [
     steps: [{ action: 'browser.open', args: { url: 'example.com', split: 'right', anchor: null } }],
     expect: { steps: [{ action: 'browser.open', args: { url: 'https://example.com/', worktreePath: W, place: right(pin(C1, 'x-c1')) } }] } },
   { name: 'browser.open: a bare host with a port is a host, not a scheme', steps: [{ action: 'browser.open', args: { url: 'myserver:3000/x' } }],
-    expect: { steps: [{ action: 'browser.open', args: { url: 'https://myserver:3000/x' } }] } },
+    expect: { steps: [{ action: 'browser.open', args: { url: 'http://myserver:3000/x' } }] } },
   { name: 'browser.open refuses a non-http url', steps: [{ action: 'browser.open', args: { url: 'javascript:alert(1)', split: null, anchor: null } }], expect: { steps: [], executable: false } },
   { name: 'agent.message to a qualified agent name', steps: [{ action: 'agent.message', args: { to: 'api/backend', text: 'rebase' } }],
     expect: { steps: [{ action: 'agent.message', args: { agentId: 'claude-1@api', text: 'rebase' } }] } },
