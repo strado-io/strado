@@ -53,9 +53,9 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
   headerStart?: ReactNode;
   /** After the header's own buttons (the tab's Open to the side). */
   headerEnd?: ReactNode;
-  /** Where the header's buttons go instead of a row of their own (the end of
-   *  the tab strip). null = that place isn't mounted yet: shown nowhere. */
-  headerSlot?: HTMLElement | null;
+  /** Where the header's buttons go (the end of the tab strip). null = that
+   *  place isn't mounted yet: shown nowhere. */
+  headerSlot: HTMLElement | null;
   /** The file isn't there (deleted since): the tab may go. */
   onMissing?: () => void;
 }) {
@@ -289,9 +289,7 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
   );
   return (
     <section className="flex h-full min-h-0 flex-col" data-testid="file-viewer" aria-label={path}>
-      {headerSlot === undefined ? (
-        <header className="flex h-8 shrink-0 items-center gap-2 border-b border-zinc-800/80 px-3">{headerStart}<span className="flex-1" />{bar}</header>
-      ) : headerSlot && createPortal(<>{headerStart}{bar}</>, headerSlot)}
+      {headerSlot && createPortal(<>{headerStart}{bar}</>, headerSlot)}
       {error ? (
         <p role="alert" className="p-4 text-[13px] text-red-300">{error}</p>
       ) : !file ? (
@@ -337,16 +335,11 @@ function focusIfLost(v: CodeView) {
   if (!a || a === document.body) v.focus();
 }
 
-function Empty({ title, body, action }: { title: string; body: string; action?: { label: string; run: () => void } }) {
+function Empty({ title, body }: { title: string; body: string }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center" data-testid="file-empty">
       <p className="text-[13px] font-medium text-zinc-300">{title}</p>
       <p className="max-w-sm text-[11px] text-zinc-500">{body}</p>
-      {action && (
-        <button type="button" onClick={action.run} className="mt-1 rounded-md border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-white/[0.06]">
-          {action.label}
-        </button>
-      )}
     </div>
   );
 }

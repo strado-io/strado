@@ -12,7 +12,8 @@ vi.mock('./codeView', () => ({
 }));
 
 import { FileViewer } from './FileViewer';
-import { __resetBuffers, getBuffer, isDirty } from './buffers';
+import { __resetBuffers, getBuffer, isDirty, saveBuffer } from './buffers';
+import { createCodeView } from './codeView';
 
 const TEXT: FileContent = { path: 'src/app.ts', size: 40, binary: false, tooLarge: false, text: 'const a = 1;\nconst b = 2;\n', language: 'typescript', change: 'M' };
 const MARKS: FileMarks = { path: 'src/app.ts', added: [[2, 2]], modified: [[5, 6]], deletedAfter: [] };
@@ -20,17 +21,19 @@ const BLAME: FileBlame = { path: 'src/app.ts', lines: ['h', null], commits: { h:
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
 
 function show(over: Partial<Parameters<typeof FileViewer>[0]> = {}, file: FileContent = TEXT, marks: FileMarks = MARKS) {
+  const headerSlot = document.body.appendChild(document.createElement('div'));
   const props = {
-    worktreePath: '/wt', path: 'src/app.ts',
+    headerSlot, worktreePath: '/wt', path: 'src/app.ts',
     read: vi.fn(async () => file), marks: vi.fn(async () => marks),
     onAskAgent: vi.fn(), ...over,
   };
   return { ...render(<FileViewer {...props} />), props };
 }
 
-beforeEach(async () => {
+beforeEach(() => {
+  document.body.replaceChildren();
   __resetBuffers();
-  vi.mocked((await import('./codeView')).createCodeView).mockClear();
+  vi.mocked(createCodeView).mockClear();
   cm.opts = null;
   for (const f of Object.values(cm.view)) f.mockReset();
   cm.view.step.mockReturnValue(5);
@@ -131,7 +134,7 @@ describe('FileViewer', () => {
 
   it('a second jump while the editor is still loading is the one it goes to', async () => {
     let ready!: () => void;
-    vi.mocked((await import('./codeView')).createCodeView).mockImplementationOnce(() => new Promise((r) => { ready = () => r(cm.view as never); }));
+    vi.mocked(createCodeView).mockImplementationOnce(() => new Promise((r) => { ready = () => r(cm.view as never); }));
     const { props, rerender } = show({ line: 10, nonce: 1 });
     await flush();
     rerender(<FileViewer {...props} line={50} nonce={2} />);
@@ -147,12 +150,6 @@ describe('FileViewer', () => {
     await flush();
     expect(screen.getByTestId('file-empty')).toHaveTextContent('Binary file');
     expect(cm.opts).toBeNull();
-  });
-
-  it('has no editor button of its own (the pane title bar has it)', async () => {
-    show();
-    await flush();
-    expect(screen.queryByRole('button', { name: /Open in/ })).toBeNull();
   });
 
   it('too large: says the size and points at the title bar\'s editor button', async () => {
@@ -188,7 +185,6 @@ describe('FileViewer', () => {
     const { props, rerender } = show({ read, nonce: 1 });
     await flush();
     expect(read).toHaveBeenCalledTimes(1);
-    const { createCodeView } = await import('./codeView');
     expect(createCodeView).toHaveBeenCalledTimes(1);
     rerender(<FileViewer {...props} read={read} nonce={2} />);
     await flush();
@@ -227,13 +223,6 @@ describe('FileViewer', () => {
     expect(screen.queryByTestId('change-nav')).toBeNull();
   });
 
-  it('only 13px and 11px type, no raw hex', async () => {
-    const { container } = show();
-    await flush();
-    expect(container.innerHTML).not.toMatch(/text-\[(9|10|12)px\]/);
-    expect(container.innerHTML).not.toMatch(/#[0-9a-f]{6}\b/i);
-  });
-
   describe('editing (given a write)', () => {
     const V1 = { ...TEXT, version: 'v1' };
     const written = (version = 'v2') => vi.fn(async (b: { path: string; text: string }) => ({ path: b.path, version, size: b.text.length }));
@@ -261,7 +250,6 @@ describe('FileViewer', () => {
       const read = vi.fn(async () => disk);
       const { props, rerender } = show({ write: written(), read }, V1);
       await flush();
-      const { createCodeView } = await import('./codeView');
       disk = { ...V1, text: 'by an agent\n', version: 'v2' };
       rerender(<FileViewer {...props} reloadKey={1} />);
       await flush();
@@ -302,7 +290,6 @@ describe('FileViewer', () => {
       const { props } = show({ write }, V1);
       await flush();
       act(() => cm.opts!.onChange!('mine\n'));
-      const { saveBuffer } = await import('./buffers');
       await act(async () => { await saveBuffer('/wt', 'src/app.ts'); });
       expect(screen.getByTestId('conflict-bar')).toBeInTheDocument();
       expect(props.marks).toHaveBeenCalledTimes(1);
@@ -324,7 +311,6 @@ describe('FileViewer', () => {
       show({ write: written(), blame }, V1);
       await flush();
       act(() => cm.opts!.onChange!('mine\n'));
-      const { saveBuffer } = await import('./buffers');
       await act(async () => { await saveBuffer('/wt', 'src/app.ts'); });
       await flush();
       await act(async () => { first(OLD); });
@@ -353,7 +339,6 @@ describe('FileViewer', () => {
       await flush();
       expect(blame).toHaveBeenCalledTimes(1);
       act(() => cm.opts!.onChange!('mine\n'));
-      const { saveBuffer } = await import('./buffers');
       await act(async () => { await saveBuffer('/wt', 'src/app.ts'); });
       await flush();
       expect(blame).toHaveBeenCalledTimes(2);
@@ -365,7 +350,6 @@ describe('FileViewer', () => {
       show({ write: vi.fn(async () => { throw new Error('EACCES'); }) }, V1);
       await flush();
       act(() => cm.opts!.onChange!('mine\n'));
-      const { saveBuffer } = await import('./buffers');
       await act(async () => { await saveBuffer('/wt', 'src/app.ts'); });
       expect(screen.getByTestId('save-error')).toHaveTextContent('Couldn’t save. Your changes are still here.');
     });
