@@ -103,8 +103,8 @@ function openPage(url: string) {
 export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
   runnerId: string;
   online: boolean;
-  /** From the host info: null means this laptop never trusted the runner yet. */
-  pinnedRunnerFingerprint: string | null;
+  /** From the host info: null means this laptop never trusted the runner yet, undefined that it couldn't be read. */
+  pinnedRunnerFingerprint: string | null | undefined;
 }) {
   const [rows, setRows] = useState<AgentConnection[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -115,6 +115,8 @@ export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
   const [trust, setTrust] = useState<TrustProblem | null>(null);
   const opened = useRef(new Set<string>());
   const subs = useRef(new Map<ConnectionAgent, () => void>());
+  // Bumped by Connect and Cancel: a job that starts after its Cancel is stopped.
+  const attempts = useRef<Partial<Record<ConnectionAgent, number>>>({});
 
   useEffect(() => {
     let live = true;
@@ -151,12 +153,17 @@ export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
     }
   };
 
+  const nextAttempt = (agent: ConnectionAgent) => (attempts.current[agent] = (attempts.current[agent] ?? 0) + 1);
+  const cancelJob = (jobId: string) => void api.runners.connections.cancel(jobId).catch(() => {});
+
   const connect = async (agent: ConnectionAgent) => {
+    const attempt = nextAttempt(agent);
     setErrors((e) => ({ ...e, [agent]: undefined }));
     setTrust(null);
     setRun(agent, () => ({ ...idle }));
     try {
       const { jobId } = await api.runners.connections.connect(runnerId, agent);
+      if (attempt !== attempts.current[agent]) { cancelJob(jobId); return; }
       setRun(agent, (r) => ({ ...r, jobId }));
       subs.current.set(agent, subscribeJob(jobId, (evt) => {
         if (evt.type === 'progress') {
@@ -179,6 +186,7 @@ export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
         fail(agent, d.message || d.error || 'Connect stopped', d.details);
       }));
     } catch (err) {
+      if (attempt !== attempts.current[agent]) return;
       // Refused before a job started ('already connecting', 'runner is offline'):
       // the row keeps its state and says why.
       stop(agent);
@@ -188,8 +196,9 @@ export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
 
   const cancel = (agent: ConnectionAgent) => {
     const id = runs[agent]?.jobId;
+    nextAttempt(agent);
     stop(agent);
-    if (id) void api.runners.connections.cancel(id).catch(() => {});
+    if (id) cancelJob(id);
   };
 
   const answer = async (agent: ConnectionAgent, yes: boolean) => {

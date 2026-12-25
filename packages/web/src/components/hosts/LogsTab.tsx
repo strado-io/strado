@@ -33,12 +33,13 @@ export function LogsTab({ runnerId, online, visible }: {
   const [grep, setGrep] = useState('');
   const [follow, setFollow] = useState(false);
   const [copied, setCopied] = useState(false);
-  // The file fallback has no cursor (nextSince null): nothing to follow from.
+  // The file fallback has no cursor: nothing to follow from.
   const [cursor, setCursor] = useState(true);
   const since = useRef<number | null>(null);
   const box = useRef<HTMLPreElement>(null);
   // Answers for an older filter are dropped.
   const generation = useRef(0);
+  const loadedFor = useRef<string | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setGrep(filter.trim()), DEBOUNCE_MS);
@@ -53,16 +54,20 @@ export function LogsTab({ runnerId, online, visible }: {
       setLines(page.lines);
       setSource(page.source);
       since.current = page.nextSince;
-      setCursor(page.nextSince !== null);
-      if (page.nextSince === null) setFollow(false);
+      // The journal can be followed even before a line matches (nextSince null).
+      const canFollow = page.source === 'journal' || page.nextSince !== null;
+      setCursor(canFollow);
+      if (!canFollow) setFollow(false);
       setError(null);
     } catch (err) {
-      if (gen === generation.current) setError((err as Error).message);
+      if (gen !== generation.current) return;
+      setError((err as Error).message);
+      loadedFor.current = null;
     }
   }, [runnerId, grep]);
 
-  // First look (and every filter change) while on screen.
-  const loadedFor = useRef<string | null>(null);
+  // First look (and every filter change) while on screen; a failed one again
+  // when the runner is back or the tab is reopened.
   useEffect(() => {
     if (!visible || !online) return;
     const key = `${runnerId}\0${grep}`;
@@ -85,6 +90,7 @@ export function LogsTab({ runnerId, online, visible }: {
         if (page.nextSince != null) since.current = page.nextSince;
         if (page.lines.length) setLines((cur) => [...cur, ...page.lines].slice(-MAX_LINES));
         setSource(page.source);
+        setError(null);
       } catch (err) {
         setError((err as Error).message);
       } finally {
