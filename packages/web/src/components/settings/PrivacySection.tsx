@@ -52,7 +52,7 @@ export function PrivacySection() {
           <span className="text-sm text-zinc-200">Send usage counts</span>
           <span className="block text-xs text-zinc-500">
             Counters and feature names only — never code, paths, branches, or ticket content.
-            Sent with your sign-in, so they are linked to your account. Takes effect next launch.
+            Sent with your sign-in token, so they can be linked to your account. Takes effect next launch.
           </span>
         </span>
       </label>}
