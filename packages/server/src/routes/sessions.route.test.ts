@@ -113,6 +113,13 @@ describe('DELETE /api/sessions/:key', () => {
     expect(app.deps.terminal.status(key).status).toBe('exited');
   }, 20_000);
 
+  it.each(['100% done', 'a%20b'])('ends a session in a folder named %j', async (name) => {
+    const key = `${path.join(tmp, name)}\0shell`;
+    await app.deps.terminal.ensure(key, tmp, sh);
+    const res = await app.inject({ method: 'DELETE', url: `/api/sessions/${encodeURIComponent(key)}` });
+    expect(res.statusCode).toBe(204);
+  }, 20_000);
+
   it('rejects a key that is not a live session', async () => {
     const res = await app.inject({ method: 'DELETE', url: `/api/sessions/${encodeURIComponent('/nope\0shell')}` });
     expect(res.statusCode).toBe(404);

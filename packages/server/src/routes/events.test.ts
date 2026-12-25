@@ -21,4 +21,31 @@ describe('/events/jobs/:jobId', () => {
     expect(body).toBe(`event: done\ndata: ${JSON.stringify(live[0])}\n\n`);
     await app.close();
   });
+
+  it('ends with an error for a job it does not know (the server restarted meanwhile)', async () => {
+    const bus = createEventBus();
+    const app = Fastify() as unknown as FastifyInstance;
+    app.decorate('deps', { bus, jobs: createJobQueue(bus) } as unknown as FastifyInstance['deps']);
+    await registerEventRoutes(app);
+    const { body } = await app.inject('/events/jobs/gone');
+    expect(body).toMatch(/^event: error\ndata: \{"code":"NOT_FOUND","message":"[^"]+"\}\n\n$/);
+    await app.close();
+  }, 3_000);
+});
+
+describe('/events/logs/:encodedPath', () => {
+  it('streams the logs of a folder with a percent sign in its name', async () => {
+    const app = Fastify() as unknown as FastifyInstance;
+    const snapshot = (target: string) => [target];
+    app.decorate('deps', { bus: createEventBus(), proc: { snapshot } } as unknown as FastifyInstance['deps']);
+    await registerEventRoutes(app);
+    const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+    const stop = new AbortController();
+    const res = await fetch(`${origin}/events/logs/${encodeURIComponent('/a/100% a%20b')}`, { signal: stop.signal });
+    expect(res.status).toBe(200);
+    const { value } = await res.body!.getReader().read();
+    expect(new TextDecoder().decode(value)).toBe('event: log\ndata: {"stream":"stdout","line":"/a/100% a%20b"}\n\n');
+    stop.abort();
+    await app.close();
+  });
 });

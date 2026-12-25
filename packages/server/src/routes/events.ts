@@ -1,5 +1,5 @@
 import { FastifyInstance, FastifyReply } from 'fastify';
-import { toResponse } from '../errors.js';
+import { AppError, toResponse } from '../errors.js';
 
 const HEARTBEAT_MS = 15_000;
 
@@ -54,7 +54,7 @@ export async function registerEventRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string } }>(
     '/events/logs/:encodedPath',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       openStream(reply);
       const snapshot = app.deps.proc.snapshot(target, 200);
       for (const line of snapshot) writeEvent(reply, 'log', { stream: 'stdout', line });
@@ -111,7 +111,13 @@ export async function registerEventRoutes(app: FastifyInstance) {
       // browser has opened this EventSource. Replaying the latest frame keeps
       // fast failures legible instead of delivering an error with no step list.
       if (existing?.progress) writeEvent(reply, 'progress', existing.progress);
-      if (existing && (existing.status === 'done' || existing.status === 'error')) {
+      // Jobs live in memory: after a restart nothing will ever end this one.
+      if (!existing) {
+        writeEvent(reply, 'error', toResponse(new AppError('NOT_FOUND', 'this job is no longer known: Strado restarted while it ran')).error);
+        reply.raw.end();
+        return reply;
+      }
+      if (existing.status === 'done' || existing.status === 'error') {
         // Match the live event shapes (services/jobs.ts): done carries
         // { result }, and a raw Error serializes to {}, hiding the
         // reason — send the structured { code, message } instead so clients
