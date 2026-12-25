@@ -1,72 +1,32 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
-import { exec } from '../../src/shell';
-import { buildApp, buildDeps } from '../../src/app';
+import { addWorktree, appWithRepo, closeApp, listen, tempRepo, type App } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
 let worktreesDir: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
+let app: App;
 let worktree: string;
 let baseUrl: string;
 
 beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-run-')));
-  repo = path.join(tmp, 'repo');
-  worktreesDir = path.join(tmp, 'home', 'worktrees', 'r');
-  await fs.mkdir(repo);
-  await fs.mkdir(worktreesDir, { recursive: true });
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'pkg.json'), '{}');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-
-  worktree = path.join(worktreesDir, 'FD-1_hi');
-  await exec('git', ['-C', repo, 'worktree', 'add', worktree, '-b', 'FD-1_hi', 'main']);
+  ({ tmp, repo } = await tempRepo());
+  ({ app, worktreesDir } = await appWithRepo({ tmp, repo }, { startCommand: 'node server.js', defaultPort: 9500 }));
+  worktree = await addWorktree(app, repo, path.join(worktreesDir, 'FD-1_hi'), 9557);
   await fs.writeFile(
     path.join(worktree, 'server.js'),
     "const p=process.env.PORT;console.log('serve on http://localhost:'+p);setInterval(()=>{},1e6);",
   );
-
-  const deps = await buildDeps({
-    configDir: path.join(tmp, 'config'),
-    homeStateDir: path.join(tmp, 'home'),
-  });
-  app = await buildApp(deps);
-  await app.inject({
-    method: 'POST',
-    url: '/api/w/default/repos',
-    payload: {
-      id: 'r',
-      name: 'r',
-      path: repo,
-      projectSubdir: null,
-      startCommand: 'node server.js',
-      defaultPort: 9500,
-      editor: 'code',
-    },
-  });
-  await app.inject({
-    method: 'POST',
-    url: `/api/w/default/worktrees/${encodeURIComponent(worktree)}/adopt`,
-    payload: { repoId: 'r', ticketId: 'FD-1', title: 'hi', port: 9557 },
-  });
-  await app.listen({ host: '127.0.0.1', port: 0 });
-  const addr = app.server.address();
-  baseUrl = `ws://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+  baseUrl = `ws://127.0.0.1:${await listen(app)}`;
 });
 
 afterEach(async () => {
   await app
     .inject({ method: 'POST', url: `/api/w/default/worktrees/${encodeURIComponent(worktree)}/stop` })
     .catch(() => undefined);
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
+  await closeApp(app, tmp);
 });
 
 // Run in a real terminal: the start command's output is the worktree's Run

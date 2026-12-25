@@ -1,37 +1,20 @@
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp, buildDeps } from '../../src/app';
-import { exec } from '../../src/shell';
 import { createTerminalManager, claudeKey } from '../../src/services/terminalManager';
+import { appWithRepo, closeApp, tempRepo, type App, type Deps } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
-let deps: Awaited<ReturnType<typeof buildDeps>>;
+let app: App;
+let deps: Deps;
 
 beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-agents-')));
-  repo = path.join(tmp, 'repo');
-  await fs.mkdir(repo);
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'a'), '1');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-
-  deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-  // A fake interactive program; pass the registry's envFor so spawns carry identity.
-  deps.terminal = createTerminalManager(() => ({ file: 'cat', args: [] }), undefined, undefined, undefined, deps.agents.envFor);
-  app = await buildApp(deps);
-  await app.inject({
-    method: 'POST', url: '/api/w/default/repos',
-    payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' },
-  });
+  ({ tmp, repo } = await tempRepo());
+  ({ deps, app } = await appWithRepo({ tmp, repo }, {}, (d) => {
+    // A fake interactive program, so tests don't depend on `claude`; it gets the registry's identity env.
+    d.terminal = createTerminalManager(() => ({ file: 'cat', args: [] }), undefined, undefined, undefined, d.agents.envFor);
+  }));
 });
-afterEach(async () => { await app.close(); await fs.rm(tmp, { recursive: true, force: true }); });
+afterEach(() => closeApp(app, tmp));
 
 describe('PUT /api/w/:ws/agents/:agentId/alias', () => {
   it('sets, conflicts, validates, clears', async () => {

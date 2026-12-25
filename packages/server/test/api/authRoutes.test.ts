@@ -114,11 +114,7 @@ describe('POST /api/auth/poll', () => {
     expect(res2.json()).toEqual({ error: 'unknown_user_code' });
   });
 
-  // The invite-code gate is gone from the cloud (the cloud service's auth routes
-  // no longer have a reason to answer /v1/auth/device/token with 403), so this
-  // poll route no longer special-cases that status: it must fall into the same
-  // `!res.ok` -> 502 branch as any other unexpected upstream response, with the
-  // pending entry left alive for the next poll rather than being torn down.
+  // Any non-400 failure is a 502 and keeps the pending entry.
   it('502s on an unexpected 403 rather than treating it as a terminal status', async () => {
     await start();
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'no_invite_code' }), { status: 403 }));

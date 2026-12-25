@@ -1,9 +1,6 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildApp, buildDeps } from '../../src/app';
-import { exec } from '../../src/shell';
 import { claudeKey, codexKey, sessionKeyFor, shellKey } from '../../src/services/terminalManager';
 import { MCP_NUDGE, NUDGE } from '../../src/services/intercomPush';
 import { ACTIONS } from '../../src/services/actions';
@@ -12,38 +9,26 @@ import { PLAN_PER_MINUTE, SECRET_PATTERN_SOURCES } from '../../src/routes/jarvis
 import { previewTools } from '../../hooks/mcp/preview.mjs';
 import { intercomTools } from '../../hooks/mcp/intercom.mjs';
 import { appTools } from '../../hooks/mcp/app.mjs';
+import { appWithRepo, closeApp, tempRepo, type App, type Deps } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
-let deps: Awaited<ReturnType<typeof buildDeps>>;
+let app: App;
+let deps: Deps;
 let tok: string;
 
 beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-jarvis-')));
-  repo = path.join(tmp, 'repo');
-  await fs.mkdir(repo);
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'a'), '1');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-  deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-  app = await buildApp(deps);
-  await app.inject({
-    method: 'POST', url: '/api/w/default/repos',
-    payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' },
-  });
+  ({ tmp, repo } = await tempRepo());
+  ({ deps, app } = await appWithRepo({ tmp, repo }));
   await deps.terminal.ensure(claudeKey(repo, '1'), repo, { file: 'cat', args: [] });
   tok = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   app.deps.terminal.killUnder(tmp);
   await vi.waitFor(() => expect(app.deps.terminal.liveSessions().filter((s) => s.path.startsWith(tmp + path.sep))).toEqual([]), { timeout: 5000 });
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
+  await closeApp(app, tmp);
 });
 
 const hub = () => ({ 'x-strado-hub-token': deps.hubToken });
@@ -127,13 +112,12 @@ describe('jarvis: actions as the human', () => {
 
   it('a fresh shell that has printed nothing yet is not "settled": the command waits for its first output', async () => {
     const realQuiet = deps.ptyActivity.quiet.bind(deps.ptyActivity);
-    let silentUntil = Date.now() + 1500; // a slow, quiet profile: no prompt for 1.5 s
+    const started = Date.now();
+    const silentUntil = started + 1500; // a slow, quiet profile: no prompt for 1.5 s
     deps.ptyActivity.quiet = (key: string) => (Date.now() < silentUntil ? { input: Infinity, output: Infinity } : realQuiet(key));
     const realRun = deps.shellRunner.run.bind(deps.shellRunner);
     let typedAt = 0;
     deps.shellRunner.run = (key, command, opts) => { typedAt = Date.now(); return realRun(key, command, opts); };
-    const started = Date.now();
-    silentUntil = started + 1500;
     const spawned = (await post('/jarvis/spawn', { mode: 'shell', worktreePath: repo })).json();
     const res = await post('/jarvis/run', { target: shellRef(spawned.agent.sessionId), command: 'echo quiet-profile' });
     expect(res.statusCode).toBe(200);
@@ -263,20 +247,15 @@ describe('jarvis: actions as the human', () => {
     expect(quiet.json().text).toMatch(/^claude-1@repo has no finished turns yet/);
     expect(recap).not.toHaveBeenCalled();
 
-    const prevHome = process.env.STRADO_HOME;
-    process.env.STRADO_HOME = path.join(tmp, 'strado-home');
-    try {
-      await app.inject({ method: 'PUT', url: '/api/profile', payload: { jarvisLocalOnly: true } });
-      deps.intercom.recordTurns('default', 'claude-1@repo', 'sid', [
-        { turnIndex: 0, prompt: 'p', promptTruncated: false, reply: 'r', replyTruncated: false, startedAt: Date.now(), endedAt: Date.now() },
-      ]);
-      const res = await post('/jarvis/recap', { agents: ['claude-1@repo'] });
-      expect(res.statusCode).toBe(403);
-      expect(res.json().error.details).toMatchObject({ reason: 'local_only' });
-      expect(recap).not.toHaveBeenCalled();
-    } finally {
-      if (prevHome === undefined) delete process.env.STRADO_HOME; else process.env.STRADO_HOME = prevHome;
-    }
+    vi.stubEnv('STRADO_HOME', path.join(tmp, 'strado-home'));
+    await app.inject({ method: 'PUT', url: '/api/profile', payload: { jarvisLocalOnly: true } });
+    deps.intercom.recordTurns('default', 'claude-1@repo', 'sid', [
+      { turnIndex: 0, prompt: 'p', promptTruncated: false, reply: 'r', replyTruncated: false, startedAt: Date.now(), endedAt: Date.now() },
+    ]);
+    const res = await post('/jarvis/recap', { agents: ['claude-1@repo'] });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.details).toMatchObject({ reason: 'local_only' });
+    expect(recap).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -388,16 +367,11 @@ describe('jarvis: natural-language plan route', () => {
   });
 
   it('the OpenRouter key: presence + last four only, and only the local hub may set it', async () => {
-    const prevHome = process.env.STRADO_HOME;
-    process.env.STRADO_HOME = path.join(tmp, 'strado-home-router');
-    try {
-      expect((await app.inject({ method: 'POST', url: '/api/router-credential', headers: { origin: 'https://evil.example' }, payload: { key: 'sk-or-x' } })).statusCode).toBe(403);
-      const set = await app.inject({ method: 'POST', url: '/api/router-credential', payload: { key: 'sk-or-v1-abcd1234' } });
-      expect(set.json()).toEqual({ present: true, last4: '1234' });
-      expect(JSON.stringify((await app.inject({ method: 'GET', url: '/api/router-credential' })).json())).not.toContain('abcd');
-    } finally {
-      if (prevHome === undefined) delete process.env.STRADO_HOME; else process.env.STRADO_HOME = prevHome;
-    }
+    vi.stubEnv('STRADO_HOME', path.join(tmp, 'strado-home-router'));
+    expect((await app.inject({ method: 'POST', url: '/api/router-credential', headers: { origin: 'https://evil.example' }, payload: { key: 'sk-or-x' } })).statusCode).toBe(403);
+    const set = await app.inject({ method: 'POST', url: '/api/router-credential', payload: { key: 'sk-or-v1-abcd1234' } });
+    expect(set.json()).toEqual({ present: true, last4: '1234' });
+    expect(JSON.stringify((await app.inject({ method: 'GET', url: '/api/router-credential' })).json())).not.toContain('abcd');
   });
 
   it('never sends a $ line, validates the body, and needs the hub token', async () => {
@@ -440,17 +414,12 @@ describe('jarvis: natural-language plan route', () => {
   it('local only (profile) refuses before any model call', async () => {
     const plan = vi.fn();
     deps.jarvisModel = { plan };
-    const prevHome = process.env.STRADO_HOME;
-    process.env.STRADO_HOME = path.join(tmp, 'strado-home');
-    try {
-      await app.inject({ method: 'PUT', url: '/api/profile', payload: { jarvisLocalOnly: true } });
-      const res = await post('/jarvis/plan', { text: 'x', context: ctx, thread: [] });
-      expect(res.statusCode).toBe(403);
-      expect(res.json().error.details).toMatchObject({ reason: 'local_only' });
-      expect(plan).not.toHaveBeenCalled();
-    } finally {
-      if (prevHome === undefined) delete process.env.STRADO_HOME; else process.env.STRADO_HOME = prevHome;
-    }
+    vi.stubEnv('STRADO_HOME', path.join(tmp, 'strado-home'));
+    await app.inject({ method: 'PUT', url: '/api/profile', payload: { jarvisLocalOnly: true } });
+    const res = await post('/jarvis/plan', { text: 'x', context: ctx, thread: [] });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.details).toMatchObject({ reason: 'local_only' });
+    expect(plan).not.toHaveBeenCalled();
   });
 
   it('no key surfaces as 503 reason no_key', async () => {

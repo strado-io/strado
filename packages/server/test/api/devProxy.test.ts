@@ -1,18 +1,15 @@
-import fs from 'node:fs/promises';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { freePort } from '../helpers/run';
-import { exec } from '../../src/shell';
-import { buildApp, buildDeps } from '../../src/app';
+import { addWorktree, appWithRepo, closeApp, tempRepo, type App } from '../helpers/app';
 
 // Two worktrees of one repo, both configured for the SAME port (the repo's
 // fixed origin), run side by side behind the dev proxy.
 
 let tmp: string;
 let repo: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
+let app: App;
 let proxyPort: number;
 const worktrees: string[] = [];
 
@@ -31,47 +28,16 @@ function get(port: number, host: string): Promise<{ status: number; body: string
 const enc = (p: string) => encodeURIComponent(p);
 
 beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-devproxy-')));
-  repo = path.join(tmp, 'repo');
-  const worktreesDir = path.join(tmp, 'home', 'worktrees', 'r');
-  await fs.mkdir(repo);
-  await fs.mkdir(worktreesDir, { recursive: true });
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(
-    path.join(repo, 'server.js'),
-    "const n=require('path').basename(process.cwd());require('http').createServer((q,s)=>s.end(n)).listen(process.env.PORT,'127.0.0.1',()=>console.log('up'));",
-  );
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-
+  ({ tmp, repo } = await tempRepo({
+    'server.js': "const n=require('path').basename(process.cwd());require('http').createServer((q,s)=>s.end(n)).listen(process.env.PORT,'127.0.0.1',()=>console.log('up'));",
+  }));
   proxyPort = await freePort();
-  const deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-  app = await buildApp(deps);
-  await app.inject({
-    method: 'POST',
-    url: '/api/w/default/repos',
-    payload: {
-      id: 'r',
-      name: 'r',
-      path: repo,
-      projectSubdir: null,
-      startCommand: 'node server.js',
-      defaultPort: proxyPort,
-      editor: 'code',
-      devProxy: { host: 'dev.strado.test', port: proxyPort },
-    },
+  const { app: built, worktreesDir } = await appWithRepo({ tmp, repo }, {
+    startCommand: 'node server.js', defaultPort: proxyPort, devProxy: { host: 'dev.strado.test', port: proxyPort },
   });
+  app = built;
   for (const name of ['FD-1_alpha', 'FD-2_beta']) {
-    const wt = path.join(worktreesDir, name);
-    await exec('git', ['-C', repo, 'worktree', 'add', wt, '-b', name, 'main']);
-    await app.inject({
-      method: 'POST',
-      url: `/api/w/default/worktrees/${enc(wt)}/adopt`,
-      payload: { repoId: 'r', ticketId: name.slice(0, 4), title: name, port: proxyPort },
-    });
-    worktrees.push(wt);
+    worktrees.push(await addWorktree(app, repo, path.join(worktreesDir, name), proxyPort));
   }
 });
 
@@ -79,8 +45,7 @@ afterEach(async () => {
   for (const wt of worktrees.splice(0)) {
     await app.inject({ method: 'POST', url: `/api/w/default/worktrees/${enc(wt)}/stop` }).catch(() => undefined);
   }
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
+  await closeApp(app, tmp);
 });
 
 describe('dev proxy routes', () => {

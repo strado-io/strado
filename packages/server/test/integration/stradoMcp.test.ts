@@ -1,12 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp, buildDeps } from '../../src/app';
+import { appWithRepo, closeApp, listen, tempRepo, type App, type Deps } from '../helpers/app';
 import { refKey } from '../../src/services/tabOps';
-import { exec } from '../../src/shell';
 import { claudeKey, shellKey } from '../../src/services/terminalManager';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -62,7 +59,6 @@ describe('strado MCP server — protocol and preview tools', () => {
     const list = await mcp.call('tools/list');
     const names = list.result.tools.map((t: Json) => t.name);
     expect(names.slice(0, 10)).toEqual(PREVIEW);
-    expect(names.length).toBeGreaterThanOrEqual(10);
     for (const t of list.result.tools) { expect(typeof t.description).toBe('string'); expect(t.inputSchema.type).toBe('object'); }
   });
 
@@ -88,8 +84,8 @@ describe('strado MCP server — protocol and preview tools', () => {
 
 describe('strado MCP server — intercom tools against a real app', () => {
   let tmp: string; let repo: string;
-  let app: Awaited<ReturnType<typeof buildApp>>;
-  let deps: Awaited<ReturnType<typeof buildDeps>>;
+  let app: App;
+  let deps: Deps;
   let port: number; let tokClaude: string; let tokShell: string;
   let mcp: McpClient | null = null;
   const auth = (t: string) => ({ authorization: `Bearer ${t}` });
@@ -99,40 +95,17 @@ describe('strado MCP server — intercom tools against a real app', () => {
   const textOf = (r: Json) => r.content[0].text as string;
 
   beforeEach(async () => {
-    tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'strado-mcp-')));
-    repo = path.join(tmp, 'repo');
-    await fs.mkdir(repo);
-    await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-    await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-    await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-    await fs.writeFile(path.join(repo, 'a'), '1');
-    await exec('git', ['add', '.'], { cwd: repo });
-    await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-    deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-    app = await buildApp(deps);
-    await app.inject({ method: 'POST', url: '/api/w/default/repos', payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' } });
+    ({ tmp, repo } = await tempRepo());
+    ({ deps, app } = await appWithRepo({ tmp, repo }));
     tokClaude = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
     const shellK = shellKey(repo, '1');
     await deps.terminal.ensure(shellK, repo, { file: '/bin/sh', args: ['-i'] });
     tokShell = (await deps.agents.register({ key: shellK, cwd: repo, scopeId: 'default' })).token;
     const start = Date.now();
     while (!deps.terminal.snapshot(shellK).includes('$') && Date.now() - start < 3000) await new Promise((r) => setTimeout(r, 25));
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    const addr = app.server.address();
-    port = typeof addr === 'object' && addr ? addr.port : 0;
+    port = await listen(app);
   });
-  // The registry and the terminal manager flush state files on their own queues,
-  // which app.close() does not await, so a file can land in homeStateDir while rm
-  // is walking it (ENOTEMPTY). Retry rather than fail a passing test on teardown.
-  const rmTmp = async () => {
-    for (let i = 0; ; i++) {
-      try { await fs.rm(tmp, { recursive: true, force: true }); return; } catch (err) {
-        if (i >= 5) throw err;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-    }
-  };
-  afterEach(async () => { await mcp?.close(); mcp = null; deps.terminal.killUnder(repo); await app.close(); await rmTmp(); });
+  afterEach(async () => { await mcp?.close(); mcp = null; deps.terminal.killUnder(repo); await closeApp(app, tmp); });
 
   it('lists exactly 31 tools: preview, then intercom, then app control', async () => {
     mcp = startMcp(shellEnv(), repo);

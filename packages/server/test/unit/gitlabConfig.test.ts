@@ -2,12 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as gl from '../../src/services/gitlab';
 
 let dir: string;
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strado-gl-'));
   process.env.STRADO_HOME = dir;
-  vi.resetModules();
 });
 afterEach(() => {
   delete process.env.STRADO_HOME;
@@ -15,13 +15,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function load() {
-  return await import('../../src/services/gitlab.js');
-}
-
 describe('gitlab config', () => {
   it('validates the token, then persists 0600, keyed by host', async () => {
-    const gl = await load();
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ username: 'kamlesh' }), { status: 200 }),
     );
@@ -38,14 +33,12 @@ describe('gitlab config', () => {
   });
 
   it('rejects a bad token without persisting', async () => {
-    const gl = await load();
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('nope', { status: 401 }));
     await expect(gl.writeGitlabHost('gitlab.com', 'bad')).rejects.toMatchObject({ code: 'VALIDATION' });
     expect(await gl.readGitlabConfig()).toEqual({});
   });
 
   it('removes a host', async () => {
-    const gl = await load();
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
     await gl.writeGitlabHost('gitlab.com', 't');
     await gl.removeGitlabHost('gitlab.com');

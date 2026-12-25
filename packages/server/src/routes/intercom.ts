@@ -11,7 +11,7 @@ import {
   BODY_MAX, CONTEXT_MAX, ConfirmBody, DiaryQuery, EscalationCreateBody, EscalationResolveBody,
   ESCALATION_BODY_MAX, HOOK_PULL_LIMIT, HookBody, HUMAN_AGENT_ID, ListQuery, PullBody,
   READ_LINES_DEFAULT, READ_LINES_MAX, ReadQuery, RUN_TIMEOUT_MAX_MS, RUN_TIMEOUT_MIN_MS, RUN_TIMEOUT_MS, RunBody, SendBody, SHELL_RUN_ENV,
-  TaskCreateBody, TaskListQuery, TASKS_ENV, UI_LIST_MAX,
+  TaskCreateBody, TaskListQuery, TASKS_ENV,
 } from '../services/intercomSchema.js';
 import { ShellRunError } from '../services/shellRunner.js';
 import { parseSessionKey, sessionKeyFor } from '../services/terminalManager.js';

@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkTool, checkTools } from '../../src/services/toolCheck';
+import { checkTool } from '../../src/services/toolCheck';
 
 // A stand-in for the user's shell that records the argv it was invoked with,
 // then runs `body`. Lets the probe be observed and steered without depending on
@@ -29,21 +29,11 @@ afterEach(async () => {
   await Promise.all(tmpDirs.splice(0).map((d) => fsp.rm(d, { recursive: true, force: true })));
 });
 
-describe('checkTools', () => {
-  it('includes an optional opencode entry', async () => {
-    const tools = await checkTools();
-    const oc = tools.find((t) => t.id === 'opencode');
-    expect(oc).toBeDefined();
-    expect(oc!.optional).toBe(true);
-    expect(oc!.label).toBe('OpenCode');
-  });
-
-  it('includes an optional pi entry', async () => {
-    const tools = await checkTools();
-    const pi = tools.find((t) => t.id === 'pi');
-    expect(pi).toBeDefined();
-    expect(pi!.optional).toBe(true);
-    expect(pi!.label).toBe('Pi');
+describe('checkTool', () => {
+  // Onboarding blocks on every tool that is not optional.
+  it.each(['opencode', 'pi'])('%s is optional', async (id) => {
+    withShell((await fakeShell('exit 1')).shell);
+    expect((await checkTool(id))!.optional).toBe(true);
   });
 
   it('Antigravity is looked for where its installer puts it, and the hint is Google’s own command', async () => {

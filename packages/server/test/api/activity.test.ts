@@ -1,46 +1,20 @@
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { exec } from '../../src/shell';
-import { buildApp, buildDeps } from '../../src/app';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appWithRepo, closeApp, tempRepo, type App } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
+let app: App;
 
 beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-act-')));
-  repo = path.join(tmp, 'repo');
-  const worktreesDir = path.join(tmp, 'home', 'worktrees', 'r');
-  await fs.mkdir(repo);
-  await fs.mkdir(worktreesDir, { recursive: true });
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'f'), '1');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-
-  const deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-  app = await buildApp(deps);
-  await app.inject({
-    method: 'POST',
-    url: '/api/w/default/repos',
-    payload: {
-      id: 'r', name: 'R', path: repo,
-      projectSubdir: null, startCommand: 'true', defaultPort: 9100, editor: 'code',
-    },
-  });
+  ({ tmp, repo } = await tempRepo());
+  ({ app } = await appWithRepo({ tmp, repo }));
 });
 
-afterEach(async () => {
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
-});
+afterEach(() => closeApp(app, tmp));
 
 describe('POST /api/activity/beat', () => {
   it('accepts a known worktree path and beats its activity clock', async () => {
+    const touch = vi.spyOn(app.deps.activity, 'touch');
     const res = await app.inject({
       method: 'POST',
       url: '/api/activity/beat',
@@ -48,10 +22,7 @@ describe('POST /api/activity/beat', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ok: true });
-    // First beat opens the window; a later beat accrues from it.
-    await new Promise((r) => setTimeout(r, 20));
-    await app.inject({ method: 'POST', url: '/api/activity/beat', payload: { path: repo } });
-    expect(app.deps.activity.get(repo)).toBeGreaterThanOrEqual(0);
+    expect(touch).toHaveBeenCalledWith(repo);
   });
 
   it('rejects a path no repo owns', async () => {

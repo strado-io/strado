@@ -27,11 +27,11 @@ export async function tempRepo(files: Record<string, string> = { 'pkg.json': '{}
 
 /** The app with its state under `tmp` and `repo` registered. `prepare` may change the deps first. */
 export async function appWithRepo(
-  { tmp, repo }: { tmp: string; repo: string },
+  { tmp, repo, ...options }: { tmp: string; repo: string } & Parameters<typeof buildDeps>[0],
   config: { id?: string; startCommand?: string; defaultPort?: number; [key: string]: unknown } = {},
   prepare?: (deps: Deps) => void,
 ) {
-  const deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
+  const deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home'), ...options });
   prepare?.(deps);
   const app = await buildApp(deps);
   const payload = { id: 'r', name: 'R', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 9100, ...config };

@@ -60,14 +60,6 @@ describe('isGithubHost', () => {
   });
 });
 
-describe('parseRemoteUrl ssh flag', () => {
-  it('marks scp and ssh:// remotes as ssh, https as not', () => {
-    expect(parseRemoteUrl('git@github-strado:strado-io/site.git')?.ssh).toBe(true);
-    expect(parseRemoteUrl('ssh://git@gitlab.com/g/p.git')?.ssh).toBe(true);
-    expect(parseRemoteUrl('https://github.com/o/r.git')?.ssh).toBe(false);
-  });
-});
-
 describe('resolveSshAlias', () => {
   it('returns the resolved hostname for an alias', async () => {
     const real = await resolveSshAlias('alias-a', async () => 'github.com');

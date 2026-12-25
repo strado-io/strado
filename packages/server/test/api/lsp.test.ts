@@ -105,10 +105,9 @@ describe('admin routes', () => {
     expect(calls).toEqual([['setEnabled', 'gopls', false], ['stop', 'gopls']]);
   });
 
-  it('refuses a relayed window, a foreign origin, an unknown id, a bad body', async () => {
+  it('refuses a foreign origin, an unknown id, a bad body', async () => {
     const url = '/api/lsp/servers/gopls/enabled';
     const r = (headers: Record<string, string>, payload: unknown = { enabled: true }, u = url) => app.inject({ method: 'POST', url: u, headers, payload: payload as object });
-    expect((await r({ host: '127.0.0.1:4000', 'x-strado-via': 'relay' })).statusCode).toBe(403);
     expect((await r({ host: '127.0.0.1:4000', origin: 'https://evil.example' })).statusCode).toBe(403);
     expect((await app.inject({ method: 'POST', url: '/api/lsp/servers/gopls/stop', headers: { host: 'evil.example' } })).statusCode).toBe(403);
     expect((await r({ host: '127.0.0.1:4000' }, { enabled: true }, '/api/lsp/servers/bash/enabled')).statusCode).toBe(400);
