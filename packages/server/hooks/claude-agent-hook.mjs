@@ -11,44 +11,25 @@
 // No agent token (a session not under Strado) or no server: does nothing.
 // Always exits 0: a failure here must never change what Claude does.
 
-import { requestJson } from './lib/transport.mjs';
+import { jsonOrNull, readStdinPayload } from './lib/hook.mjs';
 
 /** Just under Claude's hook timeout (600s): answer before it gives up on us. */
 const PERMISSION_WAIT_MS = 595_000;
 
-function readStdin() {
-  return new Promise((resolve) => {
-    if (process.stdin.isTTY) return resolve(null);
-    let data = '';
-    const timer = setTimeout(() => resolve(null), 2000);
-    process.stdin.on('data', (c) => (data += c));
-    process.stdin.on('end', () => {
-      clearTimeout(timer);
-      try { resolve(JSON.parse(data)); } catch { resolve(null); }
-    });
-    process.stdin.on('error', () => { clearTimeout(timer); resolve(null); });
-  });
-}
-
 async function post(urlPath, body, timeoutMs) {
   const token = process.env.STRADO_AGENT_TOKEN;
   if (!token) return null;
-  try {
-    const { status, json } = await requestJson({
-      socketPath: process.env.STRADO_SERVER_SOCKET || undefined,
-      port: process.argv[3] || process.env.STRADO_STATUS_PORT || '7777',
-      urlPath, body: JSON.stringify(body), token, timeoutMs,
-    });
-    return status >= 200 && status < 300 ? json : null;
-  } catch {
-    return null;
-  }
+  return jsonOrNull({
+    socketPath: process.env.STRADO_SERVER_SOCKET || undefined,
+    port: process.argv[3] || process.env.STRADO_STATUS_PORT || '7777',
+    urlPath, body: JSON.stringify(body), token, timeoutMs,
+  });
 }
 
 async function main() {
   const mode = process.argv[2];
-  const payload = await readStdin();
-  if (!payload || typeof payload !== 'object') return;
+  const payload = await readStdinPayload(2000);
+  if (!payload) return;
   if (mode === 'permission') {
     if (typeof payload.tool_name !== 'string') return;
     const res = await post('/api/intercom/hook/permission', { tool_name: payload.tool_name, tool_input: payload.tool_input }, PERMISSION_WAIT_MS);
