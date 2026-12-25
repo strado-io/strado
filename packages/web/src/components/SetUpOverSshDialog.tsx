@@ -147,42 +147,53 @@ export function SetUpOverSshDialog({ onClose, onAdded, onOpenHost }: {
 
   // A new run (Set up or Retry) gets a fresh terminal; nothing else clears it.
   const [runSeq, setRunSeq] = useState(0);
+  // The newest start; Cancel moves past it, so a start still in flight is undone when it lands.
+  const startSeq = useRef(0);
   const start = async () => {
     if (problem || running) return;
+    const mine = ++startSeq.current;
     setRunSeq((n) => n + 1);
     setStartError(null);
     setStarting(true);
     setJobId(null);
     try {
       const { jobId: id } = await api.runners.sshSetup.start({ destination: dest, ...(name.trim() ? { name: name.trim() } : {}) });
-      setJobId(id);
+      if (mine === startSeq.current) setJobId(id);
+      else await api.runners.sshSetup.cancel(id).catch(() => {});
     } catch (err) {
-      setStartError((err as Error).message);
+      if (mine === startSeq.current) setStartError((err as Error).message);
     } finally {
-      setStarting(false);
+      if (mine === startSeq.current) setStarting(false);
     }
   };
 
   const cancel = async () => {
     const id = jobId;
+    startSeq.current++;
+    setStarting(false);
     setJobId(null);
     if (id) await api.runners.sshSetup.cancel(id).catch(() => {});
   };
 
   const [answering, setAnswering] = useState(false);
+  const [answerError, setAnswerError] = useState<string | null>(null);
+  // The job clears a question by moving on; hide ours as soon as it's answered.
+  const [answered, setAnswered] = useState<string | null>(null);
   const answer = async (yes: boolean) => {
     if (!jobId || !run.question) return;
     setAnswering(true);
+    setAnswerError(null);
+    setAnswered(run.question.id);
     try {
       await api.runners.sshSetup.answer(jobId, { questionId: run.question.id, yes });
     } catch (err) {
-      setStartError((err as Error).message);
+      // The job is still waiting: ask again.
+      setAnswered(null);
+      setAnswerError((err as Error).message);
     } finally {
       setAnswering(false);
     }
   };
-  // The job clears a question by moving on; hide ours as soon as it's answered.
-  const [answered, setAnswered] = useState<string | null>(null);
   const question = run.question && run.question.id !== answered ? run.question : null;
 
   const failedStep = phase === 'failed' ? run.step : null;
@@ -274,9 +285,10 @@ export function SetUpOverSshDialog({ onClose, onAdded, onOpenHost }: {
               <code className="overflow-x-auto whitespace-pre rounded bg-black/50 px-2 py-1 font-mono text-[11px] text-zinc-200">{question.command}</code>
             )}
             {question.command && <p className="text-[11px] text-zinc-500">Yes runs this in the terminal below; type your password there.</p>}
+            {answerError && <p role="alert" className="text-[11px] text-red-300">Couldn't send your answer: {answerError}</p>}
             <div className="flex gap-2">
-              <button type="button" disabled={answering} onClick={() => { setAnswered(question.id); void answer(true); }} className="rounded-md bg-amber-700 px-3 py-1 text-xs font-medium text-white hover:bg-amber-600 disabled:opacity-40">Yes</button>
-              <button type="button" disabled={answering} onClick={() => { setAnswered(question.id); void answer(false); }} className="rounded-md border border-zinc-700 px-3 py-1 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40">No</button>
+              <button type="button" disabled={answering} onClick={() => void answer(true)} className="rounded-md bg-amber-700 px-3 py-1 text-xs font-medium text-white hover:bg-amber-600 disabled:opacity-40">Yes</button>
+              <button type="button" disabled={answering} onClick={() => void answer(false)} className="rounded-md border border-zinc-700 px-3 py-1 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-40">No</button>
             </div>
           </div>
         )}

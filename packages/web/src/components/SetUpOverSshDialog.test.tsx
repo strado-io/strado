@@ -154,6 +154,32 @@ describe('SetUpOverSshDialog', () => {
     await waitFor(() => expect(ssh.answer).toHaveBeenLastCalledWith('job-1', { questionId: 'q2', yes: false }));
   });
 
+  it('an answer that did not get through asks again; the run goes on', async () => {
+    await started();
+    progress({ question: { id: 'q1', kind: 'linger', message: 'Keep it running after you log out?' } });
+    ssh.answer.mockRejectedValueOnce(new Error('timed out'));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    expect(await screen.findByText(/Couldn't send your answer: timed out/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(screen.queryByTestId('ssh-failed')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    await waitFor(() => expect(screen.queryByTestId('ssh-question')).toBeNull());
+    expect(ssh.answer).toHaveBeenCalledTimes(2);
+  });
+
+  it('Cancel before the start request returns cancels the job it started', async () => {
+    let begun!: (r: { jobId: string }) => void;
+    ssh.start.mockImplementation(() => new Promise((r) => { begun = r; }));
+    render(<SetUpOverSshDialog onClose={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('SSH destination'), { target: { value: 'me@box' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Set up' })).toBeInTheDocument();
+    await act(async () => { begun({ jobId: 'job-1' }); });
+    expect(ssh.cancel).toHaveBeenCalledWith('job-1');
+    expect(jobs.handlers.has('job-1')).toBe(false);
+  });
+
   it('cannot be dismissed while running; Cancel cancels the job', async () => {
     const { onClose } = await started();
     fireEvent.keyDown(window, { key: 'Escape' });
