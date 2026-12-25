@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { createEventBus, EventBus } from './events/bus.js';
 import { createJobQueue, JobQueue } from './services/jobs.js';
 import { createGitWorktreeService, GitWorktreeService } from './services/gitWorktree.js';
-import { createNodeModulesLinkService, NodeModulesLinkService } from './services/nodeModulesLink.js';
 import { createProcessManager, ProcessManager } from './services/processManager.js';
 import { createDevProxy, type DevProxy } from './services/devProxy.js';
 import { createDebugLog, DebugLog } from './services/debugLog.js';
@@ -59,7 +58,6 @@ export type Deps = {
   bus: EventBus;
   jobs: JobQueue;
   git: GitWorktreeService;
-  link: NodeModulesLinkService;
   proc: ProcessManager;
   devProxy: DevProxy;
   terminal: TerminalManager;
@@ -444,7 +442,6 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     bus,
     jobs: createJobQueue(bus),
     git: createGitWorktreeService(),
-    link: createNodeModulesLinkService(),
     proc: createProcessManager(
       bus,
       debugLog,

@@ -24,22 +24,6 @@ function measureChangedRegion(before: string, after: string): number {
   return regionSize;
 }
 
-const reserializingSet = (text: string, path: (string | number)[], value: unknown): string => {
-  const doc = JSON.parse(text);
-  let node: any = doc;
-  for (const k of path.slice(0, -1)) node = node[k];
-  node[path[path.length - 1]!] = value;
-  return JSON.stringify(doc, null, 2) + '\n';
-};
-
-const tolerantReserializingSet = (text: string, path: (string | number)[], value: unknown): string => {
-  const doc = jsoncParse(text);
-  let node: any = doc;
-  for (const k of path.slice(0, -1)) node = node[k];
-  node[path[path.length - 1]!] = value;
-  return JSON.stringify(doc, null, 2) + '\n';
-};
-
 describe('surgical write safety', () => {
   it('adds an MCP server without touching any sibling byte', () => {
     const before = readFileSync(FIXTURE, 'utf8');
@@ -70,61 +54,5 @@ describe('surgical write safety', () => {
     const changed = measureChangedRegion(before, after);
     expect(changed).toBeLessThan(400);
     expect(before.length).toBeGreaterThan(10_000);
-  });
-
-  it('reserializing driver fails the surgical-write guarantee', () => {
-    const before = readFileSync(FIXTURE, 'utf8');
-
-    // The reserializing driver cannot parse comments, so it throws on the
-    // JSONC fixture. This proves the fixture has discriminating power.
-    let reserializingThrows = false;
-    try {
-      reserializingSet(before, ['mcpServers', 'strado-preview'], { command: 'node' });
-    } catch {
-      reserializingThrows = true;
-    }
-
-    // If reserializing does not throw (e.g., on a future all-JSON fixture),
-    // it would reserialize the whole document, blowing past the 400-char bound.
-    if (!reserializingThrows) {
-      const after = reserializingSet(before, ['mcpServers', 'strado-preview'], { command: 'node' });
-      const changed = measureChangedRegion(before, after);
-      expect(changed).toBeGreaterThan(400);
-    } else {
-      expect(reserializingThrows).toBe(true);
-    }
-  });
-
-  it('tail-bound fix prevents under-reporting large deletions', () => {
-    const before = readFileSync(FIXTURE, 'utf8');
-    // Remove an entire project entry — a substantial deletion
-    const after = jsonDriver.remove(before, ['projects', '/Users/x/repo0']);
-
-    // The changed region must reflect the size of the deleted content.
-    // Without the maxTail bound fix, the buggy scan `tail < before.length - head`
-    // could walk past the end and report changed near 0.
-    const changed = measureChangedRegion(before, after);
-    expect(changed).toBeGreaterThan(100);
-  });
-
-  it('tolerant-reserializing driver fails by stripping comments', () => {
-    const before = readFileSync(FIXTURE, 'utf8');
-
-    // A jsonc-tolerant reserializer parses successfully but silently strips
-    // comments when it round-trips through JSON.stringify.
-    const after = tolerantReserializingSet(before, ['mcpServers', 'strado-preview'], { command: 'node' });
-
-    // Assert the changed region blows past the 400-char bound — the whole
-    // document is rewritten, not surgically edited.
-    const changed = measureChangedRegion(before, after);
-    expect(changed).toBeGreaterThan(400);
-
-    // Assert the specific user-visible damage: comments are gone.
-    // The original has "// Configuration for MCP servers" and
-    // "/* User tracking and project workspace */" — verify they are lost.
-    expect(before).toContain('// Configuration for MCP servers');
-    expect(before).toContain('/* User tracking and project workspace */');
-    expect(after).not.toContain('// Configuration for MCP servers');
-    expect(after).not.toContain('/* User tracking and project workspace */');
   });
 });

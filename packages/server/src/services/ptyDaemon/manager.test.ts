@@ -4,11 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
-import { createDaemonTerminalManager } from './manager.js';
+import { createDaemonTerminalManager, defaultMakeEmu } from './manager.js';
 import { releasePtyDaemon } from './supervisor.js';
 import type { TerminalManager } from '../terminalManager.js';
-import headlessPkg from '@xterm/headless';
-import serializePkg from '@xterm/addon-serialize';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const daemonScript = path.resolve(here, '../../../../ptyd/dist/ptyd.cjs');
@@ -26,11 +24,6 @@ afterEach(() => {
   // Boots the launchd job out where there is one (macOS), so a dead test
   // daemon never lingers as a loaded job in the user's launchd domain.
   releasePtyDaemon(stateDir);
-  const manifest = path.join(stateDir, 'ptyd', 'manifest.json');
-  if (fs.existsSync(manifest)) {
-    const { pid } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-    try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ }
-  }
   fs.rmSync(stateDir, { recursive: true, force: true });
 });
 
@@ -81,9 +74,7 @@ describe('DaemonTerminalManager', () => {
       stateDir,
       daemonScript,
       makeEmulator: (cols, rows) => {
-        const emu = new headlessPkg.Terminal({ cols, rows, allowProposedApi: true, scrollback: 1000 });
-        const serialize = new serializePkg.SerializeAddon();
-        emu.loadAddon(serialize);
+        const { emu, serialize } = defaultMakeEmu(cols, rows);
         const resize = emu.resize.bind(emu);
         emu.resize = (c: number, r: number) => { emuResizes++; resize(c, r); };
         return { emu, serialize };
@@ -250,10 +241,11 @@ describe('DaemonTerminalManager', () => {
 
   it('ensure() re-arms after the daemon dies and reconnect gave up', async () => {
     const key = '/tmp\0shell';
-    await manager.ensure(key, '/tmp', shSpec);
+    const { pid: orphan } = await manager.ensure(key, '/tmp', shSpec);
     // Kill the daemon out from under the manager.
     const manifest = JSON.parse(fs.readFileSync(path.join(stateDir, 'ptyd', 'manifest.json'), 'utf8'));
     process.kill(manifest.pid, 'SIGKILL');
+    try { process.kill(orphan!, 'SIGKILL'); } catch { /* went with its daemon */ }
     await vwait(() => manager.status(key).status === 'exited', 15000);
     // A fresh ensure spawns a new daemon (background loop may or may not
     // have won the race — both paths must end with a working session).
@@ -270,9 +262,7 @@ describe('DaemonTerminalManager', () => {
     manager = await createDaemonTerminalManager({
       stateDir, daemonScript,
       makeEmulator: (cols, rows) => {
-        const emu = new headlessPkg.Terminal({ cols, rows, allowProposedApi: true, scrollback: 1000 });
-        const serialize = new serializePkg.SerializeAddon();
-        emu.loadAddon(serialize);
+        const { emu, serialize } = defaultMakeEmu(cols, rows);
         const real = serialize.serialize.bind(serialize);
         serialize.serialize = (o) => { built += 1; return real(o); };
         return { emu, serialize };
@@ -314,9 +304,7 @@ describe('DaemonTerminalManager', () => {
     manager = await createDaemonTerminalManager({
       stateDir, daemonScript,
       makeEmulator: (cols, rows) => {
-        const emu = new headlessPkg.Terminal({ cols, rows, allowProposedApi: true, scrollback: 10_000 });
-        const serialize = new serializePkg.SerializeAddon();
-        emu.loadAddon(serialize);
+        const { emu, serialize } = defaultMakeEmu(cols, rows);
         alive += 1;
         const dispose = emu.dispose.bind(emu);
         let gone = false;
@@ -359,9 +347,7 @@ describe('DaemonTerminalManager', () => {
       stateDir,
       daemonScript,
       makeEmulator: (cols, rows) => {
-        const emu = new headlessPkg.Terminal({ cols, rows, allowProposedApi: true, scrollback: 1000 });
-        const serialize = new serializePkg.SerializeAddon();
-        emu.loadAddon(serialize);
+        const { emu, serialize } = defaultMakeEmu(cols, rows);
         const write = emu.write.bind(emu);
         emu.write = ((data: string | Uint8Array, cb?: () => void) => { emuWrites++; return write(data, cb); }) as typeof emu.write;
         return { emu, serialize };
@@ -405,16 +391,17 @@ describe('DaemonTerminalManager', () => {
 
     const manager2 = await createDaemonTerminalManager({ stateDir, daemonScript });
     try {
-      await vwait(() => manager2.status(key).status === 'running');
+      await vwait(() => manager2.snapshot(key).includes('ready')); // the replay at boot has landed
       let exits = 0;
       manager2.onExit(key, () => { exits++; });
+      const got: string[] = [];
+      manager2.subscribe(key, (d) => got.push(d));
       for (const w of wires) w.destroy(); // the wire drops; the daemon does not
       // Reconnect + resync must settle with the session still running.
       await new Promise((r) => setTimeout(r, 1500));
       expect(manager2.status(key).status).toBe('running');
       expect(exits).toBe(0);
-      const got: string[] = [];
-      manager2.subscribe(key, (d) => got.push(d));
+      expect(got.join('')).toBe(''); // an open tab is not sent its old output again
       manager2.write(key, 'still-here\n');
       await vwait(() => got.join('').includes('still-here'));
     } finally {

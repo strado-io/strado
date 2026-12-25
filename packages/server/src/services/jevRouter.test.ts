@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ACTIONS } from './actions';
 import type { JarvisContext } from './jarvisModel';
 import { createJevRouter, JEV_MODEL } from './jevRouter';
 
@@ -113,6 +114,14 @@ describe('jevRouter', () => {
     expect(await r({ action: choice('nav_page'), page: choice('none') })).toBeNull();
     expect(await r({ action: choice('ui_sidebar'), show: choice('show') })).toMatchObject({ steps: [{ action: 'ui.sidebar', args: { show: true } }] });
     expect(await r({ action: choice('ui_sidebar'), show: choice('toggle') })).toMatchObject({ steps: [{ action: 'ui.sidebar', args: { show: null } }] });
+  });
+
+  it('offers every section settings.open takes', async () => {
+    const fetch = vi.fn(reply({ action: choice('none') }));
+    await createJevRouter({ readKey: async () => 'k', fetch }).route(input('open skills settings'));
+    const { questions } = (fetch.mock.calls[0] as unknown as [string, { questions: { section: { criteria: object } } }])[1];
+    const open = ACTIONS.find((a) => a.id === 'settings.open')!.model as unknown as { properties: { section: { enum: string[] } } };
+    expect(Object.keys(questions.section.criteria).filter((k) => k !== 'none').sort()).toEqual([...open.properties.section.enum].sort());
   });
 
   it('falls back (null) when it does not fit, the action or a needed slot is unsure, or is none', async () => {

@@ -38,8 +38,9 @@ export async function exec(
       timer = setTimeout(() => child.kill('SIGKILL'), options.timeoutMs);
     }
 
-    child.stdout.on('data', (b) => (stdout += b.toString()));
-    child.stderr.on('data', (b) => (stderr += b.toString()));
+    // Decoded by the stream: a character can be split between two chunks.
+    child.stdout.setEncoding('utf8').on('data', (s) => (stdout += s));
+    child.stderr.setEncoding('utf8').on('data', (s) => (stderr += s));
 
     child.on('error', (err) => {
       if (timer) clearTimeout(timer);

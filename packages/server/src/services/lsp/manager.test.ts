@@ -54,7 +54,6 @@ const fakeSearch: SearchFallback = {
     };
   },
   isDefinition: (h: NavHit, sym) => h.preview.includes(`const ${sym}`),
-  classifyDefinitions: (hits) => hits,
 };
 
 async function make(bin: string, over: Partial<Parameters<typeof createLspManager>[0]> = {}) {
@@ -210,6 +209,27 @@ describe('hover and outline', () => {
         { name: 'foo', kind: 'const', line: 6, col: 14 },
       ],
     });
+  });
+
+  it('an outline given while the server is still loading says it is provisional', async () => {
+    const m = await make(await fakeBinary(), { quickDefinitionMs: 0 });
+    expect(await m.outline(root, 'src/def.ts')).toMatchObject({ server: 'typescript', provisional: true });
+    await until(async () => (await received()).some((x) => x.method === 'textDocument/documentSymbol'));
+  });
+
+  it('turning a server off (or shutting down) while it is still being looked up keeps it from starting', async () => {
+    for (const end of [(m: LspManager) => m.setEnabled('typescript', false), (m: LspManager) => m.closeAll()]) {
+      let found!: (bin: string) => void;
+      const bin = await fakeBinary();
+      const m = await make(bin, { detect: { ...detect(), which: () => new Promise((r) => { found = r; }) } });
+      const asked = m.hover(root, 'src/use.ts', 2, 14);
+      await until(async () => found !== undefined);
+      await end(m);
+      found(bin);
+      expect(await asked).toBeNull();
+      expect(m.running()).toEqual([]);
+      await m.setEnabled('typescript', true);
+    }
   });
 
   it('no server for the file: hover null, outline empty', async () => {
@@ -455,7 +475,8 @@ describe('typescript-language-server needs a TypeScript', () => {
     expect(await initOptions()).toBeUndefined();
   });
 
-  it('the TypeScript installed globally beside the server, found through its symlinked bin', async () => {
+  /** A global install the way npm lays it out; its prefix. */
+  async function globalInstall(): Promise<string> {
     const prefix = path.join(tmp, 'nvm', 'v22');
     const pkgBin = path.join(prefix, 'lib', 'node_modules', 'typescript-language-server', 'lib', 'cli.mjs');
     await fs.mkdir(path.dirname(pkgBin), { recursive: true });
@@ -463,21 +484,20 @@ describe('typescript-language-server needs a TypeScript', () => {
     await fs.chmod(pkgBin, 0o755);
     await fs.mkdir(path.join(prefix, 'bin'));
     await fs.symlink(pkgBin, path.join(prefix, 'bin', 'typescript-language-server'));
+    return prefix;
+  }
+
+  it('the TypeScript installed globally beside the server, found through its symlinked bin', async () => {
+    const prefix = await globalInstall();
     const p = await tsserverAt(path.join(prefix, 'lib', 'node_modules'));
     const m = await make(path.join(prefix, 'bin', 'typescript-language-server'));
     expect((await m.definition(root, 'src/use.ts', 2, 14)).source).toBe('lsp');
     expect(await initOptions()).toEqual({ tsserver: { path: p } });
   });
 
-  /** A global install the way npm lays it out, with TypeScript 7 (native: no tsserver.js) beside it. */
+  /** With TypeScript 7 (native: no tsserver.js) beside it. */
   async function globalWithTs7(): Promise<string> {
-    const prefix = path.join(tmp, 'nvm', 'v22');
-    const pkgBin = path.join(prefix, 'lib', 'node_modules', 'typescript-language-server', 'lib', 'cli.mjs');
-    await fs.mkdir(path.dirname(pkgBin), { recursive: true });
-    await fs.copyFile(await fakeBinary('needs-tsserver'), pkgBin);
-    await fs.chmod(pkgBin, 0o755);
-    await fs.mkdir(path.join(prefix, 'bin'));
-    await fs.symlink(pkgBin, path.join(prefix, 'bin', 'typescript-language-server'));
+    const prefix = await globalInstall();
     const ts7 = path.join(prefix, 'lib', 'node_modules', 'typescript', 'lib');
     await fs.mkdir(ts7, { recursive: true });
     for (const f of ['tsc.js', 'getExePath.js', 'version.cjs']) await fs.writeFile(path.join(ts7, f), '');
@@ -549,8 +569,7 @@ describe('typescript-language-server needs a TypeScript', () => {
     expect((await m.servers())[0]!.lastError).toBeDefined();
     // Now a TypeScript is there: the start alone clears it, before any answer.
     await m.stop('typescript');
-    await fs.mkdir(path.join(root, 'app', 'node_modules', 'typescript', 'lib'), { recursive: true });
-    await fs.writeFile(path.join(root, 'app', 'node_modules', 'typescript', 'lib', 'tsserver.js'), '');
+    await tsserverAt(path.join(root, 'app', 'node_modules'));
     await m.outline(root, 'src/def.ts');
     expect((await m.servers())[0]!.lastError).toBeUndefined();
   });
@@ -573,7 +592,6 @@ describe('typescript-language-server needs a TypeScript', () => {
     await until(async () => (await m.servers())[0]!.lastError !== undefined);
     const err = (await m.servers())[0]!.lastError!;
     expect(err).toBe('exited with code 3: boom: cannot start, token=[redacted]');
-    expect(err).not.toContain('sk-ant');
   });
 });
 

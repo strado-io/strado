@@ -204,6 +204,27 @@ describe('startForwardListener', () => {
     expect(lines.some((l) => l.includes('503'))).toBe(true);
   });
 
+  it('a client that ends its side right after the request still gets the whole reply', async () => {
+    relay = await fakeRelay();
+    relay.onChannel((ws) => {
+      ws.on('message', () => setTimeout(() => { ws.send(Buffer.from('one ')); ws.send(Buffer.from('two')); ws.close(1000); }, 50));
+    });
+    listener = await startForwardListener({
+      remotePort: 3000,
+      getCredential: async () => ({ ticket: 't', runnerOrigin: relay!.origin }),
+      idleMs: 0,
+    });
+    const socket = await connect(listener.localPort);
+    const seen: Buffer[] = [];
+    socket.on('data', (c) => seen.push(c));
+    let closed = false;
+    socket.on('close', () => { closed = true; });
+    socket.end('GET / HTTP/1.0\r\n\r\n');
+    await waitFor(() => closed);
+    expect(Buffer.concat(seen).toString()).toBe('one two');
+    expect(listener.active()).toBe(0);
+  });
+
   it('reports idle only once nothing is connected', async () => {
     // Forwards must not accumulate silently — but a browser tab holding a
     // keep-alive connection open is not idle.

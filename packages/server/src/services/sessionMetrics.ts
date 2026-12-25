@@ -110,7 +110,6 @@ export function buildSessionMetrics(input: {
     app: {
       server: one(input.serverPid),
       daemon: input.daemonPid ? one(input.daemonPid) : null,
-      // Gone between the manager's list and the sample: dropped.
       // The tree is walked by ppid, so a process that outlives its server (a
       // Gradle daemon re-parented to launchd after jdtls exits) is in no row at all.
       // Accepted: it is no longer the server's to show.
@@ -126,7 +125,8 @@ export function buildSessionMetrics(input: {
 /** One system-wide sample. Empty on platforms without `ps` (never throws). */
 export function sampleProcesses(): Promise<ProcSample[]> {
   return new Promise((resolve) => {
-    execFile('ps', ['-Ao', 'pid=,ppid=,%cpu=,rss='], { maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
+    // LC_ALL=C: many locales print %cpu as "2,2".
+    execFile('ps', ['-Ao', 'pid=,ppid=,%cpu=,rss='], { env: { ...process.env, LC_ALL: 'C' }, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
       resolve(err ? [] : parsePsOutput(stdout));
     });
   });

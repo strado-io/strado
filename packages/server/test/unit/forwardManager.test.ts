@@ -142,6 +142,17 @@ describe('createForwardManager', () => {
     expect(m.list()).toEqual([]);
   });
 
+  it('close and closeAll also stop a forward that is still starting', async () => {
+    for (const stop of [(m: ForwardManager) => m.close('r', 3000), (m: ForwardManager) => m.closeAll()]) {
+      const m = build({ autoPort: null });
+      const open = m.open('r', 3000).then(() => 'open', (e: Error) => e.message);
+      await stop(m);
+      expect(spawned[0]!.killed).toContain('SIGTERM');
+      expect(await open).toBe('exit code 0'); // nothing on stderr: say how it ended
+      expect(m.list()).toEqual([]);
+    }
+  });
+
   it('closeAll stops every child', async () => {
     const m = build({});
     await m.open('r1', 3000);

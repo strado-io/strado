@@ -209,7 +209,9 @@ export async function runSshSetup(
       const res = await guard(session.run(
         // The script installs from STRADO_API_URL: without it a dev or staging
         // api would fetch the script from itself but the runner from prod.
-        'read api; curl -fsSL "$api/install-runner.sh" | STRADO_API_URL="$api" sh',
+        // Downloaded first: piped, a failed download is an empty script that "succeeds".
+        'read api; script=$(curl -fsSL "$api/install-runner.sh") || { echo "could not download the installer"; exit 1; }; '
+          + 'printf "%s\\n" "$script" | STRADO_API_URL="$api" sh',
         `${deps.apiUrl}\n`,
         (line) => say(line),
         10 * 60_000,
@@ -250,7 +252,7 @@ export async function runSshSetup(
     step('service');
     if (!facts.systemdUser) {
       warnings.push('no systemd user session on this box: the runner will not survive logout or reboot');
-      say('No systemd user session — service skipped');
+      say('No systemd user session — service skipped, the runner is started directly');
     } else {
       const res = await guard(session.exec([bin, 'install-service'], undefined, 60_000));
       if (res.code !== 0) throw fail('could not install the runner service');
@@ -280,8 +282,12 @@ export async function runSshSetup(
       if (yes) say('Installing podman — answer any sudo prompt in the terminal');
       if (yes && (await inTerminal(session.ttySpec(command!))) === 0) {
         // The runner detects its container runtime once, at boot.
-        await guard(session.run('systemctl --user restart strado-runner', undefined, undefined, 30_000));
-        say('podman installed; runner restarted — sandboxes on');
+        // Without systemd a runner that is not up yet is started below.
+        sandboxes = facts.systemdUser
+          ? (await guard(session.run('systemctl --user restart strado-runner', undefined, undefined, 30_000))).code === 0
+          : !(await guard(deps.cloud.isOnline(runnerId)));
+        if (!sandboxes) warnings.push('podman is installed, but the runner could not be restarted: sandboxes stay off until you restart it');
+        say(sandboxes ? 'podman installed — sandboxes on' : 'podman installed; sandboxes off until the runner is restarted');
       } else {
         sandboxes = false;
         warnings.push(command === null
@@ -294,12 +300,17 @@ export async function runSshSetup(
     }
 
     step('online');
+    const log = `${facts.home}/.strado/runner/runner.log`;
+    if (!facts.systemdUser && !(await guard(deps.cloud.isOnline(runnerId)))) {
+      await guard(session.exec(['sh', '-c', 'nohup "$0" </dev/null >"$1" 2>&1 &', bin, log], undefined, 30_000));
+    }
     const polls = Math.ceil(deps.pollTimeoutMs / deps.pollIntervalMs);
     for (let i = 0; ; i++) {
       if (await guard(deps.cloud.isOnline(runnerId))) break;
       say(`waiting for the runner to come online… (${i + 1})`);
       if (i >= polls) {
-        throw fail(`runner did not come online in 2 minutes — check: ssh ${input.dest.target} journalctl --user -u strado-runner -n 50`);
+        throw fail(`runner did not come online in 2 minutes — check: ssh ${input.dest.target} ${
+          facts.systemdUser ? 'journalctl --user -u strado-runner -n 50' : `tail -n 50 ${log}`}`);
       }
       await guard(deps.sleep(deps.pollIntervalMs));
     }

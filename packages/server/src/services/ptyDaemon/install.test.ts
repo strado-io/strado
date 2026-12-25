@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensurePtyDaemon, installPtydRuntime, probeDaemon } from './supervisor.js';
+import { ensurePtyDaemon, installPtydRuntime, probeDaemon, releasePtyDaemon } from './supervisor.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const daemonScript = path.resolve(here, '../../../../ptyd/dist/ptyd.cjs');
@@ -17,11 +17,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  const manifest = path.join(stateDir, 'ptyd', 'manifest.json');
-  if (fs.existsSync(manifest)) {
-    const { pid } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-    try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ }
-  }
+  releasePtyDaemon(stateDir);
   fs.rmSync(stateDir, { recursive: true, force: true });
 });
 
@@ -32,8 +28,7 @@ describe('installPtydRuntime', () => {
     const { script: installed } = installPtydRuntime({ stateDir, daemonScript });
     expect(installed).toBe(path.join(installedDir(), 'ptyd.cjs'));
     expect(fs.existsSync(installed)).toBe(true);
-    // Installed marker is now version:size:mtime (bundle identity), not a
-    // bare version — so a rebuild without a version bump still re-installs.
+    // The bundle's identity: version:size:mtime.
     expect(fs.readFileSync(path.join(installedDir(), 'ptyd.version'), 'utf8').trim())
       .toMatch(/^\d+\.\d+\.\d+:\d+:\d+(:node-\d+-\d+)?$/); // node suffix present when installNode (Linux default)
     expect(fs.existsSync(path.join(installedDir(), 'node_modules', 'node-pty', 'package.json'))).toBe(true);
@@ -47,16 +42,14 @@ describe('installPtydRuntime', () => {
   });
 
   it('marker mismatch re-installs', () => {
-    const { script: installed } = installPtydRuntime({ stateDir, daemonScript });
+    installPtydRuntime({ stateDir, daemonScript });
     // Simulate a stale/foreign installed marker.
     fs.writeFileSync(path.join(installedDir(), 'ptyd.version'), '0.0.1');
     // Also blow away node-pty — a marker mismatch must force a FULL
     // re-install (bundle + node_modules), not just a version-file rewrite.
     const nodePtyPkg = path.join(installedDir(), 'node_modules', 'node-pty', 'package.json');
     fs.rmSync(nodePtyPkg, { force: true });
-    const before = fs.statSync(installed).mtimeMs;
     installPtydRuntime({ stateDir, daemonScript });
-    expect(fs.statSync(installed).mtimeMs).toBeGreaterThanOrEqual(before);
     expect(fs.readFileSync(path.join(installedDir(), 'ptyd.version'), 'utf8').trim()).not.toBe('0.0.1');
     expect(fs.existsSync(nodePtyPkg)).toBe(true);
   });
@@ -111,8 +104,7 @@ describe('installPtydRuntime', () => {
     const { script, execPath } = installPtydRuntime({ stateDir, daemonScript, installNode: true });
     // Either the copy (a self-contained node) or, when a lone copy cannot run
     // (Homebrew's node dlopens ../lib/libnode by relative rpath), the original.
-    // Both must actually boot the daemon — the old assertion pinned the copy
-    // and failed on any Mac with a Homebrew node.
+    // Both must actually boot the daemon.
     expect([path.join(installedDir(), 'node'), process.execPath]).toContain(execPath);
     expect(fs.statSync(execPath).mode & 0o111).toBeTruthy();
     const sock = path.join(stateDir, 'probe.sock');

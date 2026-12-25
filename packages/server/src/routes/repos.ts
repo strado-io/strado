@@ -137,7 +137,8 @@ export async function registerReposRoutes(app: FastifyInstance) {
       parent: body.parent,
       credential: credential ?? undefined,
     }).catch((err) => {
-      throw explainCloneFailure(err, cloneUrl) ?? err;
+      // The hint is about a runner; on this machine cloneRepo's own message is the right one.
+      throw (process.env.STRADO_RUNNER === '1' ? explainCloneFailure(err, cloneUrl) : null) ?? err;
     });
     const detected = await detectRepo(cloned.path);
     const known = await req.workspace!.stores.repos.list();

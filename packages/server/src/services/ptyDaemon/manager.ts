@@ -9,14 +9,15 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { SessionMeta, UpgradeResult } from '@strado/ptyd/protocol';
 import {
+  defaultBuildSpec,
   isRunKey,
   isSetupKey,
   parseSessionKey,
+  settleSpec,
   spawnEnv,
   type BuildSpec,
   type ExtraEnv,
   type LiveSession,
-  type SpawnSpec,
   type SpecWrapper,
   type TerminalInfo,
   type TerminalManager,
@@ -24,7 +25,6 @@ import {
 import { createDaemonClient, type DaemonClient } from './client.js';
 import { appendTail, detachedTail } from '../outputTail.js';
 import { daemonBinaryReplaced, daemonExecPath, processStartedAt, pruneHelperCopies, type HelperRuntime, ensurePtyDaemon, probeDaemon, readExpectedDaemonVersion, readManifest, versionLess } from './supervisor.js';
-import { defaultShell } from '../platform.js';
 // CJS packages: named imports fail under Node ESM (the runtime lexer doesn't
 // see `Terminal`/`SerializeAddon` as named exports), so import the default.
 import headlessPkg from '@xterm/headless';
@@ -41,11 +41,6 @@ const SNAPS_KEPT = 6;
 const ENDED_TAIL = 16 * 1024;
 /** Lines the headless mirror keeps; matches the window's xterm. */
 const TERMINAL_SCROLLBACK = 10_000;
-
-const defaultBuildSpec: BuildSpec = () => ({
-  file: defaultShell(),
-  args: ['-l', '-c', 'claude'],
-});
 
 type Mirror = {
   info: TerminalInfo;
@@ -70,11 +65,21 @@ type Mirror = {
   // mirror on the first snapshot() that needs it — same bytes, same screen.
   emuStale: boolean;
   emuSize: { cols: number; rows: number };
+  /** After a reconnect, until the daemon's replay lands: what subscribers already got. */
+  shown: string;
 };
+
+/** The part of a replay that comes after what was already shown. */
+function unseen(shown: string, replay: string): string {
+  if (replay.startsWith(shown)) return replay.slice(shown.length);
+  const end = shown.slice(-4096); // the ring dropped its start since
+  const at = replay.lastIndexOf(end);
+  return at === -1 ? replay : replay.slice(at + end.length);
+}
 
 export type EmulatorFactory = (cols: number, rows: number) => { emu: HeadlessTerm; serialize: Serialize };
 
-const defaultMakeEmu: EmulatorFactory = (cols, rows) => {
+export const defaultMakeEmu: EmulatorFactory = (cols, rows) => {
   const emu = new HeadlessTerminal({ cols, rows, allowProposedApi: true, scrollback: TERMINAL_SCROLLBACK });
   const serialize = new SerializeAddon();
   emu.loadAddon(serialize);
@@ -107,12 +112,6 @@ export async function createDaemonTerminalManager(
   opts: DaemonTerminalManagerOptions,
 ): Promise<TerminalManager & { destroy(): void }> {
   const buildSpec = opts.buildSpec ?? defaultBuildSpec;
-  // One place where a spec is settled, so the wrapper cannot be bypassed by
-  // the override path. Mirrored in terminalManager.ts.
-  const resolveSpec = (key: string, cwd: string, override?: SpawnSpec, extraEnvKeys?: string[]): SpawnSpec => {
-    const spec = override ?? buildSpec(cwd);
-    return opts.wrapSpec && !isSetupKey(key) ? opts.wrapSpec(cwd, spec, extraEnvKeys) : spec;
-  };
   const mirrors = new Map<string, Mirror>();
   // The last few whole snapshots: building one from a full scrollback takes
   // about 100 ms, and going back and forth between tabs asks for the same ones.
@@ -189,6 +188,7 @@ export async function createDaemonTerminalManager(
         serialize,
         emuStale: false,
         emuSize: { cols: 80, rows: 24 },
+        shown: '',
       };
       m.emitter.setMaxListeners(0);
       mirrors.set(key, m);
@@ -199,20 +199,15 @@ export async function createDaemonTerminalManager(
   // Subscriber callbacks are host code (app.ts wiring). A throw from one must
   // never abort a resync/reconnect loop mid-iteration or surface as an
   // unhandled rejection — log and carry on.
-  const notifyData = (key: string, text: string) => {
+  const guarded = <A extends unknown[]>(cb?: (...args: A) => void) => (...args: A) => {
     try {
-      opts.onData?.(key, text);
+      cb?.(...args);
     } catch (err) {
       process.stderr.write(`[ptyd-manager] subscriber callback threw: ${(err as Error)?.message ?? err}\n`);
     }
   };
-  const notifyExit = (key: string) => {
-    try {
-      opts.onExit?.(key);
-    } catch (err) {
-      process.stderr.write(`[ptyd-manager] subscriber callback threw: ${(err as Error)?.message ?? err}\n`);
-    }
-  };
+  const notifyData = guarded(opts.onData);
+  const notifyExit = guarded(opts.onExit);
 
   client.onOutput((key, chunk) => {
     const m = mirror(key);
@@ -224,18 +219,41 @@ export async function createDaemonTerminalManager(
     // It parses later, so a snapshot taken before then is out of date too.
     snaps.delete(m);
     if (!m.emuStale) m.emu?.write(text, () => { snaps.delete(m); }); // keep the screen emulator current for snapshot()
-    m.emitter.emit('data', text);
-    notifyData(key, text);
+    const fresh = m.shown ? unseen(m.shown, text) : text;
+    m.shown = '';
+    if (!fresh) return;
+    m.emitter.emit('data', fresh);
+    notifyData(key, fresh);
   });
 
-  client.onSessionExit((key, code) => {
-    if (!mirrors.has(key)) return; // foreign session (other client's) — not ours
+  // Sessions whose open the daemon has not answered yet, and how they ended if
+  // that came in the same read as the answer.
+  const opening = new Map<string, { code: number | null } | null>();
+
+  const sessionEnded = (key: string, code: number | null) => {
     const m = mirror(key);
     m.info = { status: 'exited', pid: null, exitCode: code };
     m.emitter.emit('exit', code ?? 0);
     notifyExit(key);
     release(key, m);
+  };
+  client.onSessionExit((key, code) => {
+    if (!mirrors.has(key)) return; // foreign session (other client's) — not ours
+    if (opening.has(key)) opening.set(key, { code });
+    else sessionEnded(key, code);
   });
+
+  /** What we believed was running and is not among `liveIds` is gone: tell subscribers once. */
+  const markExited = (liveIds: Set<string>) => {
+    for (const [key, m] of mirrors) {
+      if (m.info.status === 'running' && !liveIds.has(key)) {
+        m.info = { status: 'exited', pid: null, exitCode: null };
+        m.emitter.emit('exit', 0);
+        notifyExit(key);
+        release(key, m);
+      }
+    }
+  };
 
   // Recovery both at boot (adopt a daemon that outlived the last server) and
   // when the daemon connection drops (daemon crashed or was restarted).
@@ -250,11 +268,11 @@ export async function createDaemonTerminalManager(
       for (const s of sessions) if (isSetupKey(s.id)) client.close(s.id);
       sessions = sessions.filter((s) => !isSetupKey(s.id));
     }
-    const liveIds = new Set(sessions.map((s) => s.id));
     let n = 0;
     for (const s of sessions) {
       const m = mirror(s.id);
       m.info = { status: 'running', pid: s.pid, exitCode: null };
+      m.shown = m.buffer;
       m.buffer = '';
       m.decoder = new StringDecoder('utf8');
       // Replay lands in `buffer` only; the emulator is rebuilt at the daemon's
@@ -266,14 +284,7 @@ export async function createDaemonTerminalManager(
     }
     // Anything we believed was running but the daemon no longer has, exited
     // while we were away.
-    for (const [key, m] of mirrors) {
-      if (m.info.status === 'running' && !liveIds.has(key)) {
-        m.info = { status: 'exited', pid: null, exitCode: null };
-        m.emitter.emit('exit', 0);
-        notifyExit(key);
-        release(key, m);
-      }
-    }
+    markExited(new Set(sessions.map((s) => s.id)));
   };
   await resync(true);
 
@@ -291,17 +302,15 @@ export async function createDaemonTerminalManager(
   // ever add it), so ensure() can join it rather than re-arming underneath a
   // handoff that is about to reconnect anyway.
   let upgradePromise: Promise<void> | null = null;
-  // Everything we believed was running is gone: the daemon died and could
-  // not be brought back. Tell subscribers once.
-  const markAllExited = () => {
-    for (const [key, m] of mirrors) {
-      if (m.info.status === 'running') {
-        m.info = { status: 'exited', pid: null, exitCode: null };
-        m.emitter.emit('exit', 0);
-        notifyExit(key);
-        release(key, m);
-      }
-    }
+  /** Back onto a daemon, starting one if none answers. False when destroy() came first. */
+  const reattach = async (): Promise<boolean> => {
+    await ensurePtyDaemon({ stateDir: opts.stateDir, daemonScript: opts.daemonScript });
+    if (destroyed) return false;
+    await client.connect();
+    if (destroyed) return false;
+    await resync();
+    connected = true;
+    return true;
   };
   client.onDisconnect(() => {
     connected = false;
@@ -316,12 +325,7 @@ export async function createDaemonTerminalManager(
       try {
         for (let attempt = 0; attempt < 5 && !destroyed; attempt++) {
           try {
-            await ensurePtyDaemon({ stateDir: opts.stateDir, daemonScript: opts.daemonScript });
-            if (destroyed) return;
-            await client.connect();
-            if (destroyed) return;
-            await resync();
-            connected = true;
+            await reattach();
             return;
           } catch {
             await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
@@ -330,7 +334,7 @@ export async function createDaemonTerminalManager(
         }
         if (!destroyed) {
           process.stderr.write('[ptyd-manager] reconnect gave up after 5 attempts; terminals unavailable until server restart\n');
-          markAllExited();
+          markExited(new Set());
         }
       } finally {
         reconnecting = false;
@@ -369,13 +373,8 @@ export async function createDaemonTerminalManager(
           // every session. Only probe until the deadline.
           await probeDaemon(socketPath, 1_000);
           // Now guaranteed to adopt: rewrites the manifest to the successor's pid.
-          await ensurePtyDaemon({ stateDir: opts.stateDir, daemonScript: opts.daemonScript });
-          if (destroyed) return;
-          await client.connect();
-          if (destroyed) return;
-          await resync(); // sessions come back running — no exit events fired
-          connected = true;
-          process.stderr.write('[ptyd-manager] upgrade complete; sessions preserved\n');
+          // Sessions come back running — no exit events fired.
+          if (await reattach()) process.stderr.write('[ptyd-manager] upgrade complete; sessions preserved\n');
           return;
         } catch (err) {
           if (Date.now() > deadline) {
@@ -385,11 +384,10 @@ export async function createDaemonTerminalManager(
               `[ptyd-manager] successor never answered: ${(err as Error).message}; falling back\n`,
             );
             try {
-              await ensurePtyDaemon({ stateDir: opts.stateDir, daemonScript: opts.daemonScript });
-              await client.connect();
-              await resync();
-              connected = true;
-            } catch { /* next disconnect/ensure re-arms */ }
+              await reattach();
+            } catch {
+              markExited(new Set()); // the next ensure() re-arms
+            }
             return;
           }
         }
@@ -482,7 +480,7 @@ export async function createDaemonTerminalManager(
       // pending entry would orphan the first caller into a 10s timeout.
       const inflight = inflightOpens.get(key);
       if (inflight) return inflight;
-      const opening = (async () => {
+      const inflightOpen = (async () => {
         if (!connected) {
           // An upgrade handoff is a deliberate disconnect that reconnects
           // itself — join it before considering a re-arm, or we'd spawn/connect
@@ -497,13 +495,10 @@ export async function createDaemonTerminalManager(
             // Either the background loop gave up (daemon was down >15s), or
             // none was running at all. A new ensure is the user trying
             // again — re-arm the connection inline.
-            await ensurePtyDaemon({ stateDir: opts.stateDir, daemonScript: opts.daemonScript });
-            await client.connect();
-            await resync();
-            connected = true;
+            await reattach();
           }
         }
-        const s: SpawnSpec = resolveSpec(key, cwd, spec, ensureOpts?.env ? Object.keys(ensureOpts.env) : undefined);
+        const s = settleSpec(buildSpec, opts.wrapSpec, key, cwd, spec, ensureOpts?.env ? Object.keys(ensureOpts.env) : undefined);
         const meta: SessionMeta = {
           shell: s.file,
           argv: s.args,
@@ -512,8 +507,19 @@ export async function createDaemonTerminalManager(
           cols: size?.cols ?? 80,
           rows: size?.rows ?? 24,
         };
-        const { pid } = await client.open(key, meta);
+        opening.set(key, null);
+        let ended: { code: number | null } | null | undefined;
+        let pid: number;
+        try {
+          ({ pid } = await client.open(key, meta));
+        } finally {
+          ended = opening.get(key);
+          opening.delete(key);
+        }
+        // Reported once our caller has had the chance to listen for it.
+        if (ended) setImmediate(() => sessionEnded(key, ended.code));
         m.info = { status: 'running', pid, exitCode: null };
+        m.shown = '';
         m.buffer = '';
         m.decoder = new StringDecoder('utf8');
         m.emuStale = false;
@@ -524,9 +530,9 @@ export async function createDaemonTerminalManager(
         client.subscribe(key, true);
         return { ...m.info };
       })();
-      inflightOpens.set(key, opening);
+      inflightOpens.set(key, inflightOpen);
       try {
-        return await opening;
+        return await inflightOpen;
       } finally {
         inflightOpens.delete(key);
       }

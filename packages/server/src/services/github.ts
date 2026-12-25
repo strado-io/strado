@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { AppError, AuthError } from '../errors.js';
+import { writePrivateFile } from './agentLogins/store.js';
 import { clearHostHealth, hostReachable, markHostUnreachable } from './providerHealth.js';
 import {
   REVIEW_PAGE_SIZE,
@@ -140,9 +141,7 @@ export async function writeGithubHost(host: string, token: string, owner?: strin
   const me = (await res.json()) as { login?: string };
   const cfg = await readGithubConfig();
   cfg[owner ? `${host}/${owner.toLowerCase()}` : host] = { token };
-  const file = githubConfigPath();
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(file, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  await writePrivateFile(githubConfigPath(), JSON.stringify(cfg, null, 2));
   return { username: me?.login ?? host };
 }
 
@@ -162,7 +161,7 @@ export async function removeGithubHost(host: string): Promise<void> {
   const cfg = await readGithubConfig();
   if (!(host in cfg)) return;
   delete cfg[host];
-  await fsp.writeFile(githubConfigPath(), JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  await writePrivateFile(githubConfigPath(), JSON.stringify(cfg, null, 2));
 }
 
 type GithubPr = {
