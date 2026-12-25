@@ -84,6 +84,8 @@ import { ACTIONS } from '../services/actions.js';
 
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+/** Every spelling a browser takes to this machine: also `localhost.`, `x.localhost`, IPv4 inside IPv6. */
+const LOOPBACK_NAME = /^(?:(?:.+\.)?localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\]|\[::ffff:(?:7f[\da-f]{2}:[\da-f]{1,4}|0:0)\])\.?$/;
 /** Header the relay client stamps on every request it forwards. Spoofing it
  * only makes a window *less* trusted, so its presence is taken at face value. */
 export const VIA_RELAY_HEADER = 'x-strado-via';
@@ -121,7 +123,7 @@ export function normaliseUrl(raw: string, blockedPorts: ReadonlySet<number> = ne
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new AppError('VALIDATION', 'url must be http or https');
   const host = u.hostname.toLowerCase();
   const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
-  if ((LOOPBACK_HOSTS.has(host) || host === '0.0.0.0') && blockedPorts.has(port)) {
+  if (LOOPBACK_NAME.test(host) && blockedPorts.has(port)) {
     throw new AppError('FORBIDDEN', 'agents cannot open the Strado app itself in a Browser tab', { reason: 'strado_origin' });
   }
   return u.toString();

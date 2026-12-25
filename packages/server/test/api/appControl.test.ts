@@ -7,6 +7,7 @@ import { buildApp, buildDeps } from '../../src/app';
 import { exec } from '../../src/shell';
 import { claudeKey, shellKey } from '../../src/services/terminalManager';
 import { assertHubRequest, normaliseUrl, promptLine, refKey } from '../../src/routes/appControl';
+import { isStradoOrigin } from '../../hooks/mcp/preview.mjs';
 import { createUiClients, type UiCommand } from '../../src/services/uiClients';
 
 let tmp: string;
@@ -264,6 +265,11 @@ describe('helpers', () => {
   it('normaliseUrl blocks the given loopback ports only', () => {
     expect(() => normaliseUrl('localhost:7777', new Set([7777]))).toThrow();
     expect(() => normaliseUrl('http://127.0.0.1:7777/api', new Set([7777]))).toThrow();
+    for (const host of ['localhost.', 'x.localhost', '127.1', '0.0.0.0', '[::1]', '[::]', '[::ffff:127.0.0.1]']) {
+      expect(() => normaliseUrl(`http://${host}:7777/`, new Set([7777])), host).toThrow();
+      expect(isStradoOrigin(`http://${host}:7777/`, 'http://127.0.0.1:7777'), host).toBe(true);
+    }
+    expect(normaliseUrl('http://localhost.example.com:7777', new Set([7777]))).toBe('http://localhost.example.com:7777/');
     expect(normaliseUrl('localhost:3000', new Set([7777]))).toBe('http://localhost:3000/');
     expect(normaliseUrl('https://example.com:7777', new Set([7777]))).toBe('https://example.com:7777/');
   });

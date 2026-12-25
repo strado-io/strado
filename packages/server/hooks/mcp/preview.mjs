@@ -83,7 +83,8 @@ export class Cdp {
   }
 }
 
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '0.0.0.0']);
+// The same names as LOOPBACK_NAME in src/routes/appControl.ts.
+const LOOPBACK = /^(?:(?:.+\.)?localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\]|\[::ffff:(?:7f[\da-f]{2}:[\da-f]{1,4}|0:0)\])\.?$/;
 
 /** True when `url` points at the Strado server itself. Its hub routes are the
  * human's and unauthenticated; a preview driven by an agent must never load them. */
@@ -91,7 +92,7 @@ export function isStradoOrigin(url, server) {
   let u; let s;
   try { u = new URL(url); s = new URL(server); } catch { return false; }
   const port = (x) => Number(x.port || (x.protocol === 'https:' ? 443 : 80));
-  const local = (h) => LOOPBACK.has(h.toLowerCase());
+  const local = (h) => LOOPBACK.test(h.toLowerCase());
   return port(u) === port(s) && (u.hostname.toLowerCase() === s.hostname.toLowerCase() || (local(u.hostname) && local(s.hostname)));
 }
 
