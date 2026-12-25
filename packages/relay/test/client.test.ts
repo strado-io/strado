@@ -1,20 +1,12 @@
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TunnelClient, resolveProxyUrl } from '../src/client.js';
+import { TunnelClient, resolveProxyUrl, type TunnelClientOptions } from '../src/client.js';
 import { CLOSE_BAD_VERSION, CLOSE_SILENCE, CONNECT_TIMEOUT_MS, WATCHDOG_INTERVAL_MS } from '../src/protocol.js';
+import { waitFor } from './helpers.js';
 
-function waitFor(cond: () => boolean, ms = 3000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const start = Date.now();
-    const tick = () => {
-      if (cond()) return resolve();
-      if (Date.now() - start > ms) return reject(new Error('waitFor timeout'));
-      setTimeout(tick, 15);
-    };
-    tick();
-  });
-}
+const makeClient = (relayUrl: string, opts: Partial<TunnelClientOptions> = {}) =>
+  new TunnelClient({ relayUrl, runnerId: 'r1', token: 'tok', accessKey: 'key', localPort: 7777, log: () => {}, ...opts });
 
 describe('TunnelClient close handling', () => {
   const cleanups: Array<() => Promise<void> | void> = [];
@@ -40,50 +32,22 @@ describe('TunnelClient close handling', () => {
     return port;
   }
 
-  it('logs close code/reason and backs off 60s on 1008 (credential rejected)', async () => {
+  it.each([
+    [1008, 'Unauthorized', 'credential rejected — re-pair or check revocation', 60_000],
+    [CLOSE_BAD_VERSION, 'Unsupported protocol version', 'relay requires a newer runner — run strado-runner update', 5 * 60_000],
+  ])('close code %i (%s): logs it with a hint and backs off', async (code, reason, hint, delay) => {
     const port = await startFakeRelay((ws) => {
-      ws.close(1008, 'Unauthorized');
+      ws.close(code, reason);
     });
     const logs: string[] = [];
     const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
-    const client = new TunnelClient({
-      relayUrl: `ws://127.0.0.1:${port}`,
-      runnerId: 'r1',
-      token: 'tok',
-      accessKey: 'key',
-      localPort: 7777,
-      log: (l) => logs.push(l),
-    });
+    const client = makeClient(`ws://127.0.0.1:${port}`, { log: (l) => logs.push(l) });
     cleanups.push(() => client.stop());
     client.start();
 
-    await waitFor(() => logs.some((l) => l.includes('credential rejected')));
-    expect(logs.some((l) => l.includes('tunnel closed 1008 Unauthorized'))).toBe(true);
-    expect(logs.some((l) => l.includes('credential rejected — re-pair or check revocation'))).toBe(true);
-    expect(setTimeoutSpy.mock.calls.some((call) => call[1] === 60_000)).toBe(true);
-  });
-
-  it('logs update hint and backs off 5 min on CLOSE_BAD_VERSION (4003)', async () => {
-    const port = await startFakeRelay((ws) => {
-      ws.close(CLOSE_BAD_VERSION, 'Unsupported protocol version');
-    });
-    const logs: string[] = [];
-    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
-    const client = new TunnelClient({
-      relayUrl: `ws://127.0.0.1:${port}`,
-      runnerId: 'r1',
-      token: 'tok',
-      accessKey: 'key',
-      localPort: 7777,
-      log: (l) => logs.push(l),
-    });
-    cleanups.push(() => client.stop());
-    client.start();
-
-    await waitFor(() => logs.some((l) => l.includes('strado-runner update')));
-    expect(logs.some((l) => l.includes('tunnel closed 4003 Unsupported protocol version'))).toBe(true);
-    expect(logs.some((l) => l.includes('relay requires a newer runner — run strado-runner update'))).toBe(true);
-    expect(setTimeoutSpy.mock.calls.some((call) => call[1] === 5 * 60_000)).toBe(true);
+    await waitFor(() => logs.some((l) => l.includes(hint)));
+    expect(logs.some((l) => l.includes(`tunnel closed ${code} ${reason}`))).toBe(true);
+    expect(setTimeoutSpy.mock.calls.some((call) => call[1] === delay)).toBe(true);
   });
 
   it('closes with CLOSE_SILENCE when hello-ack does not arrive within CONNECT_TIMEOUT_MS after open', async () => {
@@ -105,14 +69,7 @@ describe('TunnelClient close handling', () => {
       return realSetTimeout(fn, ms, ...args);
     }) as typeof setTimeout);
 
-    const client = new TunnelClient({
-      relayUrl: `ws://127.0.0.1:${port}`,
-      runnerId: 'r1',
-      token: 'tok',
-      accessKey: 'key',
-      localPort: 7777,
-      log: () => {},
-    });
+    const client = makeClient(`ws://127.0.0.1:${port}`);
     cleanups.push(() => client.stop());
     client.start();
 
@@ -136,13 +93,7 @@ describe('TunnelClient close handling', () => {
       return t;
     }) as typeof setInterval);
     const cleared = vi.spyOn(globalThis, 'clearInterval');
-    const client = new TunnelClient({
-      relayUrl: `ws://127.0.0.1:${port}`,
-      runnerId: 'r1',
-      token: 'tok',
-      accessKey: 'key',
-      localPort: 7777,
-      log: () => {},
+    const client = makeClient(`ws://127.0.0.1:${port}`, {
       onStatusChange: (s) => { connected = s === 'connected'; },
     });
     cleanups.push(() => client.stop());
@@ -177,14 +128,7 @@ describe('TunnelClient close handling', () => {
       else process.env.https_proxy = prev;
     });
 
-    const client = new TunnelClient({
-      relayUrl: 'wss://relay.example:8443',
-      runnerId: 'r1',
-      token: 'tok',
-      accessKey: 'key',
-      localPort: 7777,
-      log: () => {},
-    });
+    const client = makeClient('wss://relay.example:8443');
     cleanups.push(() => client.stop());
     client.start();
 

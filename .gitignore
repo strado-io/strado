@@ -15,6 +15,7 @@ config/*.bak
 # app's own rotating safety net.
 /config/
 packages/server/config/
+packages/runner/config/
 
 # packaging artifacts (scripts/package-mac.mjs)
 build/

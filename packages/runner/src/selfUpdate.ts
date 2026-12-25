@@ -66,14 +66,9 @@ export async function download(url: string, dest: string): Promise<string> {
   await pipeline(
     // Tee the bytes through the hasher so we never read the file twice.
     (async function* () {
-      const reader = res.body!.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          hash.update(value);
-          yield value;
-        }
+      for await (const chunk of res.body!) {
+        hash.update(chunk);
+        yield chunk;
       }
     })(),
     file,

@@ -288,11 +288,8 @@ describe('systemd unit', () => {
     expect(captureLoginPath()).toBe('/custom/bin:/usr/bin');
   });
 
-  it('execs through the current symlink, not a versioned path', () => {
-    // An upgrade swaps `current`; a versioned ExecStart would pin the unit to
-    // the old bundle forever.
-    expect(unit()).toContain('ExecStart=/home/u/.strado/runner/bin/strado-runner');
-    expect(unit()).not.toMatch(/ExecStart=.*versions/);
+  it('starts the given command', () => {
+    expect(unit()).toContain('ExecStart=/home/u/.strado/runner/bin/strado-runner\n');
   });
 
   it('tolerates a missing env file and restarts on failure', () => {
@@ -384,6 +381,28 @@ describe('install-service', () => {
     } finally {
       logSpy.mockRestore();
     }
+  });
+
+  it('execs through the shim, not this version\'s path', () => {
+    // An upgrade swaps `current`, which the shim follows; a versioned ExecStart
+    // would pin the unit to the old bundle forever.
+    const shim = path.join(runnerPaths().binDir, 'strado-runner');
+    fs.mkdirSync(path.dirname(shim), { recursive: true });
+    fs.writeFileSync(shim, '');
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let written = '';
+    try {
+      cmdInstallService({
+        hasSystemd: () => true,
+        captureLoginPath: () => '/usr/bin',
+        writeUnit: (content) => { written = content; return '/unit'; },
+        enableLinger: () => ({ ok: true, out: '' }),
+        systemctl: () => ({ ok: true, out: '' }),
+      });
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(written).toContain(`ExecStart=${shim}\n`);
   });
 
   it('prints a hint about enable-linger and ssh (not su -) when systemctl fails to connect to bus', () => {

@@ -1,4 +1,4 @@
-// Runner identity (M2): what `strado-runner pair` writes and the daemon reads.
+// Runner identity: what `strado-runner pair` writes and the daemon reads.
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';

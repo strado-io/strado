@@ -44,7 +44,7 @@ export interface RelayAuth {
   authorizeSocket(runnerId: string, ticket: string, helloAccessKey: string): Promise<boolean>;
 }
 
-/** M1 behavior: one shared runner secret, connect key = the hello accessKey. */
+/** One shared runner secret, connect key = the hello accessKey. */
 export function staticAuth(runnerToken: string): RelayAuth {
   return {
     verifyRunner: async (_runnerId, token) => safeEqual(token, runnerToken),
@@ -68,7 +68,6 @@ export interface RelayOptions {
   cookieSecret: string;
   /** Presence heartbeat, called on register and periodically while alive. */
   onRunnerOnline?: (runnerId: string) => void;
-  onRunnerOffline?: (runnerId: string) => void;
   log?: (line: string) => void;
 }
 
@@ -108,9 +107,8 @@ interface Tunnel {
   pingTimer: ReturnType<typeof setInterval> | null;
   missedPings: number;
   lastOnlineReportAt: number;
-  /** Re-checks the runner's credential with the auth backend; null in tests
-   * that register without one. */
-  reverify: (() => Promise<boolean>) | null;
+  /** Re-checks the runner's credential with the auth backend. */
+  reverify: () => Promise<boolean>;
   lastVerifiedAt: number;
   reverifying: boolean;
 }
@@ -128,17 +126,14 @@ export class TunnelManager {
   private readonly reverifyIntervalMs: number;
   constructor(
     private readonly log: (line: string) => void,
-    private readonly presence: {
-      online?: (runnerId: string) => void;
-      offline?: (runnerId: string) => void;
-    } = {},
+    private readonly onOnline: (runnerId: string) => void = () => {},
     timing: { pingIntervalMs?: number; reverifyIntervalMs?: number } = {},
   ) {
     this.pingIntervalMs = timing.pingIntervalMs ?? PING_INTERVAL_MS;
     this.reverifyIntervalMs = timing.reverifyIntervalMs ?? REVERIFY_INTERVAL_MS;
   }
 
-  register(runnerId: string, accessKey: string, ws: WebSocket, reverify: (() => Promise<boolean>) | null = null): boolean {
+  register(runnerId: string, accessKey: string, ws: WebSocket, reverify: () => Promise<boolean>): boolean {
     if (this.draining) {
       ws.close(CLOSE_DRAIN, 'Relay draining');
       return false;
@@ -165,7 +160,7 @@ export class TunnelManager {
       reverifying: false,
     };
     this.tunnels.set(runnerId, tunnel);
-    this.presence.online?.(runnerId);
+    this.onOnline(runnerId);
     tunnel.pingTimer = setInterval(() => {
       tunnel.missedPings++;
       if (tunnel.missedPings >= PING_TIMEOUT_MISSED) {
@@ -177,7 +172,7 @@ export class TunnelManager {
       // runner stayed registered — and reachable — until its socket happened
       // to drop. An auth-backend error is not a denial: keep the tunnel and
       // try again next time.
-      if (tunnel.reverify && !tunnel.reverifying && Date.now() - tunnel.lastVerifiedAt >= this.reverifyIntervalMs) {
+      if (!tunnel.reverifying && Date.now() - tunnel.lastVerifiedAt >= this.reverifyIntervalMs) {
         tunnel.reverifying = true;
         void tunnel
           .reverify()
@@ -197,15 +192,14 @@ export class TunnelManager {
     return true;
   }
 
-  unregister(runnerId: string, ws?: WebSocket): void {
+  unregister(runnerId: string, ws: WebSocket): void {
     const tunnel = this.tunnels.get(runnerId);
     if (!tunnel) return;
     // Only tear down if the closing socket is still the active one — the old
     // socket's close handler must not kill a fresh re-register.
-    if (ws && tunnel.ws !== ws) return;
+    if (tunnel.ws !== ws) return;
     this.dispose(tunnel, 'Tunnel disconnected');
     this.tunnels.delete(runnerId);
-    this.presence.offline?.(runnerId);
     this.log(`tunnel unregistered: ${runnerId}`);
   }
 
@@ -222,18 +216,18 @@ export class TunnelManager {
     runnerId: string,
     req: { method: string; path: string; headers: Record<string, string>; body?: Buffer },
     sink: Omit<PendingHttp, 'headTimer' | 'gotHead'>,
-  ): { id: string; abort: () => void } | null {
+  ): { abort: () => void } | null {
     const tunnel = this.tunnels.get(runnerId);
     if (!tunnel) return null;
     if (tunnel.pending.size >= MAX_PENDING_REQUESTS) {
       sink.onError('Runner overloaded (pending request queue full)');
-      return { id: '', abort: () => {} };
+      return { abort: () => {} };
     }
     // A socket already closing drops the frame silently in send(); the
     // request would then sit out the full head timeout for a 502. Say so now.
     if (tunnel.ws.readyState !== 1) {
       sink.onError('Runner disconnecting');
-      return { id: '', abort: () => {} };
+      return { abort: () => {} };
     }
     const id = randomUUID();
     const pending: PendingHttp = { ...sink, gotHead: false, headTimer: null };
@@ -251,7 +245,6 @@ export class TunnelManager {
       body: req.body?.length ? req.body.toString('base64') : undefined,
     });
     return {
-      id,
       abort: () => {
         const p = tunnel.pending.get(id);
         if (!p) return;
@@ -297,13 +290,13 @@ export class TunnelManager {
   }
 
   /** Closes either kind — the stored kind picks the frame the runner expects. */
-  closeChannel(runnerId: string, channelId: string, code?: number): void {
+  closeChannel(runnerId: string, channelId: string): void {
     const tunnel = this.tunnels.get(runnerId);
     if (!tunnel) return;
     const channel = tunnel.channels.get(channelId);
     tunnel.channels.delete(channelId);
     if (channel?.kind === 'tcp') this.send(tunnel, { type: 'tcp:close', id: channelId });
-    else this.send(tunnel, { type: 'ws:close', id: channelId, code });
+    else this.send(tunnel, { type: 'ws:close', id: channelId });
   }
 
   handleRunnerMessage(runnerId: string, raw: unknown): void {
@@ -317,7 +310,7 @@ export class TunnelManager {
       // runners stuck "online" — the store side ages entries out.
       if (Date.now() - tunnel.lastOnlineReportAt >= ONLINE_REPORT_INTERVAL_MS) {
         tunnel.lastOnlineReportAt = Date.now();
-        this.presence.online?.(tunnel.runnerId);
+        this.onOnline(tunnel.runnerId);
       }
     } else if (msg.type === 'http:head') {
       const pending = tunnel.pending.get(msg.id as string);
@@ -381,17 +374,12 @@ export class TunnelManager {
    * don't reliably arrive within a kill window), then close with CLOSE_DRAIN
    * so runners reset their backoff and redial immediately.
    */
-  async drain(reason = 'Relay draining for deploy'): Promise<void> {
+  async drain(): Promise<void> {
+    const reason = 'Relay draining for deploy';
     this.draining = true;
     const all = [...this.tunnels.values()];
     this.log(`draining ${all.length} tunnels`);
-    for (const tunnel of all) {
-      try {
-        this.send(tunnel, { type: 'drain', reason });
-      } catch {
-        /* best effort */
-      }
-    }
+    for (const tunnel of all) this.send(tunnel, { type: 'drain', reason });
     await new Promise((r) => setTimeout(r, 500));
     for (const tunnel of all) {
       this.dispose(tunnel, reason, CLOSE_DRAIN);
@@ -406,19 +394,9 @@ export class TunnelManager {
       pending.onError(reason);
     }
     tunnel.pending.clear();
-    for (const [, channel] of tunnel.channels) {
-      try {
-        channel.ws.close(1001, reason);
-      } catch {
-        /* already closed */
-      }
-    }
+    for (const [, channel] of tunnel.channels) channel.ws.close(1001, reason);
     tunnel.channels.clear();
-    try {
-      tunnel.ws.close(closeCode, reason);
-    } catch {
-      /* already closed */
-    }
+    tunnel.ws.close(closeCode, reason);
   }
 
   private send(tunnel: Tunnel, message: RelayToRunner): void {
@@ -500,7 +478,7 @@ export function buildRelayApp(opts: RelayOptions): { app: FastifyInstance; tunne
   const log = opts.log ?? ((line: string) => console.log(`[relay] ${redactSecrets(line)}`));
   const tunnels = new TunnelManager(
     log,
-    { online: opts.onRunnerOnline, offline: opts.onRunnerOffline },
+    opts.onRunnerOnline,
     { pingIntervalMs: opts.pingIntervalMs, reverifyIntervalMs: opts.reverifyIntervalMs },
   );
   // Fastify defaults bodyLimit to 1 MB, which made the relay — not the runner —
@@ -526,13 +504,7 @@ export function buildRelayApp(opts: RelayOptions): { app: FastifyInstance; tunne
     return label && !label.includes('.') ? label : null;
   };
 
-  app.register(fastifyWebsocket, {
-    options: {
-      // Interactive traffic: Nagle + delayed-ACK across tunnel hops turns
-      // keystroke echo into visible lag.
-      verifyClient: () => true,
-    },
-  });
+  app.register(fastifyWebsocket);
 
   app.register(async (wsScope) => {
     // ── Runner registration ─────────────────────────────────────────
@@ -541,6 +513,8 @@ export function buildRelayApp(opts: RelayOptions): { app: FastifyInstance; tunne
       { websocket: true },
       (connection, req) => {
         const socket = connection.socket as WebSocket;
+        // Interactive traffic: Nagle + delayed-ACK across tunnel hops turns
+        // keystroke echo into visible lag.
         (req.raw.socket as Socket).setNoDelay(true);
         const runnerId = String(req.query.runner ?? '');
         // Header first; the query form is what runners before 0.1.30 send,
@@ -617,9 +591,7 @@ export function buildRelayApp(opts: RelayOptions): { app: FastifyInstance; tunne
           clearTimeout(authDeadline);
           if (registered) tunnels.unregister(runnerId, socket);
         });
-        socket.on('error', () => {
-          if (registered) tunnels.unregister(runnerId, socket);
-        });
+        socket.on('error', () => {}); // 'close' follows
       },
     );
 
@@ -680,10 +652,7 @@ export function buildRelayApp(opts: RelayOptions): { app: FastifyInstance; tunne
         gone = true;
         if (channelId) tunnels.closeChannel(runnerId, channelId);
       });
-      clientWs.on('error', () => {
-        gone = true;
-        if (channelId) tunnels.closeChannel(runnerId, channelId);
-      });
+      clientWs.on('error', () => {}); // 'close' follows
 
       void (async () => {
         // Presence BEFORE credentials. A ticket is verified against the
@@ -781,6 +750,9 @@ export function buildRelayApp(opts: RelayOptions): { app: FastifyInstance; tunne
 
       const rawQuery = url.search.slice(1);
       const ticket = readParam(rawQuery, TICKET_PARAM);
+      // Ticket stripped: it authorizes the relay hop only and must never
+      // reach runner application code or the runner's logs.
+      const query = ticket ? stripParam(rawQuery, TICKET_PARAM) : rawQuery;
       // Presence BEFORE credentials: a ticket can only be verified against a
       // live tunnel's access key, so an offline runner must answer 503 (back
       // off), never 401 (re-mint) — the desktop drops its cached ticket and
@@ -807,12 +779,7 @@ export function buildRelayApp(opts: RelayOptions): { app: FastifyInstance; tunne
         runnerId,
         {
           method: req.method,
-          // Ticket stripped: it authorizes the relay hop only and must never
-          // reach runner application code or the runner's logs.
-          path: url.pathname + (() => {
-            const q = ticket ? stripParam(rawQuery, TICKET_PARAM) : rawQuery;
-            return q ? `?${q}` : '';
-          })(),
+          path: query ? `${url.pathname}?${query}` : url.pathname,
           headers,
           body: Buffer.isBuffer(req.body) ? req.body : undefined,
         },

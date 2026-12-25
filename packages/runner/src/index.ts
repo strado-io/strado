@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { runDaemon } from './daemon.js';
 import { defaultRunnerName, pairRunner, readIdentity, writeIdentity } from './identity.js';
-import { applyBundleEnv, bundleVersion, loadEnvFile, runnerPaths } from './paths.js';
+import { bundleVersion, loadEnvFile, runnerPaths } from './paths.js';
 import { applyUpdate, fetchRunnerRelease, isNewer, refreshUnit } from './selfUpdate.js';
 import { applyProxyFromEnv } from './proxy.js';
 import {
@@ -283,7 +283,6 @@ if (!process.env.VITEST) {
     } else {
       const port = arg('port');
       if (port) process.env.PORT = port;
-      applyBundleEnv(paths);
       await runDaemon();
     }
   } catch (err) {

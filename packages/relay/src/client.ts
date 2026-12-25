@@ -26,13 +26,12 @@ export interface TunnelClientOptions {
   /** e.g. wss://r.strado.io or ws://127.0.0.1:8790 */
   relayUrl: string;
   runnerId: string;
-  /** Shared runner registration secret (M1). */
+  /** The runner's credential: its own token, or the shared secret of a static-auth relay. */
   token: string;
   /** Client access key served to browsers via /__strado_connect. */
   accessKey: string;
   /** The local strado server this tunnel fronts. */
   localPort: number;
-  localHost?: string;
   runnerVersion?: string;
   /**
    * Gate for tcp:open — which loopback ports this runner will let anyone reach.
@@ -116,7 +115,7 @@ export class TunnelClient {
 
   constructor(private readonly opts: TunnelClientOptions) {
     this.log = opts.log ?? ((line) => console.log(`[tunnel] ${redactSecrets(line)}`));
-    this.localBase = `${opts.localHost ?? '127.0.0.1'}:${opts.localPort}`;
+    this.localBase = `127.0.0.1:${opts.localPort}`;
   }
 
   start(): void {
@@ -209,11 +208,7 @@ export class TunnelClient {
         const channel = this.channels.get(msg.id as string);
         if (channel) {
           this.channels.delete(msg.id as string);
-          try {
-            channel.ws.close(1000);
-          } catch {
-            /* already closed */
-          }
+          channel.ws.close(1000);
         }
       } else if (msg.type === 'tcp:open') {
         void this.handleTcpOpen(msg as unknown as TcpOpenMsg);
@@ -290,13 +285,7 @@ export class TunnelClient {
   }
 
   private teardown(reason: string): void {
-    for (const [, channel] of this.channels) {
-      try {
-        channel.ws.close(1000, reason);
-      } catch {
-        /* already closed */
-      }
-    }
+    for (const [, channel] of this.channels) channel.ws.close(1000, reason);
     this.channels.clear();
     // Forwarded sockets belong to the tunnel: with no control socket there is
     // no way to report their bytes, so leaving them open leaks a connection to
