@@ -2,6 +2,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LicenseGate } from './LicenseGate';
 import { api } from '../api';
+import { initTelemetry } from '../telemetry';
 
 // Mocked once at module scope; each test sets the resolved values it needs on
 // these same mock functions rather than re-mocking the module.
@@ -12,6 +13,8 @@ vi.mock('../api', () => ({
     auth: { start: vi.fn(), poll: vi.fn(), signout: vi.fn() },
   },
 }));
+
+vi.mock('../telemetry', () => ({ initTelemetry: vi.fn(), track: vi.fn() }));
 
 const activeLicense = { code: 'STRADO-AAAA-BBBB', token: 'f'.repeat(64), name: 'Friend', deviceId: 'd'.repeat(12) };
 
@@ -51,6 +54,7 @@ describe('LicenseGate', () => {
       </LicenseGate>,
     );
     await waitFor(() => expect(screen.getByText('app')).toBeInTheDocument());
+    expect(initTelemetry).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
     // The heartbeat now goes through the local server (Task 7's endpoint), not
     // straight to the cloud, so the local server can stamp lastVerifiedAt.
     await waitFor(() => expect(api.license.verify).toHaveBeenCalled());
@@ -72,6 +76,14 @@ describe('LicenseGate', () => {
     await waitFor(() => expect(screen.getByText(/sign in/i)).toBeInTheDocument());
     expect(screen.queryByPlaceholderText(/STRADO-/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/the app/)).not.toBeInTheDocument();
+  });
+
+  it('keeps telemetry off when the opt-out cannot be read', async () => {
+    vi.mocked(api.license.get).mockResolvedValue({ required: true, apiUrl: 'https://api.test', telemetry: true, license: activeLicense, status: 'ok' });
+    vi.mocked(api.license.verify).mockResolvedValue({ ok: true });
+    vi.mocked(api.profile.get).mockRejectedValueOnce(new Error('401'));
+    render(<LicenseGate><div>app</div></LicenseGate>);
+    await waitFor(() => expect(initTelemetry).toHaveBeenCalledWith(expect.objectContaining({ enabled: false })));
   });
 
   it('a revoked verify locks the app', async () => {
@@ -195,6 +207,14 @@ describe('LicenseGate', () => {
       </LicenseGate>,
     );
     const retryButton = await screen.findByRole('button', { name: /retry/i });
+    // Still offline, whichever way that shows: it says so.
+    vi.mocked(api.license.verify).mockResolvedValueOnce({ ok: false, reason: 'unreachable' });
+    fireEvent.click(retryButton);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/still couldn’t confirm/i);
+    vi.mocked(api.license.verify).mockRejectedValueOnce(new Error('timed out'));
+    fireEvent.click(retryButton);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
     vi.mocked(api.license.verify).mockResolvedValueOnce({ ok: true });
     fireEvent.click(retryButton);
     await waitFor(() => expect(screen.getByText('app')).toBeInTheDocument());
