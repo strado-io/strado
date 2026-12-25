@@ -142,7 +142,8 @@ export function destructiveCommand(command: string): string | null {
   return null;
 }
 
-const sameRef = (a: TabRef, b: TabRef): boolean =>
+/** The same slot; an execution id, when both have one, is checked apart (stillThere). */
+export const sameRef = (a: TabRef, b: TabRef): boolean =>
   a.worktreePath === b.worktreePath && a.mode === b.mode && a.sessionId === b.sessionId;
 
 const tabOf = (ctx: ParseContext, ref: TabRef) => ctx.tabs.find((t) => sameRef(t, ref));
@@ -150,8 +151,7 @@ const tabOf = (ctx: ParseContext, ref: TabRef) => ctx.tabs.find((t) => sameRef(t
 /** Why `step` needs a second confirm, or null. */
 export function isDestructive(step: Step, ctx: ParseContext): string | null {
   const command = step.action === 'shell.run' ? step.args.command
-    : step.action === 'tab.open' || step.action === 'server.start' ? step.args.command
-      : undefined;
+    : step.action === 'tab.open' ? step.args.command : undefined;
   if (command) {
     const hit = destructiveCommand(command);
     if (hit) return hit;
@@ -189,7 +189,7 @@ export function isDestructive(step: Step, ctx: ParseContext): string | null {
 }
 
 /** `step` with needsConfirm/confirmReason recomputed against `ctx`. Call it
- * after anything changes a step (a chip edit can swap in a busy target). */
+ * after anything changes a step. */
 export function withSafety(step: Step, ctx: ParseContext): Step {
   const { confirmReason: _stale, ...rest } = step;
   const reason = isDestructive(step, ctx);
@@ -248,7 +248,7 @@ export type BoundPlan = { plan: Plan; steps: BoundStep[] };
 export const bindPlan = (plan: Plan, ctx: ParseContext): BoundPlan => ({ plan, steps: plan.steps.map((s) => bindTarget(s, ctx)) });
 
 /** Verify every step up front; the first failure names its index. */
-export function verifyPlan(bound: BoundPlan, now: ParseContext): Verdict | { ok: false; reason: string; step: number } {
+export function verifyPlan(bound: BoundPlan, now: ParseContext): { ok: true } | { ok: false; reason: string; step: number } {
   for (const [i, s] of bound.steps.entries()) {
     const v = verifyTarget(s, now);
     if (!v.ok) return { ...v, step: i };

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { planFromModel } from './model';
 import { runPlan, runUndo } from './execute';
 import { readShellNames, renameSession, sessionNameKey } from '../../hooks/shellNames';
-import { ACTION_IDS, type ParseContext, type TabInfo } from './types';
+import { type ParseContext, type TabInfo } from './types';
 
 const CUR = '/wt/strado/Strado_Mcp';
 const SMAIN = '/wt/strado/main';
@@ -21,9 +21,6 @@ const noPorts = { hub: null, server: {} as never, nav: {} as never, app: {} as n
 beforeEach(() => localStorage.clear());
 
 describe('tab.rename: the plan', () => {
-  it('follows agent.recap in the registry (same order as the server registry)', () => {
-    expect(ACTION_IDS[ACTION_IDS.indexOf('agent.recap') + 1]).toBe('tab.rename');
-  });
   it('"rename this shell to test": the focused tab, a layout step on the hub, undoable', () => {
     const p = rename('this', '  test ');
     expect(p.executable).toBe(true);

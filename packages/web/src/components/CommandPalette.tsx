@@ -27,8 +27,7 @@ import type { ModelErrorReason, ModelResult } from '../lib/jarvis/modelClient';
 import type { ParseContext, ParseInput, Plan, TabRef } from '../lib/jarvis/types';
 import { runPlan, type JarvisPorts, type UndoOp } from '../lib/jarvis/execute';
 import { bindPlan, verifyPlan } from '../lib/jarvis/safety';
-import { planKey } from '../lib/jarvis/parse';
-import { frecencyScore, logFallthrough, readHistoryEntries, recordUse, rememberCommand, type HistoryEntry } from '../lib/jarvis/history';
+import { readHistoryEntries, rememberCommand, type HistoryEntry } from '../lib/jarvis/history';
 import { plainAnswer } from './jarvis/AnswerText';
 
 /** The ⌘K box as a command line (Jarvis). Nothing is suggested while typing;
@@ -91,7 +90,7 @@ const BAR_BOX = { line: 20, pad: 12, text: 'py-1.5 text-[13px] leading-5' };
 const HERO_BOX = { line: 24, pad: 24, text: 'py-3 text-base leading-6' };
 /** Read an answer aloud, cut at a word near SPEAK_MAX; any earlier one stops. */
 function speak(text: string) {
-  const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
+  const synth = window.speechSynthesis as SpeechSynthesis | undefined;
   if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
   text = plainAnswer(text);
   const cut = text.length <= SPEAK_MAX ? text : `${text.slice(0, SPEAK_MAX).replace(/\s+\S*$/, '')}…`;
@@ -117,13 +116,8 @@ const SPACE_HOLD_MS = 350;
  * so a bar that replaces another (home → Dock) keeps holding it. Starts
  * when you type or talk in the box, not when it merely has focus. */
 let keepKeyboard = false;
-/** Every change goes through here. (The desktop shell hands the keyboard back
- * whenever a Browser preview takes it without a click.) */
-function setKeepKeyboard(on: boolean) {
-  keepKeyboard = on;
-}
 /** Let go of the keyboard (tests start each case from a clean slate). */
-export function releaseKeyboard() { setKeepKeyboard(false); }
+export function releaseKeyboard() { keepKeyboard = false; }
 /** Where focus may be pulled back from: nowhere, a pane, or a non-typing
  * element. Never from a dialog or another text field the app opened for you. */
 function reclaimable(el: Element | null): boolean {
@@ -161,7 +155,7 @@ const VERIFY_TEXT: Record<string, string> = {
 };
 const IDLE_ROW: JarvisRowState = { arm: null, status: {}, error: null, busy: false };
 
-/** A chip's colour, in the box and in Recent: sky for an @agent, emerald for a #worktree. */
+/** A chip's colour, in the box: sky for an @agent, emerald for a #worktree. */
 const chipTone = (c: Chip) => (sigilOf(c) === '#' ? 'bg-emerald-900/60 text-emerald-100' : 'bg-sky-900/70 text-sky-100');
 /** The popover's footer under a list. */
 const FOOTER_KEYS = [['↑↓', 'select'], ['↵', 'run'], ['@', 'mention'], ['esc', 'close']] as const;
@@ -226,7 +220,6 @@ export function CommandPalette({
   dialogOpen = false,
   agentKey,
   onAgentChip,
-  onPopover,
   popoverLift = 0,
 }: {
   repos: RepoConfig[];
@@ -266,14 +259,11 @@ export function CommandPalette({
   agentKey?: (key: CardKey, text: string) => boolean;
   /** The agent whose chip leads the box (Mission Control's selection), or null. */
   onAgentChip?: (agentId: string | null) => void;
-  /** The bar's popover opened or closed (Mission Control's stack yields while it is open). */
-  onPopover?: (open: boolean) => void;
   /** The bar only: how far above the bar its popover opens (Mission Control's stack height), so it never covers the strip. */
   popoverLift?: number;
 }) {
   // Focused = open: the popover shows and keys are ours. Blurred, the bar is inert.
   const [open, setOpen] = useState(false);
-  // Opened from the worktree chip: the empty box lists every worktree, not just the Focuses.
   // `@` mentions picked from the picker: shown as @label, submitted as @{agentId}.
   const [chips, setChips] = useState<Chip[]>([]);
   const [caret, setCaret] = useState(0);
@@ -398,24 +388,26 @@ export function CommandPalette({
     const isActive = (w: Worktree) => hasSession(w) || w.process?.status === 'running';
     const wts: (RankableWorktree & { result: Extract<Result, { kind: 'worktree' }> })[] = [];
     let index = 0;
-    for (const w of worktrees) {
-      const ticket = w.meta?.ticketId ?? '';
+    /** `ws`: the other workspace it lives in (switch there first). */
+    const addWorktree = (w: Worktree, ws?: Workspace) => {
       const title = w.meta?.title ?? '';
-      const repo = (w.repoId && repoName.get(w.repoId)) || '';
-      if (q && !matches(q, ticket, title, w.branch, repo)) continue;
+      const home = ws ? ws.name : (w.repoId && repoName.get(w.repoId)) || '';
+      if (q && !matches(q, w.meta?.ticketId, title, w.branch, home)) return;
       wts.push({
         path: w.path,
         active: isActive(w),
         index: index++,
         result: {
           kind: 'worktree',
-          id: w.path,
-          label: ticket || w.branch || w.path.split('/').pop() || w.path,
-          detail: [title, repo].filter(Boolean).join(' · '),
+          id: ws ? `${ws.id}:${w.path}` : w.path,
+          label: worktreeLabel(w),
+          detail: [title, ws ? `${home} · switch & open` : home].filter(Boolean).join(' · '),
           worktree: w,
+          wsId: ws?.id,
         },
       });
-    }
+    };
+    for (const w of worktrees) addWorktree(w);
     for (const w of remoteWorktrees) {
       const id = `remote:${w.runnerId}:${w.path}`;
       const repo = (w.localRepoId && repoName.get(w.localRepoId)) || w.remoteRepoName || '';
@@ -433,26 +425,7 @@ export function CommandPalette({
         },
       });
     }
-    for (const { ws, items } of remote) {
-      for (const w of items) {
-        const ticket = w.meta?.ticketId ?? '';
-        const title = w.meta?.title ?? '';
-        if (q && !matches(q, ticket, title, w.branch, ws.name)) continue;
-        wts.push({
-          path: w.path,
-          active: isActive(w),
-          index: index++,
-          result: {
-            kind: 'worktree',
-            id: `${ws.id}:${w.path}`,
-            label: ticket || w.branch || w.path.split('/').pop() || w.path,
-            detail: [title, `${ws.name} · switch & open`].filter(Boolean).join(' · '),
-            worktree: w,
-            wsId: ws.id,
-          },
-        });
-      }
-    }
+    for (const { ws, items } of remote) for (const w of items) addWorktree(w, ws);
     wts.sort((a, b) => compareByActivityThenRecency(a, b, lru));
     for (const { result } of wts) out.push(result);
 
@@ -475,10 +448,7 @@ export function CommandPalette({
     const plan = jarvis.parse({ text: toWire(query, chips), pasted }, ctx);
     // "Ask the focused agent" is not offered: unknown text goes to Haiku.
     const rows = [...(plan.steps.length > 0 ? [plan] : []), ...(plan.alternatives ?? [])].filter((p) => p.steps.length > 0 && p.source !== 'fallback');
-    // Readings the user keeps choosing float up; ties keep the parser's order.
-    const score = (p: Plan) => frecencyScore(jarvis.wsId, planKey(p));
-    const ranked = rows.map((p, i) => ({ p, i, f: score(p) })).sort((a, b) => b.f - a.f || a.i - b.i).map((x) => x.p);
-    return { rows: ranked, ctx };
+    return { rows, ctx };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, chips, pasted, reparse, jarvis?.wsId]);
 
@@ -522,7 +492,7 @@ export function CommandPalette({
     const q = text.toLowerCase();
     const navFirst = acts[0]!.type === 'submit' && results.some((r) => r.label.toLowerCase().startsWith(q));
     return navFirst ? [...nav, ...acts] : [...acts, ...nav];
-  }, [results, rows, modelPlans, modelView, edits, history, query, shownText, jarvis]);
+  }, [results, rows, modelPlans, modelView, edits, query, shownText, jarvis]);
 
   useEffect(() => {
     setSel(0);
@@ -546,7 +516,6 @@ export function CommandPalette({
     askTextRef.current = text;
     // `asked` carries each chip as @{agentId} (exact); the model gets names it knows.
     const asked = (choice ?? toWire(query, chips)).trim().replace(/^>\s*/, '');
-    const shown = text.trim().replace(/^>\s*/, '');
     const scope = `${jarvis!.wsId}\n${jarvis!.context().currentWorktree ?? ''}`;
     // Idle too long, or another worktree/workspace: "shell-1" would now mean a different tab.
     if (Date.now() - lastTurnAtRef.current > THREAD_IDLE_MS || scope !== threadScopeRef.current) threadRef.current.clear();
@@ -555,7 +524,6 @@ export function CommandPalette({
     const ac = new AbortController();
     askRef.current = ac;
     if (!disclosed) { try { localStorage.setItem(DISCLOSED_KEY, '1'); } catch { /* shown again next time */ } setDisclosed(true); }
-    if (!pasted) logFallthrough(shown);
     setModelState({ text, phase: 'thinking' });
     // The model names tabs from this snapshot; its answer must be read against
     // the same one (verifyPlan still checks the live layout at ⏎).
@@ -575,7 +543,7 @@ export function CommandPalette({
     // Whatever was armed belongs to the rows before this result.
     setRowState(null);
     lastTurnAtRef.current = Date.now();
-    if (res.kind === 'error') { setModelState({ text, phase: 'error', error: MODEL_ERROR[res.reason] ?? MODEL_ERROR.failed }); return; }
+    if (res.kind === 'error') { setModelState({ text, phase: 'error', error: MODEL_ERROR[res.reason] }); return; }
     threadRef.current.push('user', forModel);
     if (res.kind === 'answer') {
       threadRef.current.push('assistant', res.text);
@@ -602,7 +570,7 @@ export function CommandPalette({
   useEffect(() => {
     // Taken by itself (home → Dock, a remount): quiet, so no empty popover covers a Browser preview.
     if (keepKeyboard && !voiceRef.current.dialogOpen && reclaimable(document.activeElement)) { setQuiet(true); inputRef.current?.focus(); }
-    const press = (e: PointerEvent) => { if (!barElRef.current?.contains(e.target as Node)) setKeepKeyboard(false); };
+    const press = (e: PointerEvent) => { if (!barElRef.current?.contains(e.target as Node)) keepKeyboard = false; };
     // The keyboard comes back to this page (the shell took it off a preview):
     // into the box, if it is holding it.
     const back = () => {
@@ -628,20 +596,23 @@ export function CommandPalette({
     return () => { barRef.current = null; };
   }, [barRef]);
 
-  /** Done with this command: forget it, and give focus back — to the tab the
-   * run focused, else to whatever had it before the bar. The conversation
-   * survives a run ("no, below it" right after); Esc ends it. */
-  const dismiss = (endConversation = false) => {
-    setQuiet(false);
-    setKeepKeyboard(false);
-    askRef.current?.abort();
+  const clearBox = () => {
     askRef.current = null;
-    if (endConversation) { threadRef.current.clear(); lastChoicesRef.current = null; }
     setModelState(null);
     setQuery('');
     setChips([]);
     setPasted(false);
     setRecall(null);
+  };
+  /** Done with this command: forget it, and give focus back — to the tab the
+   * run focused, else to whatever had it before the bar. The conversation
+   * survives a run ("no, below it" right after); Esc ends it. */
+  const dismiss = (endConversation = false) => {
+    setQuiet(false);
+    keepKeyboard = false;
+    askRef.current?.abort();
+    clearBox();
+    if (endConversation) { threadRef.current.clear(); lastChoicesRef.current = null; }
     const before = focusedBeforeRef.current;
     const now = jarvis?.context().focused ?? null;
     const moved = now && !(before && before.worktreePath === now.worktreePath && before.mode === now.mode && before.sessionId === now.sessionId);
@@ -666,12 +637,7 @@ export function CommandPalette({
    * keep the keyboard (unless you already went elsewhere). */
   const settle = () => {
     setQuiet(true);
-    askRef.current = null;
-    setModelState(null);
-    setQuery('');
-    setChips([]);
-    setPasted(false);
-    setRecall(null);
+    clearBox();
   };
   useEffect(() => {
     listRef.current
@@ -734,8 +700,7 @@ export function CommandPalette({
     // The preview bound its targets to the layout it showed; anything moved since → re-preview.
     const verdict = verifyPlan(bindPlan(plan, bindCtx), jarvis.context());
     if (!verdict.ok) {
-      const at = 'step' in verdict ? verdict.step : 0;
-      patchRow(key, { arm: null, error: { index: at, reason: VERIFY_TEXT[verdict.reason] ?? verdict.reason } });
+      patchRow(key, { arm: null, error: { index: verdict.step, reason: VERIFY_TEXT[verdict.reason] ?? verdict.reason } });
       setReparse((n) => n + 1);
       return;
     }
@@ -766,7 +731,6 @@ export function CommandPalette({
       if (movedOn || result.undo.length > 0) jarvis.onRan({ ok: false, summary, undo: result.undo, undoable });
       return;
     }
-    recordUse(jarvis.wsId, planKey(plan));
     // A tab you just opened is where you are now: it becomes the focused tab,
     // so the next "this" (and the model's `focused`) names it.
     if (result.lastActedOn && plan.steps.some((st) => st.action === 'tab.open' || st.action === 'browser.open')) {
@@ -874,8 +838,7 @@ export function CommandPalette({
   };
 
   // ---------- talk to Strado (push-to-talk) ----------
-  // What was in the box before listening (Esc puts it back), and the final
-  // transcript waiting to be submitted once it is the box's text.
+  // What was in the box before listening (Esc puts it back).
   const beforeVoiceRef = useRef('');
   /** While listening, how much of the box is committed (normal colour); the rest is in flight (dimmed). */
   const [voiceSplit, setVoiceSplit] = useState(0);
@@ -967,7 +930,7 @@ export function CommandPalette({
     setVoiceSplit((before ?? query).length);
     if (before !== undefined) { setQuery(before); setCaret(before.length); }
     inputRef.current?.focus();
-    setKeepKeyboard(true);
+    keepKeyboard = true;
     v.start();
   };
   // Before paint, so the box never flashes at the wrong height.
@@ -1147,7 +1110,7 @@ export function CommandPalette({
     if (e.key === 'Escape' && listening) { e.preventDefault(); e.stopPropagation(); spaceHoldRef.current = null; v.cancel(); return; }
     if (spaceHoldKey(e)) return;
     // Tab, or an app shortcut (⌘1, ⌘], …): you are leaving the box.
-    if (e.key === 'Tab' || ((e.metaKey || e.ctrlKey) && !BOX_COMBOS.has(e.key))) setKeepKeyboard(false);
+    if (e.key === 'Tab' || ((e.metaKey || e.ctrlKey) && !BOX_COMBOS.has(e.key))) keepKeyboard = false;
     if (pickerKey(e)) return;
     // A leading @agent chip: the text goes to that agent (and only then).
     const lead = agentKey ? leadingAgent(query, chips) : null;
@@ -1225,9 +1188,6 @@ export function CommandPalette({
   // A leading @agent chip: the text is for that agent, not a command; its card is the UI.
   const popover = open && !(agentKey && leadAgentId) && ((!hero && !quiet) || query.trim() !== '' || modelState !== null);
   useRendererOverlay(popover);
-  const onPopoverRef = useRef(onPopover);
-  onPopoverRef.current = onPopover;
-  useEffect(() => { onPopoverRef.current?.(popover); }, [popover]);
   // On home the box is the page: it starts focused.
   useEffect(() => { if (hero) inputRef.current?.focus(); }, [hero]);
 
@@ -1468,7 +1428,7 @@ export function CommandPalette({
           onPointerDown={() => setQuiet(false)}
           onChange={(e) => {
             setQuiet(false);
-            setKeepKeyboard(true); // you are talking to Strado now
+            keepKeyboard = true; // you are talking to Strado now
             if (v.phase === 'error') v.dismissError();
             // A command is one line: a pasted newline becomes a space.
             const val = e.target.value.replace(/\r?\n/g, ' ');

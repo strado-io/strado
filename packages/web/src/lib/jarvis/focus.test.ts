@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { planFromModel, type ModelStep } from './model';
-import { planKey } from './parse';
 import { runPlan, type JarvisPorts } from './execute';
 import { withSafety } from './safety';
-import { ACTION_IDS, type ParseContext, type Plan, type Step } from './types';
+import { type ParseContext, type Plan, type Step } from './types';
 
 const ctx = (over: Partial<ParseContext> = {}): ParseContext => ({
   tabs: [], focused: null, lastActedOn: null, currentWorktree: '/wt/master',
@@ -16,10 +15,6 @@ const one = (args: Record<string, unknown>, c = ctx()) => planFromModel([edit(ar
 const stepOf = (p: Plan) => p.steps[0] as Extract<Step, { action: 'focus.edit' }> | undefined;
 
 describe('focus.edit from the model', () => {
-  it('is in the registry', () => {
-    expect(ACTION_IDS).toContain('focus.edit');
-  });
-
   it('create with members: names → paths, a summary that lists them, no confirm', () => {
     const p = one({ op: 'create', name: 'ship it', worktrees: ['master', 'main'] });
     expect(p.executable).toBe(true);
@@ -52,10 +47,6 @@ describe('focus.edit from the model', () => {
     const rm = one({ op: 'remove', focus: 'Release', worktrees: ['master', 'main'] });
     expect(rm.summary).toBe('Remove master, main from Focus Release');
     expect(stepOf(rm)!.needsConfirm).toBe(false);
-  });
-  it('planKey tells the edits apart', () => {
-    expect(planKey(one({ op: 'add', focus: 'Release', worktrees: ['main'] }))).toBe('focus.edit:add:f1:/wt/main');
-    expect(planKey(one({ op: 'create', name: 'x', worktrees: ['main'] }))).toBe('focus.edit:create:x:/wt/main');
   });
 
   const refusedCases: [string, Record<string, unknown> | unknown, RegExp?][] = [

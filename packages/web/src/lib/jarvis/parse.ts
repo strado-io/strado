@@ -1,11 +1,9 @@
-// Jarvis parser: typed text → Plan. The step builders are exported for
-// model.ts, which turns a model's suggestion into the same Steps. Pure (no I/O, no clock), so the palette
-// can re-run it on every keystroke and the tests can pin it as a table. P0
-// has no model: prefixes, a rule table, navigation names, and a fallback that
-// hands anything else to an agent as the human's message.
-import { withSafety } from './safety';
+// Jarvis parser: a `$ command` line → Plan, and the step builders and name
+// lookup model.ts shares to turn a model's answer into the same Steps. Pure
+// (no I/O, no clock), so the palette can re-run it on every keystroke.
+import { sameRef, withSafety } from './safety';
 import type {
-  ActionArgs, ActionId, AgentMode, Chip, ParseContext, ParseInput, Place, Plan, PlanSource, Risk, Split, Step, StepOf,
+  ActionArgs, ActionId, AgentMode, Chip, ParseContext, ParseInput, Place, Plan, PlanSource, Risk, Step, StepOf,
   TabInfo, TabMode, TabRef, Target, Where,
 } from './types';
 import { SETTINGS, type AppPage } from './types';
@@ -26,9 +24,9 @@ export function mk<A extends ActionId>(action: A, args: ActionArgs[A], target: T
 
 // ---------- tabs and names ----------
 
-const sameRef = (a: TabRef, b: TabRef) => a.worktreePath === b.worktreePath && a.mode === b.mode && a.sessionId === b.sessionId;
 const infoOf = (ctx: ParseContext, ref: TabRef): TabInfo | undefined => ctx.tabs.find((t) => sameRef(t, ref));
-const refOnly = (t: TabRef): TabRef =>
+/** A TabInfo as a bare ref, keeping the execution id that pins it. */
+export const refOnly = (t: TabRef): TabRef =>
   ({ worktreePath: t.worktreePath, mode: t.mode, sessionId: t.sessionId, ...(t.executionId ? { executionId: t.executionId } : {}) });
 const tabTarget = (ref: TabRef): Target => ({ kind: 'tab', ref: refOnly(ref) });
 /** Focus and "last acted on" come from the hub without an execution id; the
@@ -62,21 +60,14 @@ const MODE_WORD: Record<string, TabMode> = { claude: 'claude', codex: 'codex', o
 const AGENT_KIND: Record<string, TabMode | 'agent'> = { claude: 'claude', codex: 'codex', opencode: 'opencode', pi: 'pi', antigravity: 'antigravity', agy: 'antigravity', agent: 'agent' };
 
 const baseName = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
-const namesCache = new WeakMap<ParseContext['worktrees'], Map<string, string>>();
 
-/** Every worktree's unique context name: its plain name (ticket, branch or
- * directory) when no other worktree shares it, else "<repo>/<name>" for each
- * one that does (the parent directory when the repo is unknown). */
 /** Context names arrive unique from the app (jarvisContext): the plain name,
  * or "<repo>/<name>" where several worktrees share it. Taken as given. */
-export function worktreeNames(ctx: ParseContext): Map<string, string> {
-  const hit = namesCache.get(ctx.worktrees);
-  if (hit) return hit;
-  const out = new Map(ctx.worktrees.map((w) => [w.path, w.name || baseName(w.path)] as const));
-  namesCache.set(ctx.worktrees, out);
-  return out;
-}
-export const worktreeLabel = (ctx: ParseContext, path: string): string => worktreeNames(ctx).get(path) ?? baseName(path);
+const contextName = (w: ParseContext['worktrees'][number]): string => w.name || baseName(w.path);
+export const worktreeLabel = (ctx: ParseContext, path: string): string => {
+  const w = ctx.worktrees.find((x) => x.path === path);
+  return w ? contextName(w) : baseName(path);
+};
 
 export type WorktreeFound = { kind: 'ok'; path: string } | { kind: 'ambiguous'; paths: string[] } | { kind: 'none' };
 /** A worktree by name: its unique context name; else its plain name, branch,
@@ -85,8 +76,7 @@ export type WorktreeFound = { kind: 'ok'; path: string } | { kind: 'ambiguous'; 
 export function findWorktree(ctx: ParseContext, name: string): WorktreeFound {
   const n = name.trim().replace(/^#/, '').toLowerCase();
   if (!n) return { kind: 'none' };
-  const names = worktreeNames(ctx);
-  const exact = ctx.worktrees.find((w) => names.get(w.path)?.toLowerCase() === n);
+  const exact = ctx.worktrees.find((w) => contextName(w).toLowerCase() === n);
   if (exact) return { kind: 'ok', path: exact.path };
   const pick = (list: ParseContext['worktrees']): WorktreeFound | null =>
     list.length === 1 ? { kind: 'ok', path: list[0]!.path } : list.length > 1 ? { kind: 'ambiguous', paths: list.map((w) => w.path) } : null;
@@ -183,9 +173,8 @@ export function resolveAgent(name: string, ctx: ParseContext): AgentResolved {
     ?? { kind: 'none', message: `No agent "${raw}" in this worktree` };
 }
 
-/** A phrase naming a tab. `openedAt` = index of the latest step in this plan
- * that opens a tab, which is what "it" means mid-plan. */
-export function resolveTarget(phrase: string, ctx: ParseContext, openedAt: number | null): Resolved {
+/** A phrase naming a tab. */
+export function resolveTarget(phrase: string, ctx: ParseContext): Resolved {
   // A mention chip names the exact agent: its tab, or nothing.
   const chip = /^@?\{([^{}\s]+)\}$/.exec(phrase.trim());
   if (chip) {
@@ -194,16 +183,13 @@ export function resolveTarget(phrase: string, ctx: ParseContext, openedAt: numbe
   }
   phrase = phrase.trim().replace(/^@(?=\S)/, '');
   const p = phrase.trim().toLowerCase().replace(/^the\s+/, '').replace(/\s+tab$/, '');
-  if (p === 'it' || p === 'that') {
-    if (openedAt !== null) return { kind: 'ok', target: { kind: 'step', index: openedAt } };
-    if (ctx.lastActedOn && infoOf(ctx, ctx.lastActedOn)) return { kind: 'ok', target: tabTargetIn(ctx, ctx.lastActedOn) };
-  }
+  if ((p === 'it' || p === 'that') && ctx.lastActedOn && infoOf(ctx, ctx.lastActedOn)) return { kind: 'ok', target: tabTargetIn(ctx, ctx.lastActedOn) };
   if (p === 'it' || p === 'that' || p === 'this' || p === 'here') {
     return ctx.focused ? { kind: 'ok', target: tabTargetIn(ctx, ctx.focused) } : { kind: 'none', message: 'Nothing is focused' };
   }
   const sc = scoped(phrase, ctx);
   if (sc) {
-    const r = resolveTarget(sc.rest, sc.ctx, null);
+    const r = resolveTarget(sc.rest, sc.ctx);
     const inWt = (t: TabRef) => t.worktreePath === sc.path;
     if (r.kind === 'ok') return r.target.kind === 'tab' && inWt(r.target.ref) ? r : { kind: 'none', message: `No tab "${phrase.trim()}"` };
     if (r.kind === 'ambiguous') return { ...r, options: r.options.filter(inWt) };
@@ -242,27 +228,8 @@ export function resolveTarget(phrase: string, ctx: ParseContext, openedAt: numbe
 const placeLabel = (ctx: ParseContext, p: Place): string =>
   p.split === 'tab' ? 'as a tab' : `${p.split === 'right' ? 'right of' : 'below'} ${targetName(ctx, p.anchor)}`;
 
-export function placeChip(ctx: ParseContext, p: Place): Chip {
-  const order: Split[] = [p.split, ...(['right', 'down', 'tab'] as Split[]).filter((s) => s !== p.split)];
-  return {
-    arg: 'place',
-    label: placeLabel(ctx, p),
-    candidates: order.map((split) => {
-      const v: Place = { ...p, split, focus: split === 'tab' ? true : p.focus };
-      return { label: placeLabel(ctx, v), value: v };
-    }),
-  };
-}
-
-export function targetChip(ctx: ParseContext, target: Target, label: (name: string) => string, filter: (t: TabInfo) => boolean = () => true): Chip {
-  if (target.kind !== 'tab') return { arg: 'target', label: label(targetName(ctx, target)), candidates: [] };
-  const others = inWorktree(ctx, target.ref.worktreePath).filter((t) => filter(t) && !sameRef(t, target.ref));
-  return {
-    arg: 'target',
-    label: label(nameOf(ctx, target.ref)),
-    candidates: [target, ...others.map(tabTarget)].map((t) => ({ label: label(targetName(ctx, t)), value: t })),
-  };
-}
+export const placeChip = (ctx: ParseContext, p: Place): Chip => ({ label: placeLabel(ctx, p) });
+export const targetChip = (ctx: ParseContext, target: Target, label: (name: string) => string): Chip => ({ label: label(targetName(ctx, target)) });
 
 function summarize(ctx: ParseContext, s: Step): string {
   const name = targetName(ctx, s.target);
@@ -312,42 +279,6 @@ function summarize(ctx: ParseContext, s: Step): string {
   }
 }
 
-/** A phrasing-independent identity for an interpretation (frecency): action
- * ids plus the args that make it a different command, steps joined by '|'. */
-export function planKey(p: Plan): string {
-  const tab = (t: Target) => (t.kind === 'tab' ? `${t.ref.mode}:${t.ref.sessionId}` : t.kind === 'step' ? `step${t.index}` : '');
-  return p.steps.map((s): string => {
-    switch (s.action) {
-      case 'tab.open': return `tab.open:${s.args.mode}:${s.args.place?.split ?? ''}:${s.args.command ?? s.args.prompt ?? ''}`;
-      case 'tab.place': return `tab.place:${tab(s.target)}:${s.args.place.split}`;
-      case 'tab.focus': case 'tab.close': case 'tab.interrupt': return `${s.action}:${tab(s.target)}`;
-      case 'tab.rename': return `tab.rename:${tab(s.target)}:${s.args.name}`;
-      case 'shell.run': return `shell.run:${s.args.command}`;
-      case 'browser.open': return `browser.open:${s.args.url}`;
-      case 'agent.message': case 'agent.interrupt': case 'agent.steer': return `${s.action}:${s.args.agentId}`;
-      // Call ids are one-off; the caller is what repeats.
-      case 'call.answer': case 'call.dismiss': return `${s.action}:${s.args.agentId}`;
-      case 'nav.addRepo': return 'nav.addRepo';
-      case 'nav.newWorktree': return `nav.newWorktree:${s.args.repoPath ?? ''}`;
-      case 'nav.newFocus': return `nav.newFocus:${s.args.name ?? ''}:${s.args.worktreePaths.join(',')}`;
-      case 'settings.close': return s.action;
-      case 'nav.page': return `nav.page:${s.args.page}`;
-      case 'settings.open': return `settings.open:${s.args.section}`;
-      case 'settings.set': return `settings.set:${s.args.setting}:${s.args.value}`;
-      case 'agent.ask': return `agent.ask:${s.args.agentId}`;
-      case 'agent.recap': return `agent.recap:${s.args.agentIds === 'all' ? 'all' : s.args.agentIds.join(',')}`;
-      case 'ui.sidebar': return `ui.sidebar:${s.args.show === null ? 'toggle' : s.args.show ? 'show' : 'hide'}`;
-      case 'focus.edit': return `focus.edit:${s.args.op}:${s.args.focusId ?? s.args.name ?? ''}:${s.args.worktreePaths.join(',')}`;
-      case 'nav.worktree': return `nav.worktree:${s.args.path}`;
-      case 'nav.focus': return `nav.focus:${s.args.focusId}`;
-      case 'nav.workspace': return `nav.workspace:${s.args.wsId}`;
-      case 'nav.repo': return `nav.repo:${s.args.repoPath}`;
-      case 'server.start': return s.args.run ? `server.start:run:${s.args.run}` : `server.start:${s.args.script ?? s.args.command}`;
-      case 'server.stop': return s.args.run ? `server.stop:run:${s.args.run}` : s.action;
-    }
-  }).join('|');
-}
-
 export function agentName(ctx: ParseContext, agentId: string): string {
   const peer = ctx.peers.find((p) => p.agentId === agentId);
   return peer?.alias ?? agentId.split('@')[0]!;
@@ -356,7 +287,7 @@ export function agentName(ctx: ParseContext, agentId: string): string {
 export function plan(ctx: ParseContext, steps: Step[], source: PlanSource, executable: boolean, alternatives?: Plan[]): Plan {
   return {
     steps, source, executable: executable && steps.length > 0,
-    summary: steps.map((s) => `${summarize(ctx, s)}${s.note ? ` (${s.note})` : ''}`).join(', then '),
+    summary: steps.map((s) => summarize(ctx, s)).join(', then '),
     ...(alternatives && alternatives.length > 0 ? { alternatives } : {}),
   };
 }
@@ -369,17 +300,17 @@ export function openStep(ctx: ParseContext, mode: AgentMode | 'shell', worktreeP
   const args: ActionArgs['tab.open'] = { mode, worktreePath, place, ...(payload?.command ? { command: payload.command } : {}), ...(payload?.prompt ? { prompt: payload.prompt } : {}) };
   const ran = args.command !== undefined;
   const chips: Chip[] = [
-    { arg: 'mode', label: `Open ${mode}`, candidates: [mode, ...OPEN_MODES.filter((m) => m !== mode)].map((m) => ({ label: `Open ${m}`, value: m })) },
+    { label: `Open ${mode}` },
     ...(place ? [placeChip(ctx, place)] : []),
-    ...(args.command ? [{ arg: 'command', label: `run ${args.command}`, candidates: [] }] : []),
-    ...(args.prompt ? [{ arg: 'prompt', label: `"${args.prompt}"`, candidates: [] }] : []),
+    ...(args.command ? [{ label: `run ${args.command}` }] : []),
+    ...(args.prompt ? [{ label: `"${args.prompt}"` }] : []),
   ];
   return mk('tab.open', args, { kind: 'none' }, { risk: ran ? 'exec' : 'spawn', where: 'server', undoable: !ran }, chips, ctx);
 }
 
 export function runStep(ctx: ParseContext, command: string, target: Target): Step {
   return mk('shell.run', { command }, target, { risk: 'exec', where: 'server', undoable: false },
-    [{ arg: 'command', label: `run ${command}`, candidates: [] }, targetChip(ctx, target, (n) => `in ${n}`, (t) => t.mode === 'shell')], ctx);
+    [{ label: `run ${command}` }, targetChip(ctx, target, (n) => `in ${n}`)], ctx);
 }
 
 /** `$`/run semantics: in the focused shell, else a new shell right of the focus. */
@@ -392,11 +323,8 @@ export function shellCommand(ctx: ParseContext, command: string): Step | string 
 }
 
 export function messageStep(ctx: ParseContext, agentId: string, text: string): Step {
-  const others = ctx.peers.filter((p) => isAgentMode(p.mode) && p.agentId !== agentId);
-  return mk('agent.message', { agentId, text }, { kind: 'none' }, { risk: 'exec', where: 'server', undoable: false }, [
-    { arg: 'agentId', label: `Ask ${agentName(ctx, agentId)}`, candidates: [agentId, ...others.map((p) => p.agentId)].map((id) => ({ label: `Ask ${agentName(ctx, id)}`, value: id })) },
-    { arg: 'text', label: text, candidates: [] },
-  ], ctx);
+  return mk('agent.message', { agentId, text }, { kind: 'none' }, { risk: 'exec', where: 'server', undoable: false },
+    [{ label: `Ask ${agentName(ctx, agentId)}` }, { label: text }], ctx);
 }
 
 /** A run command's name for the row (the current worktree's are known by id); null = the default. */
@@ -409,16 +337,16 @@ export function runLabel(ctx: ParseContext, worktreePath: string, run: string | 
 /** Stop an agent's turn (the card's ⌃C, or the model's agent.interrupt). */
 export function interruptStep(ctx: ParseContext, agentId: string): Step {
   return mk('agent.interrupt', { agentId }, { kind: 'none' }, { risk: 'exec', where: 'server', undoable: false },
-    [{ arg: 'agentId', label: `Stop ${agentName(ctx, agentId)}`, candidates: [] }], ctx);
+    [{ label: `Stop ${agentName(ctx, agentId)}` }], ctx);
 }
 
 /** Stop its turn, then tell it `text` (the card's ⌘↵ Steer, or the model's agent.steer). */
 export function steerStep(ctx: ParseContext, agentId: string, text: string): Step {
   return mk('agent.steer', { agentId, text }, { kind: 'none' }, { risk: 'exec', where: 'server', undoable: false },
-    [{ arg: 'agentId', label: `Stop ${agentName(ctx, agentId)}`, candidates: [] }, { arg: 'text', label: text, candidates: [] }], ctx);
+    [{ label: `Stop ${agentName(ctx, agentId)}` }, { label: text }], ctx);
 }
 
-const tabMeta = (ctx: ParseContext, target: Target, action: 'close' | 'focus' | 'interrupt'): Meta => {
+const tabMeta = (target: Target, action: 'close' | 'focus' | 'interrupt'): Meta => {
   if (action === 'focus') return { risk: 'layout', where: 'hub', undoable: true };
   const browser = target.kind === 'tab' && target.ref.mode === 'browser';
   // Undo can reopen neither a closed Browser tab nor a killed session.
@@ -429,7 +357,7 @@ const tabMeta = (ctx: ParseContext, target: Target, action: 'close' | 'focus' | 
 export function tabStep(ctx: ParseContext, action: 'close' | 'focus' | 'interrupt', target: Target): Step {
   const verb = action === 'close' ? 'Close' : action === 'focus' ? 'Focus' : 'Interrupt';
   const id = `tab.${action}` as const;
-  return mk(id, {} as ActionArgs[typeof id], target, tabMeta(ctx, target, action), [targetChip(ctx, target, (n) => `${verb} ${n}`)], ctx);
+  return mk(id, {} as ActionArgs[typeof id], target, tabMeta(target, action), [targetChip(ctx, target, (n) => `${verb} ${n}`)], ctx);
 }
 
 /** Same rules as the server's normaliseUrl: a bare host (with or without a port) is https, localhost is http, only http(s). */
@@ -445,16 +373,14 @@ export function normaliseUrl(raw: string): string | null {
 
 // ---------- calls and the shell line ----------
 
-export const runScript = (ctx: ParseContext, script: string): string => `${ctx.packageManager ?? 'npm'} run ${script}`;
-
 export type Call = NonNullable<ParseContext['calls']>[number];
 
 /** Answer a call with `text`, or dismiss it (`text` null). */
 export const callStep = (ctx: ParseContext, c: Call, text: string | null): Step => text === null
   ? mk('call.dismiss', { callId: c.id, agentId: c.agentId }, { kind: 'none' }, { risk: 'exec', where: 'server', undoable: false },
-    [{ arg: 'callId', label: `Dismiss ${agentName(ctx, c.agentId)}'s call`, candidates: [] }], ctx)
+    [{ label: `Dismiss ${agentName(ctx, c.agentId)}'s call` }], ctx)
   : mk('call.answer', { callId: c.id, agentId: c.agentId, text }, { kind: 'none' }, { risk: 'exec', where: 'server', undoable: false },
-    [{ arg: 'callId', label: `Answer ${agentName(ctx, c.agentId)}`, candidates: [] }, { arg: 'text', label: text, candidates: [] }], ctx);
+    [{ label: `Answer ${agentName(ctx, c.agentId)}` }, { label: text }], ctx);
 
 function shellPlan(ctx: ParseContext, rest: string, executable: boolean): Plan {
   const command = rest.trim();

@@ -70,12 +70,10 @@ describe('destructiveCommand', () => {
 });
 
 describe('isDestructive', () => {
-  it('a destructive shell command, in shell.run, tab.open and server.start', () => {
+  it('a destructive shell command, in shell.run and tab.open', () => {
     expect(isDestructive(run('rm -rf dist'), ctx())).toMatch(/recursive delete/i);
     const open: Step = { ...base, action: 'tab.open', args: { mode: 'shell', worktreePath: W, place: null, command: 'git reset --hard' }, target: { kind: 'none' } };
     expect(isDestructive(open, ctx())).toMatch(/hard reset/i);
-    const start: Step = { ...base, action: 'server.start', args: { worktreePath: W, script: null, command: 'killall node' }, target: { kind: 'none' } };
-    expect(isDestructive(start, ctx())).not.toBeNull();
   });
 
   it('closing or interrupting a busy tab, but not an idle one', () => {

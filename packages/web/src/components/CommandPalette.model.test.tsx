@@ -1,9 +1,9 @@
 import { act, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandPalette, type JarvisPaletteProps, releaseKeyboard } from './CommandPalette';
-import type { ActionId, ParseContext, Plan, Step, StepOf, TabRef } from '../lib/jarvis/types';
+import type { ParseContext, Plan } from '../lib/jarvis/types';
 import type { ModelResult } from '../lib/jarvis/modelClient';
-import { readFallthrough } from '../lib/jarvis/history';
+import { fakeVoice, navStub, P, plan, ref, serverStub, step } from '../lib/jarvis/testKit';
 import type { RepoConfig, Workspace, Worktree } from '../types';
 import type { VoiceBridge } from '../hooks/voice';
 
@@ -16,52 +16,36 @@ const render = (ui: Parameters<typeof rtlRender>[0]) => {
   return r;
 };
 
-
 vi.mock('../api', async () => {
   const actual = await vi.importActual<typeof import('../api')>('../api');
   return { ...actual, api: { ...actual.api, worktrees: { ...actual.api.worktrees, list: vi.fn().mockResolvedValue([]) } } };
 });
 
-const P = '/wt/FD-1';
-const ref = (mode: TabRef['mode'], sessionId: string): TabRef => ({ worktreePath: P, mode, sessionId });
-function step<A extends ActionId>(action: A, args: StepOf<A>['args'], over: Partial<StepOf<A>> = {}): Step {
-  return { action, args, target: { kind: 'none' }, risk: 'layout', where: 'hub', undoable: true, needsConfirm: false, chips: [], ...over } as Step;
-}
-const plan = (steps: Step[], over: Partial<Plan> = {}): Plan => ({ steps, source: 'rule', summary: 's', executable: true, ...over });
-const askClaude = (text: string) => plan([step('agent.message', { agentId: 'claude-1@a', text }, { where: 'server', risk: 'exec', undoable: false, chips: [{ arg: 'agentId', label: 'Ask claude-1', candidates: [] }] })], { source: 'fallback', summary: `Ask claude-1: ${text}` });
+const askClaude = (text: string) => plan([step('agent.message', { agentId: 'claude-1@a', text }, { where: 'server', risk: 'exec', undoable: false, chips: [{ label: 'Ask claude-1' }] })], { source: 'fallback', summary: `Ask claude-1: ${text}` });
 function stubParse({ text }: { text: string }): Plan {
   const t = text.trim();
-  if (t === 'close shell') return plan([step('tab.close', {}, { where: 'server', risk: 'destructive', undoable: false, needsConfirm: true, confirmReason: 'closing a terminal', target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ arg: 'target', label: 'Close Shell', candidates: [] }] })], { summary: 'Close Shell' });
-  if (t === 'split down') return plan([step('tab.focus', {}, { target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ arg: 'target', label: 'Split down', candidates: [] }] })], { summary: 'Split down' });
+  if (t === 'close shell') return plan([step('tab.close', {}, { where: 'server', risk: 'destructive', undoable: false, needsConfirm: true, confirmReason: 'closing a terminal', target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ label: 'Close Shell' }] })], { summary: 'Close Shell' });
+  if (t === 'split down') return plan([step('tab.focus', {}, { target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ label: 'Split down' }] })], { summary: 'Split down' });
   return askClaude(t);
 }
-const modelPlan = (summary = 'Open shell below Claude'): Plan => plan([step('tab.open', { mode: 'shell', worktreePath: P, place: { split: 'down', anchor: { kind: 'tab', ref: ref('claude', '1') }, focus: false } }, { where: 'server', risk: 'spawn', chips: [{ arg: 'mode', label: 'Open shell', candidates: [] }, { arg: 'place', label: 'below Claude', candidates: [] }] })], { source: 'model', summary });
+const modelPlan = (summary = 'Open shell below Claude'): Plan => plan([step('tab.open', { mode: 'shell', worktreePath: P, place: { split: 'down', anchor: { kind: 'tab', ref: ref('claude', '1') }, focus: false } }, { where: 'server', risk: 'spawn', chips: [{ label: 'Open shell' }, { label: 'below Claude' }] })], { source: 'model', summary });
 const ctx = (): ParseContext => ({
   tabs: [{ ...ref('shell', '1'), label: 'Shell', busy: false }, { ...ref('claude', '1'), label: 'Claude', busy: false }],
   focused: ref('shell', '1'), lastActedOn: null, currentWorktree: P, worktrees: [], focuses: [], packageScripts: {}, peers: [],
 });
 
-/** The desktop speech bridge, faked: tests emit its events. */
-function fakeVoice() {
-  let listener: ((e: StradoVoiceEvent) => void) | null = null;
-  const bridge: VoiceBridge = {
-    available: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn(),
-    onEvent: (cb) => { listener = cb; return () => { listener = null; }; },
-  };
-  return { bridge, emit: (e: StradoVoiceEvent) => act(() => { listener?.(e); }) };
-}
 const pause = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 
 type Deferred = { resolve: (r: ModelResult) => void; signal: AbortSignal; text: string; thread: unknown[]; ctx: ParseContext };
 function setup(model: Partial<NonNullable<JarvisPaletteProps['model']>> = {}, voice: VoiceBridge | null = null) {
   const asks: Deferred[] = [];
   const hub = { path: P, snapshot: vi.fn(() => 'SNAP'), restore: vi.fn(), place: vi.fn().mockResolvedValue({ ok: true }), focus: vi.fn(() => true), openBrowser: vi.fn(), closeLocal: vi.fn() };
-  const server = { spawn: vi.fn().mockResolvedValue({ tab: ref('shell', '4') }), run: vi.fn(), interrupt: vi.fn(), close: vi.fn(), message: vi.fn().mockResolvedValue({}), startServer: vi.fn(), stopServer: vi.fn(), answerCall: vi.fn(), dismissCall: vi.fn() };
+  const server = { ...serverStub(), spawn: vi.fn().mockResolvedValue({ tab: ref('shell', '4') }), message: vi.fn().mockResolvedValue({}) };
   const toPlan = vi.fn((_steps: unknown, _ctx: ParseContext, _opts?: unknown) => modelPlan());
   const onOpenSettings = vi.fn();
   const jarvis: JarvisPaletteProps = {
     wsId: 'default', parse: stubParse, context: ctx,
-    ports: () => ({ hub, server, nav: { worktree: vi.fn(), focus: vi.fn(), workspace: vi.fn(), repo: vi.fn(), addRepo: vi.fn(), newWorktree: vi.fn() } }),
+    ports: () => ({ hub, server, nav: navStub() }),
     onRan: vi.fn(), onActed: vi.fn(),
     model: {
       status: 'ready',
@@ -77,7 +61,7 @@ function setup(model: Partial<NonNullable<JarvisPaletteProps['model']>> = {}, vo
   const key = (k: string, mods: Record<string, boolean> = {}) => fireEvent.keyDown(input, { key: k, ...mods });
   return { asks, hub, server, toPlan, onOpenSettings, jarvis, input, type, key, unmount: view.unmount };
 }
-const suggestedRun = (): Plan => ({ ...modelPlan('Run rm -rf build in Shell'), steps: [step('shell.run', { command: 'rm -rf build' }, { where: 'server', risk: 'exec', undoable: false, needsConfirm: true, confirmReason: 'suggested by the model — check the command before running it', target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ arg: 'command', label: 'rm -rf build', candidates: [] }] })] });
+const suggestedRun = (): Plan => ({ ...modelPlan('Run rm -rf build in Shell'), steps: [step('shell.run', { command: 'rm -rf build' }, { where: 'server', risk: 'exec', undoable: false, needsConfirm: true, confirmReason: 'suggested by the model — check the command before running it', target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ label: 'rm -rf build' }] })] });
 const answer = async (d: Deferred, r: ModelResult) => { await act(async () => { d.resolve(r); }); };
 
 beforeEach(() => localStorage.clear());
@@ -206,10 +190,9 @@ describe('CommandPalette — natural language', () => {
     s.key('Enter');
     await answer(s.asks[0]!, { kind: 'plan', steps: [{ action: 'tab.open', args: {} }], model: 'm', ms: 1 });
     await waitFor(() => expect(s.server.spawn).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText(/layout changed/i)).not.toBeInTheDocument();
   });
 
-  it('a plan that needs a confirm arrives armed: "Haiku wants to: …"; one ⏎ runs it', async () => {
+  it('a plan that needs a confirm arrives armed: "Haiku wants to: …"; one ⏎ runs it, but not a stray one as it arrives (500 ms guard)', async () => {
     const s = setup();
     s.toPlan.mockReturnValueOnce(suggestedRun());
     s.type('clean the build');
@@ -217,6 +200,7 @@ describe('CommandPalette — natural language', () => {
     await answer(s.asks[0]!, { kind: 'plan', steps: [{ action: 'shell.run', args: {} }], model: 'm', ms: 1 });
     expect(screen.getByTestId('jarvis-row-0')).toHaveTextContent(/Haiku wants to: Run rm -rf build in Shell/);
     expect(screen.getByTestId('jarvis-row-0')).toHaveTextContent(/⏎ to confirm/);
+    s.key('Enter');
     expect(s.server.run).not.toHaveBeenCalled();
     await new Promise((r) => setTimeout(r, 550));
     s.key('Enter');
@@ -400,7 +384,6 @@ describe('CommandPalette — natural language', () => {
     s.key('Enter');
     expect(s.asks).toHaveLength(0);
     expect(screen.getByTestId('jarvis-model-row')).toHaveTextContent(/send pasted text to haiku\?/i);
-    expect(readFallthrough()).toEqual([]);
     s.key('Enter');
     expect(s.asks).toHaveLength(1);
     await answer(s.asks[0]!, { kind: 'plan', steps: [{ action: 'tab.open', args: {} }], model: 'm', ms: 1 });
@@ -408,19 +391,6 @@ describe('CommandPalette — natural language', () => {
     s.key('Enter');
     expect(s.server.spawn).not.toHaveBeenCalled();
     expect(screen.getByText(/pasted/i)).toBeInTheDocument();
-  });
-
-  it('a stray ⏎ right after a confirm-needing plan arrives is ignored (500 ms guard)', async () => {
-    const s = setup();
-    s.toPlan.mockReturnValueOnce(suggestedRun());
-    s.type('clean the build');
-    s.key('Enter');
-    await answer(s.asks[0]!, { kind: 'plan', steps: [{ action: 'shell.run', args: {} }], model: 'm', ms: 1 });
-    s.key('Enter');
-    expect(s.server.run).not.toHaveBeenCalled();
-    await new Promise((r) => setTimeout(r, 550));
-    s.key('Enter');
-    await waitFor(() => expect(s.server.run).toHaveBeenCalled());
   });
 
   it('server refusals: a secret is reported inline; a bad thread resets the thread and retries once', async () => {

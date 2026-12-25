@@ -46,7 +46,6 @@ export function JarvisRow({ plan, index, selected, state, onPick, onHover, onSet
       role="option"
       aria-selected={selected}
       data-testid={`jarvis-row-${index}`}
-      data-idx-jarvis={index}
       onClick={onPick}
       onMouseEnter={onHover}
       className={`cursor-default rounded-md px-2.5 py-1.5 text-sm ${selected ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-300'}`}

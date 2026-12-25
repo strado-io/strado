@@ -5,22 +5,8 @@
 
 import type { AgentMode } from '../../hooks/agentTabStatus';
 
-/** Action ids of the server's registry (server/src/services/actions.ts). A
- * server contract test reads this union from source, so keep it a literal union. */
-export type ActionId =
-  | 'nav.worktree' | 'nav.focus' | 'nav.workspace' | 'nav.repo'
-  | 'tab.open' | 'tab.place' | 'tab.focus' | 'tab.close' | 'tab.interrupt'
-  | 'shell.run' | 'browser.open' | 'agent.message'
-  | 'server.start' | 'server.stop'
-  | 'call.answer' | 'call.dismiss'
-  | 'nav.newFocus' | 'settings.close'
-  | 'nav.addRepo' | 'nav.newWorktree'
-  | 'nav.page' | 'settings.open' | 'settings.set'
-  | 'focus.edit' | 'ui.sidebar'
-  | 'agent.ask' | 'agent.recap' | 'tab.rename'
-  | 'agent.interrupt' | 'agent.steer';
-
-/** The same ids at runtime, in registry order. */
+/** Action ids of the server's registry (server/src/services/actions.ts), in its
+ * order. A server contract test reads this array from source: keep it a literal. */
 export const ACTION_IDS = [
   'nav.worktree', 'nav.focus', 'nav.workspace', 'nav.repo',
   'tab.open', 'tab.place', 'tab.focus', 'tab.close', 'tab.interrupt',
@@ -32,7 +18,8 @@ export const ACTION_IDS = [
   'focus.edit', 'ui.sidebar',
   'agent.ask', 'agent.recap', 'tab.rename',
   'agent.interrupt', 'agent.steer',
-] as const satisfies readonly ActionId[];
+] as const;
+export type ActionId = (typeof ACTION_IDS)[number];
 
 /** Pages of the app the box can open (nav.page). */
 export const APP_PAGES = ['home', 'reviews', 'usage'] as const;
@@ -95,10 +82,9 @@ export type ActionArgs = {
   'browser.open': { url: string; worktreePath: string; place: Place | null };
   /** Sent as the human through intercom. */
   'agent.message': { agentId: string; text: string };
-  /** A package.json script (or a literal command) as the worktree's dev server. */
-  /** `run`: one of the repo's run commands (its id, or for another worktree the
+  /** The worktree's dev server, or another of its run commands. `run`: one of the repo's run commands (its id, or for another worktree the
    * name as said, which the server resolves); null/absent = the default. */
-  'server.start': { worktreePath: string; script: string | null; command: string; run?: string | null };
+  'server.start': { worktreePath: string; run?: string | null };
   'server.stop': { worktreePath: string; run?: string | null };
   /** Resolve an open call (an escalation to the human) with `text` as the answer. */
   'call.answer': { callId: string; agentId: string; text: string };
@@ -140,16 +126,8 @@ export type Risk = 'read' | 'layout' | 'spawn' | 'exec' | 'destructive';
 /** Where a step runs: the hub applies layout synchronously; the server owns resources. */
 export type Where = 'hub' | 'server';
 
-/** One editable piece of the interpretation row. `arg` is a dot path into the
- * step's args ('command', 'place' — whose candidates are whole Place values —
- * or a deeper 'place.split'), or 'target' for the step's target. Picking a
- * candidate sets that path to its `value`. */
-export type Chip = {
-  arg: string;
-  label: string;
-  /** ↑/↓ cycles these; the first is the current value. Empty = free text (the label is the value). */
-  candidates: { label: string; value: unknown }[];
-};
+/** One piece of a step's interpretation, as the row shows it. */
+export type Chip = { label: string };
 
 export type StepOf<A extends ActionId> = {
   action: A;
@@ -170,8 +148,6 @@ export type StepOf<A extends ActionId> = {
    * confirms any close/interrupt/server stop and any step on a tab the user is
    * typing in; re-checks keep it. */
   fromModel?: boolean;
-  /** Said after the summary, in parentheses (e.g. how "left of" was done). */
-  note?: string;
   chips: Chip[];
 };
 export type Step = { [A in ActionId]: StepOf<A> }[ActionId];
