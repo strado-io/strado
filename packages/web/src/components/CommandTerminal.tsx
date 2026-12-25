@@ -32,22 +32,17 @@ export function transcriptFilter(): (data: string) => string {
 /** A line for the transcript: xterm wants CRLF. */
 const asLine = (text: string) => `${text.replace(/\r?\n/g, '\r\n')}\r\n`;
 
-export function CommandTerminal({ lines, attach, onExit, className = '' }: {
+export function CommandTerminal({ lines, attach }: {
   /** Append-only: lines already written are never rewritten. */
   lines: string[];
   /** The pty to show and type into now (a ws path on this server, e.g.
    *  /ws/ssh-setup-terminal?key=…); a new `seq` is a fresh attach. */
   attach: { url: string; seq: number } | null;
-  /** When the attached pty ends (null when the server could not say). */
-  onExit?: (code: number | null) => void;
-  className?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const written = useRef(0);
   const sendRef = useRef<(msg: object) => void>(() => {});
-  const exitRef = useRef(onExit);
-  exitRef.current = onExit;
 
   useEffect(() => {
     const el = box.current;
@@ -90,24 +85,22 @@ export function CommandTerminal({ lines, attach, onExit, className = '' }: {
     const send = (msg: object) => { if (!ended && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
     sendRef.current = send;
     const input = term.onData((data) => send({ type: 'data', data }));
-    const end = (code: number | null) => {
+    const end = () => {
       if (ended) return;
       ended = true;
       input.dispose(); // detach the keyboard; the text stays
-      exitRef.current?.(code);
     };
     ws.onmessage = (e) => {
       let f: Frame;
       try { f = JSON.parse(String(e.data)) as Frame; } catch { return; }
       if (f.type === 'data') term.write(keepTranscript(f.data));
-      else if (f.type === 'exit') end(f.code);
+      else if (f.type === 'exit') end();
       else if (f.type === 'error') term.write(`\r\n\x1b[2m${f.message}\x1b[0m\r\n`);
     };
-    // A socket that drops without an exit frame is an unknown ending, not a success.
-    ws.onclose = () => end(null);
+    ws.onclose = end;
     term.focus();
     return () => {
-      ended = true; // a newer attach or unmount is not an exit the caller acts on
+      ended = true;
       input.dispose();
       sendRef.current = () => {};
       ws.onclose = null;
@@ -115,5 +108,5 @@ export function CommandTerminal({ lines, attach, onExit, className = '' }: {
     };
   }, [url, seq]);
 
-  return <div ref={box} data-testid="command-terminal" className={`h-full w-full ${className}`} />;
+  return <div ref={box} data-testid="command-terminal" className="h-full w-full" />;
 }

@@ -60,18 +60,16 @@ describe('CommandTerminal (one transcript for a whole run)', () => {
   });
 
   it('a pty attaches to the same xterm: its output appends, keys go to it, and its exit detaches input but keeps the text', () => {
-    const onExit = vi.fn();
-    const { rerender } = render(<CommandTerminal lines={['▸ Connect']} attach={{ url: '/ws/t?key=k', seq: 1 }} onExit={onExit} />);
+    const { rerender } = render(<CommandTerminal lines={['▸ Connect']} attach={{ url: '/ws/t?key=k', seq: 1 }} />);
     const ws = FakeWs.all[0]!;
     expect(ws.url).toMatch(/\/ws\/t\?key=k&cols=80&rows=24$/);
     ws.frame({ type: 'data', data: 'password: ' });
     term().type('hunter2\r');
     expect(typed(ws)).toEqual(['hunter2\r']);
     ws.frame({ type: 'exit', code: 0 });
-    expect(onExit).toHaveBeenCalledWith(0);
     term().type('ignored');
     expect(typed(ws)).toEqual(['hunter2\r']);
-    rerender(<CommandTerminal lines={['▸ Connect', '▸ Check machine']} attach={{ url: '/ws/t?key=k', seq: 1 }} onExit={onExit} />);
+    rerender(<CommandTerminal lines={['▸ Connect', '▸ Check machine']} attach={{ url: '/ws/t?key=k', seq: 1 }} />);
     expect(term().out).toEqual(['▸ Connect\r\n', 'password: ', '▸ Check machine\r\n']);
     expect(term().disposed).toBe(false);
   });
