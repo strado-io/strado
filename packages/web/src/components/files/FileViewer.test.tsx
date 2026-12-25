@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FileBlame, FileContent, FileMarks } from '../../types';
 
-type Opts = { doc: string; path: string; language: string | null; onSelection: (s: { from: number; to: number; text: string } | null) => void; onChange?: (text: string) => void };
+type Opts = { doc: string; path: string; language: string | null; onSelection: (s: { from: number; to: number; text: string } | null) => void; onCursor?: (at: { line: number; col: number }) => void; onChange?: (text: string) => void };
 const cm = vi.hoisted(() => ({
   opts: null as Opts | null,
   view: { goToLine: vi.fn(), focus: vi.fn(), step: vi.fn(), setMarks: vi.fn(), setBlame: vi.fn(), setHighlight: vi.fn(), setText: vi.fn(), destroy: vi.fn() },
@@ -43,7 +43,7 @@ describe('FileViewer', () => {
     expect(props.read).toHaveBeenCalledWith('src/app.ts');
     expect(props.marks).toHaveBeenCalledWith('src/app.ts');
     expect(cm.opts).toMatchObject({ doc: TEXT.text, path: 'src/app.ts', language: 'typescript' });
-    expect(cm.view.setMarks).toHaveBeenLastCalledWith(MARKS);
+    expect(cm.view.setMarks).toHaveBeenLastCalledWith(MARKS, TEXT.text);
     expect(screen.getByTestId('file-viewer')).toHaveAccessibleName('src/app.ts');
   });
 
@@ -115,6 +115,31 @@ describe('FileViewer', () => {
     rerender(<FileViewer {...props} read={read} line={12} nonce={2} reloadKey={1} />);
     await flush();
     expect(cm.view.goToLine).toHaveBeenLastCalledWith(12, undefined);
+  });
+
+  it('a reload goes back to where a plain click left the cursor, too', async () => {
+    let text = TEXT.text!;
+    const read = vi.fn(async () => ({ ...TEXT, text }));
+    const { props, rerender } = show({ read, line: 12, nonce: 1 });
+    await flush();
+    act(() => { cm.opts!.onCursor!({ line: 300, col: 2 }); cm.opts!.onSelection(null); });
+    text = 'edited\n';
+    rerender(<FileViewer {...props} read={read} line={12} nonce={1} reloadKey={1} />);
+    await flush();
+    expect(cm.view.goToLine).toHaveBeenLastCalledWith(300);
+  });
+
+  it('a second jump while the editor is still loading is the one it goes to', async () => {
+    let ready!: () => void;
+    vi.mocked((await import('./codeView')).createCodeView).mockImplementationOnce(() => new Promise((r) => { ready = () => r(cm.view as never); }));
+    const { props, rerender } = show({ line: 10, nonce: 1 });
+    await flush();
+    rerender(<FileViewer {...props} line={50} nonce={2} />);
+    await flush();
+    ready();
+    await flush();
+    expect(cm.view.goToLine).toHaveBeenCalledTimes(1);
+    expect(cm.view.goToLine).toHaveBeenLastCalledWith(50, undefined);
   });
 
   it('a binary file and a too-large one get a note, never the editor', async () => {
@@ -221,6 +246,14 @@ describe('FileViewer', () => {
       act(() => cm.opts!.onChange!('const a = 10;\n'));
       expect(isDirty(getBuffer('/wt', 'src/app.ts'))).toBe(true);
       expect(getBuffer('/wt', 'src/app.ts')).toMatchObject({ text: 'const a = 10;\n', version: 'v1' });
+    });
+
+    it('typing leaves the change marks to the editor, which moves them with their lines', async () => {
+      show({ write: written() }, V1);
+      await flush();
+      cm.view.setMarks.mockClear();
+      act(() => cm.opts!.onChange!('new line\nconst a = 1;\n'));
+      expect(cm.view.setMarks).not.toHaveBeenCalled();
     });
 
     it('a clean file that changed on disk reloads quietly, in the same editor', async () => {

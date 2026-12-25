@@ -879,6 +879,27 @@ describe('FilesTab', () => {
       expect(screen.queryByRole('textbox', { name: 'New file name' })).toBeNull();
     });
 
+    it('from an open search with the explorer hidden: the explorer shows, and the box keeps the keyboard', async () => {
+      const frames: FrameRequestCallback[] = [];
+      const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+      try {
+        render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
+        await flush();
+        const code = document.createElement('div');
+        code.className = 'cm-content';
+        code.tabIndex = 0;
+        screen.getByTestId('files-pane-0').append(code);
+        fireEvent.click(screen.getByRole('button', { name: 'Hide explorer' }));
+        fireEvent.keyDown(screen.getByTestId('files-tab'), { key: 'F', metaKey: true, shiftKey: true });
+        frames.length = 0;
+        fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+        await flush();
+        act(() => { for (const f of frames.splice(0)) f(0); });
+        expect(screen.getByRole('textbox', { name: 'New file name' })).toHaveFocus();
+        expect(screen.getByRole('complementary', { name: 'Explorer' })).not.toHaveClass('hidden');
+      } finally { raf.mockRestore(); }
+    });
+
     it('goes in the open file\'s folder', async () => {
       files.tree.mockImplementation(async (_ws: string, _wt: string, dir: string) => ({ dir, truncated: false,
         entries: dir === '' ? [{ name: 'src', path: 'src', kind: 'dir' }] : dir === 'src' ? [{ name: 'a.ts', path: 'src/a.ts', kind: 'file' }] : [] }));

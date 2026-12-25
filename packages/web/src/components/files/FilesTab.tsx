@@ -260,7 +260,10 @@ export function FilesTab({ wsId, worktreePath, remote, openPath, searchRequest =
   // made, then opened in a kept tab, ready to type in.
   const [newFile, setNewFile] = useState<{ dir: string; nonce: number } | null>(null);
   const startNewFile = () => {
-    if (searching) closeSearch(); // the name box lives in the tree
+    // The name box lives in the tree, and takes the keyboard: not closeSearch(),
+    // which hides an explorer shown for the search and focuses the code.
+    if (searching) { setSearching(false); setSearchMarks(null); }
+    if (explorerHidden) toggleExplorer();
     setNewFile({ dir: selected?.includes('/') ? selected.slice(0, selected.lastIndexOf('/')) : '', nonce: ++seq.current });
   };
   const create = useCallback(async (p: string) => {

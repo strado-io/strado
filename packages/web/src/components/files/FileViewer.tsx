@@ -72,6 +72,18 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
   // that rebuilds the editor goes back to where the person was, not to it.
   const appliedAsk = useRef<string | null>(null);
   const askKey = line ? `${path}\0${line}\0${col ?? 1}\0${nonce ?? ''}` : null;
+  // Read when the editor is ready: a newer ask can arrive while it loads.
+  const askRef = useRef({ key: askKey, line, col });
+  askRef.current = { key: askKey, line, col };
+  const applyAsk = (v: CodeView): boolean => {
+    const a = askRef.current;
+    if (!a.key || appliedAsk.current === a.key) return false;
+    appliedAsk.current = a.key;
+    v.goToLine(a.line!, a.col);
+    cursorLine.current = a.line!;
+    focusIfLost(v);
+    return true;
+  };
   const [outlineOpen, setOutlineOpen] = useState(false);
   // The editor is built once per text; it reaches these through refs.
   const navRef = useRef(onNavigate);
@@ -141,11 +153,11 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
   }, [path, read, readMarks, nonce, reloadKey]);
 
   const text = file && !file.binary && !file.tooLarge ? (editable ? buf?.text ?? file.text ?? '' : file.text ?? '') : null;
-  // The text a blame describes: what's on disk — the buffer's base when editing,
+  // The text the blame and marks describe: what's on disk — the buffer's base when editing,
   // except in a conflict, where the base is the old disk text and the last read is the new.
   const fileRef = useRef(file);
   fileRef.current = file;
-  const blameBase = () => {
+  const diskText = () => {
     const b = editable ? getBuffer(worktreePath, path) : undefined;
     return (b && !b.conflict ? b.base : undefined) ?? fileRef.current?.text ?? undefined;
   };
@@ -166,12 +178,14 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
         path: file.path,
         language: file.language,
         marks: marksRef.current,
-        blame: blameRef.current,
         onSelection: (s) => {
           if (s) cursorLine.current = s.from;
           setSelection(s);
         },
-        onCursor: (at: { line: number; col: number }) => cursorRef.current?.({ path: file.path, ...at }),
+        onCursor: (at: { line: number; col: number }) => {
+          cursorLine.current = at.line;
+          cursorRef.current?.({ path: file.path, ...at });
+        },
         ...(editable ? { onChange: (t: string) => editBuffer(worktreePath, file.path, t) } : {}),
         ...(navRef.current ? { onNavigate: (kind: NavKind, at: { line: number; col: number }) => navRef.current?.(kind, { path: file.path, ...at }) } : {}),
         ...(hoverRef.current ? {
@@ -182,20 +196,13 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
         if (!live) { v.destroy(); return; }
         view = v;
         viewRef.current = v;
-        v.setMarks(marksRef.current);
-        v.setBlame(blameRef.current, blameBase());
+        v.setMarks(marksRef.current, diskText());
+        v.setBlame(blameRef.current, diskText());
         v.setHighlight(highlightRef.current);
         // Edited (or reloaded) while CodeMirror was loading.
         const now = editable ? getBuffer(worktreePath, file.path) : undefined;
         if (now) v.setText(now.text);
-        if (askKey && appliedAsk.current !== askKey) {
-          appliedAsk.current = askKey;
-          v.goToLine(line!, col);
-          cursorLine.current = line!;
-          focusIfLost(v);
-        } else if (cursorLine.current > 1) {
-          v.goToLine(cursorLine.current);
-        }
+        if (!applyAsk(v) && cursorLine.current > 1) v.goToLine(cursorLine.current);
       })
       .catch(() => { if (live) setEditorFailed(true); });
     return () => {
@@ -219,15 +226,12 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
     readBlameRef.current?.(path).then((b) => { if (live && seq === blameSeq.current) setBlame(b); }).catch(() => { /* keeps the old blame */ });
     return () => { live = false; };
   }, [buf?.saved]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { viewRef.current?.setMarks(marks); }, [marks, text]);
-  useEffect(() => { viewRef.current?.setBlame(blame, blameBase()); }, [blame]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Not on every edit: the editor carries them along as you type.
+  useEffect(() => { viewRef.current?.setMarks(marks, diskText()); }, [marks, file]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { viewRef.current?.setBlame(blame, diskText()); }, [blame]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { viewRef.current?.setHighlight(highlight); }, [highlight]);
   useEffect(() => {
-    if (!askKey || !viewRef.current || appliedAsk.current === askKey) return;
-    appliedAsk.current = askKey;
-    viewRef.current.goToLine(line!, col);
-    cursorLine.current = line!;
-    focusIfLost(viewRef.current);
+    if (viewRef.current) applyAsk(viewRef.current);
   }, [askKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const starts = changeStarts(marks);
@@ -316,7 +320,7 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
         <div className="flex min-h-0 flex-1">
           <div ref={host} className="min-h-0 min-w-0 flex-1 overflow-hidden" data-testid="code-host" />
           {outlineOpen && outline && (
-            <OutlinePanel path={path} diskText={blameBase()} load={outline} onClose={() => { setOutlineOpen(false); viewRef.current?.focus(); }}
+            <OutlinePanel path={path} diskText={diskText()} load={outline} onClose={() => { setOutlineOpen(false); viewRef.current?.focus(); }}
               onPick={(s) => { viewRef.current?.goToLine(s.line, s.col); cursorLine.current = s.line; onCursor?.({ path, line: s.line, col: s.col }); }} />
           )}
         </div>

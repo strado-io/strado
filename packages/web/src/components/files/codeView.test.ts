@@ -155,13 +155,13 @@ describe('codeView (real CodeMirror)', () => {
     const t = Math.floor(Date.now() / 1000) - 3600;
     const view = await createCodeView(parent, {
       doc: 'a\nb\nc\nd\ne', path: 'x.txt', language: null, marks: null, onSelection: () => {},
-      blame: {
-        path: 'x.txt',
-        lines: [h1, h1, h2, null, h2],
-        commits: {
-          [h1]: { hash: h1, author: 'Ann', authorMail: 'ann@x', time: t, summary: 'first', message: 'first', you: false },
-          [h2]: { hash: h2, author: 'Bob', authorMail: 'bob@x', time: t, summary: 'second', message: 'second\n\nthe long story', you: false },
-        },
+    });
+    view.setBlame({
+      path: 'x.txt',
+      lines: [h1, h1, h2, null, h2],
+      commits: {
+        [h1]: { hash: h1, author: 'Ann', authorMail: 'ann@x', time: t, summary: 'first', message: 'first', you: false },
+        [h2]: { hash: h2, author: 'Bob', authorMail: 'bob@x', time: t, summary: 'second', message: 'second\n\nthe long story', you: false },
       },
     });
     const notes = () => [...parent.querySelectorAll('.cm-blame')];
@@ -187,6 +187,23 @@ describe('codeView (real CodeMirror)', () => {
     view.setBlame({ path: 'x.txt', lines: [], commits: {} });
     view.goToLine(1);
     expect(notes()).toHaveLength(0);
+    view.destroy();
+  });
+  it('change marks move with the lines they are on as you type, and marks of the saved text land on an edited buffer', async () => {
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const saved = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join('\n');
+    const marks = { path: 'x.txt', added: [[2, 3]] as [number, number][], modified: [[6, 6]] as [number, number][], deletedAfter: [9] };
+    const view = await createCodeView(parent, { doc: saved, path: 'x.txt', language: null, marks, onSelection: vi.fn(), onChange: vi.fn() });
+    const cm = EditorView.findFromDOM(parent.querySelector('.cm-editor') as HTMLElement)!;
+    const steps = () => { view.goToLine(1); return [view.step(1), view.step(1), view.step(1)]; };
+    cm.dispatch({ changes: { from: 0, insert: 'new\nnew\n' } });
+    expect(steps()).toEqual([4, 8, 12]);
+    view.setMarks(marks, saved);
+    expect(steps()).toEqual([4, 8, 12]);
+    // The added lines deleted whole: their mark goes with them.
+    cm.dispatch({ changes: { from: cm.state.doc.line(4).from, to: cm.state.doc.line(6).from } });
+    expect(steps()).toEqual([6, 10, 6]);
     view.destroy();
   });
   it('blame for the saved text lands on the right lines of a buffer with unsaved edits', async () => {

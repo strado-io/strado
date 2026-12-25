@@ -56,12 +56,15 @@ export function FileTree({ load, changedOnly, selected, reveal, reloadKey = 0, o
   const items = useRef(new Map<string, HTMLDivElement>());
   const requested = useRef(new Set<string>());
 
+  const lastLoad = useRef(load);
   /** List a folder again, keeping its old rows up until the new ones land. */
   const relist = useCallback((dir: string) => {
     requested.current.add(dir);
     Promise.resolve().then(() => load(dir))
-      .then((page) => setFolders((m) => new Map(m).set(dir, { entries: page.entries, truncated: page.truncated })))
+      // An answer from the loader before this one (Ignored just toggled) is dropped.
+      .then((page) => { if (lastLoad.current === load) setFolders((m) => new Map(m).set(dir, { entries: page.entries, truncated: page.truncated })); })
       .catch((err: unknown) => {
+        if (lastLoad.current !== load) return;
         requested.current.delete(dir);
         setFolders((m) => new Map(m).set(dir, { error: filesError(err, 'folder') }));
       });
@@ -69,19 +72,12 @@ export function FileTree({ load, changedOnly, selected, reveal, reloadKey = 0, o
 
   const fetchFolder = useCallback((dir: string) => {
     if (requested.current.has(dir)) return;
-    requested.current.add(dir);
     setFolders((m) => new Map(m).set(dir, 'loading'));
-    Promise.resolve().then(() => load(dir))
-      .then((page) => setFolders((m) => new Map(m).set(dir, { entries: page.entries, truncated: page.truncated })))
-      .catch((err: unknown) => {
-        requested.current.delete(dir);
-        setFolders((m) => new Map(m).set(dir, { error: filesError(err, 'folder') }));
-      });
-  }, [load]);
+    relist(dir);
+  }, [relist]);
 
   // A new loader (ignored files toggled, another worktree) or a Refresh starts
   // over, keeping what is open. A Refresh keeps the old rows up until the new ones land.
-  const lastLoad = useRef(load);
   useEffect(() => {
     requested.current = new Set();
     if (lastLoad.current !== load) { lastLoad.current = load; setFolders(new Map()); return; }
@@ -89,24 +85,21 @@ export function FileTree({ load, changedOnly, selected, reveal, reloadKey = 0, o
   }, [load, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { for (const dir of expanded) if (!folders.has(dir)) fetchFolder(dir); }, [expanded, folders, fetchFolder]);
 
+  const openFolders = (paths: string[]) => setExpanded((s) => {
+    const add = paths.filter((d) => !s.has(d));
+    return add.length ? new Set([...s, ...add]) : s;
+  });
   const revealPath = reveal?.path;
   const revealNonce = reveal?.nonce;
   useEffect(() => {
     if (!revealPath) return;
-    setExpanded((s) => {
-      const add = ancestors(revealPath).filter((d) => !s.has(d));
-      return add.length ? new Set([...s, ...add]) : s;
-    });
+    openFolders(ancestors(revealPath));
     setFocus(revealPath);
   }, [revealPath, revealNonce]);
 
   // The new-file name box: one at a time, in one folder (opened, with the folders above it).
   const [draft, setDraft] = useState<Draft | null>(null);
   const draftSeq = useRef(0);
-  const openFolders = (paths: string[]) => setExpanded((s) => {
-    const add = paths.filter((d) => !s.has(d));
-    return add.length ? new Set([...s, ...add]) : s;
-  });
   const startDraft = useCallback((dir: string) => {
     if (!onCreate) return;
     setDraft({ dir, value: '', error: null, busy: false, nonce: ++draftSeq.current });
