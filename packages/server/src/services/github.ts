@@ -1,8 +1,6 @@
-import fsp from 'node:fs/promises';
-import path from 'node:path';
-import { z } from 'zod';
 import { AppError, AuthError } from '../errors.js';
-import { clearHostHealth, hostReachable, markHostUnreachable } from './providerHealth.js';
+import { clearHostHealth } from './providerHealth.js';
+import { mapConcurrent, providerFetch, tokenStore, type ProviderTokens } from './providerHttp.js';
 import {
   REVIEW_PAGE_SIZE,
   type MergeRequest, type MergeRequestChange, type ReviewChanges, type ReviewCounts,
@@ -11,24 +9,13 @@ import {
 } from './gitlab.js';
 import { stateFile } from './stateFiles.js';
 
-// GitHub provider service. Mirrors gitlab.ts: same config-file pattern, same
-// provider-neutral wire types (MergeRequest/MergeRequestChange — GitHub PRs
-// are mapped into them so routes and the web app need no new shapes).
+// GitHub provider service. Mirrors gitlab.ts, down to its provider-neutral wire
+// types (MergeRequest/MergeRequestChange — GitHub PRs are mapped into them so
+// routes and the web app need no new shapes).
 
-const ConfigSchema = z.record(z.string(), z.object({ token: z.string().min(1) }));
-export type GithubConfig = z.infer<typeof ConfigSchema>;
-
-export function githubConfigPath(): string {
-  return stateFile('github.json');
-}
-
-export async function readGithubConfig(): Promise<GithubConfig> {
-  try {
-    return ConfigSchema.parse(JSON.parse(await fsp.readFile(githubConfigPath(), 'utf8')));
-  } catch {
-    return {};
-  }
-}
+const store = tokenStore('github.json');
+export const { path: githubConfigPath, read: readGithubConfig, remove: removeGithubHost } = store;
+export type GithubConfig = ProviderTokens;
 
 // Owner-scoped token first (github.com/workorg), bare-host entry as the
 // fallback — how separate work/personal accounts coexist on one host.
@@ -42,47 +29,20 @@ function apiBase(host: string): string {
   return host === 'github.com' ? 'https://api.github.com' : `https://${host}/api/v3`;
 }
 
-// An unreachable host (VPN off, DNS blackhole) otherwise hangs the TCP
-// connect for ~75s per request and stalls everything queued behind it.
-const REQUEST_TIMEOUT_MS = 10_000;
-
 export async function githubApiFetch(
   host: string,
   token: string,
   pathname: string,
   init?: RequestInit,
-  // Reads treat 403 as "reconnect" because it also covers rate-limit
-  // exhaustion. Writes opt out: there, 403 is almost always a read-only token,
-  // and the caller can say so precisely instead.
+  // Writes opt out: there, 403 is almost always a read-only token, and the
+  // caller can say so precisely instead.
   opts?: { allowForbidden?: boolean },
 ): Promise<Response> {
-  // A host we just failed to reach is refused without touching the network:
-  // one blackholed repo would otherwise cost 10s per call, per worktree, per
-  // poll tick — enough to keep every browser socket parked.
-  if (!(await hostReachable(host))) throw unreachableError(host);
-  let res: Response;
-  try {
-    res = await fetch(`${apiBase(host)}${pathname}`, {
-      ...init,
-      signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: 'application/vnd.github+json',
-        'x-github-api-version': '2022-11-28',
-        ...(init?.headers ?? {}),
-      },
-    });
-  } catch (err) {
-    // A caller-supplied abort is the caller giving up, not the host failing.
-    if (init?.signal?.aborted) throw err;
-    markHostUnreachable(host);
-    if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-      throw new AppError('VALIDATION', `GitHub at ${host} did not respond within 10s — check your network/VPN`);
-    }
-    throw err;
-  }
-  // Any response at all proves the host is reachable — even a 401.
-  clearHostHealth(host);
+  const res = await providerFetch('GitHub', host, `${apiBase(host)}${pathname}`, {
+    authorization: `Bearer ${token}`,
+    accept: 'application/vnd.github+json',
+    'x-github-api-version': '2022-11-28',
+  }, init);
   if (res.status === 401 || (res.status === 403 && !opts?.allowForbidden)) {
     // 403 also covers rate-limit exhaustion; both read as "reconnect" in the
     // UI, which is acceptable at our 60s-cached request volume.
@@ -91,8 +51,11 @@ export async function githubApiFetch(
   return res;
 }
 
-function unreachableError(host: string): AppError {
-  return new AppError('VALIDATION', `GitHub at ${host} is unreachable — check your network/VPN`);
+/** GitHub 404s private repos the token can't see — steer to reconnect. */
+function assertRepoVisible(res: Response): void {
+  if (res.status === 404) {
+    throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
+  }
 }
 
 /** Read every page of a GitHub REST collection instead of silently stopping at 100. */
@@ -103,9 +66,7 @@ async function githubCollection<T>(
   for (let page = 1; ; page += 1) {
     const separator = pathname.includes('?') ? '&' : '?';
     const res = await githubApiFetch(host, token, `${pathname}${separator}per_page=100&page=${page}`);
-    if (res.status === 404) {
-      throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
-    }
+    assertRepoVisible(res);
     if (!res.ok) throw new AppError('SHELL_FAILED', `GitHub responded ${res.status} fetching ${what}`);
     const batch = (await res.json()) as T[];
     items.push(...batch);
@@ -137,11 +98,7 @@ export async function writeGithubHost(host: string, token: string, owner?: strin
   const res = await githubApiFetch(host, token, '/user');
   if (!res.ok) throw new AppError('VALIDATION', `GitHub responded ${res.status} validating the token`);
   const me = (await res.json()) as { login?: string };
-  const cfg = await readGithubConfig();
-  cfg[owner ? `${host}/${owner.toLowerCase()}` : host] = { token };
-  const file = githubConfigPath();
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(file, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  await store.set(owner ? `${host}/${owner.toLowerCase()}` : host, token);
   return { username: me?.login ?? host };
 }
 
@@ -157,13 +114,6 @@ export async function testGithubConfig(): Promise<{ accounts: number }> {
   return { accounts: entries.length };
 }
 
-export async function removeGithubHost(host: string): Promise<void> {
-  const cfg = await readGithubConfig();
-  if (!(host in cfg)) return;
-  delete cfg[host];
-  await fsp.writeFile(githubConfigPath(), JSON.stringify(cfg, null, 2), { mode: 0o600 });
-}
-
 type GithubPr = {
   number: number; title?: string; state?: string; merged_at?: string | null;
   html_url?: string; updated_at?: string; created_at?: string;
@@ -177,6 +127,19 @@ type GithubCheckRun = { status?: string; conclusion?: string | null };
 type GithubFile = {
   filename?: string; previous_filename?: string; status?: string; patch?: string;
 };
+
+function mapFile(f: GithubFile): MergeRequestChange {
+  const status = f.status === 'added' ? 'A' : f.status === 'removed' ? 'D' : f.status === 'renamed' ? 'R' : 'M';
+  const diff = f.patch ?? '';
+  return {
+    path: f.filename ?? '',
+    oldPath: f.status === 'renamed' ? f.previous_filename : undefined,
+    status,
+    diff,
+    // No patch on a non-add means binary or too large — same rule as GitLab.
+    truncated: !diff && status !== 'A' ? true : undefined,
+  };
+}
 
 // Aggregate check runs into the pipeline chip states the UI already renders.
 // Precedence: any hard failure → failed; anything still going → running;
@@ -203,20 +166,6 @@ function mapPrState(pr: GithubPr): MergeRequest['state'] {
 
 const cache = new Map<string, { at: number; mrs: MergeRequest[] }>();
 const TTL_MS = 60_000;
-
-async function mapConcurrent<T, R>(items: T[], worker: (item: T) => Promise<R>): Promise<R[]> {
-  const output = new Array<R>(items.length);
-  let cursor = 0;
-  const run = async () => {
-    for (;;) {
-      const index = cursor++;
-      if (index >= items.length) return;
-      output[index] = await worker(items[index]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(6, items.length) }, run));
-  return output;
-}
 
 async function pullRequests(
   host: string,
@@ -250,13 +199,12 @@ async function pullRequests(
     const searchRes = await githubApiFetch(
       host, token, `/search/issues?q=${query}&sort=updated&order=desc&per_page=${limit}&page=${page}`,
     );
-    if (searchRes.status === 404) {
-      throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
-    }
+    assertRepoVisible(searchRes);
     if (!searchRes.ok) throw new AppError('SHELL_FAILED', `GitHub responded ${searchRes.status} searching PRs`);
     const body = (await searchRes.json()) as { items?: GithubSearchIssue[] };
     listed = await mapConcurrent(
       (body.items ?? []).flatMap((item) => item.number ? [item.number] : []),
+      6,
       async (number) => {
         const detail = await githubApiFetch(host, token, `/repos/${projectPath}/pulls/${number}`);
         if (!detail.ok) throw new AppError('SHELL_FAILED', `GitHub responded ${detail.status} reading PR ${number}`);
@@ -268,10 +216,7 @@ async function pullRequests(
       host, token,
       `/repos/${projectPath}/pulls?${headQuery}state=${providerState}&sort=updated&direction=desc&per_page=${limit}&page=${page}`,
     );
-    if (listRes.status === 404) {
-      // GitHub 404s private repos the token can't see — steer to reconnect
-      throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
-    }
+    assertRepoVisible(listRes);
     if (!listRes.ok) throw new AppError('SHELL_FAILED', `GitHub responded ${listRes.status} listing PRs`);
     listed = (await listRes.json()) as GithubPr[];
   }
@@ -279,7 +224,7 @@ async function pullRequests(
     ? listed.filter((pr) => mapPrState(pr) === requestedState)
     : listed;
 
-  const mrs = await mapConcurrent(raw, async (pr): Promise<MergeRequest> => {
+  const mrs = await mapConcurrent(raw, 6, async (pr): Promise<MergeRequest> => {
     const state = mapPrState(pr);
     let pipeline: MergeRequest['pipeline'] = null;
     if (state === 'open' && pr.head?.sha) {
@@ -295,22 +240,7 @@ async function pullRequests(
         pipeline = null; // checks unavailable (token scope, GHE without Actions)
       }
     }
-    return {
-      number: pr.number,
-      title: pr.title ?? '',
-      state,
-      webUrl: pr.html_url ?? '',
-      pipeline,
-      // Required-approval counts live in branch protection, unreadable by
-      // most tokens — omit rather than mislead. The UI hides a null chip.
-      approvals: null,
-      sourceBranch: pr.head?.ref ?? branch ?? '',
-      targetBranch: pr.base?.ref ?? null,
-      updatedAt: pr.updated_at ?? '',
-      author: pr.user?.login ?? null,
-      createdAt: pr.created_at ?? null,
-      mergedAt: pr.merged_at ?? null,
-    };
+    return { ...mapPr(pr, branch ?? ''), pipeline };
   });
   mrs.sort((a, b) =>
     (a.state === 'open' ? 0 : 1) - (b.state === 'open' ? 0 : 1) ||
@@ -335,7 +265,7 @@ export function pullRequestsForProject(
   host: string,
   token: string,
   projectPath: string,
-  opts?: { force?: boolean; state?: MergeRequest['state']; page?: number; search?: string; limit?: number },
+  opts?: { state?: MergeRequest['state']; page?: number; search?: string; limit?: number },
 ): Promise<MergeRequest[]> {
   return pullRequests(host, token, projectPath, null, opts);
 }
@@ -347,12 +277,10 @@ export async function pullRequestCountsForProject(
   host: string,
   token: string,
   projectPath: string,
-  opts?: { force?: boolean },
 ): Promise<ReviewCounts> {
   const key = `${host}\0${projectPath}`;
   const hit = countCache.get(key);
-  if (!opts?.force && hit && Date.now() - hit.at < TTL_MS) return hit.counts;
-  if (opts?.force) clearHostHealth(host);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.counts;
   const entries = await Promise.all(([
     ['open', 'is:open'],
     ['merged', 'is:merged'],
@@ -360,9 +288,7 @@ export async function pullRequestCountsForProject(
   ] as const).map(async ([keyName, qualifier]) => {
     const query = encodeURIComponent(`repo:${projectPath} is:pr ${qualifier}`);
     const res = await githubApiFetch(host, token, `/search/issues?q=${query}&per_page=1`);
-    if (res.status === 404) {
-      throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
-    }
+    assertRepoVisible(res);
     if (!res.ok) throw new AppError('SHELL_FAILED', `GitHub responded ${res.status} counting PRs`);
     const body = (await res.json()) as { total_count?: number };
     return [keyName, typeof body.total_count === 'number' ? body.total_count : 0] as const;
@@ -394,6 +320,8 @@ function mapPr(pr: GithubPr, sourceFallback: string): MergeRequest {
     state: mapPrState(pr),
     webUrl: pr.html_url ?? '',
     pipeline: null,
+    // Required-approval counts live in branch protection, unreadable by
+    // most tokens — omit rather than mislead. The UI hides a null chip.
     approvals: null,
     sourceBranch: pr.head?.ref ?? sourceFallback,
     targetBranch: pr.base?.ref ?? null,
@@ -418,10 +346,9 @@ export async function createPullRequest(
       base: input.targetBranch,
       ...(input.description ? { body: input.description } : {}),
     }),
-  });
-  if (res.status === 404) {
-    throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
-  }
+  }, { allowForbidden: true });
+  if (res.status === 403) throw githubForbidden(res, await res.json().catch(() => null));
+  assertRepoVisible(res);
   if (res.status === 422) {
     throw new AppError('VALIDATION', githubMessage(await res.json().catch(() => null), 'GitHub refused to create the PR (422)'));
   }
@@ -440,9 +367,7 @@ export async function mergePullRequest(
     body: JSON.stringify({}),
   }, { allowForbidden: true });
   if (res.status === 403) throw githubForbidden(res, await res.json().catch(() => null));
-  if (res.status === 404) {
-    throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
-  }
+  assertRepoVisible(res);
   if ([405, 409, 422].includes(res.status)) {
     throw new AppError('VALIDATION', githubMessage(await res.json().catch(() => null), 'GitHub refused the merge (conflicts or required checks)'));
   }
@@ -489,9 +414,7 @@ export async function pullRequestDiscussion(
     githubCollection<GithubReview>(host, token, `/repos/${projectPath}/pulls/${number}/reviews`, 'PR reviews'),
     githubCollection<GithubComment>(host, token, `/repos/${projectPath}/pulls/${number}/comments`, 'review comments'),
   ]);
-  if (prRes.status === 404) {
-    throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
-  }
+  assertRepoVisible(prRes);
   if (!prRes.ok) throw new AppError('SHELL_FAILED', `GitHub responded ${prRes.status} fetching the pull request`);
   const pr = (await prRes.json()) as { body?: string | null; head?: { sha?: string } | null };
 
@@ -561,9 +484,7 @@ export async function postPullRequestReview(
     body: JSON.stringify(payload),
   }, { allowForbidden: true });
   if (res.status === 403) throw githubForbidden(res, await res.json().catch(() => null));
-  if (res.status === 404) {
-    throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
-  }
+  assertRepoVisible(res);
   // 422 is the everyday refusal: approving your own PR, an empty
   // request-changes body, a PR that no longer accepts reviews.
   if (res.status === 422) {
@@ -621,9 +542,7 @@ export async function commitChanges(
     const res = await githubApiFetch(
       host, token, `/repos/${projectPath}/commits/${encodeURIComponent(sha)}?per_page=100&page=${page}`,
     );
-    if (res.status === 404) {
-      throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
-    }
+    assertRepoVisible(res);
     if (!res.ok) throw new AppError('SHELL_FAILED', `GitHub responded ${res.status} fetching the commit diff`);
     const body = (await res.json()) as { files?: GithubFile[] };
     const batch = body.files ?? [];
@@ -631,18 +550,7 @@ export async function commitChanges(
     if (batch.length < 100) break;
   }
 
-  const files: MergeRequestChange[] = raw.map((f) => {
-    const status: MergeRequestChange['status'] =
-      f.status === 'added' ? 'A' : f.status === 'removed' ? 'D' : f.status === 'renamed' ? 'R' : 'M';
-    const diff = f.patch ?? '';
-    return {
-      path: f.filename ?? '',
-      oldPath: f.status === 'renamed' ? f.previous_filename : undefined,
-      status,
-      diff,
-      truncated: !diff && status !== 'A' ? true : undefined,
-    };
-  });
+  const files: MergeRequestChange[] = raw.map(mapFile);
   commitChangesCache.set(key, { at: Date.now(), files });
   return files;
 }
@@ -664,9 +572,7 @@ export async function postPullRequestLineComment(
     }),
   }, { allowForbidden: true });
   if (res.status === 403) throw githubForbidden(res, await res.json().catch(() => null));
-  if (res.status === 404) {
-    throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
-  }
+  assertRepoVisible(res);
   if (res.status === 422) {
     // Most often: the line is not part of this diff, or the head moved.
     throw new AppError('VALIDATION', githubMessage(await res.json().catch(() => null), 'GitHub could not pin a comment to that line'));
@@ -683,10 +589,7 @@ export async function pullRequestChanges(
   if (hit && Date.now() - hit.at < TTL_MS) return hit.changes;
 
   const detailRes = await githubApiFetch(host, token, `/repos/${projectPath}/pulls/${number}`);
-  if (detailRes.status === 404) {
-    // GitHub 404s private repos the token can't see — steer to reconnect
-    throw new AuthError('GitHub returned 404 — the saved token cannot see this repository; add a token for its owner');
-  }
+  assertRepoVisible(detailRes);
   if (!detailRes.ok) throw new AppError('SHELL_FAILED', `GitHub responded ${detailRes.status} fetching the PR`);
   const detail = (await detailRes.json()) as GithubPr;
   const total = typeof detail.changed_files === 'number' ? detail.changed_files : null;
@@ -705,19 +608,7 @@ export async function pullRequestChanges(
     if (batch.length < 100) break;
   }
 
-  const files: MergeRequestChange[] = raw.map((f) => {
-    const status: MergeRequestChange['status'] =
-      f.status === 'added' ? 'A' : f.status === 'removed' ? 'D' : f.status === 'renamed' ? 'R' : 'M';
-    const diff = f.patch ?? '';
-    return {
-      path: f.filename ?? '',
-      oldPath: f.status === 'renamed' ? f.previous_filename : undefined,
-      status,
-      diff,
-      // No patch on a non-add means binary or too large — same rule as GitLab.
-      truncated: !diff && status !== 'A' ? true : undefined,
-    };
-  });
+  const files: MergeRequestChange[] = raw.map(mapFile);
   const changes = {
     files,
     truncated: (total !== null && total > files.length) || (total === null && files.length === 3_000),

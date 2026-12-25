@@ -34,6 +34,18 @@ export function isGithubHost(host: string, configuredHosts: Set<string>): boolea
   return host === 'github.com' || /^github\./i.test(host) || /\.github\./i.test(host);
 }
 
+export type Provider = 'gitlab' | 'github';
+
+// Explicit configuration beats heuristics (a user who saved github.corp.io
+// under the GitLab config chose that), and gitlab config is checked first.
+export function classifyHost(host: string, gitlabHosts: Set<string>, githubHosts: Set<string>): Provider | null {
+  if (gitlabHosts.has(host)) return 'gitlab';
+  if (githubHosts.has(host)) return 'github';
+  if (isGitlabHost(host, gitlabHosts)) return 'gitlab';
+  if (isGithubHost(host, githubHosts)) return 'github';
+  return null;
+}
+
 // ── SSH alias resolution ─────────────────────────────────────────────────────
 // Multi-account git setups use ~/.ssh/config aliases (Host github-strado →
 // HostName github.com) as remote "hosts". Those aliases aren't real hostnames,

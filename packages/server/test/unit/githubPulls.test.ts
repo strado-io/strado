@@ -137,6 +137,15 @@ describe('pullRequestsForBranch', () => {
 });
 
 describe('createPullRequest', () => {
+  it('names the missing permission when the token is read-only, instead of asking to reconnect', async () => {
+    mockFetchSequence([() => new Response(JSON.stringify({ message: 'Resource not accessible' }), {
+      status: 403, headers: { 'x-accepted-github-permissions': 'pull_requests=write' },
+    })]);
+    const err = await createPullRequest('github.com', 't', 'octo/app', { sourceBranch: 's', targetBranch: 'main', title: 'T' }).catch((e) => e);
+    expect(err).not.toBeInstanceOf(AuthError);
+    expect(err.message).toContain('pull_requests=write');
+  });
+
   it('POSTs head owner:branch / base and maps the response', async () => {
     let body: Record<string, unknown> = {};
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (u, init) => {
