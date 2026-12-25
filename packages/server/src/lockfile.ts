@@ -1,32 +1,13 @@
-import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import { createReadStream } from 'node:fs';
+import fsp from 'node:fs/promises';
 
-export type LockfileComparison = {
-  equal: boolean;
-  sourceHash: string | null;
-  targetHash: string | null;
-};
-
-export async function compareLockfiles(
-  sourcePath: string,
-  targetPath: string,
-): Promise<LockfileComparison> {
-  const [sourceHash, targetHash] = await Promise.all([hashIfExists(sourcePath), hashIfExists(targetPath)]);
-  return {
-    equal: sourceHash === targetHash,
-    sourceHash,
-    targetHash,
-  };
-}
-
-async function hashIfExists(filePath: string): Promise<string | null> {
-  if (!fs.existsSync(filePath)) return null;
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256');
-    const stream = createReadStream(filePath);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
-    stream.on('error', reject);
+const contents = (file: string): Promise<Buffer | null> =>
+  fsp.readFile(file).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
   });
+
+/** Whether both hold the same text; two missing files do. */
+export async function sameLockfile(sourcePath: string, targetPath: string): Promise<boolean> {
+  const [a, b] = await Promise.all([contents(sourcePath), contents(targetPath)]);
+  return a && b ? a.equals(b) : a === b;
 }

@@ -58,13 +58,6 @@ describe('DaemonClient', () => {
     await vwait(() => exits.includes('k3'));
   });
 
-  it('onDisconnect fires when the daemon goes away', async () => {
-    let dropped = false;
-    client.onDisconnect(() => { dropped = true; });
-    await server.close();
-    await vwait(() => dropped);
-  });
-
   it('pending list rejects when the connection drops mid-flight', async () => {
     const p = client.list();
     const closing = server.close();

@@ -77,8 +77,6 @@ export function createDaemonClient(socketPath: string): DaemonClient {
       case 'error':
         // Expected during adoption races (subscribe vs exit); safe to ignore.
         return;
-      default:
-        return;
     }
   };
 

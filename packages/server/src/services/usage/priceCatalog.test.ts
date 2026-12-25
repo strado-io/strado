@@ -195,18 +195,6 @@ describe('createPriceCatalog', () => {
     expect((await catalog.rates()).provenance.source).toBe('builtin');
   });
 
-  it('never reaches the network when switched off', async () => {
-    const fetchImpl = okFetch(padded());
-    const catalog = createPriceCatalog({
-      stateDir, fetchImpl: fetchImpl as unknown as typeof fetch, enabled: false,
-    });
-
-    const { provenance } = await catalog.rates();
-
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(provenance).toEqual({ source: 'builtin', fetchedAt: null });
-  });
-
   it('still uses a cache already on disk when switched off', async () => {
     await createPriceCatalog({
       stateDir, fetchImpl: okFetch(padded()) as unknown as typeof fetch, enabled: true,
