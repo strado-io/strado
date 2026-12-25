@@ -258,6 +258,45 @@ describe('GET /ws/terminal', () => {
     ws.close();
   });
 
+  /** Holds the handler in the middle of its setup until `go`. */
+  function holdSetup() {
+    const register = app.deps.agents.register;
+    let go!: () => void;
+    const gate = new Promise<void>((r) => { go = r; });
+    const reached = new Promise<void>((r) => {
+      app.deps.agents.register = async (o) => { r(); await gate; return register(o); };
+    });
+    return { reached, go };
+  }
+
+  it('keys typed while the agent is starting reach it', async () => {
+    const { reached, go } = holdSetup();
+    const ws = await openSocket(`ws=default&path=${encodeURIComponent(repo)}`);
+    let buf = '';
+    ws.on('message', (d) => { buf += d.toString(); });
+    await reached;
+    ws.send(JSON.stringify({ type: 'data', data: 'early\n' }));
+    await new Promise((r) => setTimeout(r, 100)); // it is at the server, with setup still held
+    go();
+    await vi.waitFor(() => expect(buf).toContain('early'), { timeout: 5_000 });
+    ws.close();
+  });
+
+  it('a tab closed while the agent is starting leaves no subscriber behind', async () => {
+    const { reached, go } = holdSetup();
+    const subscribe = app.deps.terminal.subscribe;
+    let subscribed = 0;
+    const unsubscribed = vi.fn();
+    app.deps.terminal.subscribe = (...args) => { subscribed++; const off = subscribe(...args); return () => { unsubscribed(); off(); }; };
+    const ws = await openSocket(`ws=default&path=${encodeURIComponent(repo)}`);
+    await reached;
+    ws.close();
+    await vi.waitFor(() => expect(app.websocketServer.clients.size).toBe(0), { timeout: 5_000 });
+    go();
+    await vi.waitFor(() => expect(subscribed).toBe(1), { timeout: 5_000 });
+    expect(unsubscribed).toHaveBeenCalledTimes(1);
+  });
+
   it('logs a warning when agent register fails, but still spawns the terminal', async () => {
     const warn = vi.spyOn(app.log, 'warn');
     const originalRegister = app.deps.agents.register;

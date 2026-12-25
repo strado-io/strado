@@ -114,7 +114,9 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       };
       socket.on('message', handleMsg);
       for (const raw of pending) handleMsg(raw);
-      socket.on('close', () => { unsub(); unsubExit(); unsubBus(); });
+      const detach = () => { unsub(); unsubExit(); unsubBus(); };
+      socket.on('close', detach);
+      if (socket.readyState === socket.CLOSED) detach(); // it left during the lookups above
     },
   );
 
@@ -154,10 +156,9 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       const target = req.query.path;
       const mode = tabModeOf(req.query.mode);
       const sessionId = /^\d+$/.test(req.query.session ?? '') ? req.query.session! : '1';
-      // Spawn-time size: resize messages sent while this handler is still in
-      // async setup are LOST (no listener attached yet at the ws layer), so
-      // a new pty would keep painting at 80x24. The client passes its fitted
-      // dimensions up front instead.
+      // Spawn-time size: a resize message sent while this handler is still in
+      // async setup is applied only after the spawn, so a new pty would first
+      // paint at 80x24. The client passes its fitted dimensions up front instead.
       const dim = (v: string | undefined) => {
         const n = Number(v);
         return Number.isInteger(n) && n >= 2 && n <= 500 ? n : null;
@@ -195,9 +196,6 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       } catch {
         return fail('invalid path');
       }
-
-      // Setup is complete — remove the buffer handler and wire up the real one.
-      socket.off('message', bufferHandler);
 
       // Claude runs `claude` (default spec) keyed by the worktree path
       // (`<path>\0claude:id` beyond session 1) with status hooks. Shell runs
@@ -338,12 +336,14 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
         } else if (msg.type === 'resize') app.deps.terminal.resize(sessionKey, msg.cols, msg.rows);
       };
 
+      // Setup is complete: the real handler takes over, after what arrived meanwhile.
+      socket.off('message', bufferHandler);
       socket.on('message', handleMsg);
-
-      // Replay any messages that arrived during async setup.
       for (const raw of pending) handleMsg(raw);
 
-      socket.on('close', () => { unsub(); unsubExit(); });
+      const detach = () => { unsub(); unsubExit(); };
+      socket.on('close', detach);
+      if (socket.readyState === socket.CLOSED) detach(); // it left while the agent was starting
     },
   );
 }
