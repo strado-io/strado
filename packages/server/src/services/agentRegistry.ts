@@ -10,6 +10,7 @@ import type { ClaudeStatusStore } from './claudeStatusStore.js';
 import type { EventBus } from '../events/bus.js';
 import { AppError } from '../errors.js';
 import { ASK_TIMEOUT_MAX_MS, HUMAN_AGENT_ID, STRADO_SENDER_ID, WORKING_STALE_OUTPUT_MS } from './intercomSchema.js';
+import { writeFileAtomic } from './stateFiles.js';
 
 export type Execution = {
   key: string;
@@ -124,17 +125,6 @@ async function readJson<T>(file: string, empty: T): Promise<T> {
   }
 }
 
-async function writeJson(file: string, value: unknown, mode: number): Promise<void> {
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fsp.writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode });
-  await fsp.rename(tmp, file);
-  // rename keeps the tmp file's mode, but an existing target created by an
-  // older version could be wider — clamp it. This enforces the 0600
-  // requirement, so a failure here must reject the write, not be swallowed.
-  await fsp.chmod(file, mode);
-}
-
 export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<AgentRegistry> {
   // In-memory truth, keyed by session key. The file is a durable mirror so
   // executions survive a server restart (ptyd keeps the processes alive).
@@ -145,7 +135,7 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
   }
   // Ensure the file exists with the right mode even when nothing was loaded.
   if (!fs.existsSync(deps.executionsFile) || (loaded.executions?.length ?? 0) === 0) {
-    await writeJson(deps.executionsFile, { executions: [...executions.values()] }, 0o600);
+    await writeFileAtomic(deps.executionsFile, JSON.stringify({ executions: [...executions.values()] }, null, 2) + '\n', 0o600);
   }
 
   let queue: Promise<void> = Promise.resolve();
@@ -155,7 +145,7 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
     return next;
   };
   const persistExecutions = () =>
-    writeJson(deps.executionsFile, { executions: [...executions.values()] }, 0o600);
+    writeFileAtomic(deps.executionsFile, JSON.stringify({ executions: [...executions.values()] }, null, 2) + '\n', 0o600);
 
   // Same channel the intercom store publishes on (INTERCOM_CHANNEL); the
   // literal avoids pulling the SQLite store into the registry module.
@@ -187,7 +177,7 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
   const names: NamesFile = await readJson<NamesFile>(deps.namesFile, { aliases: [], slugs: [] });
   if (!Array.isArray(names.aliases)) names.aliases = [];
   if (!Array.isArray(names.slugs)) names.slugs = [];
-  const persistNames = () => writeJson(deps.namesFile, names, 0o644);
+  const persistNames = () => writeFileAtomic(deps.namesFile, JSON.stringify(names, null, 2) + '\n', 0o644);
 
   /** One slug per (scope, worktree), assigned on first sight and kept
    * forever, so deleting an earlier same-basename worktree never renumbers

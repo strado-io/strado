@@ -1,5 +1,4 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { AppError, AuthError } from '../errors.js';
@@ -10,6 +9,7 @@ import {
   type ReviewComment, type ReviewDiscussion, type ReviewSubmission, type ReviewCommit,
   type ReviewAnchor, type LineComment,
 } from './gitlab.js';
+import { stateFile } from './stateFiles.js';
 
 // GitHub provider service. Mirrors gitlab.ts: same config-file pattern, same
 // provider-neutral wire types (MergeRequest/MergeRequestChange — GitHub PRs
@@ -19,8 +19,7 @@ const ConfigSchema = z.record(z.string(), z.object({ token: z.string().min(1) })
 export type GithubConfig = z.infer<typeof ConfigSchema>;
 
 export function githubConfigPath(): string {
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'github.json');
+  return stateFile('github.json');
 }
 
 export async function readGithubConfig(): Promise<GithubConfig> {

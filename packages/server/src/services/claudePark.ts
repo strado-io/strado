@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { claudeKey, type LiveSession } from './terminalManager.js';
+import { writeFileAtomic } from './stateFiles.js';
 
 // Parking an idle Claude tab: its `claude` process (~300 MB each) is stopped,
 // but the tab stays in the list and remembers which conversation it was
@@ -68,10 +69,7 @@ export function createParkStore(filePath: string): ParkStore {
     const snapshot = JSON.stringify({ parked: [...entries.values()] }, null, 2);
     writing = writing.then(async () => {
       try {
-        await fsp.mkdir(path.dirname(filePath), { recursive: true });
-        const tmp = `${filePath}.${process.pid}.tmp`;
-        await fsp.writeFile(tmp, snapshot);
-        await fsp.rename(tmp, filePath);
+        await writeFileAtomic(filePath, snapshot);
       } catch {
         // best-effort: losing it only means a parked tab disappears on restart
       }

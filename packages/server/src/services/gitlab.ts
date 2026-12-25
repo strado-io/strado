@@ -1,17 +1,16 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { AppError, AuthError } from '../errors.js';
 import { clearHostHealth, hostReachable, markHostUnreachable } from './providerHealth.js';
+import { stateFile } from './stateFiles.js';
 
 const ConfigSchema = z.record(z.string(), z.object({ token: z.string().min(1) }));
 export type GitlabConfig = z.infer<typeof ConfigSchema>;
 export const REVIEW_PAGE_SIZE = 20;
 
 export function gitlabConfigPath(): string {
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'gitlab.json');
+  return stateFile('gitlab.json');
 }
 
 export async function readGitlabConfig(): Promise<GitlabConfig> {

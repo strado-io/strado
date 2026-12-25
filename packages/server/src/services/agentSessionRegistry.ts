@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentMode } from './handoffStore.js';
+import { writeFileAtomic } from './stateFiles.js';
 
 export type AgentSessionReference = {
   mode: AgentMode;
@@ -44,10 +45,7 @@ export function createAgentSessionRegistry(filePath: string): AgentSessionRegist
   }
 
   async function write(state: AgentSessionFile): Promise<void> {
-    await fsp.mkdir(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify(state, null, 2));
-    await fsp.rename(tmp, filePath);
+    await writeFileAtomic(filePath, JSON.stringify(state, null, 2));
   }
 
   return {

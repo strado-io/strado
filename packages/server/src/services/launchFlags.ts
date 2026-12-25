@@ -3,6 +3,7 @@ import path from 'node:path';
 import { AppError } from '../errors.js';
 import { AGENT_MODES, type AgentMode } from './terminalManager.js';
 import { withFileLock } from './agentConfig/engine.js';
+import { writePrivateFile } from './stateFiles.js';
 
 // The flags a person wants an agent started with (Settings → Coding agents →
 // "When a tab opens"), kept as typed. They reach a login shell's `-c`, so they
@@ -99,10 +100,7 @@ export async function saveLaunchFlags(home: string, mode: AgentMode, text: strin
   checkFlags(mode, flags);
   return withFileLock(file(home), async () => {
     const next = { ...await readLaunchFlags(home), [mode]: flags };
-    await fsp.mkdir(home, { recursive: true });
-    const tmp = `${file(home)}.${process.pid}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify(next, null, 2), { mode: 0o600 }); // a flag may carry a key
-    await fsp.rename(tmp, file(home));
+    await writePrivateFile(file(home), JSON.stringify(next, null, 2)); // a flag may carry a key
     return next;
   });
 }

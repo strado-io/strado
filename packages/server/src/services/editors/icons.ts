@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Detect } from '../lsp/detect.js';
 import { EDITORS, type EditorId } from './types.js';
+import { stateFile } from '../stateFiles.js';
 
 export type RunFn = (cmd: string, args: string[]) => Promise<{ code: number; stdout: string }>;
 
@@ -32,8 +33,7 @@ const realRun: RunFn = (cmd, args) =>
   });
 
 export function editorIconCacheDir(): string {
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'cache', 'editor-icons');
+  return stateFile('cache', 'editor-icons');
 }
 
 const isDir = (p: string) => fs.stat(p).then((s) => s.isDirectory(), () => false);

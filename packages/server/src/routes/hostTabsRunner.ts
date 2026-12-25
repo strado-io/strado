@@ -3,7 +3,6 @@
 // denylist).
 //
 // Every failure is a fixed string: runtime stderr can carry anything.
-import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -15,6 +14,7 @@ import { readRunnerLogs } from '../services/hostTabs/runnerLogs.js';
 import { sandboxSlugFor, type SandboxService } from '../services/sandbox/sandboxes.js';
 import { SandboxEnvSchema } from './worktrees.js';
 import { RUNNER_HOST_TAB_PATHS, type LogPage, type LogQuery, type SandboxList, type SandboxRow } from '../services/hostTabs/types.js';
+import { stateFile } from '../services/stateFiles.js';
 
 type Names = { repoName: string | null; worktreeName: string | null };
 
@@ -169,7 +169,7 @@ export function runnerHostTabsDeps(app: FastifyInstance): HostTabsRunnerDeps {
       readRunnerLogs(q, {
         exec: realExec,
         underSystemd: !!process.env.INVOCATION_ID,
-        logFile: path.join(process.env.STRADO_HOME || path.join(os.homedir(), '.strado'), 'logs', 'server.log'),
+        logFile: stateFile('logs', 'server.log'),
       }),
     log: (line) => d.debugLog.log('server', line),
   };
