@@ -261,9 +261,6 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     return { ok: true };
   });
 
-  // Natural language: free text → a proposed plan (or a short answer). The
-  // box previews it and runs nothing until ⏎. A `$` line is a literal shell
-  // command and never leaves the machine.
   /** What the box cannot know but the model needs to answer "what does X want"
    * and "what tasks are open": each call's question, and the task board. */
   const contextWithBoard = (scopeId: string, context: z.infer<typeof PlanBody>['context']) => {
@@ -280,6 +277,9 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     return { ...context, calls, tasks };
   };
 
+  // Natural language: free text → a proposed plan (or a short answer). The
+  // box previews it and runs nothing until ⏎. A `$` line is a literal shell
+  // command and never leaves the machine.
   app.post('/jarvis/plan', { bodyLimit: 128 * 1024 }, async (req, reply) => {
     requireHub(app, req);
     const b = PlanBody.parse(req.body);
@@ -368,8 +368,6 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     return { ...(await readScripts(worktreePath)), runCommands };
   });
 
-  // A message from the human to an agent, through the intercom inbox (so a
-  // busy agent reads it at its next prompt; an idle one is nudged).
   /** The agent's oldest open call to the human, or null (none, or the board is off). */
   const oldestCallFrom = (scopeId: string, agentId: string) => {
     let open: ReturnType<typeof app.deps.intercom.listEscalations> = [];
@@ -378,6 +376,8 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     return open.filter((e) => e.to === HUMAN_AGENT_ID && e.from.agentId === agentId).at(-1) ?? null;
   };
 
+  // A message from the human to an agent, through the intercom inbox (so a
+  // busy agent reads it at its next prompt; an idle one is nudged).
   app.post('/jarvis/message', { bodyLimit: BODY_MAX + 4 * ASK_CONTEXT_VALUE_MAX * 6 + 16 * 1024 }, async (req, reply) => {
     requireHub(app, req);
     const b = MessageBody.parse(req.body);
@@ -392,7 +392,7 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     // oldest open call, which then closes. An ask is a new question instead.
     const call = b.ask ? null : oldestCallFrom(scopeId, to.agentId);
     // Always through the intercom: the agent reads the human's words from its
-    // inbox (the hook's strada-intercom block / intercom_inbox), never as text
+    // inbox (the hook's strado-intercom block / intercom_inbox), never as text
     // typed into its prompt. An agent at rest is told it has mail at once: the
     // inbox push does that on arrival, except for a Claude with no status
     // since a restart ('starting'), which the push never reaches, so the

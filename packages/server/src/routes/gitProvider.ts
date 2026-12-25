@@ -22,19 +22,13 @@ import { createCloudApi } from '../services/cloudApi.js';
 import { runnerGitCredential } from '../services/runnerGitCredential.js';
 import { resolveSandboxGitBrokerToken } from '../services/sandboxGitBroker.js';
 import { warmHost } from '../services/providerHealth.js';
+import { currentBranch } from '../services/gitWorktree.js';
 import { mapConcurrent } from '../services/providerHttp.js';
 
 async function originUrl(repoPath: string): Promise<string | null> {
   try {
     const { stdout } = await exec('git', ['-C', repoPath, 'remote', 'get-url', 'origin']);
     return stdout.trim() || null;
-  } catch { return null; }
-}
-async function currentBranch(worktreePath: string): Promise<string | null> {
-  try {
-    const { stdout } = await exec('git', ['-C', worktreePath, 'rev-parse', '--abbrev-ref', 'HEAD']);
-    const b = stdout.trim();
-    return b && b !== 'HEAD' ? b : null;
   } catch { return null; }
 }
 
@@ -235,7 +229,6 @@ async function branchMergeRequests(
   try {
     t = await resolveProviderTarget(req, target);
   } catch (err) {
-    // Unknown/out-of-tree path: absent for the caller, never fatal for a batch.
     return { kind: 'error', error: err, message: err instanceof Error ? err.message : String(err) };
   }
   if (t.kind === 'absent') return { kind: 'absent' };
@@ -255,6 +248,23 @@ async function branchMergeRequests(
     // expired/again-rejected token mid-poll → ask the user to reconnect
     if (err instanceof AuthError) return { kind: 'needsAuth', provider: t.provider };
     return { kind: 'error', error: err, message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Runs a provider call for a worktree: 204 when no provider owns its repo, `needsAuth` when the token is missing or rejected. */
+async function withProvider<T>(
+  req: import('fastify').FastifyRequest<{ Params: { encodedPath: string } }>,
+  reply: import('fastify').FastifyReply,
+  call: (t: Extract<ProviderTarget, { kind: 'ok' }>) => Promise<T>,
+) {
+  const t = await resolveProviderTarget(req, req.params.encodedPath);
+  if (t.kind === 'absent') return reply.code(204).send();
+  if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
+  try {
+    return await call(t);
+  } catch (err) {
+    if (err instanceof AuthError) return { needsAuth: true, provider: t.provider };
+    throw err;
   }
 }
 
@@ -420,22 +430,12 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/changes',
     async (req, reply) => {
-      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
-        const changes = t.provider === 'gitlab'
-          ? await mergeRequestChanges(t.host, t.token, t.projectPath, iid)
-          : await pullRequestChanges(t.host, t.token, t.projectPath, iid);
-        return changes;
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      return withProvider(req, reply, async (t) => {
+        return t.provider === 'gitlab'
+          ? mergeRequestChanges(t.host, t.token, t.projectPath, iid)
+          : pullRequestChanges(t.host, t.token, t.projectPath, iid);
+      });
     },
   );
 
@@ -444,44 +444,26 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/discussion',
     async (req, reply) => {
-      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         const discussion = t.provider === 'gitlab'
           ? await mergeRequestDiscussion(t.host, t.token, t.projectPath, iid)
           : await pullRequestDiscussion(t.host, t.token, t.projectPath, iid);
         return { discussion };
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      });
     },
   );
 
   app.get<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/commits',
     async (req, reply) => {
-      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         const commits = t.provider === 'gitlab'
           ? await mergeRequestCommits(t.host, t.token, t.projectPath, iid)
           : await pullRequestCommits(t.host, t.token, t.projectPath, iid);
         return { commits };
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      });
     },
   );
 
@@ -490,22 +472,13 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string; sha: string } }>(
     '/worktrees/:encodedPath/commits/:sha/changes',
     async (req, reply) => {
-      const target = req.params.encodedPath;
       const sha = z.string().regex(/^[0-9a-f]{7,64}$/i, 'invalid commit sha').parse(req.params.sha);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         const files = t.provider === 'gitlab'
           ? await gitlabCommitChanges(t.host, t.token, t.projectPath, sha)
           : await githubCommitChanges(t.host, t.token, t.projectPath, sha);
         return { files };
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      });
     },
   );
 
@@ -518,22 +491,13 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/review',
     async (req, reply) => {
-      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
       const input = ReviewBody.parse(req.body);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         if (t.provider === 'gitlab') await postMergeRequestReview(t.host, t.token, t.projectPath, iid, input);
         else await postPullRequestReview(t.host, t.token, t.projectPath, iid, input);
         return { posted: true };
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      });
     },
   );
 
@@ -547,13 +511,9 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/line-comment',
     async (req, reply) => {
-      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
       const input = LineCommentBody.parse(req.body);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         // The position shas come from the provider, never the client — the
         // discussion fetch is cached, so this is usually free.
         const { anchor } = t.provider === 'gitlab'
@@ -563,12 +523,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
         if (t.provider === 'gitlab') await postMergeRequestLineComment(t.host, t.token, t.projectPath, iid, input, anchor);
         else await postPullRequestLineComment(t.host, t.token, t.projectPath, iid, input, anchor);
         return { posted: true };
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      });
     },
   );
 
@@ -580,35 +535,24 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string } }>(
     '/worktrees/:encodedPath/merge-requests',
     async (req, reply) => {
-      const target = req.params.encodedPath;
       const body = CreateBody.parse(req.body);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      const branch = await currentBranch(target);
-      if (!branch) throw new AppError('VALIDATION', 'cannot create an MR from a detached HEAD');
-      const input = { sourceBranch: branch, targetBranch: body.target, title: body.title, description: body.description };
-      try {
+      return withProvider(req, reply, async (t) => {
+        const branch = await currentBranch(req.params.encodedPath);
+        if (!branch) throw new AppError('VALIDATION', 'cannot create an MR from a detached HEAD');
+        const input = { sourceBranch: branch, targetBranch: body.target, title: body.title, description: body.description };
         const mr = t.provider === 'gitlab'
           ? await createMergeRequest(t.host, t.token, t.projectPath, input)
           : await createPullRequest(t.host, t.token, t.projectPath, input);
         return { mergeRequest: { ...mr, provider: t.provider } };
-      } catch (err) {
-        if (err instanceof AuthError) return { needsAuth: true, provider: t.provider };
-        throw err;
-      }
+      });
     },
   );
 
   app.post<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/merge',
     async (req, reply) => {
-      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         if (t.provider === 'gitlab') {
           const mr = await mergeMergeRequest(t.host, t.token, t.projectPath, iid);
           return { mergeRequest: { ...mr, provider: t.provider } };
@@ -620,7 +564,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
         // re-read throws (flaky AuthError, 500, etc.) or the PR isn't found,
         // fall back to a synthesized merged MR rather than mislabeling a
         // successful merge as an error or an auth failure.
-        const branch = await currentBranch(target);
+        const branch = await currentBranch(req.params.encodedPath);
         let listed;
         try {
           listed = branch
@@ -639,10 +583,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
                 provider: t.provider,
               },
         };
-      } catch (err) {
-        if (err instanceof AuthError) return { needsAuth: true, provider: t.provider };
-        throw err;
-      }
+      });
     },
   );
 }

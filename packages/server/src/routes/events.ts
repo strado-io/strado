@@ -1,4 +1,4 @@
-import { FastifyInstance, FastifyReply } from 'fastify';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AppError, toResponse } from '../errors.js';
 
 const HEARTBEAT_MS = 15_000;
@@ -20,36 +20,30 @@ function writeEvent(reply: FastifyReply, event: string, data: unknown) {
   reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
+/** Keeps an open stream alive until the client goes away. */
+function untilClosed(req: FastifyRequest, reply: FastifyReply, unsubscribe: () => void) {
+  const beat = setInterval(() => reply.raw.write(': heartbeat\n\n'), HEARTBEAT_MS);
+  req.raw.on('close', () => {
+    clearInterval(beat);
+    unsubscribe();
+    reply.raw.end();
+  });
+  return reply;
+}
+
 export async function registerEventRoutes(app: FastifyInstance) {
-  app.get('/events/worktrees', async (req, reply) => {
-    openStream(reply);
-    const unsubscribe = app.deps.bus.on('worktrees', (evt) => writeEvent(reply, evt.type, evt.data));
-    const beat = setInterval(() => reply.raw.write(': heartbeat\n\n'), HEARTBEAT_MS);
-    req.raw.on('close', () => {
-      clearInterval(beat);
-      unsubscribe();
-      reply.raw.end();
+  // Whatever the channel carries, verbatim. env-install is the output of an
+  // onboarding-driven prerequisite install.
+  for (const [route, channel] of [
+    ['/events/worktrees', 'worktrees'],
+    ['/events/workspaces', 'workspaces'],
+    ['/events/env-install', 'envInstall'],
+  ] as const) {
+    app.get(route, async (req, reply) => {
+      openStream(reply);
+      return untilClosed(req, reply, app.deps.bus.on(channel, (evt) => writeEvent(reply, evt.type, evt.data)));
     });
-    return reply;
-  });
-
-  app.get('/events/workspaces', async (req, reply) => {
-    openStream(reply);
-    const unsubscribe = app.deps.bus.on('workspaces', (evt) => writeEvent(reply, evt.type, evt.data));
-    const beat = setInterval(() => reply.raw.write(': heartbeat\n\n'), HEARTBEAT_MS);
-    req.raw.on('close', () => { clearInterval(beat); unsubscribe(); reply.raw.end(); });
-    return reply;
-  });
-
-  // Output from an onboarding-driven prerequisite install. Same shape as the
-  // channels above: whatever the installer emits, verbatim.
-  app.get('/events/env-install', async (req, reply) => {
-    openStream(reply);
-    const unsubscribe = app.deps.bus.on('envInstall', (evt) => writeEvent(reply, evt.type, evt.data));
-    const beat = setInterval(() => reply.raw.write(': heartbeat\n\n'), HEARTBEAT_MS);
-    req.raw.on('close', () => { clearInterval(beat); unsubscribe(); reply.raw.end(); });
-    return reply;
-  });
+  }
 
   app.get<{ Params: { encodedPath: string } }>(
     '/events/logs/:encodedPath',
@@ -58,20 +52,13 @@ export async function registerEventRoutes(app: FastifyInstance) {
       openStream(reply);
       const snapshot = app.deps.proc.snapshot(target, 200);
       for (const line of snapshot) writeEvent(reply, 'log', { stream: 'stdout', line });
-      const unsubscribe = app.deps.bus.on(`logs:${target}`, (evt) => writeEvent(reply, evt.type, evt.data));
-      const beat = setInterval(() => reply.raw.write(': heartbeat\n\n'), HEARTBEAT_MS);
-      req.raw.on('close', () => {
-        clearInterval(beat);
-        unsubscribe();
-        reply.raw.end();
-      });
-      return reply;
+      return untilClosed(req, reply, app.deps.bus.on(`logs:${target}`, (evt) => writeEvent(reply, evt.type, evt.data)));
     },
   );
 
-  // Step 8: task and escalation events; `peer.*` (a tab
-  // registered or died, ids only) lets the UI refresh its roster. No other
-  // `message.*`: those stay private to the sender/recipient's own pull/hook.
+  // Task and escalation events; `peer.*` (a tab registered or died, ids only)
+  // lets the UI refresh its roster. `message.*` stays private to the sender and
+  // recipient's own pull/hook, except `message.queued` for a reply to the human.
   // `ws` filters to one workspace; omitted, every workspace's events stream.
   app.get<{ Querystring: { ws?: string } }>('/events/intercom', async (req, reply) => {
     openStream(reply);
@@ -96,9 +83,7 @@ export async function registerEventRoutes(app: FastifyInstance) {
       if (ws !== null && data.scopeId !== ws) return;
       writeEvent(reply, type, evt.data);
     });
-    const beat = setInterval(() => reply.raw.write(': heartbeat\n\n'), HEARTBEAT_MS);
-    req.raw.on('close', () => { clearInterval(beat); unsubscribe(); reply.raw.end(); });
-    return reply;
+    return untilClosed(req, reply, unsubscribe);
   });
 
   app.get<{ Params: { jobId: string } }>(
