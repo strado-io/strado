@@ -6,6 +6,7 @@
 // which is when go-to-definition used to sit and wait.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { parse as parseJsonc } from 'jsonc-parser';
 import { declFor } from '../files/search.js';
 import type { NavHit } from './types.js';
 
@@ -67,7 +68,7 @@ function importsOf(text: string): Map<string, Binding> {
 }
 
 type Aliases = { baseUrl: string | null; paths: [string, string[]][] };
-const aliasCache = new Map<string, Aliases>();
+const aliasCache = new Map<string, { version: string; aliases: Aliases }>();
 
 /** The nearest tsconfig/jsconfig's baseUrl and paths, with the folder that holds them. */
 async function aliasesFor(root: string, dir: string): Promise<{ pkgDir: string; aliases: Aliases }> {
@@ -76,20 +77,23 @@ async function aliasesFor(root: string, dir: string): Promise<{ pkgDir: string; 
     if (!pkgDir && await isFile(path.join(d, 'package.json'))) pkgDir = d;
     for (const name of ['tsconfig.json', 'jsconfig.json']) {
       const file = path.join(d, name);
+      const st = await fs.stat(file).catch(() => null);
+      if (!st) continue;
+      const version = `${st.mtimeMs}:${st.size}`;
       const cached = aliasCache.get(file);
-      if (cached) return { pkgDir: pkgDir ?? d, aliases: cached };
+      if (cached?.version === version) return { pkgDir: pkgDir ?? d, aliases: cached.aliases };
       const text = await read(file);
       if (text === null) continue;
       let aliases: Aliases = { baseUrl: null, paths: [] };
       try {
         // Comments and trailing commas are common in these files.
-        const json = JSON.parse(text.replace(/\/\*[\s\S]*?\*\/|(^|[^:])\/\/.*$/gm, '$1').replace(/,(\s*[}\]])/g, '$1')) as
+        const json = parseJsonc(text, [], { allowTrailingComma: true }) as
           { compilerOptions?: { baseUrl?: string; paths?: Record<string, string[]> } };
         const opts = json.compilerOptions ?? {};
         const base = opts.baseUrl ? path.resolve(d, opts.baseUrl) : null;
         aliases = { baseUrl: base, paths: Object.entries(opts.paths ?? {}).map(([k, v]) => [k, v.map((t) => path.resolve(base ?? d, t))]) };
       } catch { /* unreadable config: no aliases */ }
-      aliasCache.set(file, aliases);
+      aliasCache.set(file, { version, aliases });
       if (aliasCache.size > 200) aliasCache.clear();
       return { pkgDir: pkgDir ?? d, aliases };
     }
@@ -200,11 +204,14 @@ export async function importDefinition(root: string, abs: string, line: number, 
 
   const imports = importsOf(text);
   // ns.member, with ns an `import * as ns`: the member, in that module.
-  const qualifier = /([\w$]+)\s*\.\s*$/.exec(lineText.slice(0, from));
+  const before = lineText.slice(0, from);
+  const qualifier = /([\w$]+)\s*\.\s*$/.exec(before);
   const viaNs = qualifier && imports.get(qualifier[1]!);
   // The cursor on the imported side of `import { a as b }` means `a` too.
   const byImported = () => [...imports.values()].find((b) => b.imported === word);
-  const binding = viaNs?.imported === '*' ? { imported: word, spec: viaNs.spec } : imports.get(word) ?? byImported();
+  // Any other `x.name`, `x?.name` or `f().name` is that object's own (`...name` is not a member).
+  const member = /(?:^|[^.])\.\s*$/.test(before);
+  const binding = viaNs?.imported === '*' ? { imported: word, spec: viaNs.spec } : member ? undefined : imports.get(word) ?? byImported();
 
   let place: Place | null = null;
   if (binding && binding.imported !== '*') {
@@ -213,7 +220,7 @@ export async function importDefinition(root: string, abs: string, line: number, 
   } else if (binding) {
     const target = await resolveSpec(root, abs, binding.spec);
     if (target) place = { abs: target, line: 1, col: 1, preview: ((await read(target)) ?? '').split('\n')[0]!.trim().slice(0, 200) };
-  } else if (!qualifier) {
+  } else if (!member) {
     place = declIn(abs, text, word);
   }
   if (!place) return null;
