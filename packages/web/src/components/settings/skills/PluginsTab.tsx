@@ -4,9 +4,7 @@ import { AgentFilter, AGENTS, agentLabel, AgentSwitches, Chevron, Empty, LIST, N
 import { Extras, Removing } from './HooksTab';
 import { PluginAdd } from './PluginAdd';
 import { Ask, Note, RING, SECONDARY } from './SkillBits';
-import { say, shortPath } from './skillUi';
-
-export type PluginsTabProps = { host: string; worktree?: string };
+import { say, shortPath, type SkillWhere } from './skillUi';
 
 const many = (n: number, one: string, more = `${one}s`) => (n ? [`${n} ${n === 1 ? one : more}`] : []);
 /** "14 skills, 2 hooks" */
@@ -55,7 +53,7 @@ function PluginRow({ name, plugins, busy, error, onFlip, onRemove }: {
   );
 }
 
-export function PluginsTab(props: PluginsTabProps) {
+export function PluginsTab(props: SkillWhere) {
   return <Extras {...props} what="plugins">{(list, reload) => <Plugins list={list} reload={reload} host={props.host} />}</Extras>;
 }
 
@@ -99,7 +97,7 @@ function Plugins({ list, reload, host }: { list: ExtrasList; reload: () => Promi
   return (
     <div ref={root} className="flex min-w-0 flex-col gap-6">
       <Toolbar filter={<AgentFilter value={only} onChange={setOnly} agents={AGENTS.map((a) => ({ ...a, count: plugins.filter((p) => p.agent === a.id).length }))} />}
-        search={plugins.length > 8 ? { label: 'Search plugins', value: search, onChange: setSearch } : undefined} add={{ label: 'Add plugin', onClick: () => setAdding(true) }} />
+        search={plugins.length > 8 || search ? { label: 'Search plugins', value: search, onChange: setSearch } : undefined} add={{ label: 'Add plugin', onClick: () => setAdding(true) }} />
       {said && <div role="status"><Note>{said}</Note></div>}
       {plugins.length === 0 ? <Empty title="Give an agent a whole set of abilities at once">A plugin is a bundle someone made, with skills, hooks and tools that work together.</Empty>
         : rows.size === 0 ? <p role="status" className="text-sm text-zinc-400">No plugins match.</p>

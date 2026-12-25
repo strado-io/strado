@@ -72,6 +72,15 @@ describe('HooksTab', () => {
     expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
   });
 
+  it('does not give a hook to another agent when its own limit would be lost', async () => {
+    list.mockResolvedValue(managed([mine({ moment: 'before-tool', event: 'PreToolUse', matcher: 'WebFetch' })]));
+    await open();
+    await click(toggle('npm test in Codex'));
+    expect(api.addHook).not.toHaveBeenCalled();
+    expect(screen.getByText(/It is only for WebFetch in Claude/)).toBeInTheDocument();
+    expect(toggle('npm test in Claude')).not.toHaveAttribute('aria-disabled');
+  });
+
   it('asks before the last agent loses it', async () => {
     const h = mine();
     list.mockResolvedValue(managed([h]));

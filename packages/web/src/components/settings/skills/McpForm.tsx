@@ -124,7 +124,8 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
   // Adding starts with how; a popular one is then only a question of which agents.
   const [step, setStep] = useState<'choose' | 'paste' | 'form'>(edit ? 'form' : 'choose');
   const [popular, setPopular] = useState<PopularMcp | null>(null);
-  const set = (patch: Partial<McpDraft>) => { setD((was) => ({ ...was, ...patch })); setError(null); setResults([]); };
+  const change = (next: (was: McpDraft) => McpDraft) => { setD(next); setError(null); setResults([]); };
+  const set = (patch: Partial<McpDraft>) => change((was) => ({ ...was, ...patch }));
 
   const taken = servers.filter((s) => s.source === 'yours' || s.source === 'strado').map((s) => s.name);
   const nameWrong = edit ? null : mcpNameProblem(d.name.trim(), taken);
@@ -141,12 +142,12 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
     setD(ready); setBusy(true); setError(null); setResults([]);
     try {
       const settings = settingsOf(ready);
-      const change = edit
+      const saved = edit
         ? await mcpApi.edit(edit.server.name, { from: edit.from, settings, agents: [...alike, ...others.filter((u) => also.includes(u.id))].map(({ id, rev }) => ({ id, rev })) }, where.host)
         : await mcpApi.create({ name: ready.name.trim(), settings, agents: ready.agents }, where.host);
       // Saved nowhere: stay, with the reasons. Saved somewhere: the list shows which agents are left out.
-      if (change.results.some((r) => r.ok)) { onDone({ name: edit?.server.name ?? ready.name.trim(), results: change.results }); return; }
-      setResults(change.results);
+      if (saved.results.some((r) => r.ok)) { onDone({ name: edit?.server.name ?? ready.name.trim(), results: saved.results }); return; }
+      setResults(saved.results);
     } catch (err) { setError(say(err)); }
     setBusy(false);
   };
@@ -183,7 +184,7 @@ export function McpForm({ agents, servers, edit, where, moved, onDone, onBack, o
       ...(edit ? [] : [{ name: 'Name', value: d.name, set: (name: string) => set({ name: name.trim() }) }]),
       { name: 'Runs', value: KINDS.find((k) => k.id === d.kind)!.label, options: KINDS.map((k) => k.label), set: (v) => set({ kind: KINDS.find((k) => k.label === v)!.id }) },
       ...(d.kind === 'local' ? [
-        { name: 'Command', value: typed(d.command), set: (v: string) => setD((was) => splitCommand({ ...was, command: field(v) })) },
+        { name: 'Command', value: typed(d.command), set: (v: string) => change((was) => splitCommand({ ...was, command: field(v) })) },
         { name: 'Arguments', value: d.args.map(typed).join(' '), set: (v: string) => set({ args: words(v).map(field) }) },
         lines('env'),
       ] : [{ name: 'Address', value: typed(d.url), set: (v: string) => set({ url: field(v) }) }, lines('headers')]),

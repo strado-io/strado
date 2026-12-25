@@ -90,6 +90,33 @@ describe('PluginsTab', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('There is no such package.');
   });
 
+  it('keeps the search box while something is searched, even when few plugins are left', async () => {
+    const many = Array.from({ length: 8 }, (_, i) => plugin({ name: `other${i}` }));
+    api.removePlugin.mockResolvedValue({ results: [{ agent: 'claude', ok: true }] });
+    await open([...many, plugin({ name: 'lint', canRemove: true })]);
+    fireEvent.change(screen.getByLabelText('Search plugins'), { target: { value: 'lint' } });
+    list.mockResolvedValue({ hooks: [], plugins: many, problems: [] });
+    await click(button(/^lint/));
+    await click(button('Remove lint from Claude'));
+    await click(button('Remove'));
+    expect(screen.getByText('No plugins match.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Search plugins'), { target: { value: '' } });
+    expect(screen.getAllByTestId('plugin-name')).toHaveLength(8);
+    expect(screen.queryByLabelText('Search plugins')).toBeNull();
+  });
+
+  it('shows no search for an agent without a catalogue, whatever was typed for another', async () => {
+    api.catalog.mockImplementation(async (agent: string) => (agent === 'pi' ? { plugins: [], total: 0, free: 'npm:x' } : { plugins: [], total: 0 }));
+    await open([plugin()]);
+    await click(button('Add plugin'));
+    await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+    fireEvent.change(screen.getByLabelText('Search plugins'), { target: { value: 'lint' } });
+    await click(button('Pi'));
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(screen.getByLabelText('Package name or address')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Search plugins')).toBeNull();
+  });
+
   it('explains plugins when there are none, and keeps what could not be read', async () => {
     await open([], ['Something is off.']);
     expect(screen.getByText(/A plugin is a bundle someone made/)).toBeInTheDocument();
