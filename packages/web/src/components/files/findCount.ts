@@ -31,7 +31,11 @@ export function countMatches(doc: string, q: FindSpec, cap = COUNT_CAP): FindCou
   const re = findPattern(q);
   if (!re) return 'invalid';
   for (let m = re.exec(doc); m; m = re.exec(doc)) {
-    if (m[0].length === 0) { re.lastIndex++; continue; } // CodeMirror skips empty matches too
+    if (m[0].length === 0) { // CodeMirror skips empty matches too
+      // Past a whole character: from inside an emoji's pair the u flag steps back, forever.
+      re.lastIndex += (doc.codePointAt(re.lastIndex) ?? 0) > 0xffff ? 2 : 1;
+      continue;
+    }
     if (out.from.length >= cap) { out.capped = true; break; }
     out.from.push(m.index);
     out.to.push(m.index + m[0].length);

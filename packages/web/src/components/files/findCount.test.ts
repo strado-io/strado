@@ -17,6 +17,7 @@ describe('countMatches', () => {
 
   it('skips empty matches and stops at the cap', () => {
     expect(countMatches('abc', q('x*', { regexp: true }))).toMatchObject({ from: [] });
+    expect(countMatches('a😀bx', q('x*', { regexp: true }))).toMatchObject({ from: [4] }); // past an emoji
     const r = countMatches('a'.repeat(COUNT_CAP + 5), q('a'));
     expect(r).toMatchObject({ capped: true });
     expect((r as { from: number[] }).from).toHaveLength(COUNT_CAP);

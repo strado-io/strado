@@ -48,7 +48,7 @@ export function openBuffer(worktree: string, path: string, disk: { text: string;
   let next: Buffer;
   if (!b) next = { base: disk.text, version, text: disk.text, conflict: null, saving: false, error: null, saved: 0, write };
   else if (!isDirty(b)) next = { ...b, base: disk.text, text: disk.text, version, conflict: null, write };
-  else if (disk.text === b.base) next = { ...b, version: version ?? b.version, write };
+  else if (disk.text === b.base) next = { ...b, version: version ?? b.version, conflict: null, write };
   else next = { ...b, conflict: { version }, write };
   put(worktree, path, next);
   return next;
