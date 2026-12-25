@@ -54,6 +54,19 @@ test('a second window taking over tells the first; a helper crash reports an err
   assert.strictEqual(b.sent.at(-1)[1].code, 'helper_exit');
 });
 
+test('a helper that cannot be spawned reports it, and the next start tries again', () => {
+  const children = [fakeChild(), fakeChild()];
+  let spawns = 0;
+  const v = createVoice({ platform: 'darwin', resolve: () => '/x', spawn: () => children[spawns++] });
+  const a = fakeSender();
+  v.start(a, {});
+  children[0].emit('error', new Error('spawn EACCES')); // no 'exit' follows a failed spawn
+  assert.strictEqual(a.sent.at(-1)[1].code, 'helper_exit');
+  assert.deepStrictEqual(v.start(a, {}), { ok: true });
+  assert.strictEqual(spawns, 2);
+  assert.strictEqual(children[1].written[0].cmd, 'start');
+});
+
 test('unavailable off macOS or without a helper, and never spawns', () => {
   let spawned = false;
   const off = createVoice({ platform: 'linux', resolve: () => '/x', spawn: () => { spawned = true; } });

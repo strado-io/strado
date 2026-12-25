@@ -119,8 +119,7 @@ async function ensureServer() {
           // still overridable per-launch for throwaway test homes. The profile
           // leaves configDir null for stable (so a runner keeps cwd/config);
           // a packaged app has no usable cwd, so fall back to <home>/config.
-          STRADO_CONFIG_DIR:
-            process.env.STRADO_CONFIG_DIR ?? PROFILE.configDir ?? path.join(PROFILE.homeDir, 'config'),
+          STRADO_CONFIG_DIR: PROFILE.configDir ?? path.join(PROFILE.homeDir, 'config'),
           // invite-code gate is enforced only in shipped builds; the cloud
           // API base can be overridden per-launch (STRADO_LICENSE_API)
           STRADO_LICENSE_REQUIRED: '1',
@@ -304,12 +303,23 @@ if (!gotLock) {
     callback(false);
   });
 
+  // The dashboard's window; null until the server is up. A runner's window or a
+  // preview's popup can outlive it, so counting windows does not say whether it
+  // is open.
+  let mainWindow = null;
+  const openMainWindow = () => {
+    mainWindow = createWindow();
+    wireWindow(mainWindow);
+  };
+
   app.on('second-instance', () => {
-    const win = BrowserWindow.getAllWindows()[0];
-    if (win) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
+    if (!mainWindow) return;
+    if (mainWindow.isDestroyed()) {
+      openMainWindow();
+      return;
     }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
   });
 
   // Docked DevTools for Browser-preview webviews. A <webview> CANNOT host
@@ -424,11 +434,17 @@ if (!gotLock) {
           }
         }
       });
-      child.on('exit', () => {
+      const gone = () => {
         child = null;
         if (cmdWatchStopping) return;
         fastExits = Date.now() - lastSpawn < 5000 ? fastExits + 1 : 0;
         if (fastExits < 3) setTimeout(run, 1000);
+      };
+      child.on('exit', gone);
+      // A failed spawn reports only this, never 'exit'.
+      child.on('error', (err) => {
+        console.warn('[strado] cmdwatch:', err.message);
+        gone();
       });
     };
     run();
@@ -782,6 +798,18 @@ if (!gotLock) {
     return true;
   });
 
+  function closePreview(key) {
+    const { view, win } = previews.get(key);
+    const wc = view.webContents;
+    previews.delete(key);
+    unregisterPreviewTarget(key);
+    previewWcIds.delete(wc.id);
+    const dtWc = removePane(wc.id); // tear down any docked devtools with it
+    if (dtWc && !dtWc.isDestroyed()) dtWc.close();
+    if (!win.isDestroyed()) win.contentView.removeChildView(view);
+    if (!wc.isDestroyed()) wc.close();
+  }
+
   const PREVIEW_CLICK_MS = 800;
   const PREVIEW_FOCUS_SETTLE_MS = 150;
   ipcMain.handle('strado:preview', (e, action, key, payload) => {
@@ -1031,14 +1059,7 @@ if (!gotLock) {
       });
     }
     if (action === 'close') {
-      previews.delete(key);
-      unregisterPreviewTarget(key);
-      const wcId = entry.view.webContents.id;
-      previewWcIds.delete(wcId);
-      const dtWc = removePane(wcId); // tear down any docked devtools with it
-      if (dtWc && !dtWc.isDestroyed()) dtWc.close();
-      if (!entry.win.isDestroyed()) entry.win.contentView.removeChildView(entry.view);
-      entry.view.webContents.close();
+      closePreview(key);
       return true;
     }
     return false;
@@ -1370,6 +1391,11 @@ if (!gotLock) {
       else if (/^x-apple\.systempreferences:com\.apple\.preference\.security\?Privacy_[A-Za-z|_]+$/.test(url)) shell.openExternal(url);
       return { action: 'deny' };
     });
+    // Views are not destroyed with their window: a dashboard opened later would
+    // pick up previews still tied to this one.
+    win.on('closed', () => {
+      for (const [key, entry] of [...previews]) if (entry.win === win) closePreview(key);
+    });
     win.webContents.on('did-start-navigation', (e, _url, isInPlace, legacyMainFrame) => {
       const isMainFrame = typeof e?.isMainFrame === 'boolean' ? e.isMainFrame : legacyMainFrame;
       const isSameDocument = typeof e?.isSameDocument === 'boolean' ? e.isSameDocument : isInPlace;
@@ -1420,10 +1446,10 @@ if (!gotLock) {
     }
     // entries from a previous shell run are stale the moment it died
     unregisterPreviewTarget(null);
-    wireWindow(createWindow());
+    openMainWindow();
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) wireWindow(createWindow());
+      if (mainWindow.isDestroyed()) openMainWindow();
     });
   });
 

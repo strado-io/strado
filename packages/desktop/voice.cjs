@@ -83,11 +83,15 @@ function createVoice({ platform, resolve, spawn, log = () => {}, trace = () => {
         if (evt.type === 'final' || evt.type === 'error') owner = null;
       }
     });
-    child.on('exit', () => {
+    const spawned = child;
+    const gone = () => {
+      if (child !== spawned) return;
       child = null;
       if (owner) { send({ type: 'error', code: 'helper_exit', message: 'speech recognition stopped unexpectedly' }); owner = null; }
-    });
-    child.on('error', (err) => log(`strado-speech: ${err.message}`));
+    };
+    child.on('exit', gone);
+    // A failed spawn reports only this, never 'exit'.
+    child.on('error', (err) => { log(`strado-speech: ${err.message}`); gone(); });
     return child;
   };
 
