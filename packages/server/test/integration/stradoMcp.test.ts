@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp, buildDeps } from '../../src/app';
-import { refKey } from '../../src/routes/appControl';
+import { refKey } from '../../src/services/tabOps';
 import { exec } from '../../src/shell';
 import { claudeKey, shellKey } from '../../src/services/terminalManager';
 

@@ -24,7 +24,6 @@ const APP_ACTION_REASONS: Record<string, string> = {
   no_runner: 'This Strado window is too old to take app actions — rebuild and reload it',
 };
 export const PROMPT_MAX = 8 * 1024;
-export { SPAWN_COMMAND_TIMEOUT_MS, SHELL_SETTLE_QUIET_MS, SHELL_SETTLE_MAX_MS, PROMPT_DELIVERY_WINDOW_MS, PROMPT_DELIVERY_RETRY_MS, PROMPT_CONFIRM_MS } from '../services/tabOps.js';
 
 const assertEnabled = (): void => {
   if (process.env[APP_CONTROL_ENV] === '0') throw new AppError('UNAVAILABLE', 'app control is disabled');
@@ -51,8 +50,6 @@ const BrowserBody = z.object({
   place: Place.nullable().optional(),
 }).strict();
 
-const StatusQuery = z.object({ request: z.string().min(1).max(64).optional() });
-
 const TabRefSchema = z.object({
   worktreePath: z.string().min(1).max(4096),
   mode: z.enum(TAB_MODES),
@@ -77,7 +74,6 @@ const EventsQuery = z.object({
   client: z.string().min(8).max(100).regex(/^[A-Za-z0-9_-]+$/),
 });
 
-export { refKey, type TabRef } from '../services/tabOps.js';
 import { keyOfRef, refKey, refOf, refOfKey, type TabRef } from '../services/tabOps.js';
 import { HUMAN_AGENT_ID } from '../services/intercomSchema.js';
 import { ACTIONS } from '../services/actions.js';
@@ -366,19 +362,13 @@ export async function registerAppControlRoutes(app: FastifyInstance): Promise<vo
 
   app.get<{ Params: { agent: string } }>('/api/intercom/agents/:agent/status', async (req) => {
     const ex = requireAgent(app, req); assertEnabled();
-    const q = StatusQuery.parse(req.query ?? {});
     const a = await app.deps.agents.resolve(ex.scopeId, req.params.agent);
     // The last reply is the same read as the diary: same worktree boundary.
     assertOwnWorktree(ex, a.worktreePath, 'read agents');
     const [last] = app.deps.intercom.listTurns(ex.scopeId, a.agentId, { limit: 1 });
-    let replied: string | null = null;
-    if (q.request !== undefined) {
-      try { replied = app.deps.intercom.receipt(ex.scopeId, ex.agentId, q.request).replyId; } catch { replied = null; }
-    }
     return {
       agentId: a.agentId, alias: a.alias, mode: a.mode, live: a.live, lifecycle: a.lifecycle,
       lastTurn: last ? { turnIndex: last.turnIndex, endedAt: last.endedAt, reply: last.reply, replyTruncated: last.replyTruncated } : null,
-      ...(q.request !== undefined ? { replyId: replied } : {}),
     };
   });
 

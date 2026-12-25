@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp, buildDeps } from '../../src/app';
 import { exec } from '../../src/shell';
 import { claudeKey, shellKey } from '../../src/services/terminalManager';
-import { assertHubRequest, normaliseUrl, promptLine, refKey } from '../../src/routes/appControl';
+import { assertHubRequest, normaliseUrl, promptLine } from '../../src/routes/appControl';
+import { refKey } from '../../src/services/tabOps';
 import { isStradoOrigin } from '../../hooks/mcp/preview.mjs';
 import { createUiClients, type UiCommand } from '../../src/services/uiClients';
 

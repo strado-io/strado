@@ -75,10 +75,6 @@ describe('jarvis: hub session and guards', () => {
     }
   });
 
-  it('serves the action registry', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/jarvis/actions' });
-    expect(res.json().actions.map((a: { id: string }) => a.id)).toContain('tab.close');
-  });
 });
 
 describe('jarvis: actions as the human', () => {

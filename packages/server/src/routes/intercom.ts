@@ -25,8 +25,6 @@ const assertTasksEnabled = (): void => {
 };
 const actorOf = (ex: Execution) => ({ agentId: ex.agentId, executionId: ex.executionId });
 
-export type { MessageWithAlias } from '../services/intercomStore.js';
-
 /** Join each sender's current alias from the registry. Aliases are names, not identity: agentId stays canonical. */
 export async function withAliases(app: FastifyInstance, scopeId: string, messages: Message[]): Promise<MessageWithAlias[]> {
   if (messages.length === 0) return [];
@@ -256,7 +254,7 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
   app.post('/api/intercom/hook/permission', { bodyLimit: 256 * 1024 }, async (req, reply) => {
     const ex = requireAgent(app, req);
     const b = PermissionHookBody.parse(req.body);
-    const ask = describeTool(b.tool_name, b.tool_input, worktreeOf(ex.key), hideSecrets);
+    const ask = describeTool(b.tool_name, b.tool_input, parseSessionKey(ex.key).path, hideSecrets);
     // The hook went away: Claude cancelled it (the tab's
     // dialog was answered) or it timed out. The request body's own 'close'
     // fires once it is read, so watch the response instead.
@@ -275,7 +273,7 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     const ex = requireAgent(app, req);
     const b = ActivityHookBody.parse(req.body);
     if (b.phase === 'tool') {
-      const { line } = describeTool(b.tool_name ?? 'tool', b.tool_input, worktreeOf(ex.key), hideSecrets);
+      const { line } = describeTool(b.tool_name, b.tool_input, parseSessionKey(ex.key).path, hideSecrets);
       app.deps.agentControl.toolStarted(ex.scopeId, ex.agentId, line);
       resumeClaude(app, ex);
     } else {
@@ -303,10 +301,6 @@ const ActivityHookBody = z.discriminatedUnion('phase', [
   z.object({ phase: z.literal('tool'), tool_name: z.string().min(1).max(200), tool_input: z.unknown().optional() }),
   z.object({ phase: z.literal('stop'), message: z.string().max(64 * 1024).nullable().optional() }),
 ]);
-/** The worktree a session key belongs to (paths in the box are shown relative to it). */
-const worktreeOf = (key: string): string | null => {
-  try { return parseSessionKey(key)?.path ?? null; } catch { return null; }
-};
 
 /** Workspace-scoped, read-only UI view. No token, like every other /api/w route. */
 export async function registerIntercomScopedRoutes(app: FastifyInstance): Promise<void> {

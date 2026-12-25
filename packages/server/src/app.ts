@@ -304,10 +304,8 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     const { path: p, mode, id } = parseSessionKey(key);
     // Gone, not idle: the next Antigravity in this tab is ready only when it says so.
     if (mode === 'antigravity') antigravityStatus.remove(p, id);
-    // A Shell tab's hand-launched agents die with it. The terminal route clears
-    // them too, but only while a socket is attached; a shell that exits after
-    // its tab closed would otherwise leave e.g. `shell:1` marked as Pi, and the
-    // next Shell 1 would open wearing the Pi icon.
+    // A Shell tab's hand-launched agents die with it: `shell:1` left marked as
+    // Pi would have the next Shell 1 open wearing the Pi icon.
     if (mode === 'shell') {
       for (const store of Object.values(stores)) store.remove(p, `shell:${id}`);
     }

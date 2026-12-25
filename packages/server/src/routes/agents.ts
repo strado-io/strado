@@ -5,10 +5,6 @@ const AliasBody = z.object({ alias: z.string().nullable() });
 
 /** Workspace-scoped UI routes. No auth, like every other /api/w route today. */
 export async function registerAgentScopedRoutes(app: FastifyInstance): Promise<void> {
-  app.get('/agents', async (req) => {
-    return { agents: await app.deps.agents.list(req.workspace!.id) };
-  });
-
   app.put<{ Params: { agentId: string } }>('/agents/:agentId/alias', async (req) => {
     const { alias } = AliasBody.parse(req.body);
     // Fastify/find-my-way already decodes path params — decoding again here

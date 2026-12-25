@@ -90,15 +90,16 @@ export async function registerHostTabsRunnerRoutes(app: FastifyInstance, deps: H
     }
     const failed = new AppError('SHELL_FAILED', `sandbox ${action} failed`);
 
-    if (action === 'remove' || action === 'rebuild') {
-      if (action === 'rebuild') {
-        try {
-          return { jobId: await deps.rebuild(wt.wsId, owner, body.data?.sandboxEnv ?? {}) };
-        } catch {
-          log(`host tabs: rebuild ${slug} failed to start`);
-          throw failed;
-        }
+    if (action === 'rebuild') {
+      try {
+        return { jobId: await deps.rebuild(wt.wsId, owner, body.data?.sandboxEnv ?? {}) };
+      } catch {
+        log(`host tabs: rebuild ${slug} failed to start`);
+        throw failed;
       }
+    }
+
+    if (action === 'remove') {
       const r = await sandbox.remove(slug).catch(() => ({ ok: false }));
       if (!r.ok) {
         log(`host tabs: remove ${slug} failed`);
@@ -149,12 +150,7 @@ export function runnerHostTabsDeps(app: FastifyInstance): HostTabsRunnerDeps {
         url: `/api/w/${encodeURIComponent(wsId)}/worktrees/${encodeURIComponent(worktreePath)}/sandbox`,
         payload: { sandboxEnv },
       });
-      let jobId: unknown;
-      try {
-        jobId = res.statusCode >= 200 && res.statusCode < 300 ? (res.json() as { jobId?: unknown }).jobId : undefined;
-      } catch {
-        jobId = undefined;
-      }
+      const { jobId } = res.json<{ jobId?: unknown }>(); // an error answer has none
       if (typeof jobId !== 'string') throw new Error('rebuild refused');
       return jobId;
     },

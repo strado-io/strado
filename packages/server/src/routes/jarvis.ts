@@ -12,7 +12,6 @@ import { PEM } from '../services/hostTabs/redact.js';
 import { launchFlagsFor } from '../services/launchFlags.js';
 import { createTabOps, keyOfRef } from '../services/tabOps.js';
 import { assertHubRequest } from './appControl.js';
-import { ACTIONS } from '../services/actions.js';
 import type { RecapAgent } from '../services/jarvisModel.js';
 import { readProfile } from '../services/profileStore.js';
 import { sessionKeyFor, TAB_MODES } from '../services/terminalManager.js';
@@ -194,12 +193,6 @@ export async function registerJarvisRoutes(app: FastifyInstance): Promise<void> 
     assertHubRequest(req.headers);
     reply.header('cache-control', 'no-store');
     return { token: app.deps.hubToken };
-  });
-
-  // The action registry, for the box's parser and any future surface.
-  app.get('/api/jarvis/actions', async (req) => {
-    assertHubRequest(req.headers);
-    return { actions: ACTIONS };
   });
 }
 

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp, buildDeps } from '../../src/app';
 import { exec } from '../../src/shell';
-import { createTerminalManager, claudeKey, shellKey } from '../../src/services/terminalManager';
+import { createTerminalManager, claudeKey } from '../../src/services/terminalManager';
 
 let tmp: string;
 let repo: string;
@@ -32,19 +32,6 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => { await app.close(); await fs.rm(tmp, { recursive: true, force: true }); });
-
-describe('GET /api/w/:ws/agents', () => {
-  it('lists agents in the workspace without tokens', async () => {
-    await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' });
-    await deps.agents.register({ key: shellKey(repo, '1'), cwd: repo, scopeId: 'default' });
-    await deps.agents.register({ key: claudeKey('/elsewhere', '1'), cwd: '/elsewhere', scopeId: 'other' });
-    const r = await app.inject({ method: 'GET', url: '/api/w/default/agents' });
-    expect(r.statusCode).toBe(200);
-    const ids = r.json().agents.map((a: any) => a.agentId);
-    expect(ids).toEqual(['claude-1@repo', 'shell-1@repo']);
-    expect(JSON.stringify(r.json())).not.toMatch(/token/i);
-  });
-});
 
 describe('PUT /api/w/:ws/agents/:agentId/alias', () => {
   it('sets, conflicts, validates, clears', async () => {
