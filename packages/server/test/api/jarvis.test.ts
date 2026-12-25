@@ -274,7 +274,7 @@ describe('jarvis: actions as the human', () => {
     try {
       await app.inject({ method: 'PUT', url: '/api/profile', payload: { jarvisLocalOnly: true } });
       deps.intercom.recordTurns('default', 'claude-1@repo', 'sid', [
-        { turnIndex: 0, prompt: 'p', promptTruncated: false, reply: 'r', replyTruncated: false, startedAt: 1, endedAt: 2 },
+        { turnIndex: 0, prompt: 'p', promptTruncated: false, reply: 'r', replyTruncated: false, startedAt: Date.now(), endedAt: Date.now() },
       ]);
       const res = await post('/jarvis/recap', { agents: ['claude-1@repo'] });
       expect(res.statusCode).toBe(403);

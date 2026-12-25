@@ -177,9 +177,10 @@ describe('strado MCP server — intercom tools against a real app', () => {
 
   it('diary renders a peer\'s recorded turns newest first; no turns → no turns recorded', async () => {
     mcp = startMcp(shellEnv(), repo);
+    const now = Date.now();
     deps.intercom.recordTurns('default', 'claude-1@repo', 'sess-1', [
-      { turnIndex: 0, prompt: 'fix the bug\nplease', promptTruncated: false, reply: 'done', replyTruncated: false, startedAt: 1_000, endedAt: 2_000 },
-      { turnIndex: 1, prompt: 'thanks', promptTruncated: false, reply: 'np', replyTruncated: true, startedAt: 3_000, endedAt: 4_000 },
+      { turnIndex: 0, prompt: 'fix the bug\nplease', promptTruncated: false, reply: 'done', replyTruncated: false, startedAt: now, endedAt: now + 1 },
+      { turnIndex: 1, prompt: 'thanks', promptTruncated: false, reply: 'np', replyTruncated: true, startedAt: now + 2, endedAt: now + 3 },
     ]);
     const d = textOf(await callTool('intercom_diary', { agent: 'claude-1@repo' }));
     expect(d.indexOf('turn 1')).toBeLessThan(d.indexOf('turn 0'));
