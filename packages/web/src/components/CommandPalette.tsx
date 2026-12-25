@@ -588,7 +588,7 @@ export function CommandPalette({
     const plan = m.toPlan(res.steps, ctx, { text: asked, thread: threadRef.current.turns() });
     const plans = (plan.steps.length > 0 ? [plan] : plan.alternatives ?? []).filter((p) => p.steps.length > 0);
     threadRef.current.push('assistant', plan.summary);
-    if (plans.length === 0) { setModelState({ text, phase: 'unusable', unusable: plan.summary }); return; }
+    if (plans.length === 0) { setModelState({ text, phase: 'unusable', model: res.model, ms: res.ms, unusable: plan.summary }); return; }
     planArrivedRef.current = { at: Date.now(), text };
     // One reading, not pasted: run it straight away (runRow still stops for
     // a confirm, a busy shell or a moved layout). A pick list waits.
@@ -740,6 +740,7 @@ export function CommandPalette({
       return;
     }
     const text = query;
+    const turnAt = lastTurnAtRef.current;
     rememberCommand(jarvis.wsId, text, { pasted, chips });
     setHistory(readHistoryEntries(jarvis.wsId));
     patchRow(key, { arm: null, error: null, busy: true, status: {} });
@@ -748,17 +749,21 @@ export function CommandPalette({
       onStep: (i, status) => setRowState((prev) => (prev?.key === key ? { key, state: { ...prev.state, status: { ...prev.state.status, [i]: status } } } : prev)),
     });
     jarvis.onActed(result.lastActedOn);
+    // The next command was typed (or sent) meanwhile: the box is its own now,
+    // so this one's news goes to the toast.
+    const movedOn = textRef.current.query !== text;
     const undoable = plan.steps.every((st) => st.undoable);
     // The model's turn becomes what actually happened (real tab names, or
     // where it stopped), so the next ask reads "this"/"it" right. Local rule
     // runs aren't in the thread.
     const recordOutcome = () => {
-      if (plan.source === 'model') threadRef.current.amend(describeRun(plan, { done: result.done, failed: result.failed, opened: result.opened }, jarvis.context()));
+      if (plan.source === 'model' && lastTurnAtRef.current === turnAt) threadRef.current.amend(describeRun(plan, { done: result.done, failed: result.failed, opened: result.opened }, jarvis.context()));
     };
     if (!result.ok) {
       recordOutcome();
-      patchRow(key, { busy: false, error: result.failed ?? null });
-      if (result.undo.length > 0) jarvis.onRan({ ok: false, summary: plan.summary, undo: result.undo, undoable });
+      if (!movedOn) patchRow(key, { busy: false, error: result.failed ?? null });
+      const summary = movedOn && result.failed ? `${plan.summary} (${result.failed.reason})` : plan.summary;
+      if (movedOn || result.undo.length > 0) jarvis.onRan({ ok: false, summary, undo: result.undo, undoable });
       return;
     }
     recordUse(jarvis.wsId, planKey(plan));
@@ -781,10 +786,12 @@ export function CommandPalette({
         lines.push({ id: a.id, line: a.delivered === 'sent' ? `Asked ${name}, the answer will show here` : `${name} is busy, it’ll answer after this turn` });
       }
       answerLines.set(text, lines);
-      jarvis.onRan({ ok: true, summary: plan.summary, undo: result.undo, undoable });
+      const recap = movedOn ? result.recap : null;
+      jarvis.onRan({ ok: true, summary: recap ?? plan.summary, undo: result.undo, undoable, ...(recap ? { notice: true, action: { label: 'Show', run: () => showAnswer(text) } } : {}) });
+      if (movedOn) return;
       askRef.current = null;
       setModelState(null);
-      setOutcome({ text, view: { kind: 'answer', text: lines.map((l) => l.line).join('\n\n') } });
+      setOutcome({ text, view: answerView(text) });
       patchRow(key, { busy: false });
       return;
     }
@@ -802,6 +809,7 @@ export function CommandPalette({
     recordOutcome();
     // After the focus change: the undo toast snapshots the layout on mount.
     jarvis.onRan({ ok: true, summary, undo: result.undo, undoable, ...(sent?.delivered === 'queued' ? { notice: true } : {}) });
+    if (movedOn) return;
     // Keep talking: the keyboard stays in the box after a run — a tab that
     // opened or came up does not take it — until you ask to go to a tab
     // ("focus the shell"); Esc or a click elsewhere also hands it back.
@@ -878,6 +886,14 @@ export function CommandPalette({
     const here = jarvis?.context();
     return here?.peers.find((p) => p.agentId === agentId)?.alias ?? here?.tabs.find((t) => t.agentId === agentId)?.alias ?? agentId.split('@')[0]!;
   };
+  const answerView = (asked: string): ModelRowView => ({ kind: 'answer', text: (answerLines.get(asked) ?? []).map((l) => l.line).join('\n\n') });
+  /** Brings a question back into the box with its answer under it. */
+  const showAnswer = (asked: string) => {
+    setQuery(asked); setCaret(asked.length); setChips([]); setPasted(false);
+    askRef.current = null; setModelState(null); setQuiet(false);
+    setOutcome({ text: asked, view: answerView(asked) });
+    inputRef.current?.focus();
+  };
   // An agent answered a question asked here. Open on that question (or empty):
   // the answer shows under it. Otherwise a toast says it, and Show brings it up.
   const answerRef = useRef<(a: AgentAnswer) => void>(() => {});
@@ -890,12 +906,7 @@ export function CommandPalette({
     const lines = (answerLines.get(asked) ?? []).map((l) => (l.id === a.questionId ? { ...l, line } : l));
     if (!lines.some((l) => l.id === a.questionId)) lines.push({ id: a.questionId, line });
     answerLines.set(asked, lines);
-    const show = () => {
-      setQuery(asked); setCaret(asked.length); setChips([]); setPasted(false);
-      askRef.current = null; setModelState(null); setQuiet(false);
-      setOutcome({ text: asked, view: { kind: 'answer', text: (answerLines.get(asked) ?? lines).map((l) => l.line).join('\n\n') } });
-      inputRef.current?.focus();
-    };
+    const show = () => showAnswer(asked);
     if (document.activeElement === inputRef.current && (query === asked || query.trim() === '')) show();
     else jarvis?.onRan({ ok: true, notice: true, summary: line, undo: [], undoable: false, action: { label: 'Show', run: show } });
   };

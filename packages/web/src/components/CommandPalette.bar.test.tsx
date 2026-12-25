@@ -536,6 +536,53 @@ describe('CommandPalette as the always-visible command bar', () => {
     expect(document.activeElement).toBe(s.claudePane);
   });
 
+  describe('typing the next command while one still runs', () => {
+    /** Runs `command` and holds its server call; the box then holds `next`. */
+    const typeAhead = async (s: ReturnType<typeof setup>, call: ReturnType<typeof vi.fn>, command: string, next: string) => {
+      let settle!: { resolve: (v: unknown) => void; reject: (e: Error) => void };
+      call.mockImplementationOnce(() => new Promise((resolve, reject) => { settle = { resolve, reject }; }));
+      act(() => s.input.focus());
+      s.type(command);
+      s.key('Enter');
+      await waitFor(() => expect(call).toHaveBeenCalled());
+      s.type(next);
+      return settle;
+    };
+
+    it('the first one finishing leaves the new text, and a request already sent for it, alone', async () => {
+      const s = setup({ model: true });
+      const first = await typeAhead(s, s.server.run, 'run ls', 'which tests fail?');
+      s.key('Enter');
+      expect(s.asks).toHaveLength(1);
+      await act(async () => { first.resolve({}); });
+      expect(s.jarvis.onRan).toHaveBeenCalledWith(expect.objectContaining({ ok: true, summary: 'Run ls' }));
+      expect(s.input).toHaveValue('which tests fail?');
+      await act(async () => { s.asks[0]!.resolve({ kind: 'answer', text: 'None.', model: 'm', ms: 1 }); });
+      expect(screen.getByText('None.')).toBeInTheDocument();
+    });
+
+    it('its failure is a toast with the reason, not an error on the new text', async () => {
+      const s = setup();
+      const first = await typeAhead(s, s.server.run, 'run ls', 'focus claude');
+      await act(async () => { first.reject(new Error('boom')); });
+      expect(s.jarvis.onRan).toHaveBeenCalledWith(expect.objectContaining({ ok: false, summary: 'Run ls (boom)' }));
+      expect(s.input).toHaveValue('focus claude');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('its recap is a toast, and Show brings it up under its question', async () => {
+      const s = setup();
+      const first = await typeAhead(s, s.server.recap, 'what is claude-1 doing', 'focus');
+      await act(async () => { first.resolve({ text: 'Fixing the login test.' }); });
+      expect(s.input).toHaveValue('focus');
+      const toast = vi.mocked(s.jarvis.onRan).mock.lastCall![0];
+      expect(toast).toMatchObject({ ok: true, notice: true, summary: 'Fixing the login test.' });
+      act(() => toast.action!.run());
+      expect(s.input).toHaveValue('what is claude-1 doing');
+      expect(screen.getByText('Fixing the login test.')).toBeInTheDocument();
+    });
+  });
+
   it('the thread never crosses a worktree switch: names like shell-1 mean the new worktree', async () => {
     const s = setup({ model: true });
     act(() => s.input.focus());
