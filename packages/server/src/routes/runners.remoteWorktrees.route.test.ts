@@ -137,11 +137,10 @@ describe('GET /api/w/:ws/remote-worktrees', () => {
     const res = await app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
 
     expect(res.statusCode).toBe(200);
-    const body = res.json() as { worktrees: { path: string; isRepoRoot: boolean }[] };
+    const body = res.json() as { worktrees: { path: string }[] };
     expect(body.worktrees).toEqual([
       expect.objectContaining({
         path: '/home/strado/.strado/worktrees/local/feature',
-        isRepoRoot: false,
       }),
     ]);
   });

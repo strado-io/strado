@@ -107,7 +107,7 @@ describe('CommandPalette runner worktrees', () => {
   const runnerWt = {
     runnerId: 'rn1', runnerName: 'gpu-box', wsBase: 'wss://rn1.relay', remoteWsId: 'default',
     path: '/srv/wt/FX-77', name: 'FX-77', branch: 'fx-77-cache', head: 'h', remoteRepoId: null,
-    isRepoRoot: false, cloneUrl: null, localRepoId: 'r1', remoteRepoName: null,
+    cloneUrl: null, localRepoId: 'r1', remoteRepoName: null,
   } as RemoteWorktree;
 
   it('lists a runner worktree with its runner name, finds it by query, and opens it', () => {

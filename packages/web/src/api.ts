@@ -1194,8 +1194,6 @@ export type RemoteWorktree = {
   branch: string | null;
   head: string;
   remoteRepoId: string | null;
-  /** A repo's main working tree — cannot be removed as a worktree. */
-  isRepoRoot: boolean;
   cloneUrl: string | null;
   /** Local repo this belongs to, or null when the clone URLs can't be matched. */
   localRepoId: string | null;
@@ -1207,17 +1205,12 @@ export type RemoteWorktree = {
    * the row must say so. 'off': the runner does not sandbox at all.
    */
   sandbox?: 'on' | 'fallback' | 'off';
-  // Session state, forwarded by the remote-worktrees proxy so the rail can show
-  // what's alive on a runner without opening the worktree.
-  hasClaudeSession?: boolean; claudeStatus?: 'idle' | 'working' | 'waiting';
-  claudeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; claudeSessions?: string[]; parkedClaudeSessions?: string[];
-  hasCodexSession?: boolean; codexStatus?: 'idle' | 'working' | 'waiting';
-  codexStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; codexSessions?: string[];
-  hasOpencodeSession?: boolean; opencodeStatus?: 'idle' | 'working' | 'waiting';
-  opencodeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; opencodeSessions?: string[];
-  hasPiSession?: boolean; piStatus?: 'idle' | 'working' | 'waiting';
-  hasAntigravitySession?: boolean; antigravityStatus?: 'idle' | 'working' | 'waiting';
-  piStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; piSessions?: string[];
-  antigravityStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; antigravitySessions?: string[];
-  hasShellSession?: boolean; shellSessions?: string[];
-};
+  // And session state, forwarded by the remote-worktrees proxy so the rail can
+  // show what's alive on a runner without opening the worktree.
+} & Pick<Worktree,
+  | 'hasClaudeSession' | 'claudeStatus' | 'claudeStatusById' | 'claudeSessions' | 'parkedClaudeSessions'
+  | 'hasCodexSession' | 'codexStatus' | 'codexStatusById' | 'codexSessions'
+  | 'hasOpencodeSession' | 'opencodeStatus' | 'opencodeStatusById' | 'opencodeSessions'
+  | 'hasPiSession' | 'piStatus' | 'piStatusById' | 'piSessions'
+  | 'hasAntigravitySession' | 'antigravityStatus' | 'antigravityStatusById' | 'antigravitySessions'
+  | 'hasShellSession' | 'shellSessions'>;
