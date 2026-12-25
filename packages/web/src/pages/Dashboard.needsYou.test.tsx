@@ -19,7 +19,7 @@ vi.mock('../hooks/useWorkspace', () => ({
     return { workspace: h.spaces.find((s) => s.id === ws)!, allWorkspaces: h.spaces, refresh: vi.fn(), switchTo: async (id: string) => { h.ws = id; for (const s of [...h.subs]) s(); } };
   },
 }));
-vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }) }));
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null }) }));
 vi.mock('../api', () => {
   const wt = (path: string) => ({ path, repoId: 'r1', branch: path, meta: null, process: { status: 'idle' }, tracked: true });
   const trees: Record<string, string[]> = { a: ['/a/one'], b: ['/b/other', '/b/fix'] };

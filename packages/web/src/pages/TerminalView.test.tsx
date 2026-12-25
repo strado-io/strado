@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // TerminalView reads the intercom peers; these tests mount it without the provider.
 vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }),
+  useIntercom: () => ({ peers: [], loaded: true, error: null }),
 }));
 
 // --- Mock xterm so jsdom (no canvas) can run ---

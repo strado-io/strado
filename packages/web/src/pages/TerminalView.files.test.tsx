@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const peers = vi.hoisted(() => ({ list: [] as unknown[] }));
 vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({ peers: peers.list, loaded: true, error: null, refresh: vi.fn() }),
+  useIntercom: () => ({ peers: peers.list, loaded: true, error: null }),
 }));
 
 type LinkProvider = { provideLinks(y: number, cb: (links: Array<{ text: string; activate(e: MouseEvent): void }> | undefined) => void): void };

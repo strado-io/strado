@@ -26,7 +26,7 @@ export const xterm = {
 
 /** The hub reads the intercom peers: none, loaded. */
 export const intercom = {
-  useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }),
+  useIntercom: () => ({ peers: [], loaded: true, error: null }),
 };
 
 type Fakes = Record<string, unknown>;

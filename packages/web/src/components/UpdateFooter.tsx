@@ -1,11 +1,11 @@
-import type { UpdateInfo, UpdatePhase } from '../hooks/useUpdate';
+import type { UpdateInfo, UpdateMode, UpdatePhase } from '../hooks/useUpdate';
 
 export type UpdateFooterProps = {
   phase: UpdatePhase;
   info: UpdateInfo | null;
   progress: number;
   error: string | null;
-  mode: 'swap' | 'link';
+  mode: UpdateMode;
   onUpdate: () => void;
   onInstall: () => void;
   onDismiss: () => void;
