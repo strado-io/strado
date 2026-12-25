@@ -5,23 +5,12 @@ import { useActivityBeacon } from '../hooks/useActivityBeacon';
 import { useOutsideClick } from '../hooks/useDismiss';
 import { api, ApiClientError } from '../api';
 import { parseUnifiedDiff, hunkPatch, type ParsedDiff, type DiffHunk, type DiffLine } from '../lib/diff';
-import { SearchSelect } from '../components/SearchSelect';
 import { GitTreePanel } from '../components/GitTreePanel';
 import { announceGitChange, GIT_REFRESH_EVENT } from '../components/GitPill';
 import { MrReviewModal } from '../components/MrReviewModal';
-import { MrReview } from '../components/MrReview';
-import { PrStateIcon } from '../components/sidebar/prVisuals';
-import { invalidateMrPath } from '../hooks/mrSummaries';
+import { CreateMrDialog } from '../components/CreateMrDialog';
 import { DiscardIcon, MinusIcon, PlusIcon } from '../components/hub/icons';
-
-type Tab = 'changes' | 'branch';
-type MrProbe = Awaited<ReturnType<typeof api.worktrees.mergeRequests>> | { kind: 'loading' };
-
-function segmentClass(active: boolean): string {
-  return `shrink-0 rounded-md px-2.5 py-1 text-xs transition ${
-    active ? 'bg-zinc-700 text-zinc-100 shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
-  }`;
-}
+import { errMessage } from '../lib/errMessage';
 
 function BranchGlyph() {
   return (
@@ -36,14 +25,7 @@ function BranchGlyph() {
   );
 }
 
-const MR_STATE_TONE: Record<MergeRequest['state'], string> = {
-  open: 'text-emerald-400', merged: 'text-purple-400', closed: 'text-zinc-500',
-};
-const PIPE_GLYPH: Record<NonNullable<MergeRequest['pipeline']>, string> = {
-  success: '✓', failed: '✗', running: '…', pending: '…', canceled: '⊘',
-};
 type ChangeFile = Awaited<ReturnType<typeof api.worktrees.git.changes>>['files'][number];
-type BranchFile = Awaited<ReturnType<typeof api.worktrees.git.branchChanges>>['files'][number];
 
 // Bare colored monograms (VS Code style) — the letter is the signal, no box.
 const STATUS_CHIP: Record<string, string> = {
@@ -53,10 +35,6 @@ const STATUS_CHIP: Record<string, string> = {
   R: 'text-blue-400',
   U: 'text-blue-400',
 };
-
-function errMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 function splitPath(p: string): { dir: string; base: string } {
   const idx = p.lastIndexOf('/');
@@ -277,7 +255,7 @@ const HunkBlock = memo(
     prev.disabled === next.disabled,
 );
 
-/** The worktree's changes and MRs: a modal by default, or `embedded` as a hub
+/** The worktree's changes: a modal by default, or `embedded` as a hub
  * tab (fills its pane, no Close; keys only while `active`). */
 export function DiffView({ worktree, onClose, embedded = false, active = true, treeSeq = 0 }: {
   worktree: Worktree;
@@ -294,25 +272,17 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
   // Reviewing a diff is work: heartbeat this worktree while the view is open.
   useActivityBeacon(worktree.path);
 
-  const [tab, setTab] = useState<Tab>('changes');
   const [showTree, setShowTree] = useState(false);
   const [changesFiles, setChangesFiles] = useState<ChangeFile[]>([]);
-  const [branchFiles, setBranchFiles] = useState<BranchFile[]>([]);
-  const [baseBranch, setBaseBranch] = useState('');
-  const [branches, setBranches] = useState<string[]>([]);
   // Live checked-out branch. The row snapshot in `worktree.branch` can be
   // stale (the user may have switched branches in a terminal since the row
   // was fetched); the branches endpoint reports the truth.
   const [currentBranch, setCurrentBranch] = useState<string | null>(worktree.branch ?? null);
-  // User-chosen comparison base; undefined = server-detected default.
-  const [baseOverride, setBaseOverride] = useState<string | undefined>(undefined);
-  const baseOverrideRef = useRef<string | undefined>(undefined);
   const [selected, setSelected] = useState<string | null>(null);
   const selectedRef = useRef<string | null>(null);
 
   const [stagedDiff, setStagedDiff] = useState<ParsedDiff | null>(null);
   const [unstagedDiff, setUnstagedDiff] = useState<ParsedDiff | null>(null);
-  const [branchDiff, setBranchDiff] = useState<ParsedDiff | null>(null);
 
   const [commitMsg, setCommitMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -320,22 +290,10 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingRemoteOp, setPendingRemoteOp] = useState<'push' | 'pull' | null>(null);
 
-  // In-app create-MR dialog: `createMr` set on target pick opens it (no
-  // network yet); the submit handler owns the async create call.
-  const [createMr, setCreateMr] = useState<{ target: string } | null>(null);
-  const [mrTitle, setMrTitle] = useState('');
-  const [mrDescription, setMrDescription] = useState('');
-  const [mrDescOpen, setMrDescOpen] = useState(false);
-  const [mrSubmitting, setMrSubmitting] = useState(false);
-  const [mrError, setMrError] = useState<string | null>(null);
-  const [mrNeedsAuth, setMrNeedsAuth] = useState<'gitlab' | 'github' | null>(null);
+  // The target branch picked in Create MR: the dialog is open for it.
+  const [createMr, setCreateMr] = useState<string | null>(null);
   const [createdMr, setCreatedMr] = useState<MergeRequest | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
-  // The branch's merge/pull requests: one "MRs" header tab beside Changes.
-  // It lists them all on the left; the selected one's review fills the right.
-  const [mrProbe, setMrProbe] = useState<MrProbe>({ kind: 'loading' });
-  const [mrsOpen, setMrsOpen] = useState(false);
-  const [selectedMr, setSelectedMr] = useState<MergeRequest | null>(null);
 
   // Guards against out-of-order diff responses: every diff load bumps the
   // sequence and captures it; only the latest load may commit its results to
@@ -344,46 +302,32 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
   // built from that state, so a user could stage a hunk from the wrong file.
   const loadSeqRef = useRef(0);
 
-  async function loadList(which: Tab): Promise<string[]> {
+  async function loadList(): Promise<string[]> {
     try {
-      if (which === 'changes') {
-        const res = await api.worktrees.git.changes(wsId, worktree.path);
-        setChangesFiles(res.files);
-        return res.files.map((f) => f.path);
-      } else {
-        const res = await api.worktrees.git.branchChanges(wsId, worktree.path, baseOverrideRef.current);
-        setBaseBranch(res.baseBranch);
-        setBranchFiles(res.files);
-        return res.files.map((f) => f.path);
-      }
+      const res = await api.worktrees.git.changes(wsId, worktree.path);
+      setChangesFiles(res.files);
+      return res.files.map((f) => f.path);
     } catch (e) {
       setError(errMessage(e));
       return [];
     }
   }
 
-  async function loadDiffs(which: Tab, file: string | null) {
+  async function loadDiffs(file: string | null) {
     const seq = ++loadSeqRef.current;
     if (!file) {
       setStagedDiff(null);
       setUnstagedDiff(null);
-      setBranchDiff(null);
       return;
     }
     try {
-      if (which === 'changes') {
-        const [staged, unstaged] = await Promise.all([
-          api.worktrees.git.diff(wsId, worktree.path, file, 'staged'),
-          api.worktrees.git.diff(wsId, worktree.path, file, 'unstaged'),
-        ]);
-        if (seq !== loadSeqRef.current) return; // stale response for a superseded selection
-        setStagedDiff(parseUnifiedDiff(staged.diff));
-        setUnstagedDiff(parseUnifiedDiff(unstaged.diff));
-      } else {
-        const res = await api.worktrees.git.diff(wsId, worktree.path, file, 'branch', baseOverrideRef.current);
-        if (seq !== loadSeqRef.current) return; // stale response for a superseded selection
-        setBranchDiff(parseUnifiedDiff(res.diff));
-      }
+      const [staged, unstaged] = await Promise.all([
+        api.worktrees.git.diff(wsId, worktree.path, file, 'staged'),
+        api.worktrees.git.diff(wsId, worktree.path, file, 'unstaged'),
+      ]);
+      if (seq !== loadSeqRef.current) return; // stale response for a superseded selection
+      setStagedDiff(parseUnifiedDiff(staged.diff));
+      setUnstagedDiff(parseUnifiedDiff(unstaged.diff));
     } catch (e) {
       if (seq !== loadSeqRef.current) return; // stale failure — a newer load owns the UI
       setError(errMessage(e));
@@ -392,12 +336,10 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
 
   // The Git pill asked for the tree.
   useEffect(() => {
-    if (treeSeq === 0) return;
-    setShowTree(true);
-    setMrsOpen(false);
+    if (treeSeq !== 0) setShowTree(true);
   }, [treeSeq]);
   // The Git pill pulled, pushed or refreshed this worktree: reload what's shown.
-  const refresh = () => { setError(null); void refreshAll(tab); };
+  const refresh = () => { setError(null); void refreshAll(); };
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {
@@ -406,64 +348,26 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     return () => window.removeEventListener(GIT_REFRESH_EVENT, onChange);
   }, [worktree.path]);
 
-  async function refreshAll(which: Tab) {
-    const paths = await loadList(which);
+  async function refreshAll() {
+    const paths = await loadList();
     const current = selectedRef.current;
     const next = current && paths.includes(current) ? current : (paths[0] ?? null);
     selectedRef.current = next;
     setSelected(next);
-    await loadDiffs(which, next);
+    await loadDiffs(next);
   }
 
   useEffect(() => {
-    void refreshAll(tab);
+    void refreshAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, wsId, worktree.path]);
+  }, [wsId, worktree.path]);
 
   useEffect(() => {
     api.worktrees.git
       .branches(wsId, worktree.path)
-      .then((r) => {
-        setBranches(r.branches);
-        setCurrentBranch(r.current ?? null);
-      })
-      .catch(() => setBranches([]));
+      .then((r) => setCurrentBranch(r.current ?? null))
+      .catch(() => { /* keep the row's branch */ });
   }, [wsId, worktree.path]);
-
-  function selectBase(base: string) {
-    const next = base || undefined;
-    setBaseOverride(next);
-    baseOverrideRef.current = next;
-    void refreshAll('branch');
-  }
-
-  useEffect(() => {
-    let alive = true;
-    const load = () => api.worktrees.mergeRequests(wsId, worktree.path)
-      .then((r) => {
-        if (!alive) return;
-        if (r.kind !== 'list') { setMrProbe(r); return; }
-        // open ones first: that is the MR this branch is being reviewed in
-        const rank = (m: MergeRequest) => (m.state === 'open' ? 0 : m.state === 'merged' ? 1 : 2);
-        setMrProbe({ ...r, mergeRequests: [...r.mergeRequests].sort((a, b) => rank(a) - rank(b)) });
-      })
-      .catch(() => { if (alive) setMrProbe({ kind: 'absent' }); });
-    void load();
-    // Settings fires this after connecting GitLab/GitHub, so the "Connect"
-    // prompt turns into the list without reopening the modal.
-    const onConnected = () => { void load(); };
-    window.addEventListener('strado:git-provider-connected', onConnected);
-    return () => {
-      alive = false;
-      window.removeEventListener('strado:git-provider-connected', onConnected);
-    };
-  }, [wsId, worktree.path, createdMr]);
-
-  function openMrs() {
-    setMrsOpen(true);
-    setShowTree(false);
-    if (!selectedMr && mrProbe.kind === 'list') setSelectedMr(mrProbe.mergeRequests[0] ?? null);
-  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -492,21 +396,18 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !active) return;
-      // The MR view (tab or stacked review modal) has its own ↑/↓ for its files.
-      if (showTree || mrsOpen || reviewOpen) return;
+      // The stacked review modal has its own ↑/↓ for its files.
+      if (showTree || reviewOpen) return;
       // Typing in the commit message / search inputs keeps native caret keys.
       if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select')) return;
-      const paths =
-        tab === 'changes'
-          ? [
-              ...new Set(
-                [
-                  ...changesFiles.filter((f) => f.staged !== 'none'),
-                  ...changesFiles.filter((f) => f.staged !== 'full'),
-                ].map((f) => f.path),
-              ),
-            ]
-          : branchFiles.map((f) => f.path);
+      const paths = [
+        ...new Set(
+          [
+            ...changesFiles.filter((f) => f.staged !== 'none'),
+            ...changesFiles.filter((f) => f.staged !== 'full'),
+          ].map((f) => f.path),
+        ),
+      ];
       if (paths.length === 0) return;
       e.preventDefault();
       const idx = paths.indexOf(selectedRef.current ?? '');
@@ -523,26 +424,27 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, changesFiles, branchFiles, showTree, mrsOpen, reviewOpen, active]);
+  }, [changesFiles, showTree, reviewOpen, active]);
 
   function selectFile(path: string) {
     selectedRef.current = path;
     setSelected(path);
-    void loadDiffs(tab, path);
+    void loadDiffs(path);
   }
 
-  async function runFileOp(op: () => Promise<void>) {
+  async function runOp(op: () => Promise<void>) {
     setBusy(true);
     setError(null);
     try {
       await op();
-      await refreshAll('changes');
     } catch (e) {
       setError(errMessage(e));
     } finally {
       setBusy(false);
     }
   }
+
+  const runFileOp = (op: () => Promise<void>) => runOp(async () => { await op(); await refreshAll(); });
 
   const onStageFile = (f: ChangeFile) => runFileOp(() => api.worktrees.git.stage(wsId, worktree.path, f.path));
   const onUnstageFile = (f: ChangeFile) => runFileOp(() => api.worktrees.git.unstage(wsId, worktree.path, f.path));
@@ -564,49 +466,33 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     void runFileOp(() => api.worktrees.git.discard(wsId, worktree.path, f.path));
   }
 
-  async function onApplyHunk(diff: ParsedDiff, hunk: DiffHunk, reverse: boolean) {
-    setBusy(true);
-    setError(null);
+  // The patch no longer applies: the file moved on, so show it as it is now.
+  const runHunkOp = (op: () => Promise<void>) => runFileOp(async () => {
     try {
-      const patch = hunkPatch(diff, hunk);
-      await api.worktrees.git.applyHunk(wsId, worktree.path, patch, reverse);
-      await refreshAll('changes');
+      await op();
     } catch (e) {
-      setError(errMessage(e));
-      if (e instanceof ApiClientError && e.code === 'VALIDATION') {
-        await refreshAll('changes');
-      }
-    } finally {
-      setBusy(false);
+      if (e instanceof ApiClientError && e.code === 'VALIDATION') await refreshAll();
+      throw e;
     }
-  }
+  });
 
-  async function onDiscardHunk(diff: ParsedDiff, hunk: DiffHunk) {
+  const onApplyHunk = (diff: ParsedDiff, hunk: DiffHunk, reverse: boolean) =>
+    runHunkOp(() => api.worktrees.git.applyHunk(wsId, worktree.path, hunkPatch(diff, hunk), reverse));
+
+  function onDiscardHunk(diff: ParsedDiff, hunk: DiffHunk) {
     if (!window.confirm('Discard this hunk from the working tree? This cannot be undone.')) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const patch = hunkPatch(diff, hunk);
-      await api.worktrees.git.discardHunk(wsId, worktree.path, patch);
-      await refreshAll('changes');
-    } catch (e) {
-      setError(errMessage(e));
-      if (e instanceof ApiClientError && e.code === 'VALIDATION') {
-        await refreshAll('changes');
-      }
-    } finally {
-      setBusy(false);
-    }
+    void runHunkOp(() => api.worktrees.git.discardHunk(wsId, worktree.path, hunkPatch(diff, hunk)));
   }
 
-  async function onPush(remote: string) {
+  async function runRemoteOp(kind: 'push' | 'pull', remote: string) {
+    const [doing, done] = kind === 'push' ? ['Pushing to', 'Pushed to'] : ['Pulling from', 'Pulled from'];
     setBusy(true);
-    setPendingRemoteOp('push');
+    setPendingRemoteOp(kind);
     setError(null);
-    setNotice(`Pushing to ${remote}…`);
+    setNotice(`${doing} ${remote}…`);
     try {
-      const res = await api.worktrees.git.push(wsId, worktree.path, remote);
-      setNotice(`Pushed to ${remote}${res.output ? ` — ${res.output.split('\n')[0]}` : ''}`);
+      const res = await api.worktrees.git[kind](wsId, worktree.path, remote);
+      setNotice(`${done} ${remote}${res.output ? ` — ${res.output.split('\n')[0]}` : ''}`);
       announceGitChange(worktree.path);
     } catch (e) {
       setNotice(null);
@@ -617,102 +503,21 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     }
   }
 
-  async function onPull(remote: string) {
-    setBusy(true);
-    setPendingRemoteOp('pull');
-    setError(null);
-    setNotice(`Pulling from ${remote}…`);
-    try {
-      const res = await api.worktrees.git.pull(wsId, worktree.path, remote);
-      setNotice(`Pulled from ${remote}${res.output ? ` — ${res.output.split('\n')[0]}` : ''}`);
-      announceGitChange(worktree.path);
-    } catch (e) {
-      setNotice(null);
-      setError(errMessage(e));
-    } finally {
-      setPendingRemoteOp(null);
-      setBusy(false);
-    }
-  }
-
-  function onCreateMr(target: string) {
-    const title =
-      worktree.meta?.ticketId && worktree.meta?.title
-        ? `${worktree.meta.ticketId}: ${worktree.meta.title}`
-        : (currentBranch ?? '');
-    setCreateMr({ target });
-    setMrTitle(title);
-    setMrDescription('');
-    setMrDescOpen(false);
-    setMrError(null);
-    setMrNeedsAuth(null);
-    setReviewOpen(false);
-  }
-
-  async function submitCreateMr() {
-    if (!createMr) return;
-    const { target } = createMr;
-    setMrSubmitting(true);
-    setMrError(null);
-    setMrNeedsAuth(null);
-    try {
-      const res = await api.worktrees.createMergeRequest(wsId, worktree.path, {
-        target,
-        title: mrTitle,
-        description: mrDescription || undefined,
-      });
-      if (res.kind === 'created') {
-        setCreateMr(null);
-        setError(null);
-        setNotice(`Created ${res.mergeRequest.provider === 'github' ? '#' : '!'}${res.mergeRequest.number} → ${target}`);
-        setCreatedMr(res.mergeRequest);
-        invalidateMrPath(worktree.path);
-        window.dispatchEvent(new Event('strado:code-reviews-changed'));
-      } else if (res.kind === 'needsAuth') {
-        setMrNeedsAuth(res.provider);
-        setMrError(`Connect ${res.provider === 'github' ? 'GitHub' : 'GitLab'} first`);
-      } else {
-        // absent: no createMergeRequest support for this host — fall back
-        // to the old open-in-browser flow verbatim.
-        setCreateMr(null);
-        setError(null);
-        try {
-          const { url } = await api.worktrees.git.mrUrl(wsId, worktree.path, target);
-          window.open(url, '_blank', 'noopener');
-        } catch (e) {
-          setError(errMessage(e));
-        }
-      }
-    } catch (e) {
-      setMrError(errMessage(e));
-    } finally {
-      setMrSubmitting(false);
-    }
-  }
-
-  async function onCommit() {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.worktrees.git.commit(wsId, worktree.path, commitMsg);
-      setCommitMsg('');
-      announceGitChange(worktree.path); // reloads this view and the Git pill's counts
-    } catch (e) {
-      setError(errMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+  // Reloads through the announcement, which also updates the Git pill's counts.
+  const onCommit = () => runOp(async () => {
+    await api.worktrees.git.commit(wsId, worktree.path, commitMsg);
+    setCommitMsg('');
+    announceGitChange(worktree.path);
+  });
 
   const stagedList = changesFiles.filter((f) => f.staged !== 'none');
   const unstagedList = changesFiles.filter((f) => f.staged !== 'full');
   const sectionBtn =
     'flex h-5 w-5 shrink-0 items-center justify-center rounded text-[12px] leading-none text-zinc-500 hover:bg-zinc-700 hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-30';
   const selectedChangeFile = changesFiles.find((f) => f.path === selected) ?? null;
-  const stagedCount = changesFiles.filter((f) => f.staged !== 'none').length;
   // `||`, not `??`: the main checkout is adopted with an empty ticketId.
   const label = worktree.meta?.ticketId || worktree.path.split('/').pop();
-  const showHunkButtons = tab === 'changes' && !!selectedChangeFile && !selectedChangeFile.untracked;
+  const showHunkButtons = !!selectedChangeFile && !selectedChangeFile.untracked;
 
   function renderChangeRow(f: ChangeFile, section: 'staged' | 'unstaged') {
     const { dir, base } = splitPath(f.path);
@@ -783,132 +588,28 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     );
   }
 
-  function renderMrList() {
-    if (mrProbe.kind === 'loading') return <div className="px-2 py-2 text-xs text-zinc-600">Loading…</div>;
-    if (mrProbe.kind === 'absent') return null;
-    const github = mrProbe.provider === 'github';
-    const providerName = github ? 'GitHub' : 'GitLab';
-    if (mrProbe.kind === 'needsAuth') {
-      return (
-        <div className="px-2 py-3 text-xs text-zinc-400">
-          <p className="mb-2">Connect {providerName} to see {github ? 'pull requests' : 'merge requests'} for this branch.</p>
-          <button
-            onClick={() => window.dispatchEvent(new CustomEvent('strado:open-settings', { detail: { section: mrProbe.provider } }))}
-            className="rounded bg-zinc-800 px-2 py-1 text-zinc-200 hover:bg-zinc-700"
-          >
-            Connect {providerName}
-          </button>
-        </div>
-      );
-    }
-    if (mrProbe.mergeRequests.length === 0) {
-      return <div className="px-2 py-2 text-xs text-zinc-600">No {github ? 'pull requests' : 'merge requests'} for this branch</div>;
-    }
-    return mrProbe.mergeRequests.map((m) => {
-      const isGithub = (m.provider ?? mrProbe.provider) === 'github';
-      return (
-        <button
-          key={m.number}
-          onClick={() => setSelectedMr(m)}
-          title={m.title}
-          className={`flex w-full flex-col gap-0.5 rounded px-2 py-1.5 text-left text-xs ${
-            selectedMr?.number === m.number ? 'bg-zinc-800' : 'hover:bg-zinc-900'
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            <PrStateIcon state={m.state} className={`h-3 w-3 shrink-0 ${MR_STATE_TONE[m.state]}`} />
-            <span className="font-mono text-zinc-500">{isGithub ? '#' : '!'}{m.number}</span>
-            <span className={`uppercase ${MR_STATE_TONE[m.state]}`}>{m.state}</span>
-            {m.pipeline && <span className="text-zinc-400">{PIPE_GLYPH[m.pipeline]}</span>}
-            {m.approvals && <span className="text-zinc-500">{m.approvals.given}/{m.approvals.required}</span>}
-          </span>
-          <span className="min-w-0 truncate text-zinc-300">{m.title}</span>
-        </button>
-      );
-    });
-  }
-
   return (
-    <div className={embedded ? 'h-full w-full' : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4'} onClick={embedded ? undefined : onClose}>
+    <div className={embedded ? 'h-full w-full' : 'fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4'} onMouseDown={embedded ? undefined : (e) => { if (e.target === e.currentTarget) onClose?.(); }}>
       <div
         className={embedded
           // In a pane: the pane card's own background, no darker box inside it.
           ? 'diff-view relative flex h-full w-full flex-col overflow-hidden'
           : 'diff-view relative flex h-[85vh] w-full max-w-6xl flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 shadow-2xl'}
-        onClick={(e) => e.stopPropagation()}
       >
         {createMr && (
-          <div
-            className="absolute inset-0 z-20 flex items-center justify-center bg-black/70 p-4"
-            onClick={() => setCreateMr(null)}
-          >
-            <div
-              className="w-full max-w-md rounded-lg border border-zinc-800 bg-zinc-950 p-3 shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="mb-2 text-sm text-zinc-200">
-                Create MR: {currentBranch} → {createMr.target}
-              </div>
-              <input
-                autoFocus
-                aria-label="MR title"
-                value={mrTitle}
-                onChange={(e) => setMrTitle(e.target.value)}
-                placeholder="Title"
-                className="mb-2 w-full rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 placeholder:text-zinc-600"
-              />
-              {mrDescOpen ? (
-                <textarea
-                  autoFocus
-                  aria-label="MR description"
-                  rows={3}
-                  value={mrDescription}
-                  onChange={(e) => setMrDescription(e.target.value)}
-                  placeholder="Description (optional)"
-                  className="mb-2 w-full resize-none rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 placeholder:text-zinc-600"
-                />
-              ) : (
-                <button
-                  onClick={() => setMrDescOpen(true)}
-                  className="mb-2 text-[11px] text-zinc-500 hover:text-zinc-300"
-                >
-                  + Add description
-                </button>
-              )}
-              {mrError && (
-                <div className="mb-2 flex items-center justify-between gap-2 rounded bg-red-950/60 px-2 py-1 text-xs text-red-200">
-                  <span>{mrError}</span>
-                  {mrNeedsAuth && (
-                    <button
-                      onClick={() =>
-                        window.dispatchEvent(
-                          new CustomEvent('strado:open-settings', { detail: { section: mrNeedsAuth } }),
-                        )
-                      }
-                      className="shrink-0 rounded bg-red-900/60 px-2 py-0.5 text-red-100 hover:bg-red-800/60"
-                    >
-                      Connect {mrNeedsAuth === 'github' ? 'GitHub' : 'GitLab'}
-                    </button>
-                  )}
-                </div>
-              )}
-              <div className="flex justify-end gap-2">
-                <button
-                  onClick={() => setCreateMr(null)}
-                  className="rounded px-2.5 py-1 text-xs text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => void submitCreateMr()}
-                  disabled={mrSubmitting || !mrTitle.trim()}
-                  className="rounded bg-emerald-700 px-3 py-1 text-xs text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {mrSubmitting ? 'Creating…' : 'Create'}
-                </button>
-              </div>
-            </div>
-          </div>
+          <CreateMrDialog
+            wsId={wsId}
+            worktreePath={worktree.path}
+            branch={currentBranch}
+            target={createMr}
+            initialTitle={worktree.meta?.ticketId && worktree.meta?.title ? `${worktree.meta.ticketId}: ${worktree.meta.title}` : (currentBranch ?? '')}
+            onClose={() => setCreateMr(null)}
+            onCreated={(mr) => {
+              setError(null);
+              setNotice(`Created ${mr.provider === 'github' ? '#' : '!'}${mr.number} → ${createMr}`);
+              setCreatedMr(mr);
+            }}
+          />
         )}
         {embedded ? (showTree && (
           <div className="flex h-8 shrink-0 items-center gap-2 border-b border-zinc-800/80 px-3 text-[11px] text-zinc-400">
@@ -933,7 +634,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
           </div>
           <span className="flex-1" />
           <button
-            onClick={() => { setShowTree((p) => !p); setMrsOpen(false); }}
+            onClick={() => setShowTree((p) => !p)}
             title="Git tree"
             aria-label="Git tree"
             className={`inline-flex h-7 shrink-0 items-center rounded-md px-2.5 ${
@@ -985,7 +686,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
                 return unique.filter((b) => b !== cur);
               })
             }
-            onPick={(target) => onCreateMr(target)}
+            onPick={setCreateMr}
           />
           <RemoteMenu
             label="Push"
@@ -994,7 +695,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
             disabled={busy}
             pending={pendingRemoteOp === 'push'}
             loadItems={() => api.worktrees.git.remotes(wsId, worktree.path).then((r) => r.remotes)}
-            onPick={(r) => void onPush(r)}
+            onPick={(r) => void runRemoteOp('push', r)}
           />
           <RemoteMenu
             label="Pull"
@@ -1008,7 +709,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
                 .branches(wsId, worktree.path)
                 .then((r) => r.branches.filter((b) => b !== (r.current ?? currentBranch)))
             }
-            onPick={(r) => void onPull(r)}
+            onPick={(r) => void runRemoteOp('pull', r)}
           />
           <button
             className="shrink-0 rounded-md px-2.5 py-1 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
@@ -1018,117 +719,62 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
           >
             ↻
           </button>
-          {!embedded && (
-            <button
-              className="shrink-0 rounded-md px-2.5 py-1 text-xs text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
-              onClick={onClose}
-            >
-              Close (Esc)
-            </button>
-          )}
+          <button
+            className="shrink-0 rounded-md px-2.5 py-1 text-xs text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
+            onClick={onClose}
+          >
+            Close (Esc)
+          </button>
         </div>
         )}
 
-        {mrsOpen ? (
-          <div className="flex min-h-0 flex-1">
-            <div aria-label="Merge request list" role="group" className="w-72 shrink-0 overflow-y-auto border-r border-zinc-800 p-1">
-              {renderMrList()}
-            </div>
-            {/* MrReview fills its nearest positioned ancestor (absolute inset-0). */}
-            <div className="relative min-w-0 flex-1">
-              {selectedMr ? (
-                <MrReview key={selectedMr.number} worktree={worktree} mr={selectedMr} onClose={() => setSelectedMr(null)} />
-              ) : (
-                <div className="p-3 text-xs text-zinc-600">
-                  Select a {mrProbe.kind !== 'loading' && mrProbe.kind !== 'absent' && mrProbe.provider === 'github' ? 'pull request' : 'merge request'} to review it.
-                </div>
-              )}
-            </div>
-          </div>
-        ) : showTree ? (
+        {showTree ? (
           <GitTreePanel worktreePath={worktree.path} />
         ) : (
         <div className="flex min-h-0 flex-1">
           <div className="w-72 shrink-0 overflow-y-auto border-r border-zinc-800">
-            {tab === 'changes' ? (
-              <>
-                {changesFiles.length === 0 && <div className="p-3 text-xs text-zinc-600">No changes</div>}
-                {stagedList.length > 0 && (
-                  <div className="flex items-center justify-between px-2 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
-                    <span>Staged Changes ({stagedList.length})</span>
-                    <button
-                      aria-label="Unstage all"
-                      title="Unstage all files"
-                      disabled={busy}
-                      onClick={() => void onUnstageAll()}
-                      className={sectionBtn}
-                    >
-                      <MinusIcon size={12} />
-                    </button>
-                  </div>
-                )}
-                {stagedList.map((f) => renderChangeRow(f, 'staged'))}
-                {unstagedList.length > 0 && (
-                  <div className="flex items-center justify-between px-2 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
-                    <span>Changes ({unstagedList.length})</span>
-                    <span className="flex items-center">
-                      <button
-                        aria-label="Discard all"
-                        title="Discard all changes (deletes untracked files)"
-                        disabled={busy}
-                        onClick={onDiscardAll}
-                        className={`${sectionBtn} hover:bg-red-900/50 hover:text-red-300`}
-                      >
-                        <DiscardIcon size={12} />
-                      </button>
-                      <button
-                        aria-label="Stage all"
-                        title="Stage all files"
-                        disabled={busy}
-                        onClick={() => void onStageAll()}
-                        className={sectionBtn}
-                      >
-                        <PlusIcon size={12} />
-                      </button>
-                    </span>
-                  </div>
-                )}
-                {unstagedList.map((f) => renderChangeRow(f, 'unstaged'))}
-              </>
-            ) : (
-              <>
-                {branchFiles.length === 0 && <div className="p-3 text-xs text-zinc-600">No changes</div>}
-                {branchFiles.map((f) => {
-                  const { dir, base } = splitPath(f.path);
-                  const isSelected = selected === f.path;
-                  return (
-                    <div
-                      key={f.path}
-                      data-file-row={f.path}
-                      onClick={() => selectFile(f.path)}
-                      className={`flex cursor-pointer items-center gap-2 px-2 py-1.5 text-xs ${
-                        isSelected ? 'bg-zinc-800' : 'hover:bg-zinc-900'
-                      }`}
-                    >
-                      <span
-                        className={`w-3 shrink-0 text-center font-mono text-[10px] font-bold ${STATUS_CHIP[f.status] ?? 'text-zinc-400'}`}
-                      >
-                        {f.status}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate">
-                        {f.renamedFrom && <span className="text-zinc-600">{f.renamedFrom} → </span>}
-                        <span className="text-zinc-500">{dir}</span>
-                        <span className="text-zinc-100">{base}</span>
-                      </span>
-                      <span className="shrink-0 font-mono text-[11px]">
-                        <span className="text-emerald-400">+{f.additions}</span>{' '}
-                        <span className="text-red-300">-{f.deletions}</span>
-                      </span>
-                    </div>
-                  );
-                })}
-              </>
+            {changesFiles.length === 0 && <div className="p-3 text-xs text-zinc-600">No changes</div>}
+            {stagedList.length > 0 && (
+              <div className="flex items-center justify-between px-2 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+                <span>Staged Changes ({stagedList.length})</span>
+                <button
+                  aria-label="Unstage all"
+                  title="Unstage all files"
+                  disabled={busy}
+                  onClick={() => void onUnstageAll()}
+                  className={sectionBtn}
+                >
+                  <MinusIcon size={12} />
+                </button>
+              </div>
             )}
+            {stagedList.map((f) => renderChangeRow(f, 'staged'))}
+            {unstagedList.length > 0 && (
+              <div className="flex items-center justify-between px-2 pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+                <span>Changes ({unstagedList.length})</span>
+                <span className="flex items-center">
+                  <button
+                    aria-label="Discard all"
+                    title="Discard all changes (deletes untracked files)"
+                    disabled={busy}
+                    onClick={onDiscardAll}
+                    className={`${sectionBtn} hover:bg-red-900/50 hover:text-red-300`}
+                  >
+                    <DiscardIcon size={12} />
+                  </button>
+                  <button
+                    aria-label="Stage all"
+                    title="Stage all files"
+                    disabled={busy}
+                    onClick={() => void onStageAll()}
+                    className={sectionBtn}
+                  >
+                    <PlusIcon size={12} />
+                  </button>
+                </span>
+              </div>
+            )}
+            {unstagedList.map((f) => renderChangeRow(f, 'unstaged'))}
           </div>
 
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -1149,116 +795,85 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
               </div>
             )}
             <div className="min-h-0 flex-1 overflow-auto p-2">
-              {tab === 'changes' ? (
-                <>
-                  {stagedDiff && (stagedDiff.binary || stagedDiff.hunks.length > 0) && (
-                    <div className="mb-4">
-                      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
-                        Staged
-                      </div>
-                      {stagedDiff.binary ? (
-                        <div className="text-xs text-zinc-500">Binary file — no preview</div>
-                      ) : (
-                        stagedDiff.hunks.map((h, i) => (
-                          <HunkBlock
-                            key={i}
-                            diff={stagedDiff}
-                            hunk={h}
-                            buttonLabel="Unstage hunk"
-                            showButton={showHunkButtons}
-                            disabled={busy}
-                            onApply={(d, hk) => onApplyHunk(d, hk, true)}
-                          />
-                        ))
-                      )}
-                    </div>
-                  )}
-                  {unstagedDiff && (unstagedDiff.binary || unstagedDiff.hunks.length > 0) && (
-                    <div>
-                      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
-                        Unstaged
-                      </div>
-                      {unstagedDiff.binary ? (
-                        <div className="text-xs text-zinc-500">Binary file — no preview</div>
-                      ) : (
-                        unstagedDiff.hunks.map((h, i) => (
-                          <HunkBlock
-                            key={i}
-                            diff={unstagedDiff}
-                            hunk={h}
-                            buttonLabel="Stage hunk"
-                            showButton={showHunkButtons}
-                            disabled={busy}
-                            onApply={(d, hk) => onApplyHunk(d, hk, false)}
-                            discardLabel="Discard hunk"
-                            onDiscard={(d, hk) => void onDiscardHunk(d, hk)}
-                          />
-                        ))
-                      )}
-                    </div>
-                  )}
-                  {selected &&
-                    !stagedDiff?.binary &&
-                    !unstagedDiff?.binary &&
-                    !(stagedDiff?.hunks.length || unstagedDiff?.hunks.length) && (
-                      <div className="text-xs text-zinc-600">No changes to show</div>
-                    )}
-                </>
-              ) : (
-                <>
-                  {branchDiff?.binary && <div className="text-xs text-zinc-500">Binary file — no preview</div>}
-                  {branchDiff && !branchDiff.binary && branchDiff.hunks.length === 0 && (
-                    <div className="text-xs text-zinc-600">No changes to show</div>
-                  )}
-                  {branchDiff &&
-                    !branchDiff.binary &&
-                    branchDiff.hunks.map((h, i) => (
+              {stagedDiff && (stagedDiff.binary || stagedDiff.hunks.length > 0) && (
+                <div className="mb-4">
+                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                    Staged
+                  </div>
+                  {stagedDiff.binary ? (
+                    <div className="text-xs text-zinc-500">Binary file — no preview</div>
+                  ) : (
+                    stagedDiff.hunks.map((h, i) => (
                       <HunkBlock
                         key={i}
-                        diff={branchDiff}
+                        diff={stagedDiff}
                         hunk={h}
-                        buttonLabel=""
-                        showButton={false}
-                        disabled={false}
-                        onApply={() => undefined}
+                        buttonLabel="Unstage hunk"
+                        showButton={showHunkButtons}
+                        disabled={busy}
+                        onApply={(d, hk) => onApplyHunk(d, hk, true)}
                       />
-                    ))}
-                </>
+                    ))
+                  )}
+                </div>
               )}
+              {unstagedDiff && (unstagedDiff.binary || unstagedDiff.hunks.length > 0) && (
+                <div>
+                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                    Unstaged
+                  </div>
+                  {unstagedDiff.binary ? (
+                    <div className="text-xs text-zinc-500">Binary file — no preview</div>
+                  ) : (
+                    unstagedDiff.hunks.map((h, i) => (
+                      <HunkBlock
+                        key={i}
+                        diff={unstagedDiff}
+                        hunk={h}
+                        buttonLabel="Stage hunk"
+                        showButton={showHunkButtons}
+                        disabled={busy}
+                        onApply={(d, hk) => onApplyHunk(d, hk, false)}
+                        discardLabel="Discard hunk"
+                        onDiscard={onDiscardHunk}
+                      />
+                    ))
+                  )}
+                </div>
+              )}
+              {selected &&
+                !stagedDiff?.binary &&
+                !unstagedDiff?.binary &&
+                !(stagedDiff?.hunks.length || unstagedDiff?.hunks.length) && (
+                  <div className="text-xs text-zinc-600">No changes to show</div>
+                )}
             </div>
 
-            {tab === 'changes' && (
-              <div className="flex items-end gap-2 border-t border-zinc-800 p-2">
-                <textarea
-                  rows={2}
-                  value={commitMsg}
-                  onChange={(e) => setCommitMsg(e.target.value)}
-                  placeholder="Commit message"
-                  className="flex-1 resize-none rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 placeholder:text-zinc-600"
-                />
-                <div className="flex shrink-0 flex-col items-end gap-1">
-                  <span className="text-[11px] text-zinc-500">{stagedCount} files staged</span>
-                  <button
-                    onClick={() => void onCommit()}
-                    disabled={busy || !commitMsg.trim() || stagedCount === 0}
-                    className="rounded bg-emerald-700 px-3 py-1 text-xs text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    Commit
-                  </button>
-                </div>
+            <div className="flex items-end gap-2 border-t border-zinc-800 p-2">
+              <textarea
+                rows={2}
+                value={commitMsg}
+                onChange={(e) => setCommitMsg(e.target.value)}
+                placeholder="Commit message"
+                className="flex-1 resize-none rounded border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 placeholder:text-zinc-600"
+              />
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                <span className="text-[11px] text-zinc-500">{stagedList.length} files staged</span>
+                <button
+                  onClick={() => void onCommit()}
+                  disabled={busy || !commitMsg.trim() || stagedList.length === 0}
+                  className="rounded bg-emerald-700 px-3 py-1 text-xs text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Commit
+                </button>
               </div>
-            )}
+            </div>
           </div>
         </div>
         )}
       </div>
       {createdMr && reviewOpen && (
-        // Stop propagation so a click on MrReviewModal's own backdrop
-        // doesn't also bubble to this modal's backdrop onClick={onClose}
-        // (mirrors TerminalView's handling of the same stacked modal).
-        <div onClick={(e) => e.stopPropagation()}>
-          <MrReviewModal worktree={worktree} mr={createdMr} onClose={() => setReviewOpen(false)} />
-        </div>
+        <MrReviewModal worktree={worktree} mr={createdMr} onClose={() => setReviewOpen(false)} />
       )}
     </div>
   );

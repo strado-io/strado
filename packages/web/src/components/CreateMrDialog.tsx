@@ -1,13 +1,12 @@
 // Create a merge/pull request from a worktree's branch into `target`, in the
 // app: title, optional description, Create. Opened from the top bar's Git pill
-// (GitPill) — no Changes tab needed. A host the server can't create on falls
+// (GitPill) and the Changes modal (DiffView). A host the server can't create on falls
 // back to opening the provider's new-MR page in the browser.
 import { useState } from 'react';
-import { api, ApiClientError } from '../api';
+import { api } from '../api';
 import type { MergeRequest } from '../types';
 import { invalidateMrPath } from '../hooks/mrSummaries';
-
-const errMessage = (e: unknown) => (e instanceof ApiClientError || e instanceof Error ? e.message : String(e));
+import { errMessage } from '../lib/errMessage';
 
 export function CreateMrDialog({ wsId, worktreePath, branch, target, initialTitle, onClose, onCreated }: {
   wsId: string;

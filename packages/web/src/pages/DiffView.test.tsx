@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { MergeRequest, Worktree } from '../types';
 
 // --- Mock the workspace hook (pattern of TerminalView.test) ---
@@ -14,11 +14,6 @@ const changes = {
     { path: 'src/b.ts', status: 'A', staged: 'full', untracked: false },
   ],
 };
-const branchChanges = {
-  base: 'abc123',
-  baseBranch: 'main',
-  files: [{ path: 'src/a.ts', status: 'M', additions: 4, deletions: 2 }],
-};
 const DIFF =
   'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,1 +1,1 @@\n-old\n+new\n';
 
@@ -28,7 +23,6 @@ const gitMocks = vi.hoisted(() => ({
   push: vi.fn(),
   pull: vi.fn(),
   branches: vi.fn(),
-  branchChanges: vi.fn(),
   stageAll: vi.fn(),
   unstageAll: vi.fn(),
   discardAll: vi.fn(),
@@ -48,7 +42,6 @@ const gitMocks = vi.hoisted(() => ({
 const worktreeMocks = vi.hoisted(() => ({
   createMergeRequest: vi.fn(),
   mergeRequestChanges: vi.fn(),
-  mergeRequests: vi.fn().mockResolvedValue({ kind: 'absent' }),
 }));
 
 vi.mock('../api', async () => {
@@ -60,7 +53,6 @@ vi.mock('../api', async () => {
         git: gitMocks,
         createMergeRequest: worktreeMocks.createMergeRequest,
         mergeRequestChanges: worktreeMocks.mergeRequestChanges,
-        mergeRequests: worktreeMocks.mergeRequests,
         mergeRequestDiscussion: () => Promise.resolve({
           kind: 'discussion' as const, discussion: { description: null, comments: [] },
         }),
@@ -97,7 +89,6 @@ const worktree = {
 
 beforeEach(() => {
   gitMocks.changes.mockReset().mockResolvedValue(changes);
-  gitMocks.branchChanges.mockReset().mockResolvedValue(branchChanges);
   gitMocks.branches.mockReset().mockResolvedValue({ branches: ['master', 'main', 'origin/master'] });
   gitMocks.remotes.mockReset().mockResolvedValue({ remotes: ['origin', 'upstream'] });
   gitMocks.push.mockReset().mockResolvedValue({ output: 'ok' });
@@ -137,10 +128,6 @@ beforeEach(() => {
   gitMocks.mrUrl.mockReset().mockResolvedValue({ url: 'https://bitbucket.org/x/y/pull-requests/new', sourceBranch: 'FD-1' });
   worktreeMocks.createMergeRequest.mockReset();
   worktreeMocks.mergeRequestChanges.mockReset().mockResolvedValue({ kind: 'list', files: [] });
-  worktreeMocks.mergeRequests.mockReset().mockResolvedValue({ kind: 'absent' });
-});
-afterEach(() => {
-  vi.clearAllMocks();
 });
 
 describe('DiffView', () => {
@@ -184,19 +171,11 @@ describe('DiffView', () => {
     await waitFor(() => expect(gitMocks.changes.mock.calls.length).toBeGreaterThan(2));
   });
 
-  it('Stage all stages the whole tree in one call and refreshes', async () => {
+  it.each([['Stage all', gitMocks.stageAll], ['Unstage all', gitMocks.unstageAll]])('%s is one call, then a refresh', async (label, call) => {
     render(<DiffView worktree={worktree} onClose={() => {}} />);
     await screen.findByText('a.ts');
-    fireEvent.click(screen.getByLabelText('Stage all'));
-    expect(gitMocks.stageAll).toHaveBeenCalledWith('default', worktree.path);
-    await waitFor(() => expect(gitMocks.changes.mock.calls.length).toBeGreaterThan(1));
-  });
-
-  it('Unstage all unstages the whole index in one call', async () => {
-    render(<DiffView worktree={worktree} onClose={() => {}} />);
-    await screen.findByText('a.ts');
-    fireEvent.click(screen.getByLabelText('Unstage all'));
-    expect(gitMocks.unstageAll).toHaveBeenCalledWith('default', worktree.path);
+    fireEvent.click(screen.getByLabelText(label));
+    expect(call).toHaveBeenCalledWith('default', worktree.path);
     await waitFor(() => expect(gitMocks.changes.mock.calls.length).toBeGreaterThan(1));
   });
 
@@ -558,6 +537,18 @@ describe('DiffView', () => {
       expect(screen.getByText('a.ts')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Close (Esc)' })).toBeInTheDocument();
       expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('a press on the dialog backdrop closes the dialog, not DiffView; one on DiffView\'s own closes it', async () => {
+      const onClose = vi.fn();
+      await openCreateMrDialog(onClose);
+      const diffBackdrop = screen.getByText('a.ts').closest('.fixed.inset-0.z-50') as HTMLElement;
+      const user = (el: HTMLElement) => { fireEvent.mouseDown(el); fireEvent.mouseUp(diffBackdrop); fireEvent.click(diffBackdrop); };
+      user(screen.getByRole('dialog', { name: 'Create merge request' }).parentElement!);
+      expect(screen.queryByLabelText('MR title')).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+      user(diffBackdrop);
+      expect(onClose).toHaveBeenCalledTimes(1);
     });
 
     it('clicking the review modal backdrop closes only the review, not DiffView', async () => {

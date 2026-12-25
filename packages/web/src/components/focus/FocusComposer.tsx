@@ -23,7 +23,8 @@ import { mainBranchOf } from '../NewWorktreeDialog';
 import { JobSteps } from '../JobSteps';
 import { useJobSteps } from '../../hooks/jobSteps';
 import { startWorktreeJob } from '../../lib/worktreeJob';
-import { AntigravityIcon, ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon } from '../hub/icons';
+import { AntigravityIcon, ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon, BranchIcon, ChevronIcon, strokeIcon } from '../hub/icons';
+import { errMessage } from '../../lib/errMessage';
 
 export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity';
 const AGENTS: { mode: AgentMode; label: string; icon: ReactNode }[] = [
@@ -149,7 +150,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
     if (started?.jobId) setJobId(started.jobId);
     else throw new Error('Couldn’t start the worktree.');
   };
-  const failed = (e: unknown) => { setError(e instanceof Error ? e.message : String(e)); setCreating(false); };
+  const failed = (e: unknown) => { setError(errMessage(e)); setCreating(false); };
   useEffect(() => {
     if (!progress.done || !making) return;
     const pinId = createdPinId(progress.result);
@@ -408,14 +409,9 @@ function TicketMenu({ configured, selected, worktrees, onPick, onClose }: {
   );
 }
 
-const svg = (size: number, children: ReactNode) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
-);
 // A task, as Jira and Linear draw one: a checked square.
-const TicketIcon = ({ size = 12 }: { size?: number }) => svg(size, <><rect x="3" y="3" width="18" height="18" rx="4" /><path d="m8 12 3 3 5-6" /></>);
-const BranchIcon = ({ size = 12 }: { size?: number }) => svg(size, <><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="6" r="3" /><path d="M6 9v6M18 9a9 9 0 0 1-9 9" /></>);
-const BoxIcon = () => svg(14, <><path d="M21 8 12 3 3 8v8l9 5 9-5Z" /><path d="m3 8 9 5 9-5M12 13v8" /></>);
-const CheckIcon = () => svg(10, <path d="m5 12 5 5 9-10" />);
-const UpDownIcon = () => svg(12, <path d="m7 15 5 5 5-5M7 9l5-5 5 5" />);
-const ChevronIcon = () => svg(12, <path d="m6 9 6 6 6-6" />);
-const ArrowUpIcon = () => svg(15, <path d="M12 19V5M5 12l7-7 7 7" />);
+const TicketIcon = ({ size = 12 }: { size?: number }) => strokeIcon(size, <><rect x="3" y="3" width="18" height="18" rx="4" /><path d="m8 12 3 3 5-6" /></>);
+const BoxIcon = () => strokeIcon(14, <><path d="M21 8 12 3 3 8v8l9 5 9-5Z" /><path d="m3 8 9 5 9-5M12 13v8" /></>);
+const CheckIcon = () => strokeIcon(10, <path d="m5 12 5 5 9-10" />);
+const UpDownIcon = () => strokeIcon(12, <path d="m7 15 5 5 5-5M7 9l5-5 5 5" />);
+const ArrowUpIcon = () => strokeIcon(15, <path d="M12 19V5M5 12l7-7 7 7" />);

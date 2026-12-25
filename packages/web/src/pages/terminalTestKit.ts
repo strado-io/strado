@@ -48,11 +48,9 @@ export const hubApi = (over: { worktrees?: Fakes; runners?: Fakes } = {}) => ({
       patch: vi.fn().mockResolvedValue({}),
       upload: vi.fn(),
       list: vi.fn().mockResolvedValue([]),
-      mergeRequests: vi.fn().mockResolvedValue({ kind: 'absent' }),
       git: {
         changes: vi.fn().mockResolvedValue({ files: [] }),
         branches: vi.fn().mockResolvedValue({ branches: [] }),
-        branchChanges: vi.fn().mockResolvedValue({ base: '', baseBranch: 'main', files: [] }),
         diff: vi.fn().mockResolvedValue({ diff: '' }),
         remotes: vi.fn().mockResolvedValue({ remotes: [] }),
       },
