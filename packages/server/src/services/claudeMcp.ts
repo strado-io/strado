@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { resolveWriteTarget, withFileLock } from './agentConfig/engine.js';
+import { resolveWriteTarget, withFileLock, writeAtomic } from './agentConfig/engine.js';
 import { hooksDir } from './claudeHooks.js';
 
 /** The one MCP server Strado registers for Claude: `strado`, spawned from the
@@ -74,20 +74,8 @@ async function editClaudeJson(mutate: (root: Json) => void, opts: { file?: strin
       (err) => { if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 0o600; throw err; },
     );
 
-    const tmp = path.join(path.dirname(target), `.claude.json.${process.pid}.${Date.now()}.tmp`);
     await fsp.mkdir(path.dirname(target), { recursive: true });
-    try {
-      const contents = JSON.stringify(root, null, indent) + '\n';
-      // writeFile's `mode` option is filtered by the process umask; chmod is not.
-      await fsp.writeFile(tmp, contents, { mode });
-      await fsp.chmod(tmp, mode);
-      const fh = await fsp.open(tmp, 'r+');
-      try { await fh.sync(); } finally { await fh.close(); }
-      await fsp.rename(tmp, target);
-    } catch (err) {
-      await fsp.unlink(tmp).catch(() => undefined);
-      throw err;
-    }
+    await writeAtomic(target, JSON.stringify(root, null, indent) + '\n', mode);
     return 'written';
   };
   // If `file` is a symlink (e.g. dotfiles-managed), write through it: the link

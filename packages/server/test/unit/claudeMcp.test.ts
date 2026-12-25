@@ -121,7 +121,7 @@ describe('installClaudeMcp', () => {
     try {
       await expect(installClaudeMcp('/w/one', { file })).rejects.toThrow('boom');
       const entries = await fs.readdir(tmp);
-      expect(entries.filter((n) => n.includes('.tmp'))).toEqual([]);
+      expect(entries.filter((n) => n.includes('strado-tmp-'))).toEqual([]);
       expect(await fs.readFile(file, 'utf8')).toBe(original);
     } finally {
       spy.mockRestore();
@@ -156,6 +156,6 @@ describe('installClaudeMcp', () => {
     const badFile = path.join(blocker, 'claude.json');
     await expect(installClaudeMcp('/w/one', { file: badFile })).rejects.toThrow();
     const entries = await fs.readdir(tmp);
-    expect(entries.filter((e) => e.includes('.tmp'))).toEqual([]);
+    expect(entries.filter((e) => e.includes('strado-tmp-'))).toEqual([]);
   });
 });

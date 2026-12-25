@@ -4,7 +4,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
-import { parseToml } from './toml.js';
+import { isTable, parseToml, TomlRaw, type TomlValue } from '../mcpServers/toml.js';
 
 export type Obj = Record<string, unknown>;
 export const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -12,6 +12,13 @@ export const obj = (v: unknown): Obj => (isObj(v) ? v : {});
 export const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 export const own = (o: Obj, key: string): unknown => (Object.hasOwn(o, key) ? o[key] : undefined);
 export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v]);
+
+/** TOML as plain values: numbers as numbers, dates as text. */
+const plain = (v: TomlValue): unknown => {
+  if (v instanceof TomlRaw) { const n = Number(v.raw.replace(/_/g, '')); return Number.isNaN(n) ? v.raw : n; }
+  return Array.isArray(v) ? v.map(plain) : isTable(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v;
+};
+export const readToml = (text: string): Obj => plain(parseToml(text).value) as Obj;
 
 const MAX_FILE = 4 * 1024 * 1024;
 const MAX_ENTRIES = 1000;
@@ -52,7 +59,7 @@ export class Reader {
   }
 
   json(file: string): Promise<Obj | undefined> { return this.parsed(file, 'JSON', JSON.parse); }
-  toml(file: string): Promise<Obj | undefined> { return this.parsed(file, 'TOML', parseToml); }
+  toml(file: string): Promise<Obj | undefined> { return this.parsed(file, 'TOML', readToml); }
   jsonc(file: string): Promise<Obj | undefined> {
     return this.parsed(file, 'JSON', (text) => {
       const errors: ParseError[] = [];
