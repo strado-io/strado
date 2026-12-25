@@ -94,17 +94,22 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** The run's shell args with its -c script wrapped: run it (Ctrl-C ends the
  * command, not the wrapper), print how it ended, tell us (EXIT_MARKER), then
  * become `shell` without the run's env (names only; values never appear).
- * null when `args` does not end in a -c script. */
-export function afterRunShell(args: string[], shell: { file: string; args: string[] }, envKeys: string[]): string[] | null {
+ * null when `args` does not end in a -c script. `pidFile`: the command's own
+ * shell records its pid there before saying it started (how Stop reaches it
+ * inside a container, where the host sees only the exec client). */
+export function afterRunShell(args: string[], shell: { file: string; args: string[] }, envKeys: string[], pidFile?: string | null): string[] | null {
   const flag = args[args.length - 2];
   if (!flag || !/^-[a-z]*c[a-z]*$/.test(flag)) return null;
   const unset = envKeys.filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)).map((k) => `-u ${k}`).join(' ');
   const script = [
     'trap : INT',
+    // A subshell: an `exit` in the command ends the run, not the wrapper.
+    '(',
+    ...(pidFile ? [`sh -c ${shq(`echo $PPID > ${shq(pidFile)}`)}`] : []),
     // The shell's own startup is over: what runs under it now is the command.
     "printf '\\033]777;strado-run-start\\007'",
-    // A subshell: an `exit` in the command ends the run, not the wrapper.
-    `(\n${args[args.length - 1]!}\n)`,
+    args[args.length - 1]!,
+    ')',
     '__strado_rc=$?',
     'trap - INT',
     "printf '\\r\\n\\033[2m[process exited with code %s]\\033[0m\\r\\n' \"$__strado_rc\"",
@@ -167,11 +172,16 @@ export type ProcessManager = {
 };
 
 /** How a sandboxed worktree's dev server is run and stopped: the command is
- * wrapped to exec into the container, and Stop first reaches the process in
- * there (killing the host-side exec client alone would leave it running). */
+ * wrapped to exec into the container and records its pid there, and Stop
+ * signals that process and its children in there (killing the host-side exec
+ * client alone would leave them running). */
 export type ProcessSandbox = {
-  wrap: (cwd: string, spec: { file: string; args: string[] }, extraEnvKeys?: string[]) => { file: string; args: string[] };
-  stopInside: (cwd: string) => Promise<void>;
+  /** Where the run with this key records its pid inside the container; null
+   * when the worktree has no container. */
+  pidFile: (cwd: string, key: string) => string | null;
+  wrap: (cwd: string, spec: { file: string; args: string[] }, extraEnvKeys: string[], pidFile: string | null) => { file: string; args: string[] };
+  /** Rejects when it could not reach the process. */
+  stopInside: (cwd: string, pidFile: string, signal: 'TERM' | 'KILL') => Promise<void>;
 };
 
 /** `terminal`: run each start in the worktree's Run terminal (a real tty the
@@ -284,12 +294,6 @@ export function createProcessManager(
     clearReadyTimer(entry);
     entry.info.status = 'stopping';
     emitProcess(entry, key);
-    // The process in the container first: it does not die with the exec
-    // client we are about to signal.
-    if (sandbox && entry.lastOpts) {
-      await sandbox.stopInside(entry.lastOpts.cwd).catch((err: Error) =>
-        debugLog?.log(logTag(key), `stop inside sandbox failed: ${err.message}`));
-    }
     run.stop();
     const timer = setTimeout(() => run.kill(), 5_000);
     await run.exited;
@@ -345,12 +349,24 @@ export function createProcessManager(
     });
   }
 
+  /** Signal the run inside its container; false when that did not work. */
+  async function signalInside(opts: StartOptions, pidFile: string, signal: 'TERM' | 'KILL'): Promise<boolean> {
+    try {
+      await sandbox!.stopInside(opts.cwd, pidFile, signal);
+      return true;
+    } catch (err) {
+      debugLog?.log(logTag(opts.key), `stop inside sandbox failed: ${(err as Error).message}`);
+      return false;
+    }
+  }
+
   function spawnPiped(entry: Entry, opts: StartOptions, env: Record<string, string>): Run {
     // Inside the worktree's container when it has one: that is where its
     // dependencies are and where the published port is bound. The wrapper
     // forwards exactly the keys set here, by name.
+    const pidFile = sandbox?.pidFile(opts.cwd, opts.key) ?? null;
     const spec = sandbox
-      ? sandbox.wrap(opts.cwd, { file: opts.command, args: opts.args }, Object.keys(env))
+      ? sandbox.wrap(opts.cwd, { file: opts.command, args: opts.args }, Object.keys(env), pidFile)
       : { file: opts.command, args: opts.args };
     const child = spawn(spec.file, spec.args, {
       cwd: opts.cwd,
@@ -361,11 +377,16 @@ export function createProcessManager(
     const signal = (sig: NodeJS.Signals) => {
       try { process.kill(-child.pid!, sig); } catch { /* group already gone */ }
     };
+    // The process in the container first: it does not die with the exec client.
+    const end = async (sig: 'TERM' | 'KILL') => {
+      if (pidFile) await signalInside(opts, pidFile, sig);
+      signal(`SIG${sig}`);
+    };
     const run: Run = {
       pid: child.pid ?? null,
       pty: false,
-      stop: () => signal('SIGTERM'),
-      kill: () => signal('SIGKILL'),
+      stop: () => { void end('TERM'); },
+      kill: () => { void end('KILL'); },
       exited: new Promise((resolve) => child.once('exit', () => resolve())),
     };
     // Before any output or exit can arrive: those check they belong to this run.
@@ -392,7 +413,8 @@ export function createProcessManager(
       term.kill(key);
       await Promise.race([gone, new Promise((r) => setTimeout(r, 5_000))]);
     }
-    const shellAfter = opts.shell ? afterRunShell(opts.args, opts.shell, Object.keys(env)) : null;
+    const pidFile = sandbox?.pidFile(opts.cwd, opts.key) ?? null;
+    const shellAfter = opts.shell ? afterRunShell(opts.args, opts.shell, Object.keys(env), pidFile) : null;
     const info = await term.ensure(key, opts.cwd, { file: opts.command, args: shellAfter ?? opts.args }, undefined, { env });
     let resolveExited!: () => void;
     let ended = false;
@@ -410,6 +432,8 @@ export function createProcessManager(
     let commandStarted = false;
     let stopAsked = false;
     const stopCommand = async () => {
+      // In a container the host sees only the exec client, never the command.
+      if (pidFile) { await signalInside(opts, pidFile, 'TERM'); return; }
       while (!ended && run.pid) {
         const pids = (await processTree(run.pid)).slice(1);
         if (ended) return;
@@ -432,6 +456,14 @@ export function createProcessManager(
       },
       kill: () => {
         if (!run.pid) return;
+        if (shellAfter && pidFile) {
+          // Out of reach in there (or not started yet): end the terminal, so
+          // Stop never waits forever.
+          void (async () => {
+            if ((!commandStarted || !await signalInside(opts, pidFile, 'KILL')) && !ended) term.kill(key);
+          })();
+          return;
+        }
         if (shellAfter) { void signalRun('SIGKILL'); return; }
         try { process.kill(-run.pid, 'SIGKILL'); } catch { /* already gone */ }
       },

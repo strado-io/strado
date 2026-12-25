@@ -5,7 +5,9 @@
 // restarts and daemon upgrades exactly as before — the container is on the
 // other side of the pty, not around it.
 
+import { createHash } from 'node:crypto';
 import type { BuildSpec, SpawnSpec, SpecWrapper } from '../terminalManager.js';
+import type { ProcessSandbox } from '../processManager.js';
 import { realExec, type ExecFn, type SandboxRuntime } from './runtime.js';
 
 /** Where the host hook socket is bind-mounted inside every sandbox — the
@@ -76,10 +78,25 @@ function containerArgv(spec: SpawnSpec): string[] {
   return SHELLS.has(base) ? ['bash', ...spec.args] : [spec.file, ...spec.args];
 }
 
-/** Where a dev server started by the process manager records its pid inside
- * the container, so Stop can reach it: killing the host-side `exec` client
- * does not end the process it started in there. */
-export const SANDBOX_DEV_PID_FILE = '/tmp/strado-dev-server.pid';
+/** Where a run started by the process manager records its pid inside the
+ * container, so Stop can reach it: killing the host-side `exec` client does
+ * not end the process it started in there. One per run command. */
+const runPidFile = (key: string) => `/tmp/strado-run-${createHash('sha256').update(key).digest('hex').slice(0, 16)}.pid`;
+
+/** Signals the recorded process and everything under it. /proc rather than ps:
+ * an image need not have ps. Fails when no pid was recorded. */
+function signalTreeScript(pidFile: string, signal: 'TERM' | 'KILL'): string {
+  return [
+    `root=$(cat ${pidFile} 2>/dev/null) && [ -n "$root" ] || exit 3`,
+    // "pid ppid" of every process.
+    'all=$(for s in /proc/[0-9]*/status; do',
+    '  while read -r k v _; do case $k in Pid:) p=$v;; PPid:) echo "$p $v"; break;; esac; done 2>/dev/null <"$s"',
+    'done)',
+    'tree() { echo "$1"; for c in $(echo "$all" | while read -r p pp; do [ "$pp" = "$1" ] && echo "$p"; done); do tree "$c"; done; }',
+    `kill -${signal} $(tree "$root") 2>/dev/null`,
+    'true',
+  ].join('\n');
+}
 
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -164,19 +181,17 @@ export function sandboxProcessWrapper(opts: {
   rt: SandboxRuntime;
   isSandboxed: (cwd: string) => string | null;
   exec?: ExecFn;
-}): { wrap: SpecWrapper; stopInside: (cwd: string) => Promise<void> } {
+}): ProcessSandbox {
   const exec = opts.exec ?? realExec;
   return {
-    wrap: (cwd, spec, extraEnvKeys) =>
-      sandboxBuildSpec({ rt: opts.rt, isSandboxed: opts.isSandboxed, inner: () => spec, extraEnvKeys, pidFile: SANDBOX_DEV_PID_FILE, tty: false })(cwd),
-    async stopInside(cwd) {
+    pidFile: (cwd, key) => (opts.isSandboxed(cwd) ? runPidFile(key) : null),
+    wrap: (cwd, spec, extraEnvKeys, pidFile) =>
+      sandboxBuildSpec({ rt: opts.rt, isSandboxed: opts.isSandboxed, inner: () => spec, extraEnvKeys, pidFile: pidFile ?? undefined, tty: false })(cwd),
+    async stopInside(cwd, pidFile, signal) {
       const slug = opts.isSandboxed(cwd);
-      if (!slug) return;
-      // TERM to the recorded pid; the shell exec'd into the command, so that
-      // IS the dev server (npm forwards the signal to its child). Best effort:
-      // a container that is already stopped has nothing to kill.
-      const script = `pid=$(cat ${SANDBOX_DEV_PID_FILE} 2>/dev/null) && kill -TERM "$pid" 2>/dev/null; rm -f ${SANDBOX_DEV_PID_FILE}; true`;
-      await exec(opts.rt.bin, ['exec', `strado-sbx-${slug}`, 'sh', '-c', script], 10_000);
+      if (!slug) throw new Error('its sandbox is gone');
+      const res = await exec(opts.rt.bin, ['exec', `strado-sbx-${slug}`, 'sh', '-c', signalTreeScript(pidFile, signal)], 10_000);
+      if (res.code !== 0) throw new Error(res.stderr.trim() || `exit code ${res.code}`);
     },
   };
 }
