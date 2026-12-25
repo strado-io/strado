@@ -61,9 +61,8 @@ describe('installClaudeHooks', () => {
     const s = await readSettings();
     const cmd = s.hooks.Stop[0].hooks[0].command as string;
     const { exec } = await import('../../src/shell');
-    const env = { ...process.env };
-    delete env.STRADO_CLAUDE_HOOK;
-    const r = await exec('sh', ['-c', cmd], { cwd: tmp, env });
+    // exec merges process.env back in, so the variable has to be unset by name.
+    const r = await exec('sh', ['-c', cmd], { cwd: tmp, env: { STRADO_CLAUDE_HOOK: undefined } });
     expect(r.stdout).toBe('');
     expect(r.stderr).toBe('');
   });
