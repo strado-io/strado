@@ -10,10 +10,10 @@ const BIN = `${HOME}/.strado/runner/bin/strado-runner`;
 
 function facts(over: Partial<RemoteFacts> = {}): RemoteFacts {
   return {
-    system: 'Linux', machine: 'x86_64', glibc: '2.39', musl: false, machineId: 'abc', home: HOME, user: 'u', uid: 1000,
+    system: 'Linux', machine: 'x86_64', glibc: '2.39', musl: false, machineId: 'abc', home: HOME, uid: 1000,
     hostname: 'box', freeKiB: 50_000_000, tools: { curl: true, tar: true, sha256sum: true }, releaseReachable: true,
     systemdUser: true, linger: true, runner: { version: null, pairedRunnerId: null },
-    podman: { version: '4.9.3', rootless: true, subuid: true, newuidmap: true, cgroup2: true }, docker: false,
+    podman: { version: '4.9.3', rootless: true, subuid: true, newuidmap: true }, docker: false,
     distro: 'ubuntu', gh: 'signed-in', ...over,
   };
 }

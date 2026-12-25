@@ -22,8 +22,7 @@ describe('sandboxBuildSpec', () => {
       expect(script).toContain(`--env ${k}`);
     }
     expect(script).toContain('--env STRADO_INNER_SHELL=/bin/bash');
-    // shell-quoted: a worktree path can contain spaces (the brief's `-w /w`
-    // spelling predates the quoting its own implementation does)
+    // shell-quoted: a worktree path can contain spaces
     expect(script).toContain(`-w '/w'`);
     // the inner command runs inside, quoted
     expect(script).toContain('claude');

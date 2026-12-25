@@ -51,7 +51,6 @@ describe('opencode --standalone', () => {
 
 describe('probeOpencodeStandalone: a "no" is not forever', () => {
   it('a failed probe is not remembered; a "no" is asked again after the recheck window; a "yes" is kept', async () => {
-    resetOpencodeProbe();
     let t = 0;
     const now = () => t;
     expect(await probeOpencodeStandalone(async () => { throw new Error('slow login shell'); }, now)).toBe(false);
@@ -66,6 +65,5 @@ describe('probeOpencodeStandalone: a "no" is not forever', () => {
     t += OPENCODE_RECHECK_MS * 10;
     expect(await probeOpencodeStandalone(never, now)).toBe(true);
     expect(never).not.toHaveBeenCalled();
-    resetOpencodeProbe();
   });
 });

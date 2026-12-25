@@ -1,25 +1,11 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadOrCreateBoxKey, runnerBoxKeyPath } from './runnerKey.js';
 import { readRunnerAgentLogins, runnerAgentLoginsPath } from './runnerStore.js';
+import { useTempStradoHome } from '../tempStradoHome.fixture.js';
 
-let tmp: string;
-let prevHome: string | undefined;
-
-beforeEach(async () => {
-  tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'runner-files-'));
-  prevHome = process.env.STRADO_HOME;
-  process.env.STRADO_HOME = tmp;
-});
-
-afterEach(async () => {
-  vi.restoreAllMocks();
-  if (prevHome === undefined) delete process.env.STRADO_HOME;
-  else process.env.STRADO_HOME = prevHome;
-  await fsp.rm(tmp, { recursive: true, force: true });
-});
+const home = useTempStradoHome();
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe('runner box key', () => {
   it('a crash while it is first written leaves nothing at its path, so the next start makes one', async () => {
@@ -32,7 +18,7 @@ describe('runner box key', () => {
     const key = await loadOrCreateBoxKey();
     expect(key.fingerprint).toBeTruthy();
     expect((await fsp.stat(runnerBoxKeyPath())).mode & 0o777).toBe(0o600);
-    expect(await fsp.readdir(tmp)).toEqual(['runner-box.key']);
+    expect(await fsp.readdir(home.path)).toEqual(['runner-box.key']);
   });
 });
 

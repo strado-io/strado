@@ -1,7 +1,5 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   readModelCredential,
   writeModelCredential,
@@ -11,21 +9,9 @@ import {
   cloneCredentialForRepo,
   credentialFromSandboxEnv,
 } from './modelCredential.js';
+import { useTempStradoHome } from './tempStradoHome.fixture.js';
 
-let tmp: string;
-let prevHome: string | undefined;
-
-beforeEach(async () => {
-  tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'model-cred-'));
-  prevHome = process.env.STRADO_HOME;
-  process.env.STRADO_HOME = tmp;
-});
-
-afterEach(async () => {
-  if (prevHome === undefined) delete process.env.STRADO_HOME;
-  else process.env.STRADO_HOME = prevHome;
-  await fsp.rm(tmp, { recursive: true, force: true });
-});
+const home = useTempStradoHome();
 
 describe('model credential store', () => {
   it('round-trips a key and returns null when absent', async () => {
@@ -66,8 +52,6 @@ describe('credentialSummary', () => {
   it('never contains the key — only presence and last4', () => {
     const s = credentialSummary('sk-ant-1234567890');
     expect(s).toEqual({ present: true, last4: '7890' });
-    expect(JSON.stringify(s)).not.toContain('sk-ant');
-    expect(Object.keys(s)).toEqual(['present', 'last4']);
   });
 
   it('reports absence', () => {

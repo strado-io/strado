@@ -133,22 +133,13 @@ describe('startHookSocket', () => {
     ]);
   });
 
-  it('403s a non-status route without the target ever seeing it', async () => {
-    const target = await startTarget();
-    const sock = await start(target.port);
-
-    const res = await call(sock, 'GET', '/api/worktrees');
-
-    expect(res.status).toBe(403);
-    expect(target.hits).toEqual([]);
-  });
-
-  it('403s the terminal API', async () => {
+  it('403s the terminal and worktree APIs without the target ever seeing it', async () => {
     const target = await startTarget();
     const sock = await start(target.port);
 
     expect((await call(sock, 'POST', '/api/terminal/sessions', '{}')).status).toBe(403);
     expect((await call(sock, 'GET', '/api/claude/status')).status).toBe(403);
+    expect((await call(sock, 'GET', '/api/worktrees')).status).toBe(403);
     expect(target.hits).toEqual([]);
   });
 
