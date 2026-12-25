@@ -876,9 +876,8 @@ export function TerminalView({
   const closedAgentsRef = useRef<AgentPaths | null>(null);
   if (!closedAgentsRef.current) closedAgentsRef.current = readClosedAgents();
   // Remote sessions the user closed from THIS hub. A remote hub has no SSE —
-  // its session lists come from a 5s poll whose merge is additive — so a
-  // snapshot taken before the runner-side kill landed would resurrect the tab
-  // forever. Session-scoped (not persisted): cleared when the id is reused.
+  // its session lists come from a 5s poll — so a snapshot taken before the
+  // runner-side kill landed would resurrect the tab. Session-scoped (not persisted): cleared when the id is reused.
   const killedRemoteRef = useRef(new Set<string>());
   const remoteKillKey = (p: string, m: string, id: string) => `${p}\0${m}:${id}`;
 
@@ -1296,12 +1295,121 @@ export function TerminalView({
     return { repos: repos.repos, rows: worktrees.worktrees };
   }, [remote, localWsId]);
 
+  // What the server says now about this worktree's sessions, over what the tabs
+  // showed: listed sessions appear, ones it no longer lists go.
+  const withServerState = (g: Group, data: Partial<Worktree>): Group => {
+    const path = g.path;
+    const shellSessions = Array.isArray(data.shellSessions) ? data.shellSessions : null;
+    const claudeSessions = Array.isArray(data.claudeSessions) ? (data.claudeSessions as string[]) : null;
+    const codexSessions = Array.isArray(data.codexSessions) ? (data.codexSessions as string[]) : null;
+    const opencodeSessions = Array.isArray(data.opencodeSessions) ? (data.opencodeSessions as string[]) : null;
+    const piSessions = Array.isArray(data.piSessions) ? (data.piSessions as string[]) : null;
+    const antigravitySessions = Array.isArray(data.antigravitySessions) ? (data.antigravitySessions as string[]) : null;
+    const ng = { ...g };
+    if (shellSessions) {
+      ng.serverShellIds = shellSessions;
+      // Once the server confirms an id, the server list owns it; drop it
+      // from the local (unconfirmed) set so a later server-side removal
+      // actually removes the tab. Ids the server hasn't reported yet stay
+      // local (e.g. a freshly-opened tab whose pty hasn't spawned yet).
+      ng.localShellIds = g.localShellIds.filter((id) => !shellSessions.includes(id));
+    }
+    if (Array.isArray(data.parkedClaudeSessions)) {
+      ng.parkedClaudeIds = data.parkedClaudeSessions as string[];
+    }
+    if (claudeSessions) {
+      // Same server/local handoff as shells, for agent ids beyond 1.
+      ng.serverClaudeIds = extraIds(claudeSessions);
+      ng.localClaudeIds = g.localClaudeIds.filter((id) => !claudeSessions.includes(id));
+    }
+    if (codexSessions) {
+      ng.serverCodexIds = extraIds(codexSessions);
+      ng.localCodexIds = g.localCodexIds.filter((id) => !codexSessions.includes(id));
+    }
+    if (opencodeSessions) {
+      ng.serverOpencodeIds = extraIds(opencodeSessions);
+      ng.localOpencodeIds = g.localOpencodeIds.filter((id) => !opencodeSessions.includes(id));
+    }
+    if (piSessions) {
+      ng.serverPiIds = extraIds(piSessions);
+      ng.localPiIds = g.localPiIds.filter((id) => !piSessions.includes(id));
+    }
+    if (antigravitySessions) {
+      ng.serverAntigravityIds = extraIds(antigravitySessions);
+      ng.localAntigravityIds = g.localAntigravityIds.filter((id) => !antigravitySessions.includes(id));
+    }
+    if (data.claudeStatusById !== undefined) {
+      ng.claudeStatusById = data.claudeStatusById as Group['claudeStatusById'];
+    }
+    if (data.codexStatusById !== undefined) {
+      ng.codexStatusById = data.codexStatusById as Group['codexStatusById'];
+    }
+    if (data.opencodeStatusById !== undefined) {
+      ng.opencodeStatusById = data.opencodeStatusById as Group['opencodeStatusById'];
+    }
+    if (data.piStatusById !== undefined) {
+      ng.piStatusById = data.piStatusById as Group['piStatusById'];
+    }
+    if (data.antigravityStatusById !== undefined) {
+      ng.antigravityStatusById = data.antigravityStatusById as Group['antigravityStatusById'];
+    }
+    if (data.claudeStatus !== undefined) ng.claudeStatus = data.claudeStatus;
+    if (data.codexStatus !== undefined) ng.codexStatus = data.codexStatus;
+    if (data.opencodeStatus !== undefined) ng.opencodeStatus = data.opencodeStatus;
+    if (data.piStatus !== undefined) ng.piStatus = data.piStatus;
+    if (data.antigravityStatus !== undefined) ng.antigravityStatus = data.antigravityStatus;
+    // Only a session confirmed live at least once may be closed by a
+    // false — otherwise a pre-spawn snapshot would wipe a tab the user
+    // just opened (see confirmedRef).
+    if (data.hasClaudeSession) {
+      confirmedRef.current!.claude.add(path);
+      if (!closedAgentsRef.current!.claude.has(path)) ng.claudeOpen = true;
+    } else if (data.hasClaudeSession === false && confirmedRef.current!.claude.has(path)) {
+      confirmedRef.current!.claude.delete(path);
+      ng.claudeOpen = false;
+    }
+    if (data.hasCodexSession) {
+      confirmedRef.current!.codex.add(path);
+      if (!closedAgentsRef.current!.codex.has(path)) ng.codexOpen = true;
+    } else if (data.hasCodexSession === false && confirmedRef.current!.codex.has(path)) {
+      confirmedRef.current!.codex.delete(path);
+      ng.codexOpen = false;
+    }
+    if (data.hasOpencodeSession) {
+      confirmedRef.current!.opencode.add(path);
+      if (!closedAgentsRef.current!.opencode.has(path)) ng.opencodeOpen = true;
+    } else if (data.hasOpencodeSession === false && confirmedRef.current!.opencode.has(path)) {
+      confirmedRef.current!.opencode.delete(path);
+      ng.opencodeOpen = false;
+    }
+    if (data.hasPiSession) {
+      confirmedRef.current!.pi.add(path);
+      if (!closedAgentsRef.current!.pi.has(path)) ng.piOpen = true;
+    } else if (data.hasPiSession === false && confirmedRef.current!.pi.has(path)) {
+      confirmedRef.current!.pi.delete(path);
+      ng.piOpen = false;
+    }
+    if (data.hasAntigravitySession) {
+      confirmedRef.current!.antigravity.add(path);
+      if (!closedAgentsRef.current!.antigravity.has(path)) ng.antigravityOpen = true;
+    } else if (data.hasAntigravitySession === false && confirmedRef.current!.antigravity.has(path)) {
+      confirmedRef.current!.antigravity.delete(path);
+      ng.antigravityOpen = false;
+    }
+    return ng;
+  };
+
   useEffect(() => {
     let cancelled = false;
+    let asked = 0;
+    let shown = 0;
     const load = () => {
+    const turn = ++asked;
     loadRows()
       .then(({ repos, rows }) => {
-        if (cancelled) return;
+        // An older answer landing late would bring back what a newer one dropped.
+        if (cancelled || turn < shown) return;
+        shown = turn;
         const repoName = new Map(repos.map((r) => [r.id, r.name]));
         setReposById(Object.fromEntries(repos.map((r) => [r.id, r])));
         rowMetaRef.current = new Map(rows.map((row) => [row.path, {
@@ -1344,9 +1452,9 @@ export function TerminalView({
             return meta ? { ...g, ...meta } : g;
           });
           for (const rawRow of rows) {
-            // A remote hub's rows come from a poll, and the merge below is
-            // additive — drop ids the user killed from this hub so a snapshot
-            // taken before the runner processed the kill can't resurrect them.
+            // A remote hub's rows come from a poll — drop ids the user killed
+            // from this hub so a snapshot taken before the runner processed
+            // the kill can't resurrect them.
             const killed = killedRemoteRef.current;
             const surviving = (m: string, ids: string[] | undefined) =>
               ids?.filter((i) => !killed.has(remoteKillKey(rawRow.path, m, i)));
@@ -1364,6 +1472,11 @@ export function TerminalView({
             const idx = next.findIndex((g) => g.path === row.path);
             if (idx !== -1) {
               const g = next[idx]!;
+              // A runner pushes no events here: its list alone says what ended.
+              if (remote) {
+                next[idx] = withServerState(g, row);
+                continue;
+              }
               next[idx] = {
                 ...g,
                 claudeOpen: (g.claudeOpen || !!row.hasClaudeSession) && !closedAgentsRef.current!.claude.has(row.path),
@@ -1396,58 +1509,6 @@ export function TerminalView({
               };
               continue;
             }
-            const storedBrowser = isElectron && readBrowserTabs().has(row.path);
-            const storedKb = readKbTabs().has(row.path);
-            const storedKbIds = readKbTabIds()[row.path] ?? [];
-            const storedDiff = !remote && readDiffTabs().has(row.path);
-            const storedFiles = readFilesTabs().has(row.path);
-            const live =
-              row.hasClaudeSession || row.hasCodexSession || row.hasOpencodeSession || row.hasPiSession || row.hasAntigravitySession ||
-              storedBrowser || storedDiff || storedFiles ||
-              storedKb || storedKbIds.length > 0 || (row.shellSessions?.length ?? 0) > 0;
-            if (!live) continue;
-            const meta = rowMetaRef.current.get(row.path)!;
-            next.push({
-              path: row.path,
-              ...meta,
-              // Per-group target: every row in a remote hub is a different
-              // worktree on the same runner.
-              remote: remote ? { ...remote, path: row.path } : null,
-              claudeOpen: !!row.hasClaudeSession && !closedAgentsRef.current!.claude.has(row.path),
-              codexOpen: !!row.hasCodexSession && !closedAgentsRef.current!.codex.has(row.path),
-              opencodeOpen: !!row.hasOpencodeSession && !closedAgentsRef.current!.opencode.has(row.path),
-              piOpen: !!row.hasPiSession && !closedAgentsRef.current!.pi.has(row.path),
-              antigravityOpen: !!row.hasAntigravitySession && !closedAgentsRef.current!.antigravity.has(row.path),
-              browserOpen: storedBrowser,
-              browserIds: isElectron ? readBrowserTabIds()[row.path] ?? [] : [],
-              kbOpen: storedKb,
-              kbIds: storedKbIds,
-              diffOpen: storedDiff,
-              filesOpen: storedFiles,
-              claudeStatus: row.claudeStatus,
-              claudeStatusById: row.claudeStatusById,
-              parkedClaudeIds: row.parkedClaudeSessions,
-              codexStatus: row.codexStatus,
-              codexStatusById: row.codexStatusById,
-              opencodeStatus: row.opencodeStatus,
-              opencodeStatusById: row.opencodeStatusById,
-              piStatus: row.piStatus,
-              antigravityStatus: row.antigravityStatus,
-              piStatusById: row.piStatusById,
-              antigravityStatusById: row.antigravityStatusById,
-              serverShellIds: row.shellSessions ?? [],
-              localShellIds: [],
-              serverClaudeIds: extraIds(row.claudeSessions),
-              localClaudeIds: [],
-              serverCodexIds: extraIds(row.codexSessions),
-              localCodexIds: [],
-              serverOpencodeIds: extraIds(row.opencodeSessions),
-              localOpencodeIds: [],
-              serverPiIds: extraIds(row.piSessions),
-              serverAntigravityIds: extraIds(row.antigravitySessions),
-              localPiIds: [],
-              localAntigravityIds: [],
-            });
           }
           return next;
         });
@@ -1486,156 +1547,11 @@ export function TerminalView({
           setRunError((cur) => (cur?.path === path ? null : cur));
         }
       }
-      const shellSessions = Array.isArray(evt.data.shellSessions) ? evt.data.shellSessions : null;
-      const claudeSessions = Array.isArray(evt.data.claudeSessions) ? (evt.data.claudeSessions as string[]) : null;
-      const codexSessions = Array.isArray(evt.data.codexSessions) ? (evt.data.codexSessions as string[]) : null;
-      const opencodeSessions = Array.isArray(evt.data.opencodeSessions) ? (evt.data.opencodeSessions as string[]) : null;
-      const piSessions = Array.isArray(evt.data.piSessions) ? (evt.data.piSessions as string[]) : null;
-      const antigravitySessions = Array.isArray(evt.data.antigravitySessions) ? (evt.data.antigravitySessions as string[]) : null;
       setGroups((prev) => {
         const idx = prev.findIndex((g) => g.path === path);
-        if (idx === -1) {
-          const gained =
-            evt.data.hasClaudeSession || evt.data.hasCodexSession || evt.data.hasOpencodeSession ||
-            evt.data.hasPiSession || evt.data.hasAntigravitySession || (shellSessions?.length ?? 0) > 0;
-          if (!gained) return prev;
-          const meta = rowMetaRef.current.get(path) ?? {
-            repoName: '',
-            label: path.split('/').pop() ?? path,
-          };
-          return [...prev, {
-            path,
-            ...meta,
-            claudeOpen: !!evt.data.hasClaudeSession && !closedAgentsRef.current!.claude.has(path),
-            codexOpen: !!evt.data.hasCodexSession && !closedAgentsRef.current!.codex.has(path),
-            opencodeOpen: !!evt.data.hasOpencodeSession && !closedAgentsRef.current!.opencode.has(path),
-            piOpen: !!evt.data.hasPiSession && !closedAgentsRef.current!.pi.has(path),
-            antigravityOpen: !!evt.data.hasAntigravitySession && !closedAgentsRef.current!.antigravity.has(path),
-            browserOpen: false,
-            browserIds: [],
-            kbOpen: false,
-            kbIds: [],
-            diffOpen: false,
-            filesOpen: false,
-            claudeStatus: evt.data.claudeStatus,
-            claudeStatusById: evt.data.claudeStatusById,
-            parkedClaudeIds: Array.isArray(evt.data.parkedClaudeSessions) ? (evt.data.parkedClaudeSessions as string[]) : undefined,
-            codexStatus: evt.data.codexStatus,
-            codexStatusById: evt.data.codexStatusById,
-            opencodeStatus: evt.data.opencodeStatus,
-            opencodeStatusById: evt.data.opencodeStatusById,
-            piStatus: evt.data.piStatus,
-            antigravityStatus: evt.data.antigravityStatus,
-            piStatusById: evt.data.piStatusById,
-            antigravityStatusById: evt.data.antigravityStatusById,
-            serverShellIds: shellSessions ?? [],
-            localShellIds: [],
-            serverClaudeIds: extraIds(claudeSessions ?? []),
-            localClaudeIds: [],
-            serverCodexIds: extraIds(codexSessions ?? []),
-            localCodexIds: [],
-            serverOpencodeIds: extraIds(opencodeSessions ?? []),
-            localOpencodeIds: [],
-            serverPiIds: extraIds(piSessions ?? []),
-            serverAntigravityIds: extraIds(antigravitySessions ?? []),
-            localPiIds: [],
-            localAntigravityIds: [],
-          }];
-        }
-        const g = prev[idx]!;
-        const ng = { ...g };
-        if (shellSessions) {
-          ng.serverShellIds = shellSessions;
-          // Once the server confirms an id, the server list owns it; drop it
-          // from the local (unconfirmed) set so a later server-side removal
-          // actually removes the tab. Ids the server hasn't reported yet stay
-          // local (e.g. a freshly-opened tab whose pty hasn't spawned yet).
-          ng.localShellIds = g.localShellIds.filter((id) => !shellSessions.includes(id));
-        }
-        if (Array.isArray(evt.data.parkedClaudeSessions)) {
-          ng.parkedClaudeIds = evt.data.parkedClaudeSessions as string[];
-        }
-        if (claudeSessions) {
-          // Same server/local handoff as shells, for agent ids beyond 1.
-          ng.serverClaudeIds = extraIds(claudeSessions);
-          ng.localClaudeIds = g.localClaudeIds.filter((id) => !claudeSessions.includes(id));
-        }
-        if (codexSessions) {
-          ng.serverCodexIds = extraIds(codexSessions);
-          ng.localCodexIds = g.localCodexIds.filter((id) => !codexSessions.includes(id));
-        }
-        if (opencodeSessions) {
-          ng.serverOpencodeIds = extraIds(opencodeSessions);
-          ng.localOpencodeIds = g.localOpencodeIds.filter((id) => !opencodeSessions.includes(id));
-        }
-        if (piSessions) {
-          ng.serverPiIds = extraIds(piSessions);
-          ng.localPiIds = g.localPiIds.filter((id) => !piSessions.includes(id));
-        }
-        if (antigravitySessions) {
-          ng.serverAntigravityIds = extraIds(antigravitySessions);
-          ng.localAntigravityIds = g.localAntigravityIds.filter((id) => !antigravitySessions.includes(id));
-        }
-        if (evt.data.claudeStatusById !== undefined) {
-          ng.claudeStatusById = evt.data.claudeStatusById as Group['claudeStatusById'];
-        }
-        if (evt.data.codexStatusById !== undefined) {
-          ng.codexStatusById = evt.data.codexStatusById as Group['codexStatusById'];
-        }
-        if (evt.data.opencodeStatusById !== undefined) {
-          ng.opencodeStatusById = evt.data.opencodeStatusById as Group['opencodeStatusById'];
-        }
-        if (evt.data.piStatusById !== undefined) {
-          ng.piStatusById = evt.data.piStatusById as Group['piStatusById'];
-        }
-        if (evt.data.antigravityStatusById !== undefined) {
-          ng.antigravityStatusById = evt.data.antigravityStatusById as Group['antigravityStatusById'];
-        }
-        if (evt.data.claudeStatus !== undefined) ng.claudeStatus = evt.data.claudeStatus;
-        if (evt.data.codexStatus !== undefined) ng.codexStatus = evt.data.codexStatus;
-        if (evt.data.opencodeStatus !== undefined) ng.opencodeStatus = evt.data.opencodeStatus;
-        if (evt.data.piStatus !== undefined) ng.piStatus = evt.data.piStatus;
-        if (evt.data.antigravityStatus !== undefined) ng.antigravityStatus = evt.data.antigravityStatus;
-        // Only a session confirmed live at least once may be closed by a
-        // false — otherwise a pre-spawn snapshot would wipe a tab the user
-        // just opened (see confirmedRef).
-        if (evt.data.hasClaudeSession) {
-          confirmedRef.current!.claude.add(path);
-          if (!closedAgentsRef.current!.claude.has(path)) ng.claudeOpen = true;
-        } else if (evt.data.hasClaudeSession === false && confirmedRef.current!.claude.has(path)) {
-          confirmedRef.current!.claude.delete(path);
-          ng.claudeOpen = false;
-        }
-        if (evt.data.hasCodexSession) {
-          confirmedRef.current!.codex.add(path);
-          if (!closedAgentsRef.current!.codex.has(path)) ng.codexOpen = true;
-        } else if (evt.data.hasCodexSession === false && confirmedRef.current!.codex.has(path)) {
-          confirmedRef.current!.codex.delete(path);
-          ng.codexOpen = false;
-        }
-        if (evt.data.hasOpencodeSession) {
-          confirmedRef.current!.opencode.add(path);
-          if (!closedAgentsRef.current!.opencode.has(path)) ng.opencodeOpen = true;
-        } else if (evt.data.hasOpencodeSession === false && confirmedRef.current!.opencode.has(path)) {
-          confirmedRef.current!.opencode.delete(path);
-          ng.opencodeOpen = false;
-        }
-        if (evt.data.hasPiSession) {
-          confirmedRef.current!.pi.add(path);
-          if (!closedAgentsRef.current!.pi.has(path)) ng.piOpen = true;
-        } else if (evt.data.hasPiSession === false && confirmedRef.current!.pi.has(path)) {
-          confirmedRef.current!.pi.delete(path);
-          ng.piOpen = false;
-        }
-        if (evt.data.hasAntigravitySession) {
-          confirmedRef.current!.antigravity.add(path);
-          if (!closedAgentsRef.current!.antigravity.has(path)) ng.antigravityOpen = true;
-        } else if (evt.data.hasAntigravitySession === false && confirmedRef.current!.antigravity.has(path)) {
-          confirmedRef.current!.antigravity.delete(path);
-          ng.antigravityOpen = false;
-        }
+        if (idx === -1) return prev; // another worktree's: not in this hub
         const next = [...prev];
-        next[idx] = ng;
+        next[idx] = withServerState(prev[idx]!, evt.data);
         return next;
       });
     });

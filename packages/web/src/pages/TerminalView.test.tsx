@@ -2075,6 +2075,17 @@ describe('TerminalView', () => {
     expect(screen.queryByText('React | FD-2')).not.toBeInTheDocument();
   });
 
+  it('opens nothing for the other worktrees\' saved tabs', async () => {
+    const other = '/Users/me/repo.worktrees/FD-2';
+    localStorage.setItem('strado:diff-tabs', JSON.stringify([other]));
+    worktreesList.mockResolvedValue([{ ...baseWorktree }, { ...baseWorktree, path: other }]);
+    render(<TerminalView worktree={baseWorktree as Worktree} mode="claude" onClose={vi.fn()} />);
+    await vi.waitFor(() => expect(worktreesList).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByTestId(`diff-pane-${other}`)).not.toBeInTheDocument();
+    expect(gitChanges).not.toHaveBeenCalled();
+  });
+
   it('a workflow status the server refuses goes back to what it was', async () => {
     localStorage.setItem('strado:hub-show-status', 'true');
     wtPatch.mockRejectedValue(new Error('nope'));

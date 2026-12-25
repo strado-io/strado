@@ -210,6 +210,23 @@ describe('a remote hub remembers and follows its tabs', () => {
     expect(activeKey()).toBe('shell@run1:1');
   });
 
+  it('drops the tabs of sessions that ended on the runner, and keeps one it has not listed yet', async () => {
+    vi.useFakeTimers();
+    try {
+      rows({ hasClaudeSession: true, claudeSessions: ['1', '2'] });
+      render(<TerminalView worktree={{ ...remoteWt, hasClaudeSession: true, claudeSessions: ['1', '2'] } as Worktree} mode="shell" onClose={() => {}} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      fireEvent.click(screen.getByLabelText('New session'));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Shell' }));
+      rows({ shellSessions: ['1'], hasClaudeSession: false, claudeSessions: [] });
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      const keys = [...document.querySelectorAll('[data-tab-key]')].map((el) => el.getAttribute('data-tab-key'));
+      expect(keys).toEqual(['shell@run1:1', 'shell@run1:3']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('has no workflow status control: this machine cannot change a runner worktree', async () => {
     localStorage.setItem('strado:hub-show-status', 'true');
     const meta = { ticketId: null, title: 'T', repoId: 'site' };
