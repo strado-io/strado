@@ -11,6 +11,8 @@ export type UsageEvent = {
   /** Working directory the turn ran in; '' when the log does not say. */
   cwd: string;
   tokens: TokenCounts;
+  /** Claude: identifies the API call, so a repeat in another read is known. */
+  call?: string;
 };
 
 export type ReadResult = {
@@ -108,13 +110,14 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
 /**
  * Resumed sessions and sidechains re-emit assistant messages that were already
  * billed once. `requestId|message.id` identifies the API call behind a turn, so
- * it is the key that keeps a resumed transcript from double-counting.
+ * it is the key that keeps a resumed transcript from double-counting. Null for
+ * a line that carries no id at all.
  */
-function dedupKey(entry: Record<string, unknown>, message: Record<string, unknown>): string {
+function dedupKey(entry: Record<string, unknown>, message: Record<string, unknown>): string | null {
   const request = typeof entry.requestId === 'string' ? entry.requestId : '';
   const messageId = typeof message.id === 'string' ? message.id : '';
   if (request || messageId) return `${request}|${messageId}`;
-  return `uuid:${typeof entry.uuid === 'string' ? entry.uuid : Math.random()}`;
+  return typeof entry.uuid === 'string' ? `uuid:${entry.uuid}` : null;
 }
 
 export async function readClaudeEvents(file: string, fromOffset: number): Promise<ReadResult> {
@@ -140,8 +143,10 @@ export async function readClaudeEvents(file: string, fromOffset: number): Promis
     if (!message || !usage) continue;
 
     const key = dedupKey(entry, message);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (key !== null) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
 
     const ts = typeof entry.timestamp === 'string' ? Date.parse(entry.timestamp) : NaN;
     // Cache writes bill by TTL: 1.25x input for the 5-minute cache, 2x for the
@@ -163,6 +168,7 @@ export async function readClaudeEvents(file: string, fromOffset: number): Promis
         cacheRead: num(usage.cache_read_input_tokens),
         output: num(usage.output_tokens),
       },
+      ...(key !== null ? { call: key } : {}),
     });
   }
 
