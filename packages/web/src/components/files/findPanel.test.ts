@@ -45,6 +45,7 @@ describe('find bar', () => {
     expect(document.activeElement).toBe(input);
     expect(bar!.querySelectorAll('input')).toHaveLength(1);
     expect(bar!.textContent).not.toMatch(/replace|all/i);
+    expect(bar!.querySelector('button[aria-label="Toggle replace"]')).toBeNull();
     for (const name of ['Match case', 'Regular expression', 'Whole word']) expect(btn(bar!, name)).toHaveAttribute('aria-pressed', 'false');
   });
 
@@ -150,11 +151,6 @@ describe('find bar', () => {
     content.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
     btn(parent.querySelector('.cm-find')!, 'Close find').click();
     expect(parent.querySelector('.cm-find')).toBeNull();
-  });
-
-  it('read-only: no replace row', async () => {
-    const { bar } = await setUp();
-    expect(bar!.querySelector('button[aria-label="Toggle replace"]')).toBeNull();
   });
 
   it('editable: › shows the replace row; Enter replaces the next, ⌘Enter all; one undo per replace', async () => {

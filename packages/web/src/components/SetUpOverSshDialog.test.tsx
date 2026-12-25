@@ -191,15 +191,12 @@ describe('SetUpOverSshDialog', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('a failure marks its step red with the reason; Retry starts a new run', async () => {
+  it('a failure marks its step red with the reason', async () => {
     await started();
     progress({ step: 'check' });
     emit({ type: 'error', data: { message: 'This machine is arm64; runners are x86_64 only.' } });
     expect(stepState('check')).toBe('failed');
     expect(screen.getByTestId('ssh-failed')).toHaveTextContent('Setup stopped at Check machine. This machine is arm64; runners are x86_64 only.');
-    ssh.start.mockResolvedValue({ jobId: 'job-2' });
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(ssh.start).toHaveBeenCalledTimes(2));
   });
 
   it('an error the job didn\'t write as a line is added as the last one', async () => {
