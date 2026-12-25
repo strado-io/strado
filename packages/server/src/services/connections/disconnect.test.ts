@@ -76,6 +76,17 @@ describe('disconnect', () => {
     expect(store.get().managed).toEqual({ opencode: ['openai'] });
   });
 
+  it('codex leaves a login made by hand after a key was synced', async () => {
+    for (const byHand of [{ auth_mode: 'chatgpt', OPENAI_API_KEY: 'k', tokens: { refresh_token: 'r' } }, { auth_mode: 'apikey', OPENAI_API_KEY: 'own' }]) {
+      put('.codex/auth.json', byHand);
+      const { exec } = localRunner();
+      const store = memStore({ volume: { codex: { apiKey: 'k' } } });
+      await disconnectAgent('codex', { oneShot: { rt, exec, image: 'img', userArgs: [] }, ...store });
+      expect(read('.codex/auth.json')).toEqual(byHand);
+      expect(store.get().volume).toEqual({});
+    }
+  });
+
   it('codex leaves a login made by hand: no container runs', async () => {
     put('.codex/auth.json', { tokens: { refresh_token: 'r' } });
     const { calls, exec } = localRunner();

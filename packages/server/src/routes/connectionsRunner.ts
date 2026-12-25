@@ -33,6 +33,9 @@ const DeviceParams = z.object({ agent: z.enum(['codex', 'opencode']) });
 const LoginParams = z.object({ loginId: z.string().regex(/^[0-9a-f]{32}$/) });
 
 const NO_IMAGE: RunnerCheckResult = { state: 'unknown', detail: 'no sandbox image on this runner yet' };
+/** How long a Disconnect waits for its check. The relay gives up on an answer
+ *  after 30 s, and the login is already removed by then. */
+const CHECK_AFTER_MS = 15_000;
 
 export async function registerConnectionsRunnerRoutes(
   app: FastifyInstance,
@@ -45,6 +48,7 @@ export async function registerConnectionsRunnerRoutes(
     check?: typeof checkAgent;
     disconnect?: typeof disconnectAgent;
     deviceLogins?: (d: Parameters<typeof createDeviceLogins>[0]) => DeviceLogins;
+    checkAfterMs?: number;
     log?: (line: string) => void;
   },
 ): Promise<void> {
@@ -154,10 +158,16 @@ export async function registerConnectionsRunnerRoutes(
       throw new AppError('SHELL_FAILED', 'disconnect failed');
     }
     log(`connections: disconnected ${agent}`);
+    let timer: NodeJS.Timeout | undefined;
+    const slow = new Promise<RunnerCheckResult>((resolve) => {
+      timer = setTimeout(() => resolve({ state: 'unknown', detail: 'disconnected; check again in a moment' }), deps.checkAfterMs ?? CHECK_AFTER_MS);
+    });
     try {
-      return await runCheck(agent);
+      return await Promise.race([runCheck(agent), slow]);
     } catch {
       return { state: 'unknown', detail: 'could not run the check on this runner' };
+    } finally {
+      clearTimeout(timer);
     }
   });
 }

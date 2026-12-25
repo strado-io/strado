@@ -74,6 +74,15 @@ describe('runConnect: claude', () => {
     expect(phases(s.frames)).toEqual(['syncing', 'checking']);
   });
 
+  it('a stored token the runner finds dead is replaced through the browser, once', async () => {
+    const rejected = { state: 'failed', detail: 'Claude rejected the stored token' };
+    const runner = fakeRunner({ check: rejected });
+    const s = setup({ hasClaudeToken: async () => true }, runner);
+    expect((await s.go('claude')).connection.state).toBe('failed');
+    expect(s.deps.captureSetupToken).toHaveBeenCalledTimes(1);
+    expect(phases(s.frames)).toEqual(['syncing', 'checking', 'opening-browser', 'waiting-approval', 'saving', 'syncing', 'checking']);
+  });
+
   it('first pin: the question carries both fingerprints and the answer decides', async () => {
     let answer: Promise<boolean> | undefined;
     const sync = vi.fn(async (_id: string, confirm: (r: string, l: string, prev: string | null) => Promise<boolean>) => {
@@ -209,6 +218,12 @@ describe('runConnect: codex and opencode (device login on the runner)', () => {
     const s = setup({}, fakeRunner({ device: { loginId: 'L1', url: 'https://auth.openai.com/codex/device', code: 'ABCD-EFGH', expiresAt: 1_000_000 + 15 * 60_000 }, waits: [{ done: false }] }));
     await expect(s.go('codex')).rejects.toThrow('approval timed out');
     expect(s.calls.at(-1)).toEqual({ path: '/api/sandbox/connections/device/L1', method: 'DELETE' });
+  });
+
+  it("waits for approval even when the runner's clock is far behind", async () => {
+    const device = { loginId: 'L1', url: 'https://auth.openai.com/codex/device', code: 'ABCD-EFGH', expiresAt: 5 };
+    const s = setup({}, fakeRunner({ device, waits: [{ done: false }, { done: true, ok: true }] }));
+    expect((await s.go('codex')).connection.state).toBe('connected');
   });
 
   it('a device answer of the wrong shape is a fixed failure', async () => {
