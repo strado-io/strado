@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { shQuote } from '../shell.js';
 import { hooksDir } from './claudeHooks.js';
 import { createFlagProbe } from './flagProbe.js';
 
@@ -37,14 +38,12 @@ const serverProbe = createFlagProbe(`sh -c '${AGY_PATH}; agy --help' 2>&1`, /--n
 export const probeAntigravityServer = serverProbe.probe;
 export const resetAntigravityProbe = serverProbe.reset;
 
-const shq = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`;
-
 /** The command a tab runs: `sh` finds agy and says how to get it when it isn't there (a runner, a container). */
 export function antigravityCommand(launch: AntigravityLaunch, flags = ''): string {
   const start = `${AGY_PATH}; command -v agy >/dev/null || { echo "Antigravity is not installed on this machine. To install it: ${ANTIGRAVITY_INSTALL}"; exit 127; }; exec agy "$@"`;
-  return `exec sh -c ${shq(start)} agy`
+  return `exec sh -c ${shQuote(start)} agy`
     + (launch.noServer ? ' --no-server' : '')
-    + (launch.toolsDir ? ` --add-dir ${shq(launch.toolsDir)}` : '')
+    + (launch.toolsDir ? ` --add-dir ${shQuote(launch.toolsDir)}` : '')
     + (launch.conversation ? ` --conversation=${launch.conversation}` : '')
     + flags;
 }

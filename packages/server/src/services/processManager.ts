@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import type { EventBus } from '../events/bus.js';
 import type { DebugLog } from './debugLog.js';
 import { AppError } from '../errors.js';
+import { shQuote } from '../shell.js';
 import { evictPortListeners, listeningPortsOfGroup, listeningPortsOfTree, pgidOf, pidsOnPort, processTree, shellForegroundBusy } from './externalProcess.js';
 import { runKey, type TerminalManager } from './terminalManager.js';
 
@@ -89,7 +90,6 @@ const EXIT_MARKER = /\x1b\]777;strado-run-exit;(\d+)\x07/;
 /** And when the command starts, after the login shell's own startup. */
 const START_MARKER = '\x1b]777;strado-run-start\x07';
 
-const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** The run's shell args with its -c script wrapped: run it (Ctrl-C ends the
  * command, not the wrapper), print how it ended, tell us (EXIT_MARKER), then
@@ -109,7 +109,7 @@ export function afterRunShell(args: string[], shell: { file: string; args: strin
     'trap - INT',
     "printf '\\r\\n\\033[2m[process exited with code %s]\\033[0m\\r\\n' \"$__strado_rc\"",
     "printf '\\033]777;strado-run-exit;%s\\007' \"$__strado_rc\"",
-    `exec env ${unset} ${[shell.file, ...shell.args].map(shq).join(' ')}`,
+    `exec env ${unset} ${[shell.file, ...shell.args].map(shQuote).join(' ')}`,
   ].join('\n');
   return [...args.slice(0, -1), script];
 }

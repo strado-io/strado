@@ -5,6 +5,7 @@
 // restarts and daemon upgrades exactly as before — the container is on the
 // other side of the pty, not around it.
 
+import { shQuote } from '../../shell.js';
 import type { BuildSpec, SpawnSpec, SpecWrapper } from '../terminalManager.js';
 import { realExec, type ExecFn, type SandboxRuntime } from './runtime.js';
 
@@ -12,8 +13,6 @@ import { realExec, type ExecFn, type SandboxRuntime } from './runtime.js';
  * container side of `sandbox.create({ socketPath })`. Task 8 owns the host
  * end; this constant is the contract the two halves agree on. */
 export const SANDBOX_SOCKET_PATH = '/run/strado/api.sock';
-
-const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Session identity forwarded into the container. `--env KEY` (no value)
  * copies KEY from the exec client's environment — which is sessionEnv()
@@ -95,17 +94,17 @@ function wrap(
   // environment, which is the spawn env — values never hit argv.
   const extra = (opts.extraEnvKeys ?? []).filter((k) => ENV_KEY.test(k) && !FORWARDED.includes(k));
   const envFlags = `${[...FORWARDED, ...extra].map((k) => `--env ${k}`).join(' ')} --env STRADO_INNER_SHELL=/bin/bash`;
-  const argv = containerArgv(inner).map(shq).join(' ');
+  const argv = containerArgv(inner).map(shQuote).join(' ');
   // A pid file for the process manager: the inner sh records itself, then
   // execs into the command so the pid stays the command's.
   const innerCmd = opts.pidFile
-    ? `sh -c ${shq(`echo $$ > ${opts.pidFile}; exec ${argv}`)}`
+    ? `sh -c ${shQuote(`echo $$ > ${opts.pidFile}; exec ${argv}`)}`
     : argv;
   // The socket path is a property of being sandboxed, so the wrapper — not
   // sessionEnv — defines it: an unsandboxed session cannot inherit a var that
   // is only ever exported inside this script, and the host pty env stays
   // byte-for-byte what it is today.
-  const socketEnv = `STRADO_SERVER_SOCKET=${shq(SANDBOX_SOCKET_PATH)}; export STRADO_SERVER_SOCKET;`;
+  const socketEnv = `STRADO_SERVER_SOCKET=${shQuote(SANDBOX_SOCKET_PATH)}; export STRADO_SERVER_SOCKET;`;
   // start is idempotent: a parked (stopped) sandbox resumes on attach, and a
   // running one is a no-op. Its stdout is dropped — both runtimes echo the
   // container name, which is noise in the user's terminal — but its STDERR is
@@ -123,7 +122,7 @@ function wrap(
     `${socketEnv} ${rt.bin} start ${ctr} >/dev/null; ` +
     // -t only for a pty session: the process manager spawns with pipes, and
     // `exec -t` without a terminal is refused by both runtimes.
-    `exec ${rt.bin} exec ${opts.tty === false ? '-i' : '-it'} ${envFlags} -w ${shq(cwd)} ${ctr} ${innerCmd}`;
+    `exec ${rt.bin} exec ${opts.tty === false ? '-i' : '-it'} ${envFlags} -w ${shQuote(cwd)} ${ctr} ${innerCmd}`;
   return { file: '/bin/sh', args: ['-c', script] };
 }
 
