@@ -109,7 +109,7 @@ export async function registerConnectionsRunnerRoutes(
       throw new AppError('SHELL_FAILED', 'device login did not start');
     }
     if (!d) throw new AppError('CONFLICT', 'no sandbox image on this runner yet');
-    logins ??= (deps.deviceLogins ?? createDeviceLogins)({ ...d, onSuccess: markManaged });
+    logins ??= (deps.deviceLogins ?? createDeviceLogins)({ onSuccess: markManaged });
     try {
       // The image is resolved per start: the registry outlives the image it
       // was made with (a first sandbox builds one; a rebuild replaces it).

@@ -28,6 +28,7 @@ const ActionParams = RunnerParams.extend({
 const LogParams = z.object({
   lines: z.coerce.number().int().min(1).max(1000).optional(),
   grep: z.string().min(1).max(200).optional(),
+  // The runner's own cursor, fractional for a plain journal line.
   since: z.coerce.number().min(0).optional(),
 }).strict();
 

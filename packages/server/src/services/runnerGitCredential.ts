@@ -54,8 +54,6 @@ export async function runnerGitCredential(
   if (!identity) return null;
   const apiUrl = identity.apiUrl.replace(/\/$/, '');
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     const response = await fetch(`${apiUrl}/v1/runners/git-credential`, {
       method: 'POST',
@@ -67,7 +65,7 @@ export async function runnerGitCredential(
         projectPath,
         operation,
       }),
-      signal: controller.signal,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (response.status === 404) return null;
     if (!response.ok) {
@@ -80,9 +78,7 @@ export async function runnerGitCredential(
     return body as GitCredential;
   } catch (error) {
     if (error instanceof AppError) throw error;
-    const reason = (error as Error).name === 'AbortError' ? 'timed out' : (error as Error).message;
+    const reason = (error as Error).name === 'TimeoutError' ? 'timed out' : (error as Error).message;
     throw new AppError('CLOUD_UNREACHABLE', `could not request a GitHub credential (${reason})`);
-  } finally {
-    clearTimeout(timer);
   }
 }

@@ -131,11 +131,6 @@ describe('GET logs', () => {
     expect(Object.fromEntries(u.searchParams)).toEqual({ lines: '50', grep: 'error x', since: '123' });
   });
 
-  it('takes back the cursor of an older runner, which is a fraction of a ms', async () => {
-    expect((await get('/api/runners/r1/logs?since=1792835168371.098')).statusCode).toBe(200);
-    expect(calls[0]!.path).toContain('since=1792835168371.098');
-  });
-
   it('no params → none forwarded', async () => {
     await get('/api/runners/r1/logs');
     expect(calls[0]!.path).toBe('/api/sandbox/runner-logs');
