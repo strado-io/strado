@@ -221,6 +221,10 @@ final class Session {
 }
 
 let session = Session()
+/** Counts start, stop and cancel. Authorization answers later (the first time,
+ * after a permission prompt): by then the key may be up again, and starting
+ * would leave the microphone on with nobody holding it. */
+var turn = 0
 
 func authorize(_ then: @escaping () -> Void) {
   SFSpeechRecognizer.requestAuthorization { status in
@@ -245,10 +249,14 @@ func handle(_ line: String) {
   case "start":
     let contextual = (obj["contextual"] as? [String]) ?? []
     let locale = (obj["locale"] as? String) ?? Locale.current.identifier
-    authorize { session.start(contextual: contextual, locale: locale) }
+    turn += 1
+    let mine = turn
+    authorize { if turn == mine { session.start(contextual: contextual, locale: locale) } }
   case "stop":
+    turn += 1
     session.stop()
   case "cancel":
+    turn += 1
     session.cancel()
   default: fail("bad_command", "unknown command \(cmd)")
   }
