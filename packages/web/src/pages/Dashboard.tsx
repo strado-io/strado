@@ -216,8 +216,6 @@ export function Dashboard(props: {
   // hub must not stay mounted across it with the old workspace's sessions)
   onCloseOverlays: () => void;
   onDeleteWorktree: (w: Worktree) => void;
-  /** A runner's worktree was clicked — open its hub. */
-  onOpenRemoteWorktree?: (w: RemoteWorktree) => void;
   onDeleteRemoteWorktree?: (w: RemoteWorktree) => void;
   onRebuildSandbox?: (w: RemoteWorktree) => void;
   update: UpdateFooterProps;
@@ -338,8 +336,8 @@ export function Dashboard(props: {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsId]);
-  // The always-visible command bar at the bottom; ⌘K (and the sidebar's
-  // search button) put the cursor in it.
+  // The command bar (home's box, or the bottom one, hidden until ⌘K unless
+  // Settings shows it); ⌘K puts the cursor in it.
   const commandBarRef = useRef<CommandBarHandle | null>(null);
   const focusCommandBar = () => commandBarRef.current?.focus();
   const { showDock } = useHubDisplayPreferences();
@@ -628,9 +626,7 @@ export function Dashboard(props: {
     setSelectedPath(null); // one hub at a time
     setSelectedRemote(w);
     setActiveView(INITIAL_VIEW);
-    props.onOpenRemoteWorktree?.(w);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.onOpenRemoteWorktree]);
+  }, []);
 
   const focusApi = useFocuses(wsId);
   // Jarvis (⌘K commands): the last run's undo toast, and the tab the last
@@ -865,7 +861,6 @@ export function Dashboard(props: {
     wsId,
     stations: missionScoped,
     selectedAgentId: selectedAgent,
-    onSelect: selectAgent,
     openAgent: (id) => openAgentRef.current?.(id),
     message: (id, text) => missionServer.message(id, text),
     interrupt: (id) => api.intercom.interrupt(wsId, id),
@@ -880,9 +875,6 @@ export function Dashboard(props: {
   });
   // One strip: the hub's tab bar, only this worktree's tabs, each wearing its
   // agent's state. The box keeps only the selected agent's line, while its chip leads.
-  const hubMission = {
-    stations,
-  };
   const agentStrip = missionBox.line
     ? <div data-testid="selected-agent-line" className="min-w-0 px-2 py-0.5">{missionBox.line}</div>
     : null;
@@ -1010,7 +1002,6 @@ export function Dashboard(props: {
       app={appPort}
       // Real dialogs only (the bar's own popover and hover cards are overlays, not dialogs).
       dialogOpen={!!(props.modalOpen || feedbackOpen || showAddRepo)}
-      embedded={!hero}
       hero={hero}
       // Bottom bar hidden: ⌘K opens the bar as a dialog mid-window, results below it.
       dropDown={!hero && !showDock}
@@ -1066,7 +1057,6 @@ export function Dashboard(props: {
         props.onCloseOverlays();
         void switchTo(id);
       }}
-      onClose={() => {}}
     />
   );
 
@@ -1133,9 +1123,8 @@ export function Dashboard(props: {
               openSoft={openSoft}
               onActiveTab={setHubTab}
               onClose={() => setSelectedRemote(null)}
-              onExpandSidebar={() => setSidebarCollapsed(false)}
               modalOpen={modalOpen}
-              mission={hubMission}
+              stations={stations}
             />
           </div>
         ) : selectedWorktree ? (
@@ -1149,9 +1138,8 @@ export function Dashboard(props: {
               openSoft={openSoft}
               onActiveTab={setHubTab}
               onClose={() => setSelectedPath(null)}
-              onExpandSidebar={() => setSidebarCollapsed(false)}
               modalOpen={modalOpen}
-              mission={hubMission}
+              stations={stations}
             />
           </div>
         ) : activeView.kind === 'reviews' ? (
@@ -1176,13 +1164,11 @@ export function Dashboard(props: {
             onRepoChange={setReviewRepoId}
             onSearchChange={setReviewSearch}
             onPageChange={codeReviews.goToPage}
-            onExpandSidebar={() => setSidebarCollapsed(false)}
           />
         ) : activeView.kind === 'usage' ? (
           <UsagePage
             key={wsId}
             wsId={wsId}
-            onExpandSidebar={() => setSidebarCollapsed(false)}
           />
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
@@ -1222,7 +1208,6 @@ export function Dashboard(props: {
                 onAddRepo={() => { setAddRepoAnchor(null); setShowAddRepo(true); }}
                 onNewWorktree={() => props.onNewWorktree()}
                 onWaiting={selectFirstNeedsYou}
-                onExpandSidebar={() => setSidebarCollapsed(false)}
               />
               </>
             )}

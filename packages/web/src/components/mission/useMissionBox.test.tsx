@@ -11,7 +11,6 @@ const deps = (over: Partial<MissionBoxDeps> = {}): MissionBoxDeps => ({
   wsId: 'w1',
   stations: [st()],
   selectedAgentId: 'codex-2@x',
-  onSelect: vi.fn(),
   openAgent: vi.fn(),
   message: vi.fn(async () => ({ delivered: 'queued' })),
   interrupt: vi.fn(async () => ({ ok: true })),

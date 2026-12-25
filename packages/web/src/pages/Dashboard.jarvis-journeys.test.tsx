@@ -141,10 +141,10 @@ function HubBridge({ path }: { path: string }) {
 }
 // Stand in for the hub so the test asserts selection, not terminal internals.
 vi.mock('./TerminalView', () => ({
-  TerminalView: ({ worktree, onClose, modalOpen, mode, sessionId, mission }: any) => (
+  TerminalView: ({ worktree, onClose, modalOpen, mode, sessionId, stations }: any) => (
     <div data-testid="inline-hub" data-modal-open={modalOpen ? 'true' : 'false'}
       data-mode={mode ?? ''} data-session={sessionId ?? ''}
-      data-stations={(mission?.stations ?? []).map((s: any) => s.agentId).join(',')}>
+      data-stations={(stations ?? []).map((s: any) => s.agentId).join(',')}>
       hub:{worktree.path}
       <button onClick={onClose}>‹ Back</button>
       <HubBridge path={worktree.path} />

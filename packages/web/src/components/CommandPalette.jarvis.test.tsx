@@ -99,13 +99,12 @@ function setup(over: Partial<JarvisPaletteProps> = {}) {
     wsId: 'default', parse: vi.fn(stubParse), context: vi.fn(ctx),
     ports: () => ({ hub, server, nav }), onRan: vi.fn(), onActed: vi.fn(), ...over,
   };
-  const onClose = vi.fn();
   render(<CommandPalette repos={repos} worktrees={[wt]} workspaces={workspaces} activeWorkspaceId="default"
-    onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} onClose={onClose} jarvis={jarvis} />);
+    onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} jarvis={jarvis} />);
   const input = screen.getByLabelText('Global search');
   const type = (v: string) => fireEvent.change(input, { target: { value: v } });
   const key = (k: string, mods: Record<string, boolean> = {}) => fireEvent.keyDown(input, { key: k, ...mods });
-  return { hub, server, nav, jarvis, onClose, input, type, key };
+  return { hub, server, nav, jarvis, input, type, key };
 }
 
 beforeEach(() => localStorage.clear());
@@ -132,7 +131,7 @@ describe('CommandPalette — Jarvis', () => {
     s.type('shell right');
     s.key('Enter', { metaKey: true });
     await waitFor(() => expect(s.jarvis.onRan).toHaveBeenCalled());
-    expect(s.onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(s.input);
     expect(s.input).toHaveValue('');
   });
 
@@ -168,7 +167,7 @@ describe('CommandPalette — Jarvis', () => {
     expect(within(row).getByText('2.')).toBeInTheDocument();
     expect(await within(row).findByText('the user is typing in that tab')).toBeInTheDocument();
     expect(s.hub.focus).not.toHaveBeenCalled();
-    expect(s.onClose).not.toHaveBeenCalled();
+    expect(row).toBeInTheDocument();
   });
 
   it('a target tab that went away before the run aborts before anything runs', async () => {

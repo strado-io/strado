@@ -33,7 +33,6 @@ function setup() {
     onOpenWorktree: vi.fn(),
     onGoRepo: vi.fn(),
     onSwitchWorkspace: vi.fn(),
-    onClose: vi.fn(),
   };
   render(
     <CommandPalette
@@ -69,7 +68,8 @@ describe('CommandPalette', () => {
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(h.onOpenWorktree).toHaveBeenCalledWith(expect.objectContaining({ path: '/wt/FD-2' }), undefined);
-    expect(h.onClose).toHaveBeenCalled();
+    expect(screen.queryByTestId('command-bar-popover')).not.toBeInTheDocument();
+    expect(input).toHaveValue('');
   });
 
   it('worktrees from other workspaces are searchable and pass their wsId', async () => {
@@ -93,9 +93,13 @@ describe('CommandPalette', () => {
   });
 
   it('Escape closes', () => {
-    const h = setup();
-    fireEvent.keyDown(screen.getByLabelText('Global search'), { key: 'Escape' });
-    expect(h.onClose).toHaveBeenCalled();
+    setup();
+    const input = screen.getByLabelText('Global search');
+    fireEvent.change(input, { target: { value: 'FD' } });
+    expect(screen.getByTestId('command-bar-popover')).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByTestId('command-bar-popover')).not.toBeInTheDocument();
+    expect(input).toHaveValue('');
   });
 });
 
@@ -110,7 +114,7 @@ describe('CommandPalette runner worktrees', () => {
     const onOpenRemoteWorktree = vi.fn();
     const onOpenWorktree = vi.fn();
     render(<CommandPalette repos={repos} worktrees={[wt('/wt/FD-1', 'FD-1', 'fix login')]} workspaces={workspaces} activeWorkspaceId="default"
-      onOpenWorktree={onOpenWorktree} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} onClose={vi.fn()}
+      onOpenWorktree={onOpenWorktree} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()}
       remoteWorktrees={[runnerWt]} onOpenRemoteWorktree={onOpenRemoteWorktree} />);
     expect(screen.getByText('fx-77-cache')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Global search'), { target: { value: 'gpu' } });
@@ -125,7 +129,7 @@ describe('CommandPalette runner worktrees', () => {
 
   it('tags worktrees that are already in the active Focus', () => {
     render(<CommandPalette repos={repos} worktrees={[wt('/wt/FD-1', 'FD-1', 'fix login')]} workspaces={workspaces} activeWorkspaceId="default"
-      onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} onClose={vi.fn()}
+      onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()}
       remoteWorktrees={[runnerWt]} focusName="Billing" focusMemberIds={new Set(['remote:rn1:/srv/wt/FX-77'])} />);
     expect(screen.getByTitle('In Billing')).toHaveTextContent('Billing');
     expect(screen.getAllByTitle('In Billing')).toHaveLength(1);
@@ -138,7 +142,7 @@ describe('CommandPalette runner worktrees', () => {
       { id: 'f2', name: 'Perf', members: [], createdAt: 't', lastActiveAt: 't' },
     ];
     render(<CommandPalette repos={repos} worktrees={[]} workspaces={workspaces} activeWorkspaceId="default"
-      onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} onClose={vi.fn()}
+      onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()}
       focuses={focuses} activeFocusId="f1" onSwitchFocus={onSwitchFocus} />);
     expect(screen.getByText('Focuses')).toBeInTheDocument();
     expect(screen.getByText('current · 1 worktree')).toBeInTheDocument();
@@ -158,7 +162,7 @@ describe('CommandPalette runner worktrees', () => {
       { id: 'f1', name: 'Old', members: [], createdAt: '2026-01-01T00:00:00Z', lastActiveAt: '2026-01-01T00:00:00Z' },
     ];
     render(<CommandPalette repos={repos} worktrees={many} workspaces={workspaces} activeWorkspaceId="default"
-      onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} onClose={vi.fn()}
+      onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()}
       focuses={focuses} activeFocusId={null} onSwitchFocus={vi.fn()} />);
     const rows = screen.getAllByText(/worktrees$/).map((el) => el.parentElement?.textContent ?? '');
     expect(rows).toHaveLength(2);

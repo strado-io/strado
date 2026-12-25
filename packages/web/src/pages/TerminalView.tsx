@@ -683,12 +683,11 @@ export function TerminalView({
   onClose,
   mode: modeProp,
   sessionId: sessionIdProp = '1',
-  onExpandSidebar,
   openSeq = 0,
   openSoft = false,
   onActiveTab,
   modalOpen = false,
-  mission,
+  stations,
 }: {
   worktree: Worktree;
   onClose: () => void;
@@ -706,14 +705,11 @@ export function TerminalView({
   openSoft?: boolean;
   /** The tab on screen changed: a place for ⌘[ / ⌘]. */
   onActiveTab?: (tab: { path: string; mode: string; id: string }) => void;
-  onExpandSidebar?: () => void;
   /** A renderer modal outside this hub is open. WebContentsViews always paint
    *  above renderer HTML, so the preview and DevTools must be detached. */
   modalOpen?: boolean;
   /** Mission Control in the tab bar: the stations (a tab wears its agent's state). */
-  mission?: {
-    stations: StationDto[];
-  };
+  stations?: StationDto[];
 }) {
   const { workspace } = useWorkspace();
   // The worktree's branch and ahead/behind, for the Git pill and the Changes pane's title.
@@ -731,10 +727,7 @@ export function TerminalView({
   const remote = worktree.remote ?? null;
   // Session and workspace ids are the RUNNER's when remote — opaque here.
   const wsId = remote ? remote.wsId : localWsId;
-  // Server-declared capabilities: a runner has no Electron embeds. A remote
-  // worktree is on a runner by definition, so never offer them for one.
   const localCaps = useCapabilities();
-  const caps = remote ? { ...localCaps, embeds: false, notifications: false } : localCaps;
   // The Browser preview is a LOCAL desktop surface (WebContentsView on the
   // forwarded 127.0.0.1 URL), so it stays available for a REMOTE worktree.
   // Keyed on the desktop's
@@ -3837,7 +3830,7 @@ export function TerminalView({
   closeTabRef.current = closeTab;
   // The station (intercom agent) behind a tab: same worktree, kind and session. A runner's shells have none here.
   const stationOfTab = (tab: Tab): StationDto | undefined =>
-    tab.remote ? undefined : mission?.stations.find((st) => st.worktreePath === tab.path && st.mode === tab.mode && st.sessionId === tab.id);
+    tab.remote ? undefined : stations?.find((st) => st.worktreePath === tab.path && st.mode === tab.mode && st.sessionId === tab.id);
 
   return (
     <SavePromptProvided.Provider value>
@@ -3868,7 +3861,7 @@ export function TerminalView({
       })()}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="app-drag flex items-center gap-2 border-b border-zinc-900 px-3 py-1.5 text-sm text-zinc-200">
-          <OpenSidebarButton onClick={onExpandSidebar} />
+          <OpenSidebarButton />
           {/* tabs scroll inside this container; the status/action controls sit
               at the row's end — one row, maximum vertical space for panes */}
           <TabStrip
@@ -3888,7 +3881,7 @@ export function TerminalView({
             onActivate={activateTab}
             onClose={(tab) => { void requestCloseTab(tab); }}
             onAdd={(r) => setAddMenu((m) => (m ? null : { x: r.left, y: r.bottom + 4 }))}
-            stateOf={mission ? (tab) => { const st = stationOfTab(tab); return st ? stationState(st) : null; } : undefined}
+            stateOf={stations ? (tab) => { const st = stationOfTab(tab); return st ? stationState(st) : null; } : undefined}
           />
           {(() => {
             // The default run command's process (the header's main Run).

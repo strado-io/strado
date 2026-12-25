@@ -69,14 +69,13 @@ function setup(model: Partial<NonNullable<JarvisPaletteProps['model']>> = {}, vo
       toPlan, onOpenSettings, ...model,
     },
   };
-  const onClose = vi.fn();
   const view = render(<CommandPalette repos={[] as RepoConfig[]} worktrees={[{ path: P, branch: 'FD-1', meta: { ticketId: 'FD-1' }, process: { status: 'idle' } } as unknown as Worktree]}
     workspaces={[{ id: 'default', name: 'Personal' }] as Workspace[]} activeWorkspaceId="default"
-    onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} onClose={onClose} jarvis={jarvis} voice={voice} />);
+    onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} jarvis={jarvis} voice={voice} />);
   const input = screen.getByLabelText('Global search');
   const type = (v: string) => fireEvent.change(input, { target: { value: v } });
   const key = (k: string, mods: Record<string, boolean> = {}) => fireEvent.keyDown(input, { key: k, ...mods });
-  return { asks, hub, server, toPlan, onOpenSettings, onClose, jarvis, input, type, key, unmount: view.unmount };
+  return { asks, hub, server, toPlan, onOpenSettings, jarvis, input, type, key, unmount: view.unmount };
 }
 const suggestedRun = (): Plan => ({ ...modelPlan('Run rm -rf build in Shell'), steps: [step('shell.run', { command: 'rm -rf build' }, { where: 'server', risk: 'exec', undoable: false, needsConfirm: true, confirmReason: 'suggested by the model — check the command before running it', target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ arg: 'command', label: 'rm -rf build', candidates: [] }] })] });
 const answer = async (d: Deferred, r: ModelResult) => { await act(async () => { d.resolve(r); }); };
@@ -219,7 +218,6 @@ describe('CommandPalette — natural language', () => {
     expect(screen.getByTestId('jarvis-row-0')).toHaveTextContent(/Haiku wants to: Run rm -rf build in Shell/);
     expect(screen.getByTestId('jarvis-row-0')).toHaveTextContent(/⏎ to confirm/);
     expect(s.server.run).not.toHaveBeenCalled();
-    expect(s.onClose).not.toHaveBeenCalled();
     await new Promise((r) => setTimeout(r, 550));
     s.key('Enter');
     await waitFor(() => expect(s.server.run).toHaveBeenCalledTimes(1));
@@ -280,9 +278,9 @@ describe('CommandPalette — natural language', () => {
     s.key('Enter');
     s.key('Escape');
     expect(s.asks[1]!.signal.aborted).toBe(true);
-    expect(s.onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('command-bar-popover')).toBeInTheDocument();
     s.key('Escape');
-    expect(s.onClose).toHaveBeenCalled();
+    expect(screen.queryByTestId('command-bar-popover')).not.toBeInTheDocument();
   });
 
   it('a follow-up carries the thread, with what the last plan actually did (not just its summary)', async () => {
