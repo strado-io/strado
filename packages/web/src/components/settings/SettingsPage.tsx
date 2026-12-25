@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccountSection } from './AccountSection';
 import { AgentsPage } from './AgentsPage';
 import { AppearanceSection } from './AppearanceSection';
-import { IntegrationsSection, type IntegrationId } from './IntegrationsSection';
+import { INTEGRATIONS, IntegrationsSection, type IntegrationId } from './IntegrationsSection';
 import { OrganizationSection } from './OrganizationSection';
 import { PrivacySection } from './PrivacySection';
 import { CommandBoxSection } from './CommandBoxSection';
@@ -19,90 +19,32 @@ import type { Feature } from '../../api';
 
 export type SettingsSection = 'profile' | 'organization' | 'appearance' | 'workspaces' | 'projects' | 'agents' | 'skills' | 'editor' | 'languageServers' | 'runners' | 'integrations' | IntegrationId | 'privacy' | 'commandbox';
 
-type NavItem = { id: SettingsSection; label: string };
+/** What has a line of its own in the navigation. */
+type NavId = Exclude<SettingsSection, 'skills' | IntegrationId>;
+type NavItem = { id: NavId; label: string };
 type NavGroup = { title: string; items: NavItem[] };
 
-function SettingsNavIcon({ id }: { id: SettingsSection | 'feedback' }) {
-  const props = {
-    width: 16,
-    height: 16,
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.8,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    'aria-hidden': true,
-    className: 'shrink-0',
-    'data-testid': `settings-icon-${id}`,
-  };
+const ICONS: Record<NavId | 'feedback', ReactNode> = {
+  profile: <path d="M4 21.817C4.603 22 5.416 22 6.8 22h10.4c1.384 0 2.197 0 2.8-.183M4 21.817c-.129-.039-.249-.086-.362-.144A3 3 0 0 1 2.327 20.362C2 19.72 2 18.88 2 17.2V6.8c0-1.68 0-2.52.327-3.162a3 3 0 0 1 1.311-1.311C4.28 2 5.12 2 6.8 2h10.4c1.68 0 2.52 0 3.162.327a3 3 0 0 1 1.311 1.311C22 4.28 22 5.12 22 6.8v10.4c0 1.68 0 2.52-.327 3.162a3 3 0 0 1-1.311 1.311c-.113.058-.233.105-.362.144M4 21.817c0-.809.005-1.237.077-1.597a4 4 0 0 1 3.143-3.143C7.606 17 8.071 17 9 17h6c.929 0 1.394 0 1.78.077a4 4 0 0 1 3.143 3.143c.072.36.077.788.077 1.597M16 9.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" />,
+  organization: <path d="M5 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M16 9h3a2 2 0 0 1 2 2v10M3 21h19M8 7h2M8 11h2M8 15h2" />,
+  appearance: <path d="M12 2v2M12 20v2M4 12H2M6.314 6.314 4.9 4.9M17.686 6.314 19.1 4.9M6.314 17.69 4.9 19.104M17.686 17.69l1.414 1.414M22 12h-2M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z" />,
+  workspaces: <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18M9 9v12" /></>,
+  projects: <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />,
+  agents: <><rect x="4" y="7" width="16" height="13" rx="3" /><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6" /></>,
+  editor: <path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z" />,
+  languageServers: <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />,
+  runners: <path d="M5 5.5A1.5 1.5 0 0 1 6.5 4h11A1.5 1.5 0 0 1 19 5.5V16H5V5.5ZM3 20h18M8.5 20h7" />,
+  integrations: <path d="M7.5 4.5a2.5 2.5 0 0 1 5 0V6h1c1.398 0 2.097 0 2.648.228a3 3 0 0 1 1.624 1.624C18 8.403 18 9.102 18 10.5h1.5a2.5 2.5 0 0 1 0 5H18v1.7c0 1.68 0 2.52-.327 3.162a3 3 0 0 1-1.311 1.311C15.72 22 14.88 22 13.2 22h-.7v-1.75a2.25 2.25 0 0 0-4.5 0V22H6.8c-1.68 0-2.52 0-3.162-.327a3 3 0 0 1-1.311-1.311C2 19.72 2 18.88 2 17.2v-1.7h1.5a2.5 2.5 0 0 0 0-5H2c0-1.398 0-2.097.228-2.648a3 3 0 0 1 1.624-1.624C4.403 6 5.102 6 6.5 6h1V4.5Z" />,
+  privacy: <><path d="M12 3 19 6v5c0 4.6-2.8 8.1-7 10-4.2-1.9-7-5.4-7-10V6l7-3Z" /><path d="m9.5 12 1.7 1.7 3.6-4" /></>,
+  commandbox: <path d="m5 8 4 4-4 4M12 16h7" />,
+  feedback: <path d="M4 5h16v11H9l-5 4v-4H4V5Z" />,
+};
 
-  if (id === 'profile') {
-    return (
-      <svg {...props}>
-        <path d="M4 21.817C4.603 22 5.416 22 6.8 22h10.4c1.384 0 2.197 0 2.8-.183M4 21.817c-.129-.039-.249-.086-.362-.144A3 3 0 0 1 2.327 20.362C2 19.72 2 18.88 2 17.2V6.8c0-1.68 0-2.52.327-3.162a3 3 0 0 1 1.311-1.311C4.28 2 5.12 2 6.8 2h10.4c1.68 0 2.52 0 3.162.327a3 3 0 0 1 1.311 1.311C22 4.28 22 5.12 22 6.8v10.4c0 1.68 0 2.52-.327 3.162a3 3 0 0 1-1.311 1.311c-.113.058-.233.105-.362.144M4 21.817c0-.809.005-1.237.077-1.597a4 4 0 0 1 3.143-3.143C7.606 17 8.071 17 9 17h6c.929 0 1.394 0 1.78.077a4 4 0 0 1 3.143 3.143c.072.36.077.788.077 1.597M16 9.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" />
-      </svg>
-    );
-  }
-  if (id === 'organization') {
-    return (
-      <svg {...props}>
-        <path d="M5 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M16 9h3a2 2 0 0 1 2 2v10M3 21h19M8 7h2M8 11h2M8 15h2" />
-      </svg>
-    );
-  }
-  if (id === 'appearance') {
-    return (
-      <svg {...props}>
-        <path d="M12 2v2M12 20v2M4 12H2M6.314 6.314 4.9 4.9M17.686 6.314 19.1 4.9M6.314 17.69 4.9 19.104M17.686 17.69l1.414 1.414M22 12h-2M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z" />
-      </svg>
-    );
-  }
-  if (id === 'workspaces') {
-    return (
-      <svg {...props}>
-        <rect x="3" y="3" width="18" height="18" rx="2" />
-        <path d="M3 9h18M9 9v12" />
-      </svg>
-    );
-  }
-  if (id === 'projects') {
-    return <svg {...props}><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg>;
-  }
-  if (id === 'agents') {
-    return <svg {...props}><rect x="4" y="7" width="16" height="13" rx="3" /><path d="M12 3v4M8 12h.01M16 12h.01M9 16h6" /></svg>;
-  }
-  if (id === 'editor') {
-    return <svg {...props}><path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z" /></svg>;
-  }
-  if (id === 'languageServers') {
-    return <svg {...props}><path d="m16 18 6-6-6-6M8 6l-6 6 6 6" /></svg>;
-  }
-  if (id === 'runners') {
-    return (
-      <svg {...props}>
-        <path d="M5 5.5A1.5 1.5 0 0 1 6.5 4h11A1.5 1.5 0 0 1 19 5.5V16H5V5.5ZM3 20h18M8.5 20h7" />
-      </svg>
-    );
-  }
-  if (id === 'integrations') {
-    return (
-      <svg {...props}>
-        <path d="M7.5 4.5a2.5 2.5 0 0 1 5 0V6h1c1.398 0 2.097 0 2.648.228a3 3 0 0 1 1.624 1.624C18 8.403 18 9.102 18 10.5h1.5a2.5 2.5 0 0 1 0 5H18v1.7c0 1.68 0 2.52-.327 3.162a3 3 0 0 1-1.311 1.311C15.72 22 14.88 22 13.2 22h-.7v-1.75a2.25 2.25 0 0 0-4.5 0V22H6.8c-1.68 0-2.52 0-3.162-.327a3 3 0 0 1-1.311-1.311C2 19.72 2 18.88 2 17.2v-1.7h1.5a2.5 2.5 0 0 0 0-5H2c0-1.398 0-2.097.228-2.648a3 3 0 0 1 1.624-1.624C4.403 6 5.102 6 6.5 6h1V4.5Z" />
-      </svg>
-    );
-  }
-  if (id === 'privacy') {
-    return (
-      <svg {...props}>
-        <path d="M12 3 19 6v5c0 4.6-2.8 8.1-7 10-4.2-1.9-7-5.4-7-10V6l7-3Z" />
-        <path d="m9.5 12 1.7 1.7 3.6-4" />
-      </svg>
-    );
-  }
+function SettingsNavIcon({ id }: { id: NavId | 'feedback' }) {
   return (
-    <svg {...props}>
-      <path d="M4 5h16v11H9l-5 4v-4H4V5Z" />
+    <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"
+      aria-hidden className="shrink-0" data-testid={`settings-icon-${id}`}>
+      {ICONS[id]}
     </svg>
   );
 }
@@ -131,10 +73,8 @@ const GROUPS: NavGroup[] = [
 // local server but are gated to Pro; GitHub/GitLab stay free.
 const SECTION_FEATURE: Partial<Record<SettingsSection, Feature>> = { runners: 'runners', jira: 'jira', linear: 'linear' };
 
-const INTEGRATION_IDS: IntegrationId[] = ['jira', 'linear', 'gitlab', 'github'];
-
 function isIntegration(id: SettingsSection): id is IntegrationId {
-  return INTEGRATION_IDS.includes(id as IntegrationId);
+  return INTEGRATIONS.some((i) => i.id === id);
 }
 
 function ProUpsell({ name }: { name: string }) {
@@ -313,7 +253,7 @@ export function SettingsPage({
             {active === 'integrations' && (
               <IntegrationsSection
                 initial={initialIntegration}
-                locked={(id) => locked(id)}
+                locked={locked}
                 onJiraConnected={onJiraConnected}
               />
             )}

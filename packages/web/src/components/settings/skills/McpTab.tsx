@@ -1,20 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mcpApi, type McpAgentId, type McpChange, type McpList, type McpServer } from '../../../apiMcp';
 import { AgentFilter, Empty, Fold, HEAD, LIST, Notes, Toolbar } from './AgentBits';
 import { McpForm } from './McpForm';
 import { McpRow, mcpSource, mcpSummary, type Said } from './McpRow';
+import { ListFailed, useMachineList } from './machineList';
 import { Note, SECONDARY } from './SkillBits';
-import { errorCode, say, whereKey, type SkillWhere } from './skillUi';
+import { say, whereKey, type SkillWhere } from './skillUi';
 
-export type McpTabProps = { host: string; worktree?: string };
-type Loaded = { key: string; list: McpList } | { key: string; error: string; offline: boolean };
 type View = { n: number; where: SkillWhere; list: McpList; edit?: { server: McpServer; from: McpAgentId } };
 type SaidMap = Record<string, Partial<Record<McpAgentId, Said>>>;
 
-export function McpTab({ host, worktree }: McpTabProps) {
+export function McpTab({ host, worktree }: SkillWhere) {
   const where: SkillWhere = { host, worktree };
   const key = whereKey(where);
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const { loaded: ready, load, reload } = useMachineList(mcpApi.list, where);
   const [view, setView] = useState<View | null>(null);
   const [search, setSearch] = useState('');
   const [said, setSaid] = useState<SaidMap>({});
@@ -28,36 +27,18 @@ export function McpTab({ host, worktree }: McpTabProps) {
   const current = useRef(key);
   current.current = key;
 
-  // Only the last load counts, whatever order the answers come in.
-  const loads = useRef(0);
-  const load = useCallback(async (quiet = false) => {
-    const n = ++loads.current;
-    if (!quiet) setLoaded(null);
-    try {
-      const list = await mcpApi.list({ host, worktree });
-      if (n === loads.current) setLoaded({ key, list });
-    } catch (err) {
-      const old = host !== 'local' && /route .* not found/i.test((err as Error).message ?? '');
-      const error = old ? 'Strado on this machine is too old for this. Update it first.' : say(err);
-      if (n === loads.current) setLoaded((was) => (quiet && was ? was : { key, error, offline: errorCode(err) === 'CLOUD_UNREACHABLE' }));
-    }
-  }, [host, worktree]);
-  const latestLoad = useRef(load);
-  latestLoad.current = load;
   useEffect(() => {
     // An unsaved form stays open, for the machine it was opened on.
     if (!dirty.current) setView(null);
     setSaid({}); setStatus('');
-    void load();
-    return () => { loads.current++; };
-  }, [load]);
+  }, [key]);
 
   /** What happened, next to each agent it happened in. */
   const report = (from: SkillWhere, name: string, change: McpChange, done: string) => {
     if (whereKey(from) !== current.current) return;
     setSaid((was) => ({ ...was, [`yours:${name}`]: Object.fromEntries(change.results.flatMap((r) => (r.error || r.note ? [[r.agent, { text: (r.error ?? r.note)!, bad: !r.ok }]] : []))) }));
     setStatus(change.results.every((r) => r.ok) ? done : `${name}: not everything worked.`);
-    void latestLoad.current(true);
+    void reload();
   };
   const act = async (name: string, ids: McpAgentId[], run: () => Promise<McpChange>, done: string) => {
     const from = where;
@@ -87,7 +68,6 @@ export function McpTab({ host, worktree }: McpTabProps) {
         onDone={({ name, results }) => { close(`yours:${name}`); report(view.where, name, { results }, view.edit ? `Saved ${name}.` : `Added ${name}.`); }} />
     );
   }
-  const ready = loaded?.key === key ? loaded : null;
   const list = ready && 'list' in ready ? ready.list : null;
   const has = (s: McpServer, id: string) => s.agents.some((u) => u.id === id && u.state === 'on');
   const agent = list?.agents.some((a) => a.id === only && a.installed) ? only : '';
@@ -109,12 +89,7 @@ export function McpTab({ host, worktree }: McpTabProps) {
   return (
     <div ref={root} tabIndex={-1} className="flex min-w-0 flex-col gap-6 focus:outline-none">
       <p role="status" className="sr-only">{status}</p>
-      {!ready ? <p role="status" className="text-sm text-zinc-500">Loading servers…</p> : 'error' in ready ? (
-        <Note tone={ready.offline ? 'warn' : 'bad'} alert>
-          <p>{ready.offline ? 'This machine is offline. Its servers show up here when it’s back.' : `Couldn’t load the servers. ${ready.error}`}</p>
-          <button type="button" onClick={() => void load()} className={`${SECONDARY} mt-2`}>Retry</button>
-        </Note>
-      ) : (
+      {!ready ? <p role="status" className="text-sm text-zinc-500">Loading servers…</p> : 'error' in ready ? <ListFailed host={host} what="servers" error={ready.error} onRetry={() => void load()} /> : (
         <>
           <Toolbar
             filter={<AgentFilter value={agent} onChange={setOnly} agents={ready.list.agents.filter((a) => a.installed).map((a) => ({ id: a.id, label: a.label, count: ready.list.servers.filter((s) => has(s, a.id)).length }))} />}

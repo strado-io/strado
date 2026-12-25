@@ -1,21 +1,16 @@
 import { useEffect, useState } from 'react';
 import type { SurfaceValue } from '../../../../api';
 
+/** A surface's value as an object; a hand-edited file can hold anything. */
+export const asObject = <T extends object>(value: unknown): T =>
+  (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as T;
+
 // A surface with `source === 'inherited'` has no value of its own at this
-// scope — what's in effect is whatever the parent (global) scope set.
-//
-// Final review fix #4: every widget used to display (and, worse, let the
-// user directly EDIT) that inherited value — so a single keystroke plus Save
-// on, say, MarkdownFile silently copied the user's whole global CLAUDE.md
-// into the project's checked-in one, and removing one inherited MCP server
-// from McpList rewrote every OTHER inherited server back at this scope. An
-// inherited value must render READ-ONLY until the user deliberately clicks
-// "Change it here" (see `useOverride` below) — and once they do, editing
-// starts from EMPTY, never pre-filled with what was merely being shown.
-// `overridden` defaults to `false` so every existing call site (which hasn't
-// been updated to opt into overriding yet) keeps the old inherited-value
-// display — this parameter only ever narrows what's shown, never widens it.
-export function effectiveValue(surface: SurfaceValue, overridden = false): unknown {
+// scope — what's in effect is whatever the parent (global) scope set. It is
+// READ-ONLY until the user clicks "Change it here" (see `useOverride` below),
+// and editing then starts from EMPTY: pre-filled, one keystroke plus Save
+// would copy personal global settings into the project's checked-in file.
+export function effectiveValue(surface: SurfaceValue, overridden: boolean): unknown {
   if (surface.source !== 'inherited') return surface.value;
   return overridden ? undefined : surface.inheritedValue;
 }
@@ -50,9 +45,7 @@ export function isLocked(surface: SurfaceValue, overridden: boolean): boolean {
 //
 // Reset is only for `source === 'set'`, which has something to reset. It
 // stages/commits `undefined` (letting the write path's `jsonDriver.set`
-// delete the key) rather than `surface.inheritedValue`, which used to
-// convert an inherited value into an explicitly-set identical copy instead
-// of actually reverting.
+// delete the key), not `surface.inheritedValue`, which would set a copy.
 export function InheritedBadge({
   surface,
   overridden,

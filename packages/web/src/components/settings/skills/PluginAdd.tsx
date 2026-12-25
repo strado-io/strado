@@ -87,7 +87,7 @@ export function PluginAdd({ host, first, onBack, onInstalled }: { host: string; 
               {asking && question}
             </form>
           )}
-          {(now.catalog!.plugins.length > 0 || search || now.catalog!.free === undefined) && (
+          {(now.catalog!.plugins.length > 0 || now.catalog!.free === undefined) && (
             <div className="min-w-0">
               <input type="search" aria-label="Search plugins" placeholder="Search plugins" value={search} onChange={(e) => setSearch(e.target.value)} className={FIELD} />
               {now.catalog!.plugins.length ? <ul className={`mt-2 ${LIST}`}>{now.catalog!.plugins.map(row)}</ul> : <p role="status" className="mt-3 text-sm text-zinc-400">{search ? `No plugins match “${search}”.` : 'No plugins to show.'}</p>}

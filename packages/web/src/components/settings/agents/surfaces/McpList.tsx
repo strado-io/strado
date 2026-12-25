@@ -1,4 +1,4 @@
-import { effectiveValue, emptyToUndefined, InheritedBadge, isLocked, useOverride } from './common';
+import { asObject, effectiveValue, emptyToUndefined, InheritedBadge, isLocked, useOverride } from './common';
 import type { SurfaceProps } from './types';
 
 // A single MCP server entry. `env` may hold API keys, so its VALUES must
@@ -7,15 +7,11 @@ import type { SurfaceProps } from './types';
 type McpServer = { url?: string; command?: string; args?: string[]; env?: Record<string, string> };
 type McpServers = Record<string, McpServer>;
 
-function normalize(value: unknown): McpServers {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as McpServers) : {};
-}
-
 export function McpList({ surface, onChange }: SurfaceProps) {
   const [overridden, activate] = useOverride(surface);
   const locked = isLocked(surface, overridden);
   const readOnly = surface.readOnly || locked;
-  const servers = normalize(effectiveValue(surface, overridden));
+  const servers = asObject<McpServers>(effectiveValue(surface, overridden));
   const entries = Object.entries(servers);
 
   return (

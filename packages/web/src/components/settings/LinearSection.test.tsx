@@ -91,6 +91,23 @@ describe('LinearSection', () => {
     expect(readTickets().configured).toEqual([]);
   });
 
+  it('a failed load says so and still offers Connect', async () => {
+    vi.spyOn(api.api.tickets, 'linearConfig').mockRejectedValue(new Error('down'));
+    render(<LinearSection />);
+    expect(await screen.findByText('Could not load the Linear connection.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /connect linear/i })).toBeInTheDocument();
+  });
+
+  it('a failed Disconnect says why and stays connected', async () => {
+    vi.spyOn(api.api.tickets, 'linearConfig').mockResolvedValue({ connected: true, workspaceName: 'Acme' });
+    vi.spyOn(api.api.tickets, 'linearDisconnect').mockRejectedValue(new Error('disk full'));
+    render(<LinearSection />);
+    await screen.findByText('Acme');
+    await act(async () => { screen.getByRole('button', { name: /disconnect/i }).click(); });
+    expect(await screen.findByText('disk full')).toBeInTheDocument();
+    expect(screen.getByText('Acme')).toBeInTheDocument();
+  });
+
   it('tests an existing connection', async () => {
     vi.spyOn(api.api.tickets, 'linearConfig').mockResolvedValue({ connected: true, workspaceName: 'Acme' });
     const testConnection = vi.spyOn(api.api.tickets, 'linearTest').mockResolvedValue({ ok: true, workspaceName: 'Acme' });

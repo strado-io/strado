@@ -43,9 +43,9 @@ describe('Settings › Projects', () => {
     fireEvent.change(within(page).getByRole('textbox', { name: 'Default port' }), { target: { value: '0' } });
     expect(save).toBeDisabled();
     fireEvent.change(within(page).getByRole('textbox', { name: 'Default port' }), { target: { value: '5180' } });
-    fireEvent.change(within(page).getByRole('textbox', { name: 'Open URL (optional)' }), { target: { value: 'http://web.test' } });
+    fireEvent.change(within(page).getByRole('textbox', { name: 'Project subfolder (optional)' }), { target: { value: 'apps/web' } });
     fireEvent.click(save);
-    await waitFor(() => expect(p.onPatch).toHaveBeenCalledWith(repos[1], { name: 'web', defaultPort: 5180, openUrl: 'http://web.test', projectSubdir: null }));
+    await waitFor(() => expect(p.onPatch).toHaveBeenCalledWith(repos[1], { name: 'web', defaultPort: 5180, projectSubdir: 'apps/web' }));
   });
 
   it('its run commands are the run-command editor, saved through onSaveRunCommands', async () => {

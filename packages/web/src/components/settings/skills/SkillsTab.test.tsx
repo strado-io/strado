@@ -291,6 +291,27 @@ describe('editing', () => {
     expect(m.save).toHaveBeenLastCalledWith('release-notes', { text: 'mine', rev: 'r9' }, expect.anything());
   });
 
+  it('saving the reloaded file keeps the text that was set aside', async () => {
+    await open();
+    await type(editor(), 'mine');
+    m.save.mockRejectedValueOnce(failure('CONFLICT'));
+    await click(button('Save'));
+    m.read.mockResolvedValue(detail(notes, { text: 'theirs', rev: 'r9' }));
+    await click(button('Reload the file'));
+    await type(editor(), 'theirs, fixed');
+    m.save.mockResolvedValue(detail(notes, { text: 'theirs, fixed', rev: 'r10' }));
+    await click(button('Save'));
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+    await click(button('Put my text back'));
+    expect(editor().value).toBe('mine');
+  });
+
+  it('says when the other machine runs an older Strado', async () => {
+    m.list.mockRejectedValue(failure('NOT_FOUND', 'r1: route not found'));
+    await show({ host: 'r1' });
+    expect(screen.getByRole('alert')).toHaveTextContent('Update Strado on this machine to see its skills.');
+  });
+
   it('another failed save keeps the text too', async () => {
     await open();
     await type(editor(), 'mine');

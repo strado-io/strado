@@ -12,7 +12,6 @@ export type RepoConfig = {
   startCommand: string;
   defaultPort: number;
   fixedPort?: boolean;
-  openUrl?: string | null;
   /** Named run commands (startCommand mirrors the first). The first is the default. */
   runCommands?: RunCommand[];
   // Serves every worktree behind one origin: `host` for the main checkout,

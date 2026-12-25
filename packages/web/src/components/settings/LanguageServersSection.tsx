@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api';
 import type { LspServerId, LspServerStatus } from '../../types';
+import { SkillSwitch } from './skills/SkillBits';
 
 export type LspAdminClient = {
   list(): Promise<LspServerStatus[]>;
@@ -14,22 +15,6 @@ export type LspAdminClient = {
 // where the person sees it run (and can stop it).
 
 const REFRESH_MS = 5000;
-
-function Toggle({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={label}
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative h-5 w-9 shrink-0 rounded-full border transition disabled:opacity-40 ${checked ? 'border-sky-500 bg-sky-500' : 'border-zinc-700 bg-zinc-900'}`}
-    >
-      <span aria-hidden className={`absolute left-0.5 top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-4' : 'translate-x-0'}`} />
-    </button>
-  );
-}
 
 const mb = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 
@@ -133,7 +118,7 @@ export function LanguageServersSection({ client = api.lspServers, install }: {
                     Stop
                   </button>
                 )}
-                <Toggle
+                <SkillSwitch
                   label={`Use the ${s.lang} language server`}
                   checked={s.enabled}
                   disabled={busy !== null}

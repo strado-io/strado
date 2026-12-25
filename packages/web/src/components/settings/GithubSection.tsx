@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
-import { ConnectionStatus } from './IntegrationStatus';
+import { ConnectionStatus, TestConnection } from './IntegrationStatus';
 
 type Installation = Awaited<ReturnType<typeof api.github.appStatus>>['installations'][number];
 
@@ -16,11 +16,12 @@ export function GithubSection() {
   const [hosts, setHosts] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [tested, setTested] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Bumped when a wait ends: a connect still starting then is dropped.
+  const wait = useRef(0);
 
   const reloadLegacy = () => api.github.config()
     .then((config) => setHosts(config.hosts))
@@ -30,47 +31,49 @@ export function GithubSection() {
       const status = await api.github.appStatus();
       setInstallations(status.installations);
       setAppAvailable(true);
-      return status.installations;
     } catch {
       setAppAvailable(false);
-      return [];
     }
   };
 
   useEffect(() => {
     void Promise.all([reloadLegacy(), reloadApp()]).finally(() => setLoading(false));
-    return () => {
-      if (timer.current) clearInterval(timer.current);
-    };
+    return stopWaiting;
   }, []);
 
+  function stopWaiting() {
+    wait.current++;
+    if (timer.current) clearInterval(timer.current);
+    setWaiting(false);
+  }
+
   async function connectApp() {
-    setBusy(true);
+    const mine = ++wait.current;
+    setWaiting(true);
     setError(null);
     try {
       const existingIds = new Set(installations.map((installation) => installation.installationId));
       const { url } = await api.github.appConnect();
+      if (mine !== wait.current) return;
       window.open(url, '_blank', 'noopener,noreferrer');
       const startedAt = Date.now();
       timer.current = setInterval(() => {
         if (Date.now() - startedAt > 10 * 60_000) {
-          clearInterval(timer.current!);
-          setBusy(false);
+          stopWaiting();
           setError('GitHub connection timed out — try again.');
           return;
         }
         api.github.appStatus().then((status) => {
-          if (status.installations.length === 0) return;
-          if (existingIds.size > 0 && !status.installations.some((installation) => !existingIds.has(installation.installationId))) return;
-          clearInterval(timer.current!);
           setInstallations(status.installations);
+          if (!status.installations.some((installation) => !existingIds.has(installation.installationId))) return;
+          stopWaiting();
           setAppAvailable(true);
-          setBusy(false);
           window.dispatchEvent(new Event('strado:git-provider-connected'));
         }).catch(() => undefined);
       }, 2000);
     } catch (cause) {
-      setBusy(false);
+      if (mine !== wait.current) return;
+      stopWaiting();
       setError(cause instanceof Error ? cause.message : 'Failed to start GitHub connection');
     }
   }
@@ -82,6 +85,16 @@ export function GithubSection() {
       await reloadApp();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Failed to unlink GitHub');
+    }
+  }
+
+  async function removeHost(savedHost: string) {
+    setError(null);
+    try {
+      await api.github.removeConfig(savedHost);
+      await reloadLegacy();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Failed to remove the host');
     }
   }
 
@@ -104,20 +117,6 @@ export function GithubSection() {
       setError(cause instanceof Error ? cause.message : 'Failed to connect');
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function testConnection() {
-    setTesting(true);
-    setTested(false);
-    setError(null);
-    try {
-      await api.github.testConfig();
-      setTested(true);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'GitHub connection failed');
-    } finally {
-      setTesting(false);
     }
   }
 
@@ -156,10 +155,16 @@ export function GithubSection() {
         </ul>
       )}
 
-        <div className="mt-3 flex justify-end">
-          <button type="button" disabled={busy} onClick={() => void connectApp()}
+        <div className="mt-3 flex justify-end gap-2">
+          {waiting && (
+            <button type="button" onClick={stopWaiting}
+              className="rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-900">
+              Cancel
+            </button>
+          )}
+          <button type="button" disabled={waiting} onClick={() => void connectApp()}
             className="rounded-md bg-zinc-100 px-3.5 py-2 text-xs font-medium text-zinc-950 hover:bg-white disabled:opacity-40">
-            {busy ? 'Waiting for GitHub…' : installations.length > 0 ? 'Add another GitHub account' : 'Connect GitHub'}
+            {waiting ? 'Waiting for GitHub…' : installations.length > 0 ? 'Add another GitHub account' : 'Connect GitHub'}
           </button>
         </div>
         {!appAvailable && (
@@ -179,20 +184,14 @@ export function GithubSection() {
                 <li key={savedHost} className="flex items-center justify-between rounded-lg bg-zinc-900/50 px-3 py-2.5">
                   <span>{savedHost}</span>
                   <button type="button" className="text-zinc-500 hover:text-red-300"
-                    onClick={async () => { await api.github.removeConfig(savedHost); await reloadLegacy(); }}>
+                    onClick={() => void removeHost(savedHost)}>
                     Remove
                   </button>
                 </li>
               ))}
             </ul>
           )}
-          {tested && <p className="text-xs text-emerald-400">Connection is working.</p>}
-          {hosts.length > 0 && (
-            <button type="button" disabled={testing} onClick={() => void testConnection()}
-              className="rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100 disabled:opacity-40">
-              {testing ? 'Testing…' : 'Test connection'}
-            </button>
-          )}
+          {hosts.length > 0 && <TestConnection name="GitHub" test={api.github.testConfig} onError={setError} />}
           <div className="grid grid-cols-2 gap-3">
             <input className="w-full rounded-md bg-zinc-900 px-3 py-2 text-sm text-zinc-200 outline-none ring-1 ring-inset ring-zinc-800 focus:ring-zinc-600" placeholder="GitHub Enterprise host"
               value={host} onChange={(event) => setHost(event.target.value)} />

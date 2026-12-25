@@ -1,42 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { extrasApi, type AgentHook, type ExtraChange, type ExtraResult, type ExtrasList, type HookMoment, type SkillAgentId } from '../../../apiSkills';
 import { AgentFilter, AGENTS, agentLabel, AgentSwitches, Chevron, Empty, Fold, LIST, Notes, Toolbar } from './AgentBits';
 import { HookForm } from './HookForm';
 import { MOMENTS, MomentIcon, RECIPES, TOOLS } from './hookMoments';
-import { Ask, CopyButton, Note, RING, SECONDARY } from './SkillBits';
-import { andList, errorCode, say, shortPath, useSkillEscape, whereKey } from './skillUi';
-
-export type HooksTabProps = { host: string; worktree?: string };
-
-type Loaded = { key: string; list: ExtrasList } | { key: string; error: unknown };
+import { ListFailed, useMachineList } from './machineList';
+import { Ask, CloseOnEscape, CopyButton, Note, RING, SECONDARY } from './SkillBits';
+import { andList, say, shortPath, type SkillWhere } from './skillUi';
 
 /** Loads the list, says how that went, and hands it to `children` once it is here. `reload` keeps the old one up meanwhile. */
-export function Extras({ host, worktree, what, children }: HooksTabProps & { what: 'hooks' | 'plugins'; children: (list: ExtrasList, reload: () => Promise<void>) => ReactNode }) {
-  const key = whereKey({ host, worktree });
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  // Only the last load counts, whatever order the answers come in.
-  const loads = useRef(0);
-  const load = useCallback(async (quiet = false) => {
-    const n = ++loads.current;
-    if (!quiet) setLoaded(null);
-    const next: Loaded = await extrasApi.list({ host, worktree }).then((list) => ({ key, list }), (error: unknown) => ({ key, error }));
-    if (n === loads.current) setLoaded((was) => (quiet && was && 'error' in next ? was : next));
-  }, [host, worktree, key]);
-  useEffect(() => { void load(); return () => { loads.current++; }; }, [load]);
-
-  if (loaded?.key !== key) return <p role="status" className="text-sm text-zinc-500">Loading {what}…</p>;
-  if ('error' in loaded) {
-    const offline = errorCode(loaded.error) === 'CLOUD_UNREACHABLE';
-    // An older Strado on the other machine has never heard of this list.
-    const old = host !== 'local' && /\bnot found\b/i.test((loaded.error as Error | null)?.message ?? '');
-    return (
-      <Note tone={offline || old ? 'warn' : 'bad'} alert>
-        <p>{offline ? `This machine is offline. Its ${what} show up here when it’s back.` : old ? `Update Strado on this machine to see its ${what}.` : `Couldn’t load the ${what}. ${say(loaded.error)}`}</p>
-        <button type="button" onClick={() => void load()} className={`${SECONDARY} mt-2`}>Retry</button>
-      </Note>
-    );
-  }
-  return <div key={key} className="flex min-w-0 flex-col gap-6">{children(loaded.list, () => load(true))}</div>;
+export function Extras({ host, worktree, what, children }: SkillWhere & { what: 'hooks' | 'plugins'; children: (list: ExtrasList, reload: () => Promise<void>) => ReactNode }) {
+  const { loaded, load, reload } = useMachineList(extrasApi.list, { host, worktree });
+  if (!loaded) return <p role="status" className="text-sm text-zinc-500">Loading {what}…</p>;
+  if ('error' in loaded) return <ListFailed host={host} what={what} error={loaded.error} onRetry={() => void load()} />;
+  return <div key={loaded.key} className="flex min-w-0 flex-col gap-6">{children(loaded.list, reload)}</div>;
 }
 
 const ownerText = (h: AgentHook) => (h.owner === 'plugin' && h.from ? h.from : { you: 'Yours', project: 'This project', plugin: 'A plugin', strado: 'Strado' }[h.owner]);
@@ -81,6 +57,8 @@ function HookRow({ row, able, busy, error, onFlip, onEdit, onRemove }: {
   const root = useRef<HTMLLIElement>(null);
   const line = brief(h);
   const limit = limitOf(row);
+  // Another agent couldn't keep a limit that isn't one of ours, and would run it every time.
+  const stuck = h.matcher && !h.tools ? `It is only for ${h.matcher} in ${andList(hooks.map((x) => agentLabel(x.agent)))}. That limit can’t be given to another agent.` : undefined;
   const waiting = each(hooks.flatMap((x) => (x.waiting ? [x.waiting] : [])));
   const keep = () => { setAsking(false); root.current?.querySelector<HTMLElement>('[data-more]')?.focus(); };
   return (
@@ -98,7 +76,7 @@ function HookRow({ row, able, busy, error, onFlip, onEdit, onRemove }: {
           slots={AGENTS.map((a) => {
             const on = hooks.some((x) => x.agent === a.id);
             const wait = busy === 'all' || busy === a.id;
-            if (h.editable) return on || able.includes(a.id) ? { id: a.id, on, busy: wait } : null;
+            if (h.editable) return on || able.includes(a.id) ? { id: a.id, on, busy: wait, fixed: on ? undefined : stuck } : null;
             return on ? { id: a.id, on, fixed: h.owner === 'strado' ? 'Strado needs this one.' : h.owner === 'plugin' ? 'It comes with a plugin. Turn the plugin off instead.' : 'It’s set up outside this page.' } : null;
           })}>
           {error && <p role="alert" className="max-w-72 break-words text-xs text-red-500 sm:text-right">{error}</p>}
@@ -112,7 +90,7 @@ function HookRow({ row, able, busy, error, onFlip, onEdit, onRemove }: {
           </div>
           <p className="break-all text-zinc-500">Saved in {each(hooks.map((x) => shortPath(x.file))).join(', ')}</p>
           {h.editable && (asking ? (
-            <Removing onEscape={keep}><Ask title="Remove this hook?" no="Keep it" yes="Remove" busy={busy === 'all'} onNo={keep} onYes={onRemove}><p>It stops running in {andList(hooks.map((x) => agentLabel(x.agent)))}.</p></Ask></Removing>
+            <CloseOnEscape onEscape={keep}><Ask title="Remove this hook?" no="Keep it" yes="Remove" busy={busy === 'all'} onNo={keep} onYes={onRemove}><p>It stops running in {andList(hooks.map((x) => agentLabel(x.agent)))}.</p></Ask></CloseOnEscape>
           ) : (
             <div className="flex gap-2">
               {!hooks.some((x) => x.masked) && <button type="button" onClick={onEdit} className={SECONDARY}>Change</button>}
@@ -124,14 +102,8 @@ function HookRow({ row, able, busy, error, onFlip, onEdit, onRemove }: {
     </li>
   );
 }
-/** Closes with Escape instead of Settings. */
-export function Removing({ onEscape, children }: { onEscape: () => void; children: ReactNode }) {
-  const root = useRef<HTMLDivElement>(null);
-  useSkillEscape(root, onEscape);
-  return <div ref={root}>{children}</div>;
-}
 
-export function HooksTab(props: HooksTabProps) {
+export function HooksTab(props: SkillWhere) {
   return <Extras {...props} what="hooks">{(list, reload) => <Hooks list={list} reload={reload} host={props.host} />}</Extras>;
 }
 

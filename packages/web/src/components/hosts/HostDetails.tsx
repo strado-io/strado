@@ -54,7 +54,7 @@ export function HostDetails({ runner, tab, onTab, expanded = true }: {
       <div hidden={tab !== 'overview'}>{seen.has('overview') && <Overview runner={runner} info={info} />}</div>
       <div hidden={tab !== 'connections'}>
         {seen.has('connections') && info !== undefined && (
-          <ConnectionsTab runnerId={runner.runnerId} online={runner.online} pinnedRunnerFingerprint={info?.pinnedRunnerFingerprint ?? null} />
+          <ConnectionsTab runnerId={runner.runnerId} online={runner.online} pinnedRunnerFingerprint={info?.pinnedRunnerFingerprint} />
         )}
       </div>
       <div hidden={tab !== 'sandboxes'}>
@@ -84,7 +84,7 @@ function Overview({ runner, info }: { runner: RunnerRow; info: HostInfo | null |
       <Fact label="Status">{runner.online ? 'Online' : `Offline · last seen ${seen}`}</Fact>
       <Fact label="Version">{runner.runnerVersion ? `v${runner.runnerVersion}` : 'Unknown'}</Fact>
       <Fact label="Added">{new Date(runner.createdAt).toLocaleDateString()}</Fact>
-      {info !== undefined && (
+      {info && (
         <Fact label="Set up" testId="host-ssh">
           {ssh ? (
             <>
@@ -94,9 +94,9 @@ function Overview({ runner, info }: { runner: RunnerRow; info: HostInfo | null |
           ) : 'Paired with a code'}
         </Fact>
       )}
-      {info !== undefined && (
+      {info && (
         <Fact label="Runner key" testId="host-runner-key">
-          {info?.pinnedRunnerFingerprint
+          {info.pinnedRunnerFingerprint
             ? <code className="font-mono">{info.pinnedRunnerFingerprint}</code>
             : <span className="text-zinc-500">Not trusted yet — the first Connect asks.</span>}
         </Fact>
