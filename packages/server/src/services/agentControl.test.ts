@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { createAgentControl, describeTool } from './agentControl.js';
 
 const ask = { kind: 'command' as const, title: 'run a command', detail: 'rm -rf dist' };
-const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe('agentControl: approvals', () => {
   it('a request waits for the human; their decision resolves it and it leaves the list', async () => {
@@ -49,13 +48,12 @@ describe('agentControl: approvals', () => {
     expect(c.decide('ws', 'nope', 'deny')).toBe('gone');
   });
 
-  it('several requests list oldest first, per agent', async () => {
+  it('several requests list oldest first, per agent', () => {
     let t = 0;
     const c = createAgentControl({ onChange: () => {}, now: () => ++t });
     void c.request('ws', 'a', { ...ask, detail: 'one' });
     void c.request('ws', 'b', { ...ask, detail: 'other agent' });
     void c.request('ws', 'a', { ...ask, detail: 'two' });
-    await tick();
     expect(c.approvals('ws', 'a').map((x) => x.detail)).toEqual(['one', 'two']);
   });
 });

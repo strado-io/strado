@@ -261,11 +261,9 @@ describe('review conversations', () => {
       { status: 403, headers: { 'x-accepted-github-permissions': 'pull_requests=write' } },
     )));
 
-    await expect(postPullRequestReview('github.com', 'token', 'acme/forbidden', 7, { body: 'hi', event: 'comment' }))
-      .rejects.toThrow(/needs "pull_requests=write"/);
     // Not an AuthError: a read-only token is working fine, it just cannot write.
     await expect(postPullRequestReview('github.com', 'token', 'acme/forbidden', 7, { body: 'hi', event: 'comment' }))
-      .rejects.toThrow(/Resource not accessible/);
+      .rejects.toThrow(/Resource not accessible.*needs "pull_requests=write"/);
   });
 
   it('calls a GitHub rate limit a rate limit', async () => {
@@ -302,7 +300,6 @@ describe('review conversations', () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain('/approve');
-    expect(calls.some((url) => url.includes('/notes'))).toBe(false);
   });
 
   it('keeps a renamed file\u2019s old path in the GitLab position', async () => {

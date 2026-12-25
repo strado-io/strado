@@ -229,37 +229,18 @@ describe('status', () => {
 });
 
 describe('listRunning', () => {
-  it('uses podman format string and parses name + label', async () => {
+  it.each([
+    ['podman', '{{.Names}}\t{{index .Labels "io.strado.worktree"}}'],
+    ['docker', '{{.Names}}\t{{.Label "io.strado.worktree"}}'],
+  ] as const)('uses %s\'s own format string and parses name + label', async (bin, format) => {
     const { wt } = await fakeWorktree();
     let capturedArgs: string[] = [];
     const exec = async (_bin: string, args: string[]) => {
       capturedArgs = args;
-      // Simulate podman ps output with tab-separated format
       return { code: 0, stdout: `strado-sbx-feat-x\t${wt}`, stderr: '' };
     };
-    const svc = createSandboxService({ bin: 'podman' }, { stateDir, exec });
-    const result = await svc.listRunning();
-    // Verify the format string is podman-specific
-    expect(capturedArgs).toContain('--format');
-    const fmtIdx = capturedArgs.indexOf('--format');
-    expect(capturedArgs[fmtIdx + 1]).toMatch(/index.*Labels.*io\.strado\.worktree/);
-    expect(result).toEqual([{ slug: 'feat-x', worktreePath: wt }]);
-  });
-
-  it('uses docker format string and parses name + label', async () => {
-    const { wt } = await fakeWorktree();
-    let capturedArgs: string[] = [];
-    const exec = async (_bin: string, args: string[]) => {
-      capturedArgs = args;
-      // Simulate docker ps output with tab-separated format
-      return { code: 0, stdout: `strado-sbx-feat-x\t${wt}`, stderr: '' };
-    };
-    const svc = createSandboxService({ bin: 'docker' }, { stateDir, exec });
-    const result = await svc.listRunning();
-    // Verify the format string is docker-specific
-    expect(capturedArgs).toContain('--format');
-    const fmtIdx = capturedArgs.indexOf('--format');
-    expect(capturedArgs[fmtIdx + 1]).toMatch(/Label.*io\.strado\.worktree/);
+    const result = await createSandboxService({ bin }, { stateDir, exec }).listRunning();
+    expect(capturedArgs[capturedArgs.indexOf('--format') + 1]).toBe(format);
     expect(result).toEqual([{ slug: 'feat-x', worktreePath: wt }]);
   });
 
