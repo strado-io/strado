@@ -171,7 +171,7 @@ export type StationDto = {
   activity?: { text: string; at: number } | null;
   /** Up to 300 characters of the last assistant message (Stop hook). */
   lastResult?: { text: string; at: number } | null;
-  /** Permission prompts the box can answer too; the tab's own dialog stays, and the first answer wins. */
+  /** Permission prompts waiting in the tab's own dialog. */
   approvals?: StationApprovalDto[];
 };
 type AttentionAgent = { agentId: string; name: string; mode: string; sessionId: string; worktreePath: string; worktreeName: string };
@@ -353,9 +353,6 @@ export const api = {
     peers: (wsId: string) => request<{ peers: PeerDto[] }>(`${wsBase(wsId)}/intercom/peers`).then((b) => b.peers),
     /** orphanCalls: absent from an older server. */
     stations: (wsId: string) => request<{ stations: StationDto[]; orphanCalls?: OrphanCallDto[] }>(`${wsBase(wsId)}/intercom/stations`),
-    /** Answer a permission prompt from the box. No longer waiting (answered in the tab, or expired): 409, rejects with details.reason 'gone'. */
-    answerApproval: (wsId: string, id: string, decision: 'allow' | 'deny') =>
-      request<{ ok: true }>(`${wsBase(wsId)}/intercom/approvals/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify({ decision }) }),
     /** Esc to the agent's tab: it stops its turn. */
     interrupt: (wsId: string, agentId: string) =>
       request<{ ok: true }>(`${wsBase(wsId)}/intercom/agents/${encodeURIComponent(agentId)}/interrupt`, { method: 'POST', body: '{}' }),

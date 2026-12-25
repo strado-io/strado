@@ -277,24 +277,23 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
   });
 
   // Mission control. A Claude PermissionRequest hook holds this request open
-  // while the TUI shows its own dialog: the box's Approve/Deny answers it here,
-  // or the tab answers first and Claude cancels the hook, which closes the
-  // request (the approval is then gone). Null decision: the dialog decides.
+  // while the TUI shows its own dialog. When the tab answers, Claude cancels
+  // the hook, which closes the request.
   app.post('/api/intercom/hook/permission', { bodyLimit: 256 * 1024 }, async (req, reply) => {
     const ex = requireAgent(app, req);
     const b = PermissionHookBody.parse(req.body);
     const ask = describeTool(b.tool_name, b.tool_input, worktreeOf(ex.key), hideSecrets);
-    // The hook went away before we answered: Claude cancelled it (the tab's
+    // The hook went away: Claude cancelled it (the tab's
     // dialog was answered) or it timed out. The request body's own 'close'
     // fires once it is read, so watch the response instead.
     const closed = new AbortController();
     reply.raw.on('close', () => { if (!reply.raw.writableFinished) closed.abort(); });
     const askedAt = Date.now();
-    const decision = await app.deps.agentControl.request(ex.scopeId, ex.agentId, { kind: ask.kind, title: ask.title, detail: ask.detail }, closed.signal);
-    // Answered (here, or in the tab: Claude cancels the hook) → it works again.
+    await app.deps.agentControl.request(ex.scopeId, ex.agentId, { kind: ask.kind, title: ask.title, detail: ask.detail }, closed.signal);
+    // Answered in the tab (Claude cancels the hook) → it works again.
     // Nobody answered before the wait ran out → its dialog is still up.
-    if (decision !== null || Date.now() - askedAt < APPROVAL_WAIT_MS - 5_000) resumeClaude(app, ex);
-    return { decision };
+    if (Date.now() - askedAt < APPROVAL_WAIT_MS - 5_000) resumeClaude(app, ex);
+    return { ok: true };
   });
 
   // The agent's live line: a tool started, or the turn ended with its final words.
@@ -412,16 +411,7 @@ export async function registerIntercomScopedRoutes(app: FastifyInstance): Promis
   });
   app.post<{ Params: { id: string } }>('/intercom/escalations/:id/dismiss', async (req) => { assertTasksEnabled(); return { escalation: app.deps.intercom.dismissEscalation(req.workspace!.id, req.params.id) }; });
 
-  // Mission control, the human's side: answer an agent's permission request
-  // from the box (a click — never the model), or stop an agent mid-turn.
-  app.post<{ Params: { id: string } }>('/intercom/approvals/:id', async (req) => {
-    assertHubRequest(req.headers);
-    const { decision } = ApprovalBody.parse(req.body);
-    if (app.deps.agentControl.decide(req.workspace!.id, req.params.id, decision) === 'gone') {
-      throw new AppError('CONFLICT', 'already answered in the tab, or no longer waiting', { reason: 'gone' });
-    }
-    return { ok: true };
-  });
+  // Mission control, the human's side: stop an agent mid-turn.
   app.post<{ Params: { agentId: string } }>('/intercom/agents/:agentId/interrupt', async (req) => {
     assertHubRequest(req.headers);
     const agents = await app.deps.agents.list(req.workspace!.id);
@@ -432,5 +422,3 @@ export async function registerIntercomScopedRoutes(app: FastifyInstance): Promis
     return { ok: true };
   });
 }
-
-const ApprovalBody = z.object({ decision: z.enum(['allow', 'deny']) });

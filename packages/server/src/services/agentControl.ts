@@ -3,22 +3,18 @@
 // hooks), and the permission requests it is holding open for the human.
 //
 // A Claude Code PermissionRequest hook runs alongside the TUI's own dialog
-// (verified against a real session): the box and the tab can both answer,
-// the first decision wins, and when the tab answers first Claude cancels the
-// hook — its request closes, and the approval here is `gone`.
+// (verified against a real session): it marks the agent as needing you, and
+// when the tab answers Claude cancels the hook, which closes the request here.
 
 export type ApprovalKind = 'command' | 'file-change' | 'file-read' | 'web' | 'tool';
 export type Approval = { id: string; kind: ApprovalKind; title: string; detail: string; createdAt: number };
-export type Decision = 'allow' | 'deny';
 export type Line = { text: string; at: number };
 export type AgentActivity = { activity: Line | null; lastResult: Line | null };
 
-/** How long a request waits for the box before the tab's own dialog is the only way (Claude's hook default is 600s). */
+/** How long a request is held open for (Claude's hook default is 600s). */
 export const APPROVAL_WAIT_MS = 590_000;
-/** An answered or abandoned request is remembered this long, so a late click gets `gone`, not "unknown". */
-const GONE_FOR_MS = 120_000;
 
-type Pending = Approval & { scopeId: string; agentId: string; settle: (d: Decision | null) => void };
+type Pending = Approval & { scopeId: string; agentId: string };
 
 export function createAgentControl(opts: {
   /** Something about this agent changed: the hub refetches its stations. */
@@ -29,51 +25,35 @@ export function createAgentControl(opts: {
   const now = opts.now ?? Date.now;
   const waitMs = opts.waitMs ?? APPROVAL_WAIT_MS;
   const pending = new Map<string, Pending>();
-  const gone = new Map<string, number>(); // id → when it closed
   const activity = new Map<string, AgentActivity>(); // scopeId\0agentId
   let seq = 0;
   const key = (scopeId: string, agentId: string) => `${scopeId}\0${agentId}`;
-  const forget = () => {
-    const cutoff = now() - GONE_FOR_MS;
-    for (const [id, at] of gone) if (at < cutoff) gone.delete(id);
-  };
 
   return {
     /**
-     * An agent asks for permission. Resolves with the human's decision, or
-     * null when nobody answered here: the tab's own dialog answered (the hook
-     * was cancelled → `signal` aborts), the wait ran out, or the agent left.
+     * An agent asks for permission. Resolves when the tab's own dialog was
+     * answered (the hook was cancelled → `signal` aborts), the wait ran out,
+     * or the agent left.
      */
-    request(scopeId: string, agentId: string, ask: { kind: ApprovalKind; title: string; detail: string }, signal?: AbortSignal): Promise<Decision | null> {
+    request(scopeId: string, agentId: string, ask: { kind: ApprovalKind; title: string; detail: string }, signal?: AbortSignal): Promise<void> {
       const id = `ap_${now().toString(36)}_${(++seq).toString(36)}`;
-      return new Promise<Decision | null>((resolve) => {
+      return new Promise<void>((resolve) => {
         let timer: ReturnType<typeof setTimeout> | null = null;
-        const settle = (d: Decision | null) => {
+        const settle = () => {
           if (!pending.has(id)) return;
           pending.delete(id);
-          gone.set(id, now());
           if (timer) clearTimeout(timer);
-          signal?.removeEventListener('abort', onAbort);
+          signal?.removeEventListener('abort', settle);
           opts.onChange(scopeId, agentId);
-          resolve(d);
+          resolve();
         };
-        const onAbort = () => settle(null);
-        pending.set(id, { id, scopeId, agentId, createdAt: now(), ...ask, settle });
-        if (signal?.aborted) { settle(null); return; }
-        signal?.addEventListener('abort', onAbort);
-        timer = setTimeout(() => settle(null), waitMs);
+        pending.set(id, { id, scopeId, agentId, createdAt: now(), ...ask });
+        if (signal?.aborted) { settle(); return; }
+        signal?.addEventListener('abort', settle);
+        timer = setTimeout(settle, waitMs);
         timer.unref?.();
         opts.onChange(scopeId, agentId);
       });
-    },
-
-    /** The human's click. `gone`: already answered in the tab, expired, or never existed. */
-    decide(scopeId: string, id: string, decision: Decision): 'ok' | 'gone' {
-      forget();
-      const p = pending.get(id);
-      if (!p || p.scopeId !== scopeId) return 'gone';
-      p.settle(decision);
-      return 'ok';
     },
 
     /** Open requests of one agent, oldest first. */
