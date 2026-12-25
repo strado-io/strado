@@ -27,7 +27,7 @@ import { createWorktreeWatcher, WorktreeWatcher } from './services/activityWatch
 import { createDiffStatsCache, DiffStatsCache } from './services/diffStatsCache.js';
 import { ZodError } from 'zod';
 import { toResponse, AppError } from './errors.js';
-import { runMigration } from './migration.js';
+import { seedConfig } from './seedConfig.js';
 import { createWorkspaceConfigStore, WorkspaceConfigStore } from './workspaceConfig.js';
 import { createWorkspaceStoreRegistry, WorkspaceStoreRegistry } from './workspaceRegistry.js';
 import { detectRuntime, sandboxEnabled, type SandboxRuntime } from './services/sandbox/runtime.js';
@@ -184,7 +184,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   const configDir = options.configDir ?? path.join(process.cwd(), 'config');
   const defaultHome = path.join(os.homedir(), '.strado');
   const homeStateDir = options.homeStateDir ?? defaultHome;
-  await runMigration({ configDir, homeStateDir });
+  await seedConfig(configDir);
   const workspaces = createWorkspaceConfigStore(path.join(configDir, 'workspaces.json'));
   const registry = createWorkspaceStoreRegistry(workspaces, configDir);
   const bus = createEventBus();
