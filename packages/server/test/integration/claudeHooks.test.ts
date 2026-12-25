@@ -143,6 +143,15 @@ describe('installClaudeHooks', () => {
     expect(cmds.some((c: string) => c.includes('claude-agent-hook.mjs" permission'))).toBe(true);
   });
 
+  it('leaves a settings file it cannot parse exactly as it is', async () => {
+    const file = path.join(tmp, '.claude', 'settings.local.json');
+    await fs.mkdir(path.join(tmp, '.claude'));
+    const typo = '{ "permissions": { "allow": ["Bash(ls:*)"], } }\n';
+    await fs.writeFile(file, typo);
+    await installClaudeHooks(tmp);
+    expect(await fs.readFile(file, 'utf8')).toBe(typo);
+  });
+
   it('replaces a malformed array hooks value with an object', async () => {
     await fs.mkdir(path.join(tmp, '.claude'));
     await fs.writeFile(

@@ -61,19 +61,19 @@ describe('readCodexEvents', () => {
       agent: 'codex',
       model: 'gpt-5.6',
       cwd: '/repo/wt',
-      // Codex reports total input including the cached share; the priced
-      // uncached input is the remainder.
-      tokens: { input: 40, cacheRead: 60, cacheWrite: 10, cacheWrite1h: 0, output: 5 },
+      // Codex reports total input including the cached share, read and
+      // written; the priced uncached input is the remainder.
+      tokens: { input: 30, cacheRead: 60, cacheWrite: 10, cacheWrite1h: 0, output: 5 },
     });
   });
 
-  it('counts reasoning tokens as output', async () => {
+  it('does not add reasoning tokens to the output that already includes them', async () => {
     const file = await write('rollout-a.jsonl', [
       meta,
       tokenCount({ input_tokens: 0, output_tokens: 8, reasoning_output_tokens: 3 }),
     ]);
     const { events } = await readCodexEvents(file, 0);
-    expect(events[0]!.tokens.output).toBe(11);
+    expect(events[0]!.tokens.output).toBe(8);
   });
 
   it('skips token_count events with no tokens at all', async () => {

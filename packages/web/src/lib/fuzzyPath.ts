@@ -22,7 +22,8 @@ export function matchPath(query: string, path: string): PathMatch | null {
   const positions: number[] = [];
   let at = p.length;
   for (let qi = q.length - 1; qi >= 0; qi--) {
-    at = p.lastIndexOf(q[qi]!, at - 1);
+    // lastIndexOf reads a negative start as 0, so at 0 there is nothing left.
+    at = at > 0 ? p.lastIndexOf(q[qi]!, at - 1) : -1;
     if (at < 0) return null;
     positions.push(at);
   }

@@ -113,6 +113,7 @@ export function createFindPanel(view: EditorView): Panel {
   replaceInput.placeholder = 'Replace';
   replaceInput.setAttribute('aria-label', 'Replace');
   replaceInput.spellcheck = false;
+  replaceInput.value = getSearchQuery(view.state).replace;
   const replaceRow = document.createElement('div');
   replaceRow.className = 'cm-find-replace';
   const replaceOne = button('Replace', 'Replace (Enter)', 'Replace', () => { replaceNext(view); });
@@ -143,7 +144,12 @@ export function createFindPanel(view: EditorView): Panel {
   let ours = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let asked = 0;
+  let gone = false;
+  // CodeMirror builds the panel, and calls its update(), in the middle of an
+  // update of its own, where dispatching throws: there the query waits.
+  let inUpdate = true;
   const apply = (q: FindSpec | null) => {
+    if (inUpdate) { queueMicrotask(() => { if (!gone) apply(q); }); return; }
     const next = new SearchQuery({ ...(q ?? { ...draft, search: '' }), replace: replaceInput.value, literal: false });
     if (next.eq(getSearchQuery(view.state))) return;
     ours++;
@@ -206,6 +212,7 @@ export function createFindPanel(view: EditorView): Panel {
   });
 
   recount();
+  inUpdate = false;
   return {
     dom,
     top: true,
@@ -214,6 +221,7 @@ export function createFindPanel(view: EditorView): Panel {
       else { input.focus(); input.select(); }
     },
     update: (u: ViewUpdate) => {
+      inUpdate = true;
       // ⌘F with a selection sets the query from outside: take it as the box's text.
       for (const tr of u.transactions) for (const ef of tr.effects) {
         if (!ef.is(setSearchQuery)) continue;
@@ -225,7 +233,8 @@ export function createFindPanel(view: EditorView): Panel {
       if (u.docChanged && draft.search) recount();
       // A cursor move only re-reads "n of N" from the matches already counted.
       else if (u.selectionSet) show();
+      inUpdate = false;
     },
-    destroy: () => { if (timer) clearTimeout(timer); asked++; showReplace.delete(view); },
+    destroy: () => { gone = true; if (timer) clearTimeout(timer); asked++; showReplace.delete(view); },
   };
 }

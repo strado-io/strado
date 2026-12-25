@@ -72,6 +72,10 @@ export type GitChangesService = {
   pull(worktreePath: string, source: string): Promise<{ output: string }>;
 };
 
+// A file's name is a name, never a pattern: git reads `[id].tsx` as a glob that
+// also matches `d.tsx`, so discarding one would discard both.
+const LITERAL_PATHS = { GIT_LITERAL_PATHSPECS: '1' };
+
 function assertRelativeFile(file: string): void {
   if (!file || file.startsWith('/') || file.split('/').includes('..')) {
     throw new AppError('VALIDATION', `invalid file path: ${file}`);
@@ -278,20 +282,20 @@ export function createGitChangesService(): GitChangesService {
           baseBranch = await detectBaseBranch(worktreePath);
         }
         const base = (await exec('git', ['merge-base', 'HEAD', baseBranch], { cwd: worktreePath })).stdout.trim();
-        const res = await exec('git', ['diff', `${base}...HEAD`, '--', file], { cwd: worktreePath });
+        const res = await exec('git', ['diff', `${base}...HEAD`, '--', file], { cwd: worktreePath, env: LITERAL_PATHS });
         return { diff: res.stdout };
       }
       if (scope === 'staged') {
-        const res = await exec('git', ['diff', '--cached', '--', file], { cwd: worktreePath });
+        const res = await exec('git', ['diff', '--cached', '--', file], { cwd: worktreePath, env: LITERAL_PATHS });
         return { diff: res.stdout };
       }
       // unstaged — untracked files need --no-index against /dev/null
-      const tracked = await exec('git', ['ls-files', '--error-unmatch', '--', file], { cwd: worktreePath })
+      const tracked = await exec('git', ['ls-files', '--error-unmatch', '--', file], { cwd: worktreePath, env: LITERAL_PATHS })
         .then(() => true)
         .catch(() => false);
       if (!tracked) {
         try {
-          const res = await exec('git', ['diff', '--no-index', '--', '/dev/null', file], { cwd: worktreePath });
+          const res = await exec('git', ['diff', '--no-index', '--', '/dev/null', file], { cwd: worktreePath, env: LITERAL_PATHS });
           return { diff: res.stdout };
         } catch (err) {
           // git diff --no-index exits 1 when the files differ — that's the success path here;
@@ -305,18 +309,18 @@ export function createGitChangesService(): GitChangesService {
           throw err;
         }
       }
-      const res = await exec('git', ['diff', '--', file], { cwd: worktreePath });
+      const res = await exec('git', ['diff', '--', file], { cwd: worktreePath, env: LITERAL_PATHS });
       return { diff: res.stdout };
     },
 
     async stageFile(worktreePath, file) {
       assertRelativeFile(file);
-      await exec('git', ['add', '--', file], { cwd: worktreePath });
+      await exec('git', ['add', '--', file], { cwd: worktreePath, env: LITERAL_PATHS });
     },
 
     async unstageFile(worktreePath, file) {
       assertRelativeFile(file);
-      await exec('git', ['restore', '--staged', '--', file], { cwd: worktreePath });
+      await exec('git', ['restore', '--staged', '--', file], { cwd: worktreePath, env: LITERAL_PATHS });
     },
 
     async stageAll(worktreePath) {
@@ -445,14 +449,14 @@ export function createGitChangesService(): GitChangesService {
         const res = await exec(
           'git',
           ['diff', '--find-renames', `${hash}^1`, hash, '--', file],
-          { cwd: worktreePath },
+          { cwd: worktreePath, env: LITERAL_PATHS },
         );
         return { diff: res.stdout };
       } catch {
         const res = await exec(
           'git',
           ['diff-tree', '-p', '--root', '--no-commit-id', hash, '--', file],
-          { cwd: worktreePath },
+          { cwd: worktreePath, env: LITERAL_PATHS },
         );
         return { diff: res.stdout };
       }
@@ -460,17 +464,17 @@ export function createGitChangesService(): GitChangesService {
 
     async discardFile(worktreePath, file) {
       assertRelativeFile(file);
-      const tracked = await exec('git', ['ls-files', '--error-unmatch', '--', file], { cwd: worktreePath })
+      const tracked = await exec('git', ['ls-files', '--error-unmatch', '--', file], { cwd: worktreePath, env: LITERAL_PATHS })
         .then(() => true)
         .catch(() => false);
       if (tracked) {
         // Drop working-tree edits, restoring from the index — staged content
         // survives (VS Code "Discard Changes" semantics for the Changes list).
-        await exec('git', ['restore', '--worktree', '--', file], { cwd: worktreePath });
+        await exec('git', ['restore', '--worktree', '--', file], { cwd: worktreePath, env: LITERAL_PATHS });
       } else {
         // Untracked file or directory — remove it (git clean handles both and
         // refuses anything outside the repo).
-        await exec('git', ['clean', '-fd', '--', file], { cwd: worktreePath });
+        await exec('git', ['clean', '-fd', '--', file], { cwd: worktreePath, env: LITERAL_PATHS });
       }
     },
 

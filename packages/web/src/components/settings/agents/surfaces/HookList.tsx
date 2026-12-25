@@ -7,16 +7,27 @@ import type { SurfaceProps } from './types';
 // a badge instead of controls — regardless of the surface's own `readOnly`.
 const STRADO_HOOK_MARKER = 'claude-status-hook.mjs';
 
-type HookEntry = { type: string; command: string };
-type HookGroup = { matcher?: string; hooks: HookEntry[] };
+// As the person's file has it: only a `command` hook has a command, and nothing
+// checked the shape before it got here.
+type HookEntry = { type?: string; command?: string; url?: string; server?: string; tool?: string; prompt?: string };
+type HookGroup = { matcher?: string; hooks?: HookEntry[] };
 type HooksValue = Record<string, HookGroup[]>;
+
+const list = <T,>(v: T[] | undefined): T[] => (Array.isArray(v) ? v : []);
 
 function normalize(value: unknown): HooksValue {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as HooksValue) : {};
 }
 
-function isStradoManaged(hook: HookEntry): boolean {
-  return hook.command.includes(STRADO_HOOK_MARKER);
+/** What the hook runs, as one line. */
+function hookText(hook: HookEntry | null): string {
+  const type = hook?.type ?? 'command';
+  const what = type === 'http' ? hook?.url
+    : type === 'mcp_tool' ? [hook?.server, hook?.tool].filter(Boolean).join(' ')
+      : type === 'prompt' || type === 'agent' ? hook?.prompt
+        : hook?.command;
+  if (typeof what !== 'string' || !what) return `${type} hook`;
+  return type === 'command' ? what : `${type}: ${what}`;
 }
 
 export function HookList({ surface, onChange }: SurfaceProps) {
@@ -30,7 +41,7 @@ export function HookList({ surface, onChange }: SurfaceProps) {
     const groups = [...(value[event] ?? [])];
     const group = groups[groupIndex];
     if (!group) return;
-    const hooks = group.hooks.filter((_, i) => i !== hookIndex);
+    const hooks = list(group.hooks).filter((_, i) => i !== hookIndex);
     if (hooks.length === 0) {
       groups.splice(groupIndex, 1);
     } else {
@@ -57,24 +68,25 @@ export function HookList({ surface, onChange }: SurfaceProps) {
       {events.map(([event, groups]) => (
         <div key={event} className="flex flex-col gap-1.5">
           <span className="text-xs font-medium text-zinc-300">{event}</span>
-          {groups.map((group, gi) => (
+          {list(groups).map((group, gi) => (
             <div key={gi} className="flex flex-col gap-1">
-              {group.matcher && (
+              {group?.matcher && (
                 <span className="font-mono text-[11px] text-zinc-500">matcher: {group.matcher}</span>
               )}
-              {group.hooks.map((hook, hi) => {
-                const managed = isStradoManaged(hook);
+              {list(group?.hooks).map((hook, hi) => {
+                const text = hookText(hook);
+                const managed = text.includes(STRADO_HOOK_MARKER);
                 return (
                   <div
                     key={hi}
                     className="flex items-center justify-between gap-2 min-w-0 rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 py-3 text-xs"
                   >
                     <details className="min-w-0 flex-1">
-                      <summary className="cursor-pointer truncate font-mono text-zinc-300" title={hook.command}>
-                        {hook.command}
+                      <summary className="cursor-pointer truncate font-mono text-zinc-300" title={text}>
+                        {text}
                       </summary>
                       <pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-zinc-400">
-                        {hook.command}
+                        {text}
                       </pre>
                     </details>
                     {managed ? (
@@ -85,7 +97,7 @@ export function HookList({ surface, onChange }: SurfaceProps) {
                       !readOnly && (
                         <button
                           type="button"
-                          aria-label={`Remove hook ${hook.command}`}
+                          aria-label={`Remove hook ${text}`}
                           onClick={() => removeHook(event, gi, hi)}
                           className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-zinc-400 hover:border-red-800 hover:text-red-300"
                         >

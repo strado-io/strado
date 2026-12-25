@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { RepoConfig, Worktree } from '../types';
 import { runFormAction } from '../lib/openForm';
@@ -22,4 +22,14 @@ it('an agent fills the New worktree form: title, project (its branch follows) an
     await runFormAction('form.submit', {}, true);
   } finally { env.IS_REACT_ACT_ENVIRONMENT = true; }
   expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ repoId: 'web', title: 'Fix login', sourceBranch: 'feat/x' }));
+});
+
+it.each([['another repo was there', [repo('api')]], ['it is the first repo', []]])('opened on a repo added a moment ago, before the list has it (%s): Create goes to that repo', async (_name, before) => {
+  const onSubmit = vi.fn();
+  const props = { preselectRepoId: 'web', onCancel: () => {}, onSubmit };
+  const { rerender } = render(<NewWorktreeDialog {...props} repos={before} worktrees={[wt('api', '/api', 'main')]} />);
+  rerender(<NewWorktreeDialog {...props} repos={[...before, repo('web')]} worktrees={[wt('api', '/api', 'main'), wt('web', '/web', 'master')]} />);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Fix login' } });
+  fireEvent.submit(screen.getByRole('textbox', { name: 'Title' }).closest('form')!);
+  await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ repoId: 'web', sourceWorktree: '/web', sourceBranch: 'master' })));
 });

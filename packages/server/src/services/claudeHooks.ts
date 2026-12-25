@@ -115,12 +115,15 @@ function pruneStradoHooks(entries: unknown[], current: HookSpec[]): { kept: unkn
   return { kept, removed };
 }
 
+/** The parsed settings; {} when there is no file, or an empty one. null when there is one we
+ * can't read or parse: it is the user's, so it must be left as it is. */
 async function readSettings(settingsPath: string): Promise<Record<string, any> | null> {
   try {
-    const parsed = JSON.parse(await fsp.readFile(settingsPath, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return null;
+    const raw = await fsp.readFile(settingsPath, 'utf8');
+    const parsed = raw.trim() ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? {} : null;
   }
 }
 
@@ -185,8 +188,8 @@ export async function installClaudeHooks(worktreePath: string): Promise<void> {
   const claudeDir = path.join(worktreePath, '.claude');
   const settingsPath = path.join(claudeDir, 'settings.local.json');
 
-  // Missing or invalid — start fresh.
-  const settings: Record<string, any> = (await readSettings(settingsPath)) ?? {};
+  const settings = await readSettings(settingsPath);
+  if (!settings) return pruneMainCheckoutHooks(worktreePath).catch(() => undefined);
   if (!settings.hooks || typeof settings.hooks !== 'object' || Array.isArray(settings.hooks)) settings.hooks = {};
 
   for (const [event, specs] of Object.entries(desiredHooks())) {

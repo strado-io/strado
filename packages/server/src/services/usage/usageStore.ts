@@ -89,7 +89,7 @@ type CacheShape = {
   skipped: number;
 };
 
-const CACHE_VERSION = 7;
+const CACHE_VERSION = 8;
 const DAY_MS = 86_400_000;
 /** Longest window the UI offers, plus room; older days are dropped. */
 const RETAIN_DAYS = 120;
@@ -148,7 +148,7 @@ export function createUsageStore({ agentHomeDir, stateDir, catalog }: UsageStore
     if (cache) return cache;
     try {
       const parsed = JSON.parse(await fsp.readFile(cacheFile, 'utf8')) as CacheShape;
-      // A version bump means the tally shape changed; a stale cache would
+      // A version bump means the tally shape, or how a turn is counted, changed; a stale cache would
       // report wrong numbers, so start over rather than migrate.
       cache = parsed.version === CACHE_VERSION ? parsed : emptyCache();
     } catch {

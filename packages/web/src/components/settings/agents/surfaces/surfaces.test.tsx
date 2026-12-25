@@ -187,6 +187,20 @@ describe('widgetFor', () => {
     expect(screen.getByText('managed by Strado')).toBeInTheDocument();
   });
 
+  it('HookList shows hooks that have no command, and groups with no hooks', async () => {
+    const onChange = vi.fn().mockResolvedValue(undefined);
+    const Widget = widgetFor('hook-list');
+    const value = {
+      Stop: [{ hooks: [{ type: 'prompt', prompt: 'Is it done?' }, { type: 'http', url: 'http://x/h' }, { type: 'command' }] }, {}],
+      Odd: 'text',
+    };
+    render(<Widget surface={{ ...base, kind: 'hook-list' as const, value } as SurfaceValue} onChange={onChange} />);
+    expect(screen.getByLabelText('Remove hook command hook')).toBeInTheDocument();
+    expect(screen.getByLabelText('Remove hook http: http://x/h')).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText('Remove hook prompt: Is it done?'));
+    expect(onChange).toHaveBeenCalledWith({ ...value, Stop: [{ hooks: value.Stop[0]!.hooks!.slice(1) }, {}] });
+  });
+
   it('HookList removes a non-managed hook immediately, leaving managed hooks alone', async () => {
     const onChange = vi.fn().mockResolvedValue(undefined);
     const Widget = widgetFor('hook-list');

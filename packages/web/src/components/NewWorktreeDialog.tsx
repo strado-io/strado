@@ -123,6 +123,12 @@ export function NewWorktreeDialog({
     const r = repos.find((x) => x.id === id);
     setSourceBranch(mainBranchOf(worktrees, r) ?? '');
   }
+  // The list can arrive after the dialog opens (a repo added a moment ago):
+  // follow the repo it was opened for, or take the first when there was none.
+  useEffect(() => {
+    const due = lockedRepo ?? (repoId ? undefined : repos[0]);
+    if (due && due.id !== repoId) changeRepo(due.id);
+  }, [lockedRepo?.id, repos]);
   // '' = this machine. Only online runners are selectable: creating on an
   // offline box would queue nothing and fail at the first request.
   const [runnerId, setRunnerId] = useState('');

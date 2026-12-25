@@ -125,6 +125,31 @@ describe('discardFile', () => {
   });
 });
 
+// Git reads [id].tsx as a pattern that also matches d.tsx and i.tsx.
+describe('a file name with brackets', () => {
+  const states = async () => Object.fromEntries((await svc.listWorktreeChanges(repo)).files.map((f) => [f.path, f.staged]));
+
+  it('discard leaves the files its name would match as a pattern alone', async () => {
+    for (const f of ['[id].tsx', 'd.tsx']) await fs.writeFile(path.join(repo, f), 'old\n');
+    await git('add', '.');
+    await git('commit', '-q', '-m', 'pages');
+    for (const f of ['[id].tsx', 'd.tsx', '[in].tsx', 'i.tsx']) await fs.writeFile(path.join(repo, f), 'edit\n');
+    await svc.discardFile(repo, '[id].tsx');  // tracked
+    await svc.discardFile(repo, '[in].tsx');  // untracked
+    expect(await fs.readFile(path.join(repo, '[id].tsx'), 'utf8')).toBe('old\n');
+    expect(await states()).toEqual({ 'd.tsx': 'none', 'i.tsx': 'none' });
+  });
+
+  it('stage and unstage act on that file only', async () => {
+    for (const f of ['[id].tsx', 'd.tsx']) await fs.writeFile(path.join(repo, f), 'new\n');
+    await svc.stageFile(repo, '[id].tsx');
+    expect(await states()).toEqual({ '[id].tsx': 'full', 'd.tsx': 'none' });
+    await svc.stageFile(repo, 'd.tsx');
+    await svc.unstageFile(repo, '[id].tsx');
+    expect(await states()).toEqual({ '[id].tsx': 'none', 'd.tsx': 'full' });
+  });
+});
+
 describe('discardHunk', () => {
   it('reverse-applies a hunk to the working tree without touching the index', async () => {
     await fs.writeFile(path.join(repo, 'a.txt'), 'ONE\ntwo\nthree\n');
