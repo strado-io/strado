@@ -93,6 +93,13 @@ describe('majorOf', () => {
   it('picks the newest alternative, since one image serves the whole range', () => {
     expect(majorOf('^18 || ^20')).toBe('20');
   });
+  it('an upper bound is not the version asked for', () => {
+    expect(majorOf('<21')).toBe('20');
+    expect(majorOf('<21.0.0')).toBe('20');
+    expect(majorOf('<21.5')).toBe('21');
+    expect(majorOf('<=20')).toBe('20');
+    expect(majorOf('<21 >=18')).toBe('18');
+  });
   it('names no number for lts/* and friends', () => {
     expect(majorOf('lts/*')).toBeNull();
     expect(majorOf('lts/iron')).toBeNull();
@@ -113,6 +120,18 @@ describe('detectSandboxManifest: monorepo root and odd specs', () => {
     const m = await detectSandboxManifest(path.join(root, 'apps/web'), root);
     expect(m.node).toBe('20');
     expect(m.nodeSource).toBe('.nvmrc');
+  });
+  it('reads the package manager from the root too', async () => {
+    const files = { 'pnpm-lock.yaml': '', 'package.json': '{"packageManager":"pnpm@9.0.0"}', 'apps/web/package.json': '{"name":"web"}' };
+    const declared = await repo(files);
+    expect(await detectSandboxManifest(path.join(declared, 'apps/web'), declared)).toMatchObject({ packageManager: 'pnpm', pmSource: 'packageManager (root)' });
+    const locked = await repo({ ...files, 'package.json': '{}' });
+    expect(await detectSandboxManifest(path.join(locked, 'apps/web'), locked)).toMatchObject({ packageManager: 'pnpm', pmSource: 'lockfile (root)' });
+  });
+  it('a root sandbox.yml applies to the packages under it; the subdir\'s own wins', async () => {
+    const root = await repo({ '.strado/sandbox.yml': 'node: "22"\n', 'apps/web/package.json': '{"engines":{"node":"20"}}', 'apps/api/.strado/sandbox.yml': 'node: "24"\n' });
+    expect(await detectSandboxManifest(path.join(root, 'apps/web'), root)).toMatchObject({ node: '22', nodeSource: 'sandbox.yml (root)' });
+    expect(await detectSandboxManifest(path.join(root, 'apps/api'), root)).toMatchObject({ node: '24', nodeSource: 'sandbox.yml' });
   });
   it('says the .nvmrc exists but names no number, instead of "nothing declared"', async () => {
     const root = await repo({ '.nvmrc': 'lts/*\n' });

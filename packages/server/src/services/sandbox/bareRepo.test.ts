@@ -45,6 +45,17 @@ describe('bare repo + worktree', () => {
     expect((await run('git', ['rev-parse', 'origin/main'], { cwd: bare })).stdout.trim()).toBe(tip);
   });
 
+  it('heals a first clone that was cut off: HEAD is there, the fetch refspec is not', async () => {
+    const reposDir = await mkdtemp(path.join(tmpdir(), 'sbx-repos-'));
+    const cut = path.join(reposDir, 'r1.git');
+    await run('git', ['init', '--bare', cut]);
+    await run('git', ['config', 'remote.origin.url', origin], { cwd: cut });
+    const bare = await ensureBareRepo({ reposDir, repoId: 'r1', cloneUrl: origin });
+    const wt = path.join(await mkdtemp(path.join(tmpdir(), 'sbx-wt-')), 'feat-w');
+    await addSandboxWorktree({ bareRepo: bare, targetPath: wt, branch: 'feat-w', sourceBranch: 'main' });
+    expect(await fsp.readFile(path.join(wt, 'a.txt'), 'utf8')).toBe('hello\n');
+  });
+
   it('worktree add produces a .git POINTER FILE naming the bare repo', async () => {
     const reposDir = await mkdtemp(path.join(tmpdir(), 'sbx-repos-'));
     const bare = await ensureBareRepo({ reposDir, repoId: 'r1', cloneUrl: origin });
