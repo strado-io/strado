@@ -144,6 +144,7 @@ class FakeWS {
 }
 
 import { TerminalView } from './TerminalView';
+import { mockPaneRect, mockTabRect } from './terminalTestKit';
 import { renderClaudeLight } from '../components/XtermPane';
 import type { AgentMode } from '../hooks/agentTabStatus';
 import type { Worktree } from '../types';
@@ -169,11 +170,6 @@ describe('Claude light terminal rendering', () => {
 function lastWsUrl(): string {
   return FakeWS.instances[FakeWS.instances.length - 1]!.url;
 }
-
-const rect = (left: number, top: number, width: number, height: number) =>
-  ({ x: left, y: top, left, top, right: left + width, bottom: top + height, width, height, toJSON: () => ({}) });
-const mockTabRect = (el: Element, left: number) => { vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(rect(left, 0, 70, 30)); };
-const mockPaneRect = (el: Element) => { vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(rect(0, 40, 800, 600)); };
 
 /** Opens the hub on the worktree with `extra` fields over its row, on a shell unless told otherwise. */
 const openHub = (extra: Partial<Worktree> = {}, props: Partial<ComponentProps<typeof TerminalView>> = {}) =>

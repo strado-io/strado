@@ -1,33 +1,9 @@
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// TerminalView reads intercom state for the focused tab's escalation banner;
-// these tests mount it without the provider, so stub a quiet, "loaded" context.
-vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: [], loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
-}));
+vi.mock('../contexts/IntercomContext', async () => (await import('./terminalTestKit')).intercom);
 
-// --- Mock xterm so jsdom (no canvas) can run ---
-vi.mock('@xterm/xterm', () => ({
-  Terminal: class {
-    cols = 80;
-    rows = 24;
-    open = vi.fn();
-    loadAddon = vi.fn();
-    attachCustomKeyEventHandler = vi.fn();
-    focus = vi.fn();
-    dispose = vi.fn();
-    parser = { registerCsiHandler: vi.fn() };
-    registerLinkProvider = vi.fn();
-    write = vi.fn();
-    onData() {
-      return { dispose: vi.fn() };
-    }
-  },
-}));
+vi.mock('@xterm/xterm', async () => (await import('./terminalTestKit')).xterm);
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = vi.fn(); } }));
 vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class { onContextLoss = vi.fn(); dispose = vi.fn(); } }));
 vi.mock('@xterm/addon-unicode-graphemes', () => ({ UnicodeGraphemesAddon: class { dispose = vi.fn(); } }));
@@ -49,62 +25,22 @@ const localStart = vi.fn().mockResolvedValue({});
 const localStop = vi.fn().mockResolvedValue(undefined);
 const startRun = vi.fn();
 const stopRun = vi.fn();
-vi.mock('../api', () => ({
-  ApiClientError: class extends Error {},
-  api: {
-    envCheck: vi.fn().mockResolvedValue([]),
-    kb: {
-      files: vi.fn().mockResolvedValue({ files: [], truncated: false }),
-      file: vi.fn().mockResolvedValue({ content: '', size: 0, mtimeMs: 0 }),
-    },
-    worktrees: {
-      killSession: (...a: unknown[]) => killSession(...a),
-      sessionBusy: vi.fn().mockResolvedValue({ busy: false }),
-      start: (...a: unknown[]) => localStart(...a),
-      stop: (...a: unknown[]) => localStop(...a),
-      setEnvProfile: vi.fn().mockResolvedValue({}),
-      patch: vi.fn().mockResolvedValue({}),
-      logs: vi.fn().mockResolvedValue({ lines: [] }),
-      upload: vi.fn(),
-      list: vi.fn().mockResolvedValue([]),
-      mergeRequests: vi.fn().mockResolvedValue({ kind: 'absent' }),
-      git: {
-        changes: vi.fn().mockResolvedValue({ files: [] }),
-        branches: vi.fn().mockResolvedValue({ branches: [] }),
-        branchChanges: vi.fn().mockResolvedValue({ base: '', baseBranch: 'main', files: [] }),
-        diff: vi.fn().mockResolvedValue({ diff: '' }),
-        remotes: vi.fn().mockResolvedValue({ remotes: [] }),
-      },
-    },
-    repos: { list: vi.fn().mockResolvedValue([]) },
-    runners: {
-      list: vi.fn().mockResolvedValue({ runners: [] }),
-      socketTicket: vi.fn().mockResolvedValue({ ticket: 't'.repeat(48), expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), wsBase: 'wss://run1.r.strado.io', httpBase: 'https://run1.r.strado.io' }),
-      rpc: (...a: unknown[]) => runnerRpc(...a),
-      killRemoteSession: (...a: unknown[]) => killRemoteSession(...a),
-      startRun: (...a: unknown[]) => startRun(...a),
-      stopRun: (...a: unknown[]) => stopRun(...a),
-      forwards: {
-        open: vi.fn().mockResolvedValue({ runnerId: 'run1', remotePort: 3000, localPort: 51234, url: 'http://127.0.0.1:51234', startedAt: new Date(0).toISOString() }),
-        list: vi.fn().mockResolvedValue({ forwards: [] }),
-        close: vi.fn().mockResolvedValue(undefined),
-      },
-    },
+vi.mock('../api', async () => (await import('./terminalTestKit')).hubApi({
+  worktrees: {
+    killSession: (...a: unknown[]) => killSession(...a),
+    start: (...a: unknown[]) => localStart(...a),
+    stop: (...a: unknown[]) => localStop(...a),
+  },
+  runners: {
+    rpc: (...a: unknown[]) => runnerRpc(...a),
+    killRemoteSession: (...a: unknown[]) => killRemoteSession(...a),
+    startRun: (...a: unknown[]) => startRun(...a),
+    stopRun: (...a: unknown[]) => stopRun(...a),
   },
 }));
 
-class FakeWS {
-  static OPEN = 1;
-  readyState = 1;
-  onopen: (() => void) | null = null;
-  onmessage: ((ev: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  send() {}
-  close = vi.fn();
-}
-
 import { TerminalView } from './TerminalView';
+import { FakeWS } from './terminalTestKit';
 import type { Worktree } from '../types';
 
 const remoteWt = {
@@ -132,7 +68,6 @@ beforeEach(() => {
   runnerRpc.mockReset();
   (globalThis as any).WebSocket = FakeWS;
   (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
-  (Element.prototype as any).scrollTo = vi.fn();
 });
 afterEach(() => { vi.clearAllMocks(); });
 

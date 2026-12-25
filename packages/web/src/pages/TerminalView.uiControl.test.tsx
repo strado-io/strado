@@ -1,14 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// TerminalView reads intercom state for the focused tab's escalation banner;
-// these tests mount it without the provider, so stub a quiet, "loaded" context.
-vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: [], loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
-}));
+vi.mock('../contexts/IntercomContext', async () => (await import('./terminalTestKit')).intercom);
 
 // window.strado must exist BEFORE TerminalView is imported: isElectron is a
 // module-level const, and desktop-only tabs surface only with it.
@@ -28,23 +21,7 @@ vi.mock('../contexts/UiControlContext', () => ({
   useUiHubBridge: (b: typeof bridgeBox.current) => { bridgeBox.current = b; return () => undefined; },
 }));
 
-vi.mock('@xterm/xterm', () => ({
-  Terminal: class {
-    cols = 80;
-    rows = 24;
-    open = vi.fn();
-    loadAddon = vi.fn();
-    attachCustomKeyEventHandler = vi.fn();
-    focus = vi.fn();
-    dispose = vi.fn();
-    parser = { registerCsiHandler: vi.fn() };
-    registerLinkProvider = vi.fn();
-    write = vi.fn();
-    onData() {
-      return { dispose: vi.fn() };
-    }
-  },
-}));
+vi.mock('@xterm/xterm', async () => (await import('./terminalTestKit')).xterm);
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = vi.fn(); } }));
 vi.mock('@xterm/addon-unicode-graphemes', () => ({ UnicodeGraphemesAddon: class { dispose = vi.fn(); } }));
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
@@ -59,60 +36,10 @@ vi.mock('../eventStream', () => ({
   subscribeLogs: () => () => {},
 }));
 
-vi.mock('../api', () => ({
-  ApiClientError: class extends Error {},
-  api: {
-    envCheck: vi.fn().mockResolvedValue([]),
-    kb: {
-      files: vi.fn().mockResolvedValue({ files: [], truncated: false }),
-      file: vi.fn().mockResolvedValue({ content: '', size: 0, mtimeMs: 0 }),
-    },
-    worktrees: {
-      killSession: vi.fn().mockResolvedValue(undefined),
-      sessionBusy: vi.fn().mockResolvedValue({ busy: false }),
-      start: vi.fn().mockResolvedValue({}),
-      stop: vi.fn().mockResolvedValue(undefined),
-      setEnvProfile: vi.fn().mockResolvedValue({}),
-      patch: vi.fn().mockResolvedValue({}),
-      logs: vi.fn().mockResolvedValue({ lines: [] }),
-      upload: vi.fn(),
-      list: vi.fn().mockResolvedValue([]),
-      mergeRequests: vi.fn().mockResolvedValue({ kind: 'absent' }),
-      git: {
-        changes: vi.fn().mockResolvedValue({ files: [] }),
-        branches: vi.fn().mockResolvedValue({ branches: [] }),
-        branchChanges: vi.fn().mockResolvedValue({ base: '', baseBranch: 'main', files: [] }),
-        diff: vi.fn().mockResolvedValue({ diff: '' }),
-        remotes: vi.fn().mockResolvedValue({ remotes: [] }),
-      },
-    },
-    repos: { list: vi.fn().mockResolvedValue([]) },
-    runners: {
-      list: vi.fn().mockResolvedValue({ runners: [] }),
-      socketTicket: vi.fn().mockResolvedValue({ ticket: 't'.repeat(48), expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), wsBase: '', httpBase: '' }),
-      rpc: vi.fn(),
-      forwards: {
-        open: vi.fn(),
-        list: vi.fn().mockResolvedValue({ forwards: [] }),
-        close: vi.fn().mockResolvedValue(undefined),
-      },
-    },
-    usage: { accounts: vi.fn().mockResolvedValue([]) },
-  },
-}));
-
-class FakeWS {
-  static OPEN = 1;
-  readyState = 1;
-  onopen: (() => void) | null = null;
-  onmessage: ((ev: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  send() {}
-  close = vi.fn();
-}
+vi.mock('../api', async () => (await import('./terminalTestKit')).hubApi());
 
 import { TerminalView } from './TerminalView';
+import { FakeWS } from './terminalTestKit';
 import type { Worktree } from '../types';
 import { readClosedAgents, rememberClosedAgent } from '../hooks/agentTabs';
 import { readBrowserUrls } from '../hooks/browserTabs';
@@ -146,7 +73,6 @@ beforeEach(() => {
   wtStream.handlers.clear();
   (globalThis as any).WebSocket = FakeWS;
   (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
-  (Element.prototype as any).scrollTo = vi.fn();
 });
 afterEach(() => { vi.clearAllMocks(); });
 

@@ -1,14 +1,7 @@
 import { act, render, screen, fireEvent, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// TerminalView reads intercom state for the focused tab's escalation banner;
-// these tests mount it without the provider, so stub a quiet, "loaded" context.
-vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: [], loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
-}));
+vi.mock('../contexts/IntercomContext', async () => (await import('./terminalTestKit')).intercom);
 
 // window.strado must exist BEFORE TerminalView is imported: isElectron is a
 // module-level const, and the Browser tab surfaces only inside Electron.
@@ -22,24 +15,7 @@ const { previewMock, devtoolsMock } = vi.hoisted(() => {
   return { previewMock: preview, devtoolsMock: devtools };
 });
 
-// --- Mock xterm so jsdom (no canvas) can run ---
-vi.mock('@xterm/xterm', () => ({
-  Terminal: class {
-    cols = 80;
-    rows = 24;
-    open = vi.fn();
-    loadAddon = vi.fn();
-    attachCustomKeyEventHandler = vi.fn();
-    focus = vi.fn();
-    dispose = vi.fn();
-    parser = { registerCsiHandler: vi.fn() };
-    registerLinkProvider = vi.fn();
-    write = vi.fn();
-    onData() {
-      return { dispose: vi.fn() };
-    }
-  },
-}));
+vi.mock('@xterm/xterm', async () => (await import('./terminalTestKit')).xterm);
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = vi.fn(); } }));
 vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class { onContextLoss = vi.fn(); dispose = vi.fn(); } }));
 vi.mock('@xterm/addon-unicode-graphemes', () => ({ UnicodeGraphemesAddon: class { dispose = vi.fn(); } }));
@@ -54,66 +30,10 @@ vi.mock('../eventStream', () => ({
   subscribeLogs: () => () => {},
 }));
 
-vi.mock('../api', () => ({
-  ApiClientError: class extends Error {},
-  api: {
-    envCheck: vi.fn().mockResolvedValue([]),
-    kb: {
-      files: vi.fn().mockResolvedValue({ files: [], truncated: false }),
-      file: vi.fn().mockResolvedValue({ content: '', size: 0, mtimeMs: 0 }),
-    },
-    worktrees: {
-      killSession: vi.fn().mockResolvedValue(undefined),
-      sessionBusy: vi.fn().mockResolvedValue({ busy: false }),
-      start: vi.fn().mockResolvedValue({}),
-      stop: vi.fn().mockResolvedValue(undefined),
-      setEnvProfile: vi.fn().mockResolvedValue({}),
-      patch: vi.fn().mockResolvedValue({}),
-      logs: vi.fn().mockResolvedValue({ lines: [] }),
-      upload: vi.fn(),
-      list: vi.fn().mockResolvedValue([]),
-      mergeRequests: vi.fn().mockResolvedValue({ kind: 'absent' }),
-      git: {
-        changes: vi.fn().mockResolvedValue({ files: [] }),
-        branches: vi.fn().mockResolvedValue({ branches: [] }),
-        branchChanges: vi.fn().mockResolvedValue({ base: '', baseBranch: 'main', files: [] }),
-        diff: vi.fn().mockResolvedValue({ diff: '' }),
-        remotes: vi.fn().mockResolvedValue({ remotes: [] }),
-      },
-    },
-    repos: { list: vi.fn().mockResolvedValue([]) },
-    runners: {
-      list: vi.fn().mockResolvedValue({ runners: [] }),
-      socketTicket: vi.fn().mockResolvedValue({ ticket: 't'.repeat(48), expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), wsBase: '', httpBase: '' }),
-      rpc: vi.fn(),
-      forwards: {
-        open: vi.fn().mockResolvedValue({ runnerId: 'run1', remotePort: 3000, localPort: 51234, url: 'http://127.0.0.1:51234', startedAt: new Date(0).toISOString() }),
-        list: vi.fn().mockResolvedValue({ forwards: [] }),
-        close: vi.fn().mockResolvedValue(undefined),
-      },
-    },
-    usage: {
-      accounts: vi.fn().mockResolvedValue([{
-        agent: 'claude', measuredAt: 0, accountLabel: 'dev@example.com', plan: 'TEAM',
-        credentialSource: 'Keychain', quotaStatus: 'official',
-        windows: [{ label: 'Session (5h)', usedPercent: 40, resetsAt: null }],
-      }]),
-    },
-  },
-}));
-
-class FakeWS {
-  static OPEN = 1;
-  readyState = 1;
-  onopen: (() => void) | null = null;
-  onmessage: ((ev: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  send() {}
-  close = vi.fn();
-}
+vi.mock('../api', async () => (await import('./terminalTestKit')).hubApi());
 
 import { TerminalView } from './TerminalView';
+import { FakeWS, mockPaneRect, mockTabRect } from './terminalTestKit';
 import type { Worktree } from '../types';
 // Tab lookups: the strip only (a pane card's header repeats the tab's title).
 const strip = () => within(screen.getByTestId('tab-segments'));
@@ -131,7 +51,6 @@ beforeEach(() => {
   devtoolsMock.mockClear();
   (globalThis as any).WebSocket = FakeWS;
   (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
-  (Element.prototype as any).scrollTo = vi.fn();
 });
 afterEach(() => { vi.clearAllMocks(); });
 
@@ -264,19 +183,9 @@ describe('browser split panes', () => {
 
     const shell = strip().getByText('Shell').closest<HTMLElement>('[data-tab-key]')!;
     const browser = screen.getByText('Browser').closest<HTMLElement>('[data-tab-key]')!;
-    const pane = screen.getByTestId('pane-host');
-    vi.spyOn(shell, 'getBoundingClientRect').mockReturnValue({
-      x: 10, y: 0, left: 10, top: 0, right: 70, bottom: 30, width: 60, height: 30,
-      toJSON: () => ({}),
-    });
-    vi.spyOn(browser, 'getBoundingClientRect').mockReturnValue({
-      x: 72, y: 0, left: 72, top: 0, right: 152, bottom: 30, width: 80, height: 30,
-      toJSON: () => ({}),
-    });
-    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue({
-      x: 0, y: 40, left: 0, top: 40, right: 800, bottom: 640, width: 800, height: 600,
-      toJSON: () => ({}),
-    });
+    mockTabRect(shell, 10);
+    mockTabRect(browser, 82);
+    mockPaneRect(screen.getByTestId('pane-host'));
 
     fireEvent.pointerDown(browser, { button: 0, pointerId: 3, clientX: 110, clientY: 15 });
     fireEvent.pointerMove(browser, { pointerId: 3, clientX: 790, clientY: 320 });

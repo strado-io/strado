@@ -92,18 +92,8 @@ vi.mock('../api', () => ({
   },
 }));
 
-class FakeWS {
-  static OPEN = 1;
-  readyState = 1;
-  onopen: (() => void) | null = null;
-  onmessage: ((ev: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  send() {}
-  close = vi.fn();
-}
-
 import { TerminalView } from './TerminalView';
+import { FakeWS } from './terminalTestKit';
 import { __resetBuffers, editBuffer, getBuffer, openBuffer } from '../components/files/buffers';
 import { requestRunInShell } from '../lib/runInShell';
 import { resetEditorsCache } from '../hooks/editors';
@@ -144,7 +134,6 @@ beforeEach(() => {
   runnerRpc.mockReset().mockResolvedValue({ worktrees: [], repos: [] });
   (globalThis as any).WebSocket = FakeWS;
   (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
-  (Element.prototype as any).scrollTo = vi.fn();
 });
 afterEach(() => { vi.clearAllMocks(); });
 
