@@ -28,6 +28,10 @@ describe('resolveRunCommand', () => {
     expect(resolveRunCommand(repo(), null, 'pnpm dev')).toMatchObject({ command: 'pnpm dev', envFile: '.env' });
     expect(resolveRunCommand(repo(), 'api', 'pnpm dev')).toMatchObject({ command: 'node api.js' });
   });
+  it('an override that says {ENV_FILE} when the default has none: a clear refusal, not the placeholder', () => {
+    const migrated = repo({ runCommands: undefined, startCommand: 'dev --env-file {ENV_FILE}', envProfiles: [{ name: 'local', envFile: '.env' }] });
+    expect(() => resolveRunCommand(migrated, null, 'dev2 --env-file {ENV_FILE}')).toThrow(expect.objectContaining({ code: 'VALIDATION', message: expect.stringContaining('{ENV_FILE}') }));
+  });
   it('a repo with no run commands but a worktree override: that is the default', () => {
     expect(resolveRunCommand(repo({ runCommands: [], startCommand: '' }), null, 'make run')).toEqual({ id: 'dev', name: 'dev', command: 'make run', envFile: null, isDefault: true });
   });
