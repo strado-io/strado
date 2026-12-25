@@ -1,8 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createEventBus, type BusEvent } from '../events/bus.js';
 import { RUN_MARKER_PREFIX, RUN_OUTPUT_MAX, RUN_TRUNCATED_MARKER } from './intercomSchema.js';
-import { INTERCOM_CHANNEL } from './intercomStore.js';
 import { ShellRunError, createShellRunner, type ShellRunner } from './shellRunner.js';
 import { shellKey } from './terminalManager.js';
 
@@ -14,9 +12,7 @@ let running: boolean;
 let writeThrows: boolean;
 let input: number;
 let clock: number;
-let events: BusEvent[];
 let runner: ShellRunner;
-let bus: ReturnType<typeof createEventBus>;
 const KEY = shellKey('/wt', '1');
 const OTHER = shellKey('/wt', '2');
 const CAP = 15000;
@@ -24,9 +20,7 @@ const CAP = 15000;
 const M = '__strado_done_abcd1234__';
 
 beforeEach(() => {
-  timers = []; writes = []; subs = new Map(); running = true; writeThrows = false; input = Infinity; clock = 0; events = [];
-  bus = createEventBus();
-  bus.on(INTERCOM_CHANNEL, (e) => events.push(e));
+  timers = []; writes = []; subs = new Map(); running = true; writeThrows = false; input = Infinity; clock = 0;
   runner = createShellRunner({
     terminal: () => ({
       write: (key, data) => { if (writeThrows) throw new Error('gone'); writes.push([key, data]); },
@@ -38,7 +32,6 @@ beforeEach(() => {
       },
     }),
     activity: { quiet: () => ({ input, output: Infinity }) },
-    bus,
     now: () => clock,
     schedule: (fn, ms) => { const t = { fn, ms, cancelled: false }; timers.push(t); return { cancel: () => { t.cancelled = true; } }; },
     marker: () => M,
@@ -73,7 +66,6 @@ describe('shellRunner.run', () => {
     await expect(p).resolves.toEqual({ output: 'ls\na  b\n', settled: true, durationMs: 1200 });
     expect(subscribers()).toBe(0);
     expect(live(CAP)).toEqual([]);
-    expect(events).toEqual([{ type: 'shell.run', data: { key: KEY, settled: true, durationMs: 1200, outputBytes: 8 } }]);
   });
 
   it.each(['true &', 'echo hi # note', "echo 'it''s' # it's", 'true;'])('bash still reaches the sentinel after `%s`', (command) => {
@@ -227,7 +219,6 @@ describe('shellRunner.run', () => {
     await expect(p).rejects.toMatchObject({ code: 'NOT_RUNNING' });
     expect(subscribers()).toBe(0);
     expect(live(CAP)).toEqual([]);
-    expect(events).toEqual([]);
     void runner.run(KEY, 'b', { timeoutMs: CAP });
     expect(writes.at(-1)).toEqual([KEY, `b; echo ${M}\r`]);
   });
@@ -248,7 +239,6 @@ describe('shellRunner.run', () => {
     expect(r.output).not.toContain('\x1b');
     expect(r.output).not.toContain('red');                    // the cut fell after it
     expect(r.output).not.toContain(RUN_MARKER_PREFIX);        // the sentinel line is never returned
-    expect((events[0]!.data as { outputBytes: number }).outputBytes).toBe(Buffer.byteLength(r.output));
   });
 
   it('bounds the buffer while the run is in flight and still returns the byte-exact tail', async () => {
@@ -275,14 +265,6 @@ describe('shellRunner.run', () => {
     expect(Buffer.byteLength(r.output.slice(RUN_TRUNCATED_MARKER.length))).toBe(RUN_OUTPUT_MAX - 1);
   });
 
-  it('a throwing bus listener does not break the run', async () => {
-    bus.on(INTERCOM_CHANNEL, () => { throw new Error('listener boom'); });
-    const p = runner.run(KEY, 'a', { timeoutMs: CAP });
-    output(`a; echo ${M}\r\n`);
-    output(markerLine());
-    await expect(p).resolves.toMatchObject({ settled: true });
-  });
-
   it('generates a fresh sentinel per run when no seam is given', async () => {
     const seen: string[] = [];
     const r = createShellRunner({
@@ -292,7 +274,6 @@ describe('shellRunner.run', () => {
         subscribe: () => () => {},
       }),
       activity: { quiet: () => ({ input: Infinity, output: Infinity }) },
-      bus,
       schedule: (fn, ms) => { const t = { fn, ms, cancelled: false }; timers.push(t); return { cancel: () => { t.cancelled = true; } }; },
     });
     void r.run(KEY, 'a', { timeoutMs: CAP });

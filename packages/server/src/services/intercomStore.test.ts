@@ -67,12 +67,6 @@ describe('open', () => {
     expect(SCHEMA_VERSION).toBe(5);
   });
 
-  it('throws on close, then any call', () => {
-    store.close();
-    expect(() => store.send(msg())).toThrow();
-    store = createDisabledIntercomStore('test'); // afterEach closes this harmlessly
-  });
-
   it('migrates a pre-created empty file (user_version 0, no tables)', async () => {
     store.close();
     const dir2 = await fsp.mkdtemp(path.join(os.tmpdir(), 'intercom-premigrate-'));
@@ -84,7 +78,6 @@ describe('open', () => {
     const { receipt } = s2.send(msg());
     expect(s2.receipt('ws', A, receipt.id).state).toBe('queued');
     s2.close();
-    // Reopen and confirm user_version stuck at 1 and the data survived.
     const s3 = await createIntercomStore({ file: file2, bus, now: () => clock.now });
     expect(s3.receipt('ws', A, receipt.id).id).toBe(receipt.id);
     s3.close();
@@ -190,8 +183,13 @@ describe('receipt', () => {
 describe('disabled store', () => {
   it('throws UNAVAILABLE from data methods and is inert otherwise', () => {
     const d = createDisabledIntercomStore('no sqlite');
-    expect(() => d.send(msg())).toThrowError(expect.objectContaining({ code: 'UNAVAILABLE', httpStatus: 503 }));
-    expect(() => d.receipt('ws', A, 'x')).toThrowError(expect.objectContaining({ code: 'UNAVAILABLE' }));
+    const calls = [
+      () => d.send(msg()), () => d.receipt('ws', A, 'x'), () => d.pull('ws', B, 'exB'), () => d.ack('ws', B, 'x'), () => d.listScope('ws'),
+      () => d.peek('ws', B, 1), () => d.claim('ws', B, 'exB', []), () => d.confirm('ws', B, 'exB', 'b'), () => d.ackAll('ws', B, 'exB'),
+      () => d.recordTurns('ws', A, 'c', []), () => d.listTurns('ws', A, { limit: 1 }),
+    ];
+    for (const call of calls) expect(call).toThrowError(expect.objectContaining({ code: 'UNAVAILABLE', httpStatus: 503 }));
+    expect(d.sweep()).toEqual({ expired: 0, deleted: 0, turnsDeleted: 0, tasksDeleted: 0, escalationsDeleted: 0, escalationsRetargeted: 0 });
     expect(() => d.close()).not.toThrow();
   });
 });
@@ -305,15 +303,6 @@ describe('listScope', () => {
   });
 });
 
-describe('disabled store (task 4 methods)', () => {
-  it('throws UNAVAILABLE', () => {
-    const d = createDisabledIntercomStore('x');
-    expect(() => d.pull('ws', B, 'exB')).toThrowError(expect.objectContaining({ code: 'UNAVAILABLE' }));
-    expect(() => d.ack('ws', B, 'x')).toThrowError(expect.objectContaining({ code: 'UNAVAILABLE' }));
-    expect(() => d.listScope('ws')).toThrowError(expect.objectContaining({ code: 'UNAVAILABLE' }));
-  });
-});
-
 describe('sweep', () => {
   it('expires queued and delivered messages past expiresAt with an event, never acknowledged ones', () => {
     const q2 = store.send(msg({ expiresInMs: 1000, body: 'a' })).receipt.id;
@@ -330,7 +319,8 @@ describe('sweep', () => {
     expect(store.receipt('ws', A, q3).state).toBe('expired');
     expect(store.receipt('ws', A, d2).state).toBe('acknowledged');
     expect(store.receipt('ws', A, q2).state).toBe('expired');
-    expect(events.map((e) => (e.data as { id: string }).id).sort()).toEqual([q2, q3].sort());
+    expect(events).toHaveLength(2);
+    for (const id of [q2, q3]) expect(events).toContainEqual({ type: 'message.expired', data: { id, scopeId: 'ws', from: A, to: B } });
     expect(() => store.ack('ws', B, q3)).toThrowError(expect.objectContaining({ code: 'CONFLICT' }));
   });
 
@@ -369,51 +359,9 @@ describe('sweep', () => {
     expect(store.sweep().deleted).toBe(1);
     expect(store.listScope('ws').find((m) => m.id === rep)?.replyTo).toBeNull();
   });
-
-  it('disabled store sweeps as a no-op', () => {
-    expect(createDisabledIntercomStore('x').sweep()).toEqual({ expired: 0, deleted: 0, turnsDeleted: 0, tasksDeleted: 0, escalationsDeleted: 0, escalationsRetargeted: 0 });
-  });
 });
 
-describe('schema v2 / delivery batches', () => {
-  const V1_DDL = `
-CREATE TABLE messages (
-  id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, from_agent_id TEXT NOT NULL, from_execution_id TEXT NOT NULL,
-  to_agent_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('message','request','reply')),
-  reply_to TEXT REFERENCES messages(id) ON DELETE SET NULL, body TEXT NOT NULL, context_json TEXT NOT NULL DEFAULT '[]',
-  idempotency_key TEXT, content_hash TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('queued','delivered','acknowledged','expired')),
-  created_at INTEGER NOT NULL, expires_at INTEGER, delivered_at INTEGER, acknowledged_at INTEGER,
-  delivery_count INTEGER NOT NULL DEFAULT 0
-);
-CREATE UNIQUE INDEX messages_idem ON messages (scope_id, from_agent_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
-CREATE INDEX messages_inbox ON messages (scope_id, to_agent_id, state, created_at);
-CREATE INDEX messages_pressure ON messages (scope_id, state);
-CREATE UNIQUE INDEX messages_one_reply ON messages (reply_to) WHERE kind = 'reply';
-CREATE INDEX messages_scope_time ON messages (scope_id, created_at);
-PRAGMA user_version = 1;`;
-
-  it('migrates a version-1 file in place and reads old rows with null batch fields', async () => {
-    store.close();
-    await fsp.rm(file, { force: true });
-    const { createRequire } = await import('node:module');
-    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
-    const raw = new DatabaseSync(file);
-    raw.exec(V1_DDL);
-    raw.prepare(`INSERT INTO messages (id, scope_id, from_agent_id, from_execution_id, to_agent_id, kind, body, content_hash, state, created_at)
-                 VALUES ('OLD1', 'ws', ?, 'exA', ?, 'message', 'legacy', 'h', 'queued', ?)`).run(A, B, clock.now);
-    raw.close();
-    store = await open();
-    const r = store.pull('ws', B, 'exB');
-    expect(r.messages.map((m) => m.id)).toEqual(['OLD1']);
-    expect(r.messages[0]).toMatchObject({ batchId: r.batchId, confirmed: false });
-    const again = new DatabaseSync(file);
-    expect((again.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION);
-    const cols = (again.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name);
-    expect(cols).toEqual(expect.arrayContaining(['delivery_batch', 'delivered_to_execution', 'delivery_confirmed_at']));
-    again.close();
-  });
-
+describe('delivery batches', () => {
   it('a pull forms one batch bound to the execution; an empty pull has a null batchId', () => {
     store.send(msg()); clock.now += 1; store.send(msg());
     const r = store.pull('ws', B, 'exB');
@@ -515,14 +463,6 @@ describe('peek / claim / confirm / ackAll', () => {
     expect(store.receipt('ws', A, otherExec).state).toBe('delivered');
     expect(store.ackAll('ws', B, 'exB')).toBe(0);
   });
-
-  it('disabled store throws UNAVAILABLE for the new methods', () => {
-    const d = createDisabledIntercomStore('x');
-    expect(() => d.peek('ws', B, 1)).toThrowError(expect.objectContaining({ code: 'UNAVAILABLE' }));
-    expect(() => d.claim('ws', B, 'exB', [])).toThrowError(expect.objectContaining({ code: 'UNAVAILABLE' }));
-    expect(() => d.confirm('ws', B, 'exB', 'b')).toThrowError(expect.objectContaining({ code: 'UNAVAILABLE' }));
-    expect(() => d.ackAll('ws', B, 'exB')).toThrowError(expect.objectContaining({ code: 'UNAVAILABLE' }));
-  });
 });
 
 describe('turns', () => {
@@ -531,27 +471,7 @@ describe('turns', () => {
     startedAt: clock.now - 5000, endedAt: clock.now - 1000, ...over,
   });
 
-  it('migrates a v2 database to v3 keeping messages, creating turns and both indexes', async () => {
-    const r1 = store.send(msg()).receipt;
-    store.close();
-    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
-    const db = new DatabaseSync(file);
-    // A real version-2 file predates tasks/escalations (schema 4) and forks
-    // (schema 5); drop them too so this simulated file matches what a genuine
-    // v2 store looks like.
-    db.exec('DROP TABLE turns; DROP TABLE tasks; DROP TABLE escalations; DROP TABLE forks; PRAGMA user_version = 2');
-    db.close();
-    store = await open();
-    expect(store.receipt('ws', A, r1.id).id).toBe(r1.id);
-    const db2 = new DatabaseSync(file);
-    const names = (db2.prepare("SELECT name FROM sqlite_master WHERE name IN ('turns','turns_identity','turns_list')").all() as { name: string }[]).map((r) => r.name).sort();
-    expect(names).toEqual(['turns', 'turns_identity', 'turns_list']);
-    expect((db2.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION);
-    db2.close();
-  });
-
-  it('recordTurns inserts, updates only a changed reply, ignores identical rows, and emits per outcome', () => {
-    const off = listen();
+  it('recordTurns inserts, updates only a changed reply, ignores identical rows', () => {
     const first = store.recordTurns('ws', A, 'conv1', [turn(), turn({ turnIndex: 1, prompt: 'next', reply: "I'll look" })]);
     expect(first.inserted).toHaveLength(2);
     expect(first.updated).toEqual([]);
@@ -559,12 +479,9 @@ describe('turns', () => {
     const second = store.recordTurns('ws', A, 'conv1', [turn(), turn({ turnIndex: 1, prompt: 'next', reply: 'Found it: the redirect.', endedAt: clock.now })]);
     expect(second.inserted).toEqual([]);
     expect(second.updated).toEqual([first.inserted[1]]);
-    off();
     const rows = store.listTurns('ws', A, { limit: 10 });
     expect(rows.map((t) => t.turnIndex)).toEqual([1, 0]);
     expect(rows[0]).toMatchObject({ id: first.inserted[1], reply: 'Found it: the redirect.', prompt: 'next', recordedAt: clock.now - 10, endedAt: clock.now });
-    expect(events.map((e) => e.type)).toEqual(['turn.recorded', 'turn.recorded', 'turn.updated']);
-    expect(events[2]!.data).toEqual({ scopeId: 'ws', agentId: A, turnId: first.inserted[1] });
   });
 
   it('a later refresh cannot change prompt, started_at or recorded_at', () => {
@@ -620,13 +537,6 @@ describe('turns', () => {
     expect(store.recordTurns('ws', A, 'conv1', [old, recent]).inserted).toHaveLength(1);
     expect(store.listTurns('ws', A, { limit: 5 }).map((t) => t.prompt)).toEqual(['today']);
   });
-
-  it('disabled store: turn methods throw UNAVAILABLE, sweep reports zeros', () => {
-    const d = createDisabledIntercomStore('x');
-    expect(() => d.recordTurns('ws', A, 'c', [])).toThrow(/unavailable/);
-    expect(() => d.listTurns('ws', A, { limit: 1 })).toThrow(/unavailable/);
-    expect(d.sweep()).toEqual({ expired: 0, deleted: 0, turnsDeleted: 0, tasksDeleted: 0, escalationsDeleted: 0, escalationsRetargeted: 0 });
-  });
 });
 
 describe('tasks', () => {
@@ -653,9 +563,7 @@ describe('tasks', () => {
     expect(c.status).toBe('claimed');
     expect(c.claimedBy).toEqual(exB);
     expect(c.claimedAt).toBe(clock.now);
-    try { store.claimTask('ws', t.id, exA); throw new Error('unreachable'); } catch (err) {
-      expect(err).toMatchObject({ code: 'CONFLICT', details: { reason: 'already_claimed' } });
-    }
+    expect(() => store.claimTask('ws', t.id, exA)).toThrow(expect.objectContaining({ code: 'CONFLICT', details: { reason: 'already_claimed' } }));
   });
 
   it('a task with an open dependency is not claimable; a done or unknown dependency does not block', () => {
@@ -680,25 +588,6 @@ describe('tasks', () => {
     expect(() => store.claimTask('ws', t.id, exB)).toThrow(expect.objectContaining({ code: 'CONFLICT', details: { reason: 'not_open' } }));
   });
 
-  it('assign moves a claim to another execution and emits task.assigned; cancel is final except after done', () => {
-    const t = store.createTask(task());
-    store.claimTask('ws', t.id, exA);
-    const a = store.assignTask('ws', t.id, exB);
-    expect(a.claimedBy).toEqual(exB);
-    expect(events.filter((e) => e.type === 'task.assigned').map((e) => (e.data as { claimedBy: string }).claimedBy)).toEqual([B]);
-    // Displacing exA's claim releases it first (spec 1.1): task.released with
-    // reason "reassigned" and the previous claimer, emitted before task.assigned.
-    const relevant = events.filter((e) => e.type === 'task.released' || e.type === 'task.assigned');
-    expect(relevant.map((e) => e.type)).toEqual(['task.released', 'task.assigned']);
-    expect(relevant[0]!.data).toMatchObject({ reason: 'reassigned', claimedBy: A });
-    const c = store.cancelTask('ws', t.id);
-    expect(c.status).toBe('cancelled');
-    expect(store.cancelTask('ws', t.id).status).toBe('cancelled'); // idempotent
-    const d = store.createTask(task());
-    store.claimTask('ws', d.id, exA); store.doneTask('ws', d.id, exA);
-    expect(() => store.cancelTask('ws', d.id)).toThrow(expect.objectContaining({ code: 'CONFLICT', details: { reason: 'already_done' } }));
-  });
-
   it('releaseClaimsOf frees every claim of a vanished execution across scopes with reason execution_gone', () => {
     const t1 = store.createTask(task()); store.claimTask('ws', t1.id, exA);
     const t2 = store.createTask(task({ scopeId: 'other' })); store.claimTask('other', t2.id, exA);
@@ -712,10 +601,10 @@ describe('tasks', () => {
     expect(rel.every((e) => (e.data as { reason: string }).reason === 'execution_gone')).toBe(true);
   });
 
-  it('lists open first, then claimed, then closed, newest first inside a group; filters by status and claimer; caps at TASK_LIST_MAX', () => {
+  it('lists open first, then claimed, then closed, newest first inside a group; filters by status and claimer', () => {
     const t1 = store.createTask(task({ title: 'one' })); clock.now += 1;
     const t2 = store.createTask(task({ title: 'two' })); clock.now += 1;
-    const t3 = store.createTask(task({ title: 'three' })); clock.now += 1;
+    store.createTask(task({ title: 'three' })); clock.now += 1;
     store.claimTask('ws', t1.id, exA);
     store.claimTask('ws', t2.id, exB); store.doneTask('ws', t2.id, exB);
     expect(store.listTasks('ws').map((t) => t.title)).toEqual(['three', 'one', 'two']);
@@ -723,34 +612,16 @@ describe('tasks', () => {
     expect(store.listTasks('ws', { claimedBy: A }).map((t) => t.id)).toEqual([t1.id]);
     expect(store.listTasks('ws', { limit: 1 })).toHaveLength(1);
     expect(store.listTasks('nope')).toEqual([]);
-    expect(t3.status).toBe('open');
   });
 
   it('getTask is scope-bound; BACKPRESSURE past TASK_OPEN_CAP', async () => {
     const t = store.createTask(task());
     expect(() => store.getTask('other', t.id)).toThrow(expect.objectContaining({ code: 'NOT_FOUND' }));
-    store.cancelTask('ws', t.id); // this test's own cap check starts from zero open tasks in the scope
+    store.claimTask('ws', t.id, exA); store.doneTask('ws', t.id, exA); // this test's own cap check starts from zero open tasks in the scope
     store.close();
     store = await open({ taskOpenCap: 2 });
     store.createTask(task()); store.createTask(task());
     expect(() => store.createTask(task())).toThrow(expect.objectContaining({ code: 'BACKPRESSURE' }));
-  });
-
-  it('migrating a version-3 store keeps its messages and turns and adds the tables', async () => {
-    store.send(msg());
-    store.close();
-    const require = createRequire(import.meta.url);
-    const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
-    const db = new DatabaseSync(file);
-    db.exec('DROP TABLE tasks'); db.exec('DROP TABLE escalations'); db.exec('DROP TABLE forks');
-    db.exec('PRAGMA user_version = 3');
-    db.close();
-    store = await open();
-    expect(store.listScope('ws')).toHaveLength(1);
-    expect(store.listTasks('ws')).toEqual([]);
-    const db2 = new DatabaseSync(file);
-    expect((db2.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION);
-    db2.close();
   });
 });
 
@@ -821,10 +692,11 @@ describe('escalations', () => {
 
   it('retarget moves a peer ask to the human once and emits previousTo; the sweep retargets expired asks', () => {
     const e = store.createEscalation(esc({ to: B, timeoutMs: 5_000 }));
-    const r = store.retargetEscalation('ws', e.id);
+    const [r] = store.retargetOpenAsksTo('ws', B);
     expect(r).toMatchObject({ to: 'human', expiresAt: null, status: 'open' });
     expect(events.filter((x) => x.type === 'escalation.retargeted').map((x) => (x.data as { previousTo: string }).previousTo)).toEqual([B]);
-    expect(store.retargetEscalation('ws', e.id).to).toBe('human'); // no second event
+    expect(store.retargetOpenAsksTo('ws', B)).toEqual([]); // no second event
+    expect(store.getEscalation('ws', e.id).to).toBe('human');
     expect(events.filter((x) => x.type === 'escalation.retargeted')).toHaveLength(1);
     const f = store.createEscalation(esc({ to: B, timeoutMs: 5_000 }));
     clock.now += 5_001;
@@ -872,31 +744,19 @@ describe('escalations', () => {
 
   it('a reply to an ask whose escalation was already retargeted still lands as a plain reply and does not resolve it', () => {
     const e = store.createEscalation(esc({ to: B }));
-    store.retargetEscalation('ws', e.id);
+    store.retargetOpenAsksTo('ws', B);
     store.send(msg({ fromAgentId: B, fromExecutionId: 'exB', toAgentId: A, kind: 'reply', replyTo: e.askMessageId!, body: 'late' }));
     expect(store.getEscalation('ws', e.id).status).toBe('open');
   });
 });
 
 describe('schema v5 (the removed fork feature)', () => {
-  const exA = { agentId: A, executionId: 'exA' };
-
-  it('migrating a version-4 store keeps rows and still creates the unused forks table + messages.fork_id', async () => {
-    store.send(msg()); store.createTask({ scopeId: 'ws', by: exA, title: 't' });
+  it('refuses a file from before v5, which no release wrote, instead of guessing at its tables', async () => {
     store.close();
-    const require = createRequire(import.meta.url);
-    const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
-    const db = new DatabaseSync(file); db.exec('DROP TABLE forks'); db.exec('PRAGMA user_version = 4'); db.close();
-    store = await open();
-    expect(store.listScope('ws')).toHaveLength(1);
-    expect(store.listTasks('ws')).toHaveLength(1);
-    store.close();
-    const db2 = new DatabaseSync(file);
-    expect((db2.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION);
-    expect(db2.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'forks'").get()).toBeDefined();
-    expect((db2.prepare('PRAGMA table_info(messages)').all() as { name: string }[]).map((c) => c.name)).toContain('fork_id');
-    db2.close();
-    store = await open();
+    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
+    const db = new DatabaseSync(file); db.exec('PRAGMA user_version = 4'); db.close();
+    await expect(open()).rejects.toThrow('unsupported intercom schema version 4');
+    store = createDisabledIntercomStore('test'); // afterEach closes this harmlessly
   });
 
   it('a store that already holds fork rows and fork-tagged messages still opens and reads them as plain messages', async () => {
@@ -927,25 +787,6 @@ describe('review fixes (expiry, pressure, ordering, self-send, ask reply)', () =
     expect(store.peek('ws', B, 10)).toEqual([]);
     expect(store.claim('ws', B, 'exB', [id]).messages).toEqual([]);
     expect(store.pull('ws', B, 'exB').messages).toEqual([]);
-  });
-
-  it('sweep expires overdue delivered rows too, and purges them after retention', () => {
-    const { id } = store.send(msg({ expiresInMs: 1000 })).receipt;
-    store.pull('ws', B, 'exB');
-    clock.now += 1000;
-    const off = listen();
-    expect(store.sweep().expired).toBe(1);
-    off();
-    expect(store.receipt('ws', A, id).state).toBe('expired');
-    expect(events).toContainEqual({ type: 'message.expired', data: { id, scopeId: 'ws', from: A, to: B } });
-    clock.now += RETENTION_MS;
-    expect(store.sweep().deleted).toBe(1);
-  });
-
-  it('a message sent without expiresInMs expires after the retention window; 0 still means never', () => {
-    const omitted = store.send(msg()).receipt;
-    expect(omitted.expiresAt).toBe(clock.now + RETENTION_MS);
-    expect(store.send(msg({ expiresInMs: 0 })).receipt.expiresAt).toBeNull();
   });
 
   it('backpressure ignores rows whose expiresAt has passed, before any sweep', async () => {

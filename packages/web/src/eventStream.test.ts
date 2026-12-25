@@ -67,12 +67,12 @@ describe('subscribeIntercom', () => {
     (globalThis as unknown as { EventSource: unknown }).EventSource = real;
   });
 
-  it('opens /events/intercom with the encoded workspace id and registers exactly the fourteen event types (an agent answering you is message.queued)', () => {
+  it('opens /events/intercom with the encoded workspace id and registers exactly these event types (an agent answering you is message.queued)', () => {
     sub('a b', vi.fn());
     const es = FakeEventSource.instances[0]!;
     expect(es.url).toBe('/events/intercom?ws=a%20b');
     expect(INTERCOM_EVENT_TYPES).toEqual([
-      'task.created', 'task.claimed', 'task.released', 'task.done', 'task.cancelled', 'task.assigned',
+      'task.created', 'task.claimed', 'task.released', 'task.done',
       'escalation.opened', 'escalation.resolved', 'escalation.dismissed', 'escalation.retargeted',
       'peer.registered', 'peer.dropped', 'feed.changed', 'message.queued', 'station.changed',
     ]);

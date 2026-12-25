@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { defaultSchedule, type Schedule } from './schedule.js';
 
 // Server → window command channel for app control. Splits, focus and Browser
 // tabs are client-only state (localStorage in the hub), so the server cannot
@@ -68,14 +69,8 @@ export type UiClientsDeps = {
   ackTimeoutMs?: number;
   /** Relay/remote windows are skipped unless this says otherwise. */
   allowRemote?: () => boolean;
-  schedule?: (fn: () => void, ms: number) => { cancel(): void };
+  schedule?: Schedule;
   newId?: () => string;
-};
-
-const defaultSchedule: NonNullable<UiClientsDeps['schedule']> = (fn, ms) => {
-  const t = setTimeout(fn, ms);
-  t.unref?.();
-  return { cancel: () => clearTimeout(t) };
 };
 
 type Entry = UiClient & { send: (cmd: UiCommand) => void };

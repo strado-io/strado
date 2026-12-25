@@ -6,12 +6,12 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { AppError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import {
-  ASK_TIMEOUT_MAX_MS, ASK_TIMEOUT_MIN_MS, ASK_TIMEOUT_MS, BODY_MAX, CONTEXT_ITEMS_MAX, CONTEXT_MAX, Context,
+  ASK_TIMEOUT_MAX_MS, ASK_TIMEOUT_MIN_MS, ASK_TIMEOUT_MS, BODY_MAX, Context,
   ESCALATION_BODY_MAX, ESCALATION_LIST_DEFAULT, ESCALATION_LIST_MAX, ESCALATION_TITLE_MAX, EXPIRES_MAX_MS,
   HUMAN_AGENT_ID, PULL_DEFAULT, PULL_MAX,
   REDELIVERY_AFTER_MS, RETENTION_MS, SCOPE_CAP, TASK_DEPS_MAX, TASK_LIST_DEFAULT, TASK_LIST_MAX, TASK_OPEN_CAP,
   TASK_TITLE_MAX, TASK_BODY_MAX, TURNS_PER_AGENT, UI_LIST_DEFAULT, UI_LIST_MAX,
-  type ContextItem, type EscalationStatus, type MessageKind,
+  type ContextItem, type EscalationStatus, type MessageKind, type TaskStatus,
 } from './intercomSchema.js';
 
 export const SCHEMA_VERSION = 5;
@@ -19,7 +19,6 @@ export const INTERCOM_CHANNEL = 'intercom';
 
 export type Actor = { agentId: string; executionId: string };
 export const HUMAN: Actor = { agentId: HUMAN_AGENT_ID, executionId: HUMAN_AGENT_ID };
-export type TaskStatus = 'open' | 'claimed' | 'done' | 'cancelled';
 export type Task = {
   id: string;
   scopeId: string;
@@ -179,8 +178,7 @@ export type IntercomStore = {
   ackAll(scopeId: string, agentId: string, executionId: string): number;
   /** Recipient marks a message handled. queued|delivered → acknowledged; idempotent. */
   ack(scopeId: string, agentId: string, id: string): Receipt;
-  /** Read-only view of a workspace's traffic for the UI, newest first, every state. */
-  /** `agent`: only messages that agent sent or received (one station's line). */
+  /** Read-only view of a workspace's traffic for the UI, newest first, every state. `agent`: only messages that agent sent or received (one station's line). */
   listScope(scopeId: string, opts?: { since?: number; limit?: number; agent?: string }): Message[];
   /** Upsert one conversation's turns. New turn_index → insert; existing with a different reply → update reply/reply_truncated/ended_at; identical → untouched. */
   recordTurns(scopeId: string, agentId: string, providerSessionId: string, turns: TurnInput[]): RecordTurnsResult;
@@ -196,14 +194,10 @@ export type IntercomStore = {
   listTasks(scopeId: string, opts?: { status?: TaskStatus; claimedBy?: string; limit?: number }): Task[];
   /** Claim an open task with no unfinished dependency, binding the claim to this execution. */
   claimTask(scopeId: string, id: string, by: Actor): Task;
-  /** Human-only reassignment: releases any existing claim first. CONFLICT not_open if done/cancelled. */
-  assignTask(scopeId: string, id: string, to: Actor): Task;
   /** Only the claimer or the human may release a claimed task back to open. */
   releaseTask(scopeId: string, id: string, by: Actor): Task;
   /** Only the claimer or the human may finish a claimed task. */
   doneTask(scopeId: string, id: string, by: Actor): Task;
-  /** Cancel a task; idempotent once cancelled, CONFLICT already_done once done. */
-  cancelTask(scopeId: string, id: string): Task;
   /** Release every claim held by a vanished execution, across every scope. */
   releaseClaimsOf(executionId: string): Task[];
   /** Open an escalation. A peer target also gets the question as a tagged `request`; the human gets none. */
@@ -216,8 +210,6 @@ export type IntercomStore = {
   resolveEscalation(scopeId: string, id: string, by: Actor, resolution: string): Escalation;
   /** Drop an open escalation unanswered; idempotent. */
   dismissEscalation(scopeId: string, id: string): Escalation;
-  /** Move an open peer ask to the human; no-op once human-bound or closed. */
-  retargetEscalation(scopeId: string, id: string): Escalation;
   /** Move this workspace's open asks addressed to a departed agent to the human. */
   retargetOpenAsksTo(scopeId: string, agentId: string): Escalation[];
   /** Scope-bound lookup that also retargets an overdue peer ask first, using
@@ -237,10 +229,6 @@ export type IntercomStoreOptions = {
   scopeCap?: number;
   /** Test seam; production uses TASK_OPEN_CAP. */
   taskOpenCap?: number;
-  /** Test seam; production uses TASK_OPEN_CAP (escalations intentionally
-   * share the task cap in production, but a test that lowers one must not
-   * silently lower the other). */
-  escalationOpenCap?: number;
 };
 
 type Row = {
@@ -384,13 +372,6 @@ CREATE INDEX messages_scope_time ON messages (scope_id, created_at);
 CREATE INDEX messages_batch ON messages (delivery_batch);
 `;
 
-const MIGRATE_1_TO_2 = `
-ALTER TABLE messages ADD COLUMN delivery_batch TEXT;
-ALTER TABLE messages ADD COLUMN delivered_to_execution TEXT;
-ALTER TABLE messages ADD COLUMN delivery_confirmed_at INTEGER;
-CREATE INDEX messages_batch ON messages (delivery_batch);
-`;
-
 const TURNS_DDL = `
 CREATE TABLE turns (
   id                  TEXT PRIMARY KEY,
@@ -498,18 +479,11 @@ CREATE INDEX forks_deadline ON forks (summary_deadline) WHERE summary_deadline I
 const MESSAGES_ADD_FORK = `ALTER TABLE messages ADD COLUMN fork_id TEXT;`;
 
 const DDL = MESSAGES_DDL + MESSAGES_ADD_ESCALATION + MESSAGES_ADD_FORK + TURNS_DDL + TASKS_DDL + ESCALATIONS_DDL + FORKS_DDL;
-const MIGRATE_2_TO_3 = TURNS_DDL;
-const MIGRATE_3_TO_4 = TASKS_DDL + ESCALATIONS_DDL;
-const MIGRATE_4_TO_5 = FORKS_DDL;
-
-/** `table` is always a module-private literal below, never caller input: PRAGMA
- * cannot take a bound parameter. */
-const hasColumn = (db: DatabaseSync, table: string, col: string): boolean =>
-  (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === col);
-
 function migrate(db: DatabaseSync): void {
   const { user_version } = db.prepare('PRAGMA user_version').get() as { user_version: number };
   if (user_version >= SCHEMA_VERSION) return;
+  // Only development builds ever wrote 1-4.
+  if (user_version !== 0) throw new Error(`unsupported intercom schema version ${user_version}`);
   // Wrapped in its own transaction (not the store's `tx` helper — that
   // closes over prepared statements that don't exist yet): a crash between
   // the DDL and the user_version bump must not leave user_version at 0 with
@@ -517,22 +491,7 @@ function migrate(db: DatabaseSync): void {
   // "table messages already exists" and permanently brick the store.
   db.exec('BEGIN IMMEDIATE');
   try {
-    if (user_version === 0) db.exec(DDL);
-    else {
-      if (user_version === 1) db.exec(MIGRATE_1_TO_2);
-      if (user_version <= 2) db.exec(MIGRATE_2_TO_3);
-      // Idempotent column adds: a store whose tables were dropped but whose
-      // messages columns survived (SQLite < 3.35 cannot drop columns) must
-      // still open.
-      if (user_version <= 3) {
-        db.exec(MIGRATE_3_TO_4);
-        if (!hasColumn(db, 'messages', 'escalation_id')) db.exec(MESSAGES_ADD_ESCALATION);
-      }
-      if (user_version <= 4) {
-        db.exec(MIGRATE_4_TO_5);
-        if (!hasColumn(db, 'messages', 'fork_id')) db.exec(MESSAGES_ADD_FORK);
-      }
-    }
+    db.exec(DDL);
     // PRAGMA cannot take a bound parameter; SCHEMA_VERSION is a module constant.
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');
@@ -542,12 +501,10 @@ function migrate(db: DatabaseSync): void {
   }
 }
 
-function validate(input: SendInput, contextJson: string): void {
+function validate(input: SendInput): void {
   const bad = (m: string) => new AppError('VALIDATION', m);
   if (input.body.length === 0) throw bad('body is empty');
   if (Buffer.byteLength(input.body, 'utf8') > BODY_MAX) throw bad(`body exceeds ${BODY_MAX} bytes`);
-  if (input.context.length > CONTEXT_ITEMS_MAX) throw bad(`more than ${CONTEXT_ITEMS_MAX} context items`);
-  if (Buffer.byteLength(contextJson, 'utf8') > CONTEXT_MAX) throw bad(`context exceeds ${CONTEXT_MAX} bytes`);
   // The route validates context shape via the same schema, but the store is
   // called directly by tests and must not trust an already-serialized input.
   const parsed = Context.safeParse(input.context);
@@ -665,7 +622,6 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
     taskClaim: db.prepare("UPDATE tasks SET status = 'claimed', claimed_by_agent = ?, claimed_by_execution = ?, claimed_at = ?, updated_at = ? WHERE id = ?"),
     taskRelease: db.prepare("UPDATE tasks SET status = 'open', claimed_by_agent = NULL, claimed_by_execution = NULL, claimed_at = NULL, updated_at = ? WHERE id = ?"),
     taskDone: db.prepare("UPDATE tasks SET status = 'done', done_at = ?, updated_at = ? WHERE id = ?"),
-    taskCancel: db.prepare("UPDATE tasks SET status = 'cancelled', claimed_by_agent = NULL, claimed_by_execution = NULL, claimed_at = NULL, updated_at = ? WHERE id = ?"),
     tasksClaimedBy: db.prepare('SELECT * FROM tasks WHERE claimed_by_execution = ? AND status = \'claimed\''),
     taskList: db.prepare(`SELECT * FROM tasks WHERE scope_id = ? AND (? IS NULL OR status = ?) AND (? IS NULL OR claimed_by_agent = ?)
       ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'claimed' THEN 1 ELSE 2 END, created_at DESC, id DESC LIMIT ?`),
@@ -702,9 +658,6 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
 
   const emitEsc = (type: string, r: EscalationRow, extra: Record<string, unknown> = {}): void =>
     opts.bus.emit(INTERCOM_CHANNEL, { type, data: { scopeId: r.scope_id, id: r.id, from: r.from_agent, to: r.to_agent, title: r.title, status: r.status, taskId: r.task_id, ...extra } });
-
-  const emitTurn = (type: 'turn.recorded' | 'turn.updated', scopeId: string, agentId: string, turnId: string): void =>
-    opts.bus.emit(INTERCOM_CHANNEL, { type, data: { scopeId, agentId, turnId } });
 
   const toTurn = (r: TurnRow): Turn => ({
     id: r.id,
@@ -779,8 +732,8 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
    * roll back together). Callers own the transaction and the events.
    */
   const insertMessage = (input: SendInput, t: number): { row: Row; replayed: boolean } => {
+    validate(input);
     const contextJson = JSON.stringify(input.context);
-    validate(input, contextJson);
     const hash = contentHash(input, contextJson);
     if (input.idempotencyKey) {
       const prior = stmts.byIdem.get(input.scopeId, input.fromAgentId, input.idempotencyKey) as Row | undefined;
@@ -910,7 +863,7 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
 
   const recordTurns = (scopeId: string, agentId: string, providerSessionId: string, turns: TurnInput[]): RecordTurnsResult => {
     const t = now();
-    const out = tx(() => {
+    return tx(() => {
       const inserted: string[] = [];
       const updated: string[] = [];
       for (const turn of turns) {
@@ -936,9 +889,6 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
       }
       return { inserted, updated };
     });
-    for (const id of out.inserted) emitTurn('turn.recorded', scopeId, agentId, id);
-    for (const id of out.updated) emitTurn('turn.updated', scopeId, agentId, id);
-    return out;
   };
 
   const listTurns = (scopeId: string, agentId: string, opts: { limit: number; before?: string }): Turn[] => {
@@ -971,7 +921,6 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
   };
 
   const taskOpenCap = opts.taskOpenCap ?? TASK_OPEN_CAP;
-  const escalationOpenCap = opts.escalationOpenCap ?? TASK_OPEN_CAP;
   const emitTask = (type: string, r: TaskRow, extra: Record<string, unknown> = {}): void =>
     opts.bus.emit(INTERCOM_CHANNEL, { type, data: { scopeId: r.scope_id, id: r.id, status: r.status, title: r.title, claimedBy: r.claimed_by_agent, worktreePath: r.worktree_path, ...extra } });
   const taskRow = (scopeId: string, id: string): TaskRow => {
@@ -1023,22 +972,6 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
     emitTask('task.claimed', row);
     return toTask(row);
   };
-  const assignTask = (scopeId: string, id: string, to: Actor): Task => {
-    const t = now();
-    const { row, displaced } = tx(() => {
-      const r = taskRow(scopeId, id);
-      if (r.status === 'done' || r.status === 'cancelled') conflict('not_open', `task is ${r.status}`);
-      // Reassigning an already-claimed task releases the previous claim
-      // first (spec 1.1): captured before the write so the released event
-      // below carries the claimer who lost it, not the new one.
-      const displaced = r.status === 'claimed' ? r : null;
-      stmts.taskClaim.run(to.agentId, to.executionId, t, t, id);
-      return { row: stmts.taskById.get(id) as TaskRow, displaced };
-    });
-    if (displaced) emitTask('task.released', displaced, { reason: 'reassigned' });
-    emitTask('task.assigned', row);
-    return toTask(row);
-  };
   const releaseTask = (scopeId: string, id: string, by: Actor): Task => {
     const t = now();
     const row = tx(() => {
@@ -1061,18 +994,6 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
       return stmts.taskById.get(id) as TaskRow;
     });
     emitTask('task.done', row);
-    return toTask(row);
-  };
-  const cancelTask = (scopeId: string, id: string): Task => {
-    const t = now();
-    const { row, changed } = tx(() => {
-      const r = taskRow(scopeId, id);
-      if (r.status === 'done') conflict('already_done', 'task is done');
-      if (r.status === 'cancelled') return { row: r, changed: false };
-      stmts.taskCancel.run(t, id);
-      return { row: stmts.taskById.get(id) as TaskRow, changed: true };
-    });
-    if (changed) emitTask('task.cancelled', row);
     return toTask(row);
   };
   const releaseClaimsOf = (executionId: string): Task[] => {
@@ -1116,12 +1037,12 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
     if (input.body.length === 0 || Buffer.byteLength(input.body, 'utf8') > ESCALATION_BODY_MAX) throw new AppError('VALIDATION', 'body is empty or too long');
     if (input.to === HUMAN_AGENT_ID && input.timeoutMs != null) throw new AppError('VALIDATION', 'timeoutMs is only allowed with a peer target');
     const contextJson = JSON.stringify(input.context);
-    if (!Context.safeParse(input.context).success || Buffer.byteLength(contextJson, 'utf8') > CONTEXT_MAX) throw new AppError('VALIDATION', 'invalid context');
+    if (!Context.safeParse(input.context).success) throw new AppError('VALIDATION', 'invalid context');
     const t = now();
     const timeout = input.to === HUMAN_AGENT_ID ? null : Math.min(ASK_TIMEOUT_MAX_MS, Math.max(ASK_TIMEOUT_MIN_MS, input.timeoutMs ?? ASK_TIMEOUT_MS));
     const { row, ask } = tx(() => {
       const { n } = stmts.escOpenCount.get(input.scopeId) as { n: number };
-      if (n >= escalationOpenCap) throw new AppError('BACKPRESSURE', `scope has ${n} open escalations`);
+      if (n >= TASK_OPEN_CAP) throw new AppError('BACKPRESSURE', `scope has ${n} open escalations`);
       const id = newMessageId(t);
       let askRow: Row | null = null;
       if (input.to !== HUMAN_AGENT_ID) {
@@ -1176,18 +1097,6 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
     if (changed) emitEsc('escalation.dismissed', row);
     return toEscalation(row);
   };
-  /** Retargets iff the row is still an open, non-human-bound peer ask at the
-   * moment the transaction runs — the row is re-read inside `retargetSelected`
-   * rather than trusted from an outer read, so a status change racing this
-   * call cannot be acted on stale. */
-  const retargetEscalation = (scopeId: string, id: string): Escalation => {
-    escRow(scopeId, id); // NOT_FOUND / scope check only; the retarget decision is made fresh below
-    retargetSelected(() => {
-      const r = stmts.escById.get(id) as EscalationRow | undefined;
-      return r && r.status === 'open' && r.to_agent !== HUMAN_AGENT_ID ? [r] : [];
-    });
-    return toEscalation(escRow(scopeId, id));
-  };
   const retargetOpenAsksTo = (scopeId: string, agentId: string): Escalation[] =>
     retargetSelected(() => stmts.escOpenAsksTo.all(scopeId, agentId) as EscalationRow[]).map(toEscalation);
   /** Retargets an overdue peer ask on read rather than waiting for the hourly
@@ -1239,17 +1148,14 @@ export async function createIntercomStore(opts: IntercomStoreOptions): Promise<I
     getTask,
     listTasks,
     claimTask,
-    assignTask,
     releaseTask,
     doneTask,
-    cancelTask,
     releaseClaimsOf,
     createEscalation,
     getEscalation,
     listEscalations,
     resolveEscalation,
     dismissEscalation,
-    retargetEscalation,
     retargetOpenAsksTo,
     pollEscalation,
     close: () => db.close(),
@@ -1278,17 +1184,14 @@ export function createDisabledIntercomStore(reason: string): IntercomStore {
     getTask: fail,
     listTasks: fail,
     claimTask: fail,
-    assignTask: fail,
     releaseTask: fail,
     doneTask: fail,
-    cancelTask: fail,
     releaseClaimsOf: () => [],
     createEscalation: fail,
     getEscalation: fail,
     listEscalations: fail,
     resolveEscalation: fail,
     dismissEscalation: fail,
-    retargetEscalation: fail,
     retargetOpenAsksTo: () => [],
     pollEscalation: fail,
     close: () => {},

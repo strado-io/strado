@@ -1,8 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import type { EventBus } from '../events/bus.js';
 import { RUN_INPUT_QUIET_MS, RUN_MARKER_PREFIX, RUN_OUTPUT_MAX, RUN_TRUNCATED_MARKER } from './intercomSchema.js';
-import { INTERCOM_CHANNEL } from './intercomStore.js';
 import type { PtyActivity } from './ptyActivity.js';
+import { defaultSchedule, type Schedule } from './schedule.js';
 import type { TerminalManager } from './terminalManager.js';
 import { stripAnsi, tailBytes } from './terminalText.js';
 
@@ -20,10 +19,9 @@ export type ShellRunnerDeps = {
   /** Read lazily so the runner and the registry's liveness check see the same manager. */
   terminal: () => Pick<TerminalManager, 'write' | 'status' | 'subscribe'>;
   activity: Pick<PtyActivity, 'quiet'>;
-  bus: EventBus;
   now?: () => number;
   /** Test seam for the cap timer. Production: setTimeout + unref. */
-  schedule?: (fn: () => void, ms: number) => { cancel(): void };
+  schedule?: Schedule;
   /** Test seam for the per-run completion sentinel. Production: a fresh nonce. */
   marker?: () => string;
   log?: (message: string, err: unknown) => void;
@@ -44,12 +42,6 @@ export type ShellRunner = {
   run(key: string, command: string, opts: { timeoutMs: number }): Promise<ShellRunResult>;
   /** The tab exited: reject its pending run with NOT_RUNNING and free the key. No-op otherwise. */
   forget(key: string): void;
-};
-
-const defaultSchedule: NonNullable<ShellRunnerDeps['schedule']> = (fn, ms) => {
-  const t = setTimeout(fn, ms);
-  t.unref();
-  return { cancel: () => clearTimeout(t) };
 };
 
 const defaultMarker = (): string => `${RUN_MARKER_PREFIX}${randomBytes(4).toString('hex')}__`;
@@ -79,14 +71,6 @@ export function createShellRunner(deps: ShellRunnerDeps): ShellRunner {
   const log = deps.log ?? (() => {});
   // One in-flight run per tab key; the value aborts it.
   const active = new Map<string, (err: ShellRunError) => void>();
-
-  const emit = (data: Record<string, unknown>): void => {
-    try {
-      deps.bus.emit(INTERCOM_CHANNEL, { type: 'shell.run', data });
-    } catch (err) {
-      log('shell run: emit failed', err);
-    }
-  };
 
   const run: ShellRunner['run'] = async (key, command, opts) => {
     if (active.has(key)) throw new ShellRunError('BUSY');
@@ -141,7 +125,6 @@ export function createShellRunner(deps: ShellRunnerDeps): ShellRunner {
         let output = tailBytes(text, RUN_OUTPUT_MAX, RUN_TRUNCATED_MARKER);
         // Dropped in flight but the retained tail happens to fit: say so anyway.
         if (cut && !output.startsWith(RUN_TRUNCATED_MARKER)) output = RUN_TRUNCATED_MARKER + output;
-        emit({ key, settled, durationMs, outputBytes: Buffer.byteLength(output, 'utf8') });
         resolve({ output, settled, durationMs });
       };
 
