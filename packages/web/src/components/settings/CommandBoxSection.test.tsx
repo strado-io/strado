@@ -84,6 +84,19 @@ describe('CommandBoxSection', () => {
     expect(box).not.toBeChecked();
   });
 
+  it('a failed load is said, not shown as "off" or "no key"', async () => {
+    profile.get.mockRejectedValueOnce(new Error('down')).mockResolvedValue({ jarvisLocalOnly: true });
+    mc.get.mockRejectedValueOnce(new Error('down')).mockResolvedValue({ present: true, last4: '1234' });
+    render(<CommandBoxSection />);
+    expect(await screen.findByText('Couldn’t load the Anthropic key.')).toBeInTheDocument();
+    expect(screen.getByText('Couldn’t load the Local only setting.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Anthropic API key')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    for (const retry of screen.getAllByRole('button', { name: 'Retry' })) fireEvent.click(retry);
+    expect(await screen.findByText(/••••1234/)).toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', { name: /local only/i })).toBeChecked();
+  });
+
   it('a failed save shows the error and keeps the field', async () => {
     mc.save.mockRejectedValue(new Error('key looks wrong'));
     render(<CommandBoxSection />);

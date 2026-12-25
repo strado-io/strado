@@ -34,7 +34,7 @@ export function LicenseGate({ children }: { children: ReactNode }) {
         else setState({ kind: 'open' });
 
         if (required && license) {
-          const { telemetryOptOut } = await api.profile.get().catch(() => ({ telemetryOptOut: false }));
+          const { telemetryOptOut } = await api.profile.get().catch(() => ({ telemetryOptOut: true })); // unknown: send nothing
           initTelemetry({ apiUrl, token: license.token, enabled: telemetry !== false && !telemetryOptOut });
           track('app_launched');
           // background revocation check — fire and forget, offline tolerated.

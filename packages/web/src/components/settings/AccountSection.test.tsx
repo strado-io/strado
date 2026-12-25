@@ -27,6 +27,15 @@ describe('AccountSection', () => {
     expect(reload).toHaveBeenCalled();
   });
 
+  it('a failed read says so, instead of showing the sign-in panel', async () => {
+    licenseGet.mockRejectedValueOnce(new Error('down')).mockResolvedValue({ license: { email: 'k@x.io', token: 't', name: 'Kamlesh', deviceId: 'd' } });
+    render(<AccountSection reload={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load your account.');
+    expect(screen.queryByRole('button', { name: /sign in/i })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('k@x.io')).toBeInTheDocument();
+  });
+
   it('does not label a signed-in email as an invite code', async () => {
     licenseGet.mockResolvedValue({
       required: true,

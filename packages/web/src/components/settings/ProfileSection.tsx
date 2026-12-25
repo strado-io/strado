@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { api, type Profile } from '../../api';
+import { LoadFailed } from './LoadFailed';
 
 function initials(name: string, callMe: string): string {
   const source = name.trim() || callMe.trim();
@@ -14,22 +15,23 @@ const inputCls =
 export function ProfileSection() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [baseline, setBaseline] = useState<Profile | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = () => {
+    setLoadFailed(false);
     api.profile.get()
       .then((loaded) => {
         setProfile(loaded);
         setBaseline(loaded);
       })
-      .catch(() => {
-        const empty = { fullName: '', callMe: '', telemetryOptOut: false };
-        setProfile(empty);
-        setBaseline(empty);
-      });
-  }, []);
+      .catch(() => setLoadFailed(true));
+  };
+  useEffect(load, []);
+
+  if (loadFailed) return <LoadFailed what="your profile" onRetry={load} />;
 
   if (!profile || !baseline) {
     return (
