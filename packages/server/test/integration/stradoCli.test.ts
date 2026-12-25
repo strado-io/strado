@@ -99,8 +99,7 @@ describe('strado CLI', () => {
     const reqId = req.json().id;
     const r = await cli(['send', 'claude-1@repo', '--reply-to', reqId, 'all', 'green'], {});
     expect(r.code).toBe(0);
-    const receipt = await app.inject({ method: 'GET', url: `/api/intercom/messages/${reqId}`, headers: auth(tokClaude) });
-    expect(receipt.json().replyId).toBe(r.stdout.split(' ')[1]);
+    expect(app.deps.intercom.receipt('default', 'claude-1@repo', reqId).replyId).toBe(r.stdout.split(' ')[1]);
     const both = await cli(['send', 'claude-1@repo', '--request', '--reply-to', reqId, 'x'], {});
     expect(both.code).toBe(2);
     expect(both.stderr).toContain('usage:');

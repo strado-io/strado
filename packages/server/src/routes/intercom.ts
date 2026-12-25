@@ -56,17 +56,6 @@ function assertTaskSandboxBoundary(app: FastifyInstance, ex: Execution, worktree
   }
 }
 
-/** Resolve `agent` (exact id or unique alias, never a guess) and list its turns newest first. */
-async function diaryFor(app: FastifyInstance, scopeId: string, query: unknown, caller?: Execution) {
-  const q = DiaryQuery.parse(query ?? {});
-  const agent = await app.deps.agents.resolve(scopeId, q.agent);
-  // A peer's diary is its conversation: reading one across the boundary is
-  // the same leak read_tab is guarded against.
-  if (caller) assertSandboxBoundary(app, caller, agent);
-  const turns = app.deps.intercom.listTurns(scopeId, agent.agentId, { limit: q.limit, before: q.before });
-  return { agent: { agentId: agent.agentId, alias: agent.alias }, turns };
-}
-
 /** Token-authenticated intercom routes. Sender and scope come from the execution token; a body naming a sender is ignored. */
 export async function registerIntercomRoutes(app: FastifyInstance): Promise<void> {
   // Explicit bodyLimit: Fastify's default 1 MiB is smaller than body + context
@@ -114,11 +103,6 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     return app.deps.intercom.ack(ex.scopeId, ex.agentId, req.params.id);
   });
 
-  app.get<{ Params: { id: string } }>('/api/intercom/messages/:id', async (req) => {
-    const ex = requireAgent(app, req);
-    return app.deps.intercom.receipt(ex.scopeId, ex.agentId, req.params.id);
-  });
-
   app.get('/api/intercom/peers', async (req) => {
     const ex = requireAgent(app, req);
     return { peers: await app.deps.agents.list(ex.scopeId) };
@@ -127,7 +111,13 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
   // Turn diary (step 4b): what a peer tab was asked and answered, newest first.
   app.get('/api/intercom/diary', async (req) => {
     const ex = requireAgent(app, req);
-    return diaryFor(app, ex.scopeId, req.query, ex);
+    const q = DiaryQuery.parse(req.query ?? {});
+    const agent = await app.deps.agents.resolve(ex.scopeId, q.agent);
+    // A peer's diary is its conversation: reading one across the boundary is
+    // the same leak read_tab is guarded against.
+    assertSandboxBoundary(app, ex, agent);
+    const turns = app.deps.intercom.listTurns(ex.scopeId, agent.agentId, { limit: q.limit, before: q.before });
+    return { agent: { agentId: agent.agentId, alias: agent.alias }, turns };
   });
 
   // Shell adapters (step 6). `run`: type a command into a peer SHELL tab of the
@@ -227,22 +217,6 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     // for the hourly sweep: pollEscalation retargets an overdue peer ask on
     // read, comparing the deadline against the store's own clock.
     return { escalation: app.deps.intercom.pollEscalation(ex.scopeId, req.params.id, ex.agentId) };
-  });
-  app.post<{ Params: { id: string } }>('/api/intercom/escalations/:id/resolve', { bodyLimit: ESCALATION_BODY_MAX + 16 * 1024 }, async (req) => {
-    const ex = requireAgent(app, req); assertTasksEnabled();
-    const b = EscalationResolveBody.parse(req.body);
-    // The store's resolve is idempotent for an already-resolved row (any
-    // caller may read back a settled fact) and answers a plain CONFLICT for a
-    // dismissed one regardless of caller — either way a stranger must never
-    // be the one to discover that a settled row exists by calling resolve.
-    // Gate on identity here before it can reach either path. An open
-    // escalation is left to the store's own target-only check below, which
-    // answers FORBIDDEN for a wrong agent rather than NOT_FOUND.
-    const e = app.deps.intercom.getEscalation(ex.scopeId, req.params.id);
-    if (e.status !== 'open' && e.from.agentId !== ex.agentId && e.to !== ex.agentId) {
-      throw new AppError('NOT_FOUND', `no escalation "${req.params.id}"`);
-    }
-    return { escalation: app.deps.intercom.resolveEscalation(ex.scopeId, req.params.id, actorOf(ex), b.resolution) };
   });
 
   // Claude hook entry point (step 4). SessionStart/UserPromptSubmit: peek →
@@ -346,8 +320,6 @@ export async function registerIntercomScopedRoutes(app: FastifyInstance): Promis
     const rows = app.deps.intercom.listScope(scopeId, agent === null ? q : { ...q, agent });
     return { messages: await withAliases(app, scopeId, rows) };
   });
-
-  app.get('/intercom/diary', async (req) => diaryFor(app, req.workspace!.id, req.query));
 
   // `attention`: a Claude tab waiting on its folder-trust question (the hub's cards show "needs you").
   app.get('/intercom/peers', async (req) => {
