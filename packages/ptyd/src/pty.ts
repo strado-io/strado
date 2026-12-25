@@ -60,7 +60,7 @@ function escalatingKill(pid: number, sighup: () => void, isExited: () => boolean
   }, KILL_GRACE_MS);
 }
 
-type ReadHandle = { reading?: boolean; readStop?: () => number; readStart?: () => number };
+type ReadHandle = { reading?: boolean; readStop?: () => number; readStart?: () => number; setBlocking?: (on: boolean) => number };
 const readHandle = (reader: net.Socket): ReadHandle | null =>
   (reader as unknown as { _handle?: ReadHandle | null })._handle ?? null;
 
@@ -82,9 +82,21 @@ function pauseReads(reader: net.Socket): void {
  * read we stopped as pending, so it never asks the handle for another.
  */
 function resumeReads(reader: net.Socket): void {
+  setNonBlocking(reader); // the successor that failed was started with this fd
   reader.resume();
   const handle = readHandle(reader);
   if (handle && !handle.reading && handle.readStart) { handle.reading = true; handle.readStart(); }
+}
+
+/**
+ * Put a master back in non-blocking mode. The flag lives on the description
+ * both daemons share, and starting a child with the fd (a successor, stty)
+ * clears it. A blocking master lets one session hang the whole daemon: if a
+ * predecessor (0.2.4 and older) takes the bytes between our poll and our
+ * read, that read waits until the shell prints again.
+ */
+function setNonBlocking(reader: net.Socket): void {
+  readHandle(reader)?.setBlocking?.(false);
 }
 
 export function spawnPty(meta: SessionMeta): Pty {
@@ -230,6 +242,7 @@ export function adoptFromFd(opts: AdoptOptions): Pty {
   // Nothing is opened here, so a throw out of the ReadStream constructor
   // leaks nothing of ours — the inherited descriptor stays the caller's.
   const reader = new tty.ReadStream(fd);
+  setNonBlocking(reader);
 
   const livenessTimer: NodeJS.Timeout = setInterval(() => {
     if (!isPidAlive(pid)) fireExit();
@@ -251,8 +264,7 @@ export function adoptFromFd(opts: AdoptOptions): Pty {
     fireExit();
   });
 
-  // Master fds are non-blocking (the ReadStream flips O_NONBLOCK on the
-  // shared description); a busy shell can make writes EAGAIN. Queue and
+  // Master fds are non-blocking (see setNonBlocking); a busy shell can make writes EAGAIN. Queue and
   // retry, preserving order — same approach as node-pty's CustomWriteStream.
   const writeQueue: Buffer[] = [];
   let writing = false;
@@ -297,6 +309,7 @@ export function adoptFromFd(opts: AdoptOptions): Pty {
         stdio: [fd, 'ignore', 'ignore'],
         timeout: 1000,
       });
+      setNonBlocking(reader);
       if (!res.error && res.status === 0) {
         cols = c;
         rows = r;
