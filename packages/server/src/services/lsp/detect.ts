@@ -1,10 +1,10 @@
 // Is a language server (or the tool that installs one) on this machine?
 // PATH alone is not enough: Strado is often launched from the dock with a
 // bare PATH, while the user's npm, go and cargo binaries live in their home.
-import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { npmGlobal } from './tsserver.js';
 import type { LspInstall, LspServerSpec } from './types.js';
 
 export type Detect = {
@@ -14,14 +14,10 @@ export type Detect = {
   dirs(): Promise<string[]>;
 };
 
-function npmGlobalBin(): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile('npm', ['prefix', '-g'], { timeout: 5000, env: process.env }, (err, stdout) => {
-      const prefix = String(stdout ?? '').trim();
-      resolve(err || !prefix ? null : path.join(prefix, 'bin'));
-    });
-  });
-}
+const npmGlobalBin = async () => {
+  const prefix = await npmGlobal('prefix');
+  return prefix && path.join(prefix, 'bin');
+};
 
 /** "v22.1.10" → [22, 1, 10]; anything else sorts last. */
 function versionOf(name: string): number[] {
@@ -89,8 +85,6 @@ export function createDetect(o: { env?: NodeJS.ProcessEnv; home?: string; npmBin
   return {
     dirs,
     async which(name) {
-      // A bare name only: an argv[0] with a slash is a path we were given.
-      if (name.includes('/')) return path.isAbsolute(name) && (await isExecutable(name)) ? name : null;
       for (const d of await dirs()) {
         const p = path.join(d, name);
         if (await isExecutable(p)) return p;

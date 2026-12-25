@@ -8,6 +8,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { declFor } from '../files/search.js';
+import { isFile } from './tsserver.js';
 import type { NavHit } from './types.js';
 
 const SOURCE_EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'];
@@ -23,9 +24,18 @@ export const isJsLike = (rel: string): boolean => SOURCE_EXTS.includes(path.extn
 
 const read = (abs: string): Promise<string | null> => fs.readFile(abs, 'utf8').catch(() => null);
 
-const isFile = async (abs: string): Promise<boolean> => {
-  try { return (await fs.stat(abs)).isFile(); } catch { return false; }
-};
+/** The identifier at a 1-based column of a line, and where it starts. */
+export function identifierAt(lineText: string, col: number): { from: number; word: string } | null {
+  const isWord = (ch: string | undefined) => !!ch && /[\p{L}\p{N}_$]/u.test(ch);
+  let from = Math.min(Math.max(col - 1, 0), lineText.length);
+  // Just after a word (the caret at its end) still means that word.
+  if (!isWord(lineText[from]) && isWord(lineText[from - 1])) from--;
+  if (!isWord(lineText[from])) return null;
+  let to = from;
+  while (from > 0 && isWord(lineText[from - 1])) from--;
+  while (isWord(lineText[to])) to++;
+  return { from, word: lineText.slice(from, to) };
+}
 
 /** 1-based line and column of an offset, and that line's text. */
 function placeAt(text: string, offset: number): { line: number; col: number; preview: string } {
@@ -192,15 +202,9 @@ export async function importDefinition(root: string, abs: string, line: number, 
   const text = await read(abs);
   if (text === null) return null;
   const lineText = text.split('\n')[line - 1] ?? '';
-  const isWord = (ch: string | undefined) => !!ch && /[\w$]/.test(ch);
-  let from = Math.min(Math.max(col - 1, 0), lineText.length);
-  if (!isWord(lineText[from]) && isWord(lineText[from - 1])) from--;
-  if (!isWord(lineText[from])) return null;
-  let to = from;
-  while (from > 0 && isWord(lineText[from - 1])) from--;
-  while (isWord(lineText[to])) to++;
-  const word = lineText.slice(from, to);
-  if (!IDENT.test(word)) return null;
+  const at = identifierAt(lineText, col);
+  if (!at || !IDENT.test(at.word)) return null;
+  const { from, word } = at;
 
   const imports = importsOf(text);
   // ns.member, with ns an `import * as ns`: the member, in that module.
