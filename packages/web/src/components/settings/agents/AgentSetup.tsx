@@ -44,6 +44,16 @@ const GROUP_HELP: Record<string, string> = {
 const onOtherTabs = (s: SurfaceValue, scope: AgentScope) =>
   !s.error && (s.kind === 'skill-list' || (scope === 'global' && ['mcp-list', 'hook-list', 'plugin-list'].includes(s.kind)));
 
+/** Values that didn't change keep their identity, so an unsaved edit on top of one stays on screen. */
+const keepValues = (was: SurfacesState, now: SurfaceValue[]): SurfaceValue[] => {
+  if (was.status !== 'ready') return now;
+  const keep = (a: unknown, b: unknown) => (JSON.stringify(a) === JSON.stringify(b) ? a : b);
+  return now.map((s) => {
+    const old = was.surfaces.find((o) => o.id === s.id);
+    return old ? { ...s, value: keep(old.value, s.value), inheritedValue: keep(old.inheritedValue, s.inheritedValue) } : s;
+  });
+};
+
 type AgentRow = AgentSummary & { id: AgentMode };
 
 export function AgentSetup({ host, worktree }: { host: string; worktree?: string }) {
@@ -167,7 +177,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
       setSaveError(null);
       try {
         const res = await api.agentConfig.patch(active, { surfaceId, scope, worktree, value }, host);
-        setState({ status: 'ready', surfaces: res.surfaces });
+        setState((was) => ({ status: 'ready', surfaces: keepValues(was, res.surfaces) }));
       } catch (err) {
         setSaveError(err instanceof Error ? err.message : String(err));
       }
@@ -179,6 +189,9 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
   // edit locally; nothing is sent until the group's Save button flushes it.
   const stage = useCallback((surfaceId: string, value: unknown) => {
     setDirty((d) => ({ ...d, [surfaceId]: value }));
+  }, []);
+  const unstage = useCallback((surfaceId: string) => {
+    setDirty(({ [surfaceId]: _, ...rest }) => rest);
   }, []);
 
   const saveGroup = useCallback(
@@ -199,12 +212,8 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
             { surfaceId: surface.id, scope, worktree, value: dirty[surface.id] },
             host,
           );
-          setState({ status: 'ready', surfaces: res.surfaces });
-          setDirty((d) => {
-            const next = { ...d };
-            delete next[surface.id];
-            return next;
-          });
+          setState((was) => ({ status: 'ready', surfaces: keepValues(was, res.surfaces) }));
+          unstage(surface.id);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           setSaveError(`Failed to save "${surface.label}": ${message}`);
@@ -214,7 +223,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
       }
       setSavingGroup(null);
     },
-    [active, scope, worktree, host, dirty],
+    [active, scope, worktree, host, dirty, unstage],
   );
 
   // The shell's error banner (surface.error) leaves a broken config file
@@ -432,6 +441,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
                                 surface={surface}
                                 onChange={(value) => commit(surface.id, value)}
                                 onStage={(value) => stage(surface.id, value)}
+                                onUnstage={() => unstage(surface.id)}
                               />
                             )}
                           </div>

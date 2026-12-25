@@ -14,7 +14,7 @@ function stringify(value: unknown): string {
   }
 }
 
-export function RawFile({ surface, onStage }: SurfaceProps) {
+export function RawFile({ surface, onStage, onUnstage }: SurfaceProps) {
   const [overridden, activate] = useOverride(surface);
   const locked = isLocked(surface, overridden);
   const readOnly = surface.readOnly || locked;
@@ -39,9 +39,9 @@ export function RawFile({ surface, onStage }: SurfaceProps) {
       setInvalid(false);
       onStage?.(parsed);
     } catch {
-      // Leave the previously staged value alone — an in-progress edit that
-      // doesn't parse yet must not clobber the last valid staged value.
+      // Nothing to save until it parses: the last valid text isn't what is on screen.
       setInvalid(true);
+      onUnstage?.();
     }
   }
 

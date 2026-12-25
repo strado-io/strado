@@ -65,6 +65,33 @@ describe('AgentSetup', () => {
     expect(api.agentConfig.patch).not.toHaveBeenCalled();
   });
 
+  it('saving one group keeps an unsaved edit in another on screen', async () => {
+    const env = { ...surfaces[0], id: 'env', label: 'Environment', group: 'Environment', kind: 'kv', value: { A: '1' } };
+    const list = (over = {}) => JSON.parse(JSON.stringify([{ ...surfaces[0], ...over }, { ...env, exists: !('value' in over) }]));
+    vi.mocked(api.agentConfig.read).mockResolvedValue({ agent: 'claude', scope: 'global', surfaces: list() });
+    vi.mocked(api.agentConfig.patch).mockResolvedValue({ agent: 'claude', scope: 'global', surfaces: list({ value: 'light' }) });
+    await openClaude();
+    fireEvent.change(await screen.findByLabelText('Value for A'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Theme'), { target: { value: 'light' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getAllByLabelText('Unsaved changes')).toHaveLength(1));
+    expect(screen.getByLabelText('Value for A')).toHaveValue('2');
+  });
+
+  it('never saves an older value of a JSON box that now holds invalid text', async () => {
+    const status = { ...surfaces[0], id: 'statusLine', label: 'Status line', kind: 'raw', value: { a: 1 } };
+    vi.mocked(api.agentConfig.read).mockResolvedValue({ agent: 'claude', scope: 'global', surfaces: [status] as never });
+    await openClaude();
+    const box = await screen.findByLabelText('Status line');
+    fireEvent.change(box, { target: { value: '{"a":2}' } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    fireEvent.change(box, { target: { value: '{"a":2' } });
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(box).toHaveValue('{"a":2');
+    fireEvent.change(box, { target: { value: '{"a":23}' } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+  });
+
   it('shows every agent on one line, closed, and reads nothing until one is opened', async () => {
     vi.mocked(api.agentConfig.launchFlags).mockResolvedValue({ flags: { claude: '', codex: '--dangerously-bypass-approvals-and-sandbox', opencode: '', pi: '', antigravity: '' } });
     vi.mocked(api.agentConfig.agents).mockResolvedValue({

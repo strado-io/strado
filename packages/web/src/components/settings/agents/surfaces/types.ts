@@ -9,4 +9,6 @@ export type SurfaceProps = {
   surface: SurfaceValue;
   onChange: (value: unknown) => Promise<void>;
   onStage?: (value: unknown) => void;
+  /** Takes back what was staged: what is typed now can't be saved. */
+  onUnstage?: () => void;
 };

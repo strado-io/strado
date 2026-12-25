@@ -40,6 +40,15 @@ describe('LaunchOptions', () => {
       await waitFor(() => expect(store[id]).toBe('--x y'));
     });
 
+  it('turning the switch off leaves quoted text as it was, the flag’s name in it included', async () => {
+    const quoted = '--append-system-prompt "a  b --dangerously-skip-permissions c"';
+    store = { ...store, claude: `${quoted} --dangerously-skip-permissions --model opus` };
+    render(<Show id="claude" label="Claude" />);
+    fireEvent.click(screen.getByRole('switch'));
+    await waitFor(() => expect(store.claude).toBe(`${quoted} --model opus`));
+    expect(asksText('claude', quoted)).toBe('Asks before acting');
+  });
+
   it('has no switch for Pi, which never asks', () => {
     render(<Show id="pi" label="Pi" />);
     expect(screen.queryByRole('switch')).toBeNull();

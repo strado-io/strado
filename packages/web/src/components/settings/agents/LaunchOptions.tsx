@@ -11,9 +11,11 @@ const AGENTS: Record<AgentMode, { skip?: string; example: string }> = {
   antigravity: { skip: '--dangerously-skip-permissions', example: '--effort high' },
 };
 
-const words = (text: string) => text.split(' ').filter(Boolean);
+/** One word as the server splits them: a quoted part keeps its spaces. */
+const WORD = String.raw`(?:[^\s"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+`;
+const words = (text: string): string[] => text.match(new RegExp(WORD, 'g')) ?? [];
 const toggled = (text: string, flag: string, on: boolean) =>
-  on ? [text.trim(), flag].filter(Boolean).join(' ') : words(text).filter((w) => w !== flag).join(' ');
+  on ? [text.trim(), flag].filter(Boolean).join(' ') : text.replace(new RegExp(`\\s*(${WORD})`, 'g'), (all, word) => (word === flag ? '' : all)).trim();
 
 /** How it treats commands and file changes, as launched. */
 export function asksText(id: AgentMode, flags: string): string {
