@@ -56,7 +56,7 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
       const repos = await stores.repos.list();
       const allWorktrees = await stores.state.list();
       const runningPaths = allWorktrees
-        .filter((wt) => !!findOwningRepo(repos, wt.path, app.deps.homeStateDir))
+        .filter((wt) => !!findOwningRepo(repos, wt.path, app.deps.homeStateDir, { includeRepoRoot: true }))
         .filter((wt) => app.deps.proc.runs(wt.path).some((r) => isLive(r.status)))
         .map((wt) => wt.path);
       if (runningPaths.length > 0) {
