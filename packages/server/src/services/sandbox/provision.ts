@@ -2,9 +2,7 @@
 //
 // One function for two callers: the tail of a worktree create, and the
 // explicit "rebuild sandbox" route for a worktree whose first build failed
-// (or whose container was removed out of band). Before the route existed the
-// only retry was deleting the worktree and starting over, and nothing in the
-// UI said the worktree had quietly fallen back to running on the host.
+// (or whose container was removed out of band).
 import { AppError } from '../../errors.js';
 import type { StepReporter } from '../jobSteps.js';
 import { hooksDir } from '../claudeHooks.js';

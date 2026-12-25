@@ -29,24 +29,23 @@ export const ALLOW: { method: string; path: string; prefix: boolean }[] = [
   { method: 'POST', path: '/api/opencode/', prefix: true },
   { method: 'POST', path: '/api/pi/', prefix: true },
   { method: 'POST', path: '/api/antigravity/', prefix: true },
-  // Intercom (step 4): hook delivery + confirm, and the reply hint's send.
+  // Intercom: hook delivery + confirm, and the reply hint's send.
   { method: 'POST', path: '/api/intercom/hook', prefix: false },
   { method: 'POST', path: '/api/intercom/hook/confirm', prefix: false },
   // Mission control: a permission request held for the box, and the agent's live tool line.
   { method: 'POST', path: '/api/intercom/hook/permission', prefix: false },
   { method: 'POST', path: '/api/intercom/hook/activity', prefix: false },
   { method: 'POST', path: '/api/intercom/messages', prefix: false },
-  // Intercom (step 4b): peers read another tab's turn diary. The only GET on
-  // the wall until step 6 added two more below.
+  // Intercom: peers read another tab's turn diary.
   { method: 'GET', path: '/api/intercom/diary', prefix: false },
-  // Intercom (step 6): the `strado` CLI (pull, ack, peers) and the shell
+  // Intercom: the `strado` CLI (pull, ack, peers) and the shell
   // adapters an agent tab calls from inside its sandbox (run, read).
   { method: 'POST', path: '/api/intercom/pull', prefix: false },
   { method: 'POST', path: '/api/intercom/messages/', prefix: true },
   { method: 'GET', path: '/api/intercom/peers', prefix: false },
   { method: 'POST', path: '/api/intercom/shell/run', prefix: false },
   { method: 'GET', path: '/api/intercom/tabs/', prefix: true },
-  // Intercom (step 8): shared tasks and escalations. Workspace-wide by
+  // Intercom: shared tasks and escalations. Workspace-wide by
   // design, so no per-worktree boundary check applies to these rows.
   { method: 'POST', path: '/api/intercom/tasks', prefix: false },
   { method: 'GET', path: '/api/intercom/tasks', prefix: false },
@@ -66,10 +65,10 @@ export const ALLOW: { method: string; path: string; prefix: boolean }[] = [
   // worktree-scoped HMAC broker token; the forwarded route validates it before
   // minting a one-hour, one-repository GitHub credential.
   { method: 'POST', path: '/api/git/credential', prefix: false },
-  // The plan also named POST /api/events. No route answers it — the SSE
-  // streams are GETs under /events/ — so allowing it would only pre-open a
-  // path for whatever gets mounted there later. test/api/hookAllowlist.test.ts
-  // holds both halves of that reasoning against the real app.
+  // Not POST /api/events: no route answers it — the SSE streams are GETs under
+  // /events/ — so allowing it would only pre-open a path for whatever gets
+  // mounted there later. test/api/hookAllowlist.test.ts holds both halves of
+  // that reasoning against the real app.
 ];
 
 /** A sandboxed caller must not get to pick the client address the server sees:

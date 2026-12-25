@@ -217,9 +217,9 @@ export function startClaudeParkSweep(opts: {
     if (started === null) return null;
     const since = started - START_SLACK_MS;
     const convo = await opts.conversation(s.path, s.id).catch(() => null);
-    // The tab-id → conversation mapping outlives the process (it is kept for
-    // handoffs), so a recorded id from before this process started belongs to
-    // an EARLIER Claude in this tab. Resuming it would swap conversations.
+    // The tab-id → conversation mapping outlives the process, so a recorded
+    // id from before this process started belongs to an EARLIER Claude in
+    // this tab. Resuming it would swap conversations.
     if (convo && Date.parse(convo.updatedAt) >= since) {
       // Transcript gone: resuming would open a blank Claude — leave it.
       if (convo.transcriptPath && !fs.existsSync(convo.transcriptPath)) return null;

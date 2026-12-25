@@ -56,7 +56,6 @@ export const SendBody = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['replyTo'], message: 'replyTo is only allowed on a reply' });
     }
   });
-export type SendBody = z.infer<typeof SendBody>;
 
 export const PullBody = z
   .object({ limit: z.number().int().min(1).max(PULL_MAX).default(PULL_DEFAULT) })
@@ -73,7 +72,6 @@ export const HOOK_PULL_LIMIT = 10;
 export const HOOK_CONTEXT_BUDGET = 32 * 1024;
 
 export const HookEvent = z.enum(['SessionStart', 'UserPromptSubmit', 'Stop']);
-export type HookEvent = z.infer<typeof HookEvent>;
 export const HookBody = z.object({
   event: HookEvent,
   transport: z.enum(['port', 'socket']).default('port'),
@@ -94,7 +92,6 @@ export const DiaryQuery = z.object({
   limit: z.coerce.number().int().min(1).max(DIARY_LIST_MAX).default(DIARY_LIST_DEFAULT),
   before: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/).optional(),
 });
-export type DiaryQuery = z.infer<typeof DiaryQuery>;
 
 // Push delivery (step 5): quiet windows before a nudge is written into an idle
 // Claude tab, and the server-wide kill switch.
@@ -139,12 +136,10 @@ export const RunBody = z.object({
   command: z.string().min(1).superRefine(utf8Max(RUN_COMMAND_MAX, 'command')).refine((s) => !/[\r\n]/.test(s), { message: 'command must be a single line' }),
   timeoutMs: z.number().int().optional(),
 });
-export type RunBody = z.infer<typeof RunBody>;
 
 export const ReadQuery = z.object({
   lines: z.coerce.number().int().min(1).optional(),
 });
-export type ReadQuery = z.infer<typeof ReadQuery>;
 
 // Step 8: shared tasks + escalation.
 export const HUMAN_AGENT_ID = 'human';
@@ -163,10 +158,8 @@ export const ESCALATION_LIST_MAX = 200;
 export const ASK_TIMEOUT_MS = 120_000;
 export const ASK_TIMEOUT_MIN_MS = 5_000;
 export const ASK_TIMEOUT_MAX_MS = 600_000;
-export const ASK_POLL_MS = 2000;
 
 export const TaskStatus = z.enum(['open', 'claimed', 'done', 'cancelled']);
-export type TaskStatus = z.infer<typeof TaskStatus>;
 const TaskId = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
 export const TaskCreateBody = z.object({
   title: z.string().min(1).max(TASK_TITLE_MAX),
@@ -175,7 +168,6 @@ export const TaskCreateBody = z.object({
   dependsOn: z.array(TaskId).max(TASK_DEPS_MAX).default([]),
   worktreePath: z.string().min(1).max(4096).optional(),
 });
-export type TaskCreateBody = z.infer<typeof TaskCreateBody>;
 export const TaskListQuery = z.object({
   status: TaskStatus.optional(),
   mine: z.enum(['1', '0']).optional(),
@@ -198,7 +190,6 @@ export const EscalationCreateBody = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['timeoutMs'], message: 'timeoutMs is only allowed with a peer `to`' });
     }
   });
-export type EscalationCreateBody = z.infer<typeof EscalationCreateBody>;
 export const EscalationResolveBody = z.object({
   resolution: z.string().min(1).superRefine(utf8Max(ESCALATION_BODY_MAX, 'resolution')),
 });

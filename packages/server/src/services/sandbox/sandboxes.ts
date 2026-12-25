@@ -50,8 +50,8 @@ export function createSandboxService(
   /**
    * How the container's `node` user lines up with the host user, so files
    * written in the bind-mounted worktree come out owned by the runner user
-   * and the 0600 hook socket is readable inside. uid 1000 was assumed before;
-   * a second user or a dedicated service account got a read-only worktree.
+   * and the 0600 hook socket is readable inside. Assuming uid 1000 would give a
+   * second user or a dedicated service account a read-only worktree.
    *
    * podman (rootless): map the host user onto uid 1000 inside. Plain keep-id
    * when the host user IS 1000 (works on every podman); the `uid=` form

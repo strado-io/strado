@@ -25,7 +25,6 @@ kv glibc "$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')"
 if ls /lib/ld-musl-* >/dev/null 2>&1 || ldd --version 2>&1 | grep -qi musl; then kv musl 1; else kv musl 0; fi
 kv machineId "$(head -n1 /etc/machine-id 2>/dev/null)"
 kv home "$HOME"
-kv user "$U"
 kv uid "$(id -u 2>/dev/null)"
 kv hostname "$(hostname 2>/dev/null || uname -n)"
 kv freeKiB "$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4}')"
@@ -54,7 +53,6 @@ else
 fi
 if grep -q "^$U:" /etc/subuid 2>/dev/null && grep -q "^$U:" /etc/subgid 2>/dev/null; then kv subuid 1; else kv subuid 0; fi
 kv newuidmap "$(ok has newuidmap)"
-if [ "$(stat -fc %T /sys/fs/cgroup 2>/dev/null)" = cgroup2fs ]; then kv cgroup2 1; else kv cgroup2 0; fi
 if has docker; then kv docker "$(ok docker info)"; else kv docker 0; fi
 kv distro "$( (. /etc/os-release 2>/dev/null && echo "$ID") )"
 if has gh; then
@@ -85,7 +83,6 @@ export function parseProbe(out: string): RemoteFacts {
     musl: bool('musl'),
     machineId: str('machineId'),
     home: str('home'),
-    user: str('user'),
     uid: int('uid'),
     hostname: str('hostname'),
     freeKiB: int('freeKiB'),
@@ -99,7 +96,6 @@ export function parseProbe(out: string): RemoteFacts {
       rootless: rootless === 'true' ? true : rootless === 'false' ? false : null,
       subuid: bool('subuid'),
       newuidmap: bool('newuidmap'),
-      cgroup2: bool('cgroup2'),
     },
     docker: bool('docker'),
     distro: opt('distro'),

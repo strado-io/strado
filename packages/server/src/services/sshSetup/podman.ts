@@ -1,5 +1,6 @@
 // Whether a box needs podman installed or fixed for sandboxes, and the exact
 // command a yes runs in the setup terminal (sudo prompts happen there).
+import { isNewer } from '../version.js';
 import type { RemoteFacts } from './types.js';
 
 /** Rootless sandboxes map the host user onto the image's uid 1000. At uid
@@ -7,16 +8,11 @@ import type { RemoteFacts } from './types.js';
  *  `keep-id:uid=` form, which podman added in 4.3 (sandboxes.ts userArgs). */
 const KEEP_ID_UID = 1000;
 
-function atLeast43(v: string): boolean {
-  const [a = 0, b = 0] = v.split('.').map((n) => Number.parseInt(n, 10));
-  return a > 4 || (a === 4 && b >= 3);
-}
-
 export function podmanNeeded(f: RemoteFacts): boolean {
   const p = f.podman;
   // A working docker already gives sandboxes; nothing to install.
   if (!p.version) return !f.docker;
-  if (f.uid !== KEEP_ID_UID && !atLeast43(p.version)) return true;
+  if (f.uid !== KEEP_ID_UID && isNewer(p.version, '4.3')) return true;
   // `podman info` failing (rootless null) is what subuid/migrate usually fix.
   return !p.subuid || !p.newuidmap || p.rootless === null;
 }

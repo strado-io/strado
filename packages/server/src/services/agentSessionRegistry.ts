@@ -26,8 +26,7 @@ const keyOf = (mode: AgentMode, worktreePath: string, sessionId: string) =>
 /**
  * Maps a Strado tab id (for example OpenCode 2) to the provider's real
  * conversation id. Agent hooks learn that id at turn boundaries. Persisting
- * the mapping prevents two tabs in one worktree from handing off the wrong
- * conversation and keeps it usable after a server restart.
+ * the mapping keeps two tabs in one worktree from being mixed up and keeps it usable after a server restart.
  */
 export function createAgentSessionRegistry(filePath: string): AgentSessionRegistry {
   let queue: Promise<void> = Promise.resolve();
@@ -39,7 +38,7 @@ export function createAgentSessionRegistry(filePath: string): AgentSessionRegist
       return { sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [] };
     } catch {
       // This is an opportunistic index, not source-of-truth user data. A
-      // malformed entry must not prevent agents or handoffs from starting.
+      // malformed entry must not prevent agents from starting.
       return { sessions: [] };
     }
   }

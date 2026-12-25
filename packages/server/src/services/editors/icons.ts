@@ -4,11 +4,11 @@
 // Insiders.app/…). Its icon (CFBundleIconFile) is converted once to a 64px
 // PNG with sips and cached under STRADO_HOME/cache/editor-icons. Only ids
 // from EDITORS come in; no path is ever taken from a request.
-import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import type { Detect } from '../lsp/detect.js';
+import { realExec } from '../sandbox/runtime.js';
+import { macAppPath } from './detect.js';
 import { EDITORS, type EditorId } from './types.js';
 import { stateFile } from '../stateFiles.js';
 
@@ -23,14 +23,6 @@ export type IconDeps = {
   finderApp?: string;
   run?: RunFn;
 };
-
-const realRun: RunFn = (cmd, args) =>
-  new Promise((resolve) => {
-    execFile(cmd, args, { timeout: 10_000 }, (err, stdout) => {
-      const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0;
-      resolve({ code, stdout: String(stdout ?? '') });
-    });
-  });
 
 export function editorIconCacheDir(): string {
   return stateFile('cache', 'editor-icons');
@@ -49,12 +41,8 @@ async function appBundle(id: EditorId, deps: IconDeps): Promise<string | null> {
   if (id === 'system') return deps.finderApp ?? '/System/Library/CoreServices/Finder.app';
   const spec = EDITORS.find((e) => e.id === id);
   if (!spec) return null;
-  if (spec.macApp) {
-    for (const dir of deps.appDirs ?? ['/Applications', path.join(os.homedir(), 'Applications')]) {
-      const app = path.join(dir, `${spec.macApp}.app`);
-      if (await isDir(app)) return app;
-    }
-  }
+  const found = await macAppPath(spec, deps.appDirs);
+  if (found) return found;
   if (spec.cli) {
     const cli = await deps.detect.which(spec.cli);
     const real = cli ? await fs.realpath(cli).catch(() => null) : null;
@@ -67,7 +55,7 @@ async function appBundle(id: EditorId, deps: IconDeps): Promise<string | null> {
 /** The cached PNG's path, or null (not macOS, no bundle, no icon, conversion failed). */
 export async function editorIcon(id: EditorId, deps: IconDeps): Promise<string | null> {
   if ((deps.platform ?? process.platform) !== 'darwin') return null;
-  const run = deps.run ?? realRun;
+  const run = deps.run ?? realExec;
   const app = await appBundle(id, deps);
   if (!app) return null;
   const plist = await run('plutil', ['-extract', 'CFBundleIconFile', 'raw', '-o', '-', path.join(app, 'Contents', 'Info.plist')]);
