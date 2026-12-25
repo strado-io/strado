@@ -187,6 +187,10 @@ async function smokeBootDaemon() {
   }
   child.kill('SIGTERM');
   await new Promise((r) => { if (exited) r(); else child.on('exit', r); });
+  // The terminal daemon outlives the runner on purpose; not this test's.
+  try {
+    process.kill(JSON.parse(fs.readFileSync(path.join(home, 'ptyd', 'manifest.json'), 'utf8')).pid, 'SIGTERM');
+  } catch { /* no daemon came up, or it is already gone */ }
   fs.rmSync(home, { recursive: true, force: true });
   if (!healthy) {
     console.error(`daemon smoke test failed: /api/health never reported ${version}\n--- daemon output ---\n${output.slice(-4000)}`);

@@ -20,6 +20,8 @@ import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 
 const HEALTH_TIMEOUT_MS = 20_000;
+/** What the server printed; fail() shows it. */
+let output = '';
 
 const resources = path.resolve(process.argv[2] ?? path.join('build', 'pack'));
 const nodeBin = path.join(resources, 'bin', process.platform === 'win32' ? 'node.exe' : 'node');
@@ -49,7 +51,6 @@ const env = {
 // so keep it on to boot the same code path a user's install runs.
 env.STRADO_LICENSE_REQUIRED = '1';
 
-let output = '';
 let exited = null;
 const child = spawn(nodeBin, ['server.js'], { cwd: serverDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
 child.stdout.on('data', (d) => { output += d; });
