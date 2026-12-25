@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SpawnSpec } from '../terminalManager.js';
 import { createSetupRun, runSshSetup, type SetupDeps } from './job.js';
+import { podmanInstallCommand } from './podman.js';
 import type { ExecResult, SshSession } from './session.js';
 import { SSH_SETUP_KEY_PREFIX, type RemoteFacts, type SshSetupQuestion } from './types.js';
 
@@ -18,6 +19,8 @@ function facts(over: Partial<RemoteFacts> = {}): RemoteFacts {
   };
 }
 
+const noPodman: RemoteFacts['podman'] = { version: null, rootless: null, subuid: false, newuidmap: false, cgroup2: true };
+
 type Call = { kind: 'run' | 'exec'; what: string; stdin?: string };
 
 /** Everything the job touches, faked: session, pty, cloud, scripts. */
@@ -30,9 +33,6 @@ function harness(o: {
   pairOut?: string;
   onlineAfter?: number;
   installCode?: number;
-  refusal?: string | null;
-  podmanNeeded?: boolean;
-  podmanCmd?: string | null;
 } = {}) {
   const calls: Call[] = [];
   const ptySpecs: SpawnSpec[] = [];
@@ -86,10 +86,6 @@ function harness(o: {
     feedVersion: async () => (o.feed === undefined ? '0.1.32' : o.feed),
     probeScript: 'PROBE',
     parseProbe: () => o.facts ?? facts(),
-    refusal: () => o.refusal ?? null,
-    warnings: () => [],
-    podmanNeeded: () => o.podmanNeeded ?? false,
-    podmanInstallCommand: () => (o.podmanCmd === undefined ? 'sudo apt-get install -y podman uidmap slirp4netns' : o.podmanCmd),
     recordHost: vi.fn(async () => {}),
     sleep: async () => {},
     pollTimeoutMs: 120_000,
@@ -151,8 +147,8 @@ describe('runSshSetup', () => {
   });
 
   it('a refusal stops at check, before anything is installed', async () => {
-    const h = harness({ refusal: 'this box is arm64; runners need x86_64' });
-    await expect(h.go()).rejects.toThrow('this box is arm64; runners need x86_64');
+    const h = harness({ facts: facts({ machine: 'aarch64' }) });
+    await expect(h.go()).rejects.toThrow('The runner supports x86_64 only; this box is aarch64.');
     expect(h.calls.some((c) => c.what.includes('install-runner.sh'))).toBe(false);
     expect(h.closed()).toBe(1);
   });
@@ -241,17 +237,17 @@ describe('runSshSetup', () => {
   });
 
   it('podman needed: yes runs the exact command in the pty, then exactly one runner restart', async () => {
-    const h = harness({ podmanNeeded: true, answers: { podman: true } });
+    const h = harness({ facts: facts({ podman: noPodman }), answers: { podman: true } });
     const res = await h.go();
     const q = h.questions.find((x) => x.kind === 'podman')!;
-    expect(q.command).toBe('sudo apt-get install -y podman uidmap slirp4netns');
+    expect(q.command).toBe(podmanInstallCommand(facts()));
     expect(h.ptySpecs.at(-1)).toEqual({ file: 'ssh', args: ['tty', q.command] });
     expect(h.calls.filter((c) => c.what.includes('systemctl --user restart strado-runner'))).toHaveLength(1);
     expect(res.sandboxes).toBe(true);
   });
 
   it('podman yes but the install fails in the terminal → sandboxes false, a warning, still done', async () => {
-    const h = harness({ podmanNeeded: true, answers: { podman: true }, ptyCodes: [0, 1] });
+    const h = harness({ facts: facts({ podman: noPodman }), answers: { podman: true }, ptyCodes: [0, 1] });
     const res = await h.go();
     expect(res.sandboxes).toBe(false);
     expect(res.warnings.length).toBe(1);
@@ -267,9 +263,9 @@ describe('runSshSetup', () => {
   });
 
   it('podman declined or failed → no restart', async () => {
-    const declined = harness({ podmanNeeded: true, answers: { podman: false } });
+    const declined = harness({ facts: facts({ podman: noPodman }), answers: { podman: false } });
     await declined.go();
-    const failed = harness({ podmanNeeded: true, answers: { podman: true }, ptyCodes: [0, 1] });
+    const failed = harness({ facts: facts({ podman: noPodman }), answers: { podman: true }, ptyCodes: [0, 1] });
     await failed.go();
     for (const h of [declined, failed]) expect(h.calls.some((c) => c.what.includes('systemctl --user restart'))).toBe(false);
   });
@@ -315,14 +311,14 @@ describe('runSshSetup', () => {
   });
 
   it('podman declined → sandboxes false with a warning', async () => {
-    const h = harness({ podmanNeeded: true, answers: { podman: false } });
+    const h = harness({ facts: facts({ podman: noPodman }), answers: { podman: false } });
     const res = await h.go();
     expect(res.sandboxes).toBe(false);
     expect(res.warnings.join(' ')).toMatch(/sandbox/i);
   });
 
   it('podman needed on an unknown distro → no question, sandboxes false, warning', async () => {
-    const h = harness({ podmanNeeded: true, podmanCmd: null });
+    const h = harness({ facts: facts({ podman: noPodman, distro: 'slackware' }) });
     const res = await h.go();
     expect(h.questions).toEqual([]);
     expect(res.sandboxes).toBe(false);
@@ -389,12 +385,11 @@ describe('runSshSetup: the transcript', () => {
   });
 
   it('probe warnings are listed; an existing runner and its pairing are named', async () => {
-    const h = harness({ facts: facts({ runner: { version: '0.1.32', pairedRunnerId: 'r-old' } }), runners: ['r-old'] });
-    h.deps.warnings = () => ['low disk space'];
+    const h = harness({ facts: facts({ freeKiB: 1024 * 1024, runner: { version: '0.1.32', pairedRunnerId: 'r-old' } }), runners: ['r-old'] });
     await h.go();
     const t = lines(h.frames);
     expect(t).toContain('strado-runner: 0.1.32 · paired to your account');
-    expect(t).toContain('⚠ low disk space');
+    expect(t).toContain(`⚠ Only 1.0 GB free in ${HOME}; the sandbox image needs about 3 GB.`);
     expect(t).toContain('Already paired to your account as r-old');
   });
 
