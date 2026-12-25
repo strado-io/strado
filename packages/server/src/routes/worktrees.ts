@@ -112,7 +112,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     repoPath: string,
     repoId: string,
     target: string,
-  ): Promise<{ repoPath: string; bare: boolean } | null> {
+  ): Promise<{ repoPath: string; bare: boolean; branch: string | null } | null> {
     const bare = await bareRepoFor(repoId);
     const sameAsBare = bare !== null && path.resolve(repoPath) === path.resolve(bare);
     const candidates = sameAsBare
@@ -126,8 +126,11 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
       candidate,
       worktrees: await app.deps.git.list(candidate.repoPath).catch(() => []),
     })));
-    return lists.find(({ worktrees }) =>
-      worktrees.some((worktree) => path.resolve(worktree.path) === normalizedTarget))?.candidate ?? null;
+    for (const { candidate, worktrees } of lists) {
+      const found = worktrees.find((worktree) => path.resolve(worktree.path) === normalizedTarget);
+      if (found) return { ...candidate, branch: found.branch };
+    }
+    return null;
   }
 
   app.get('/worktrees', async (req) => {
@@ -664,11 +667,10 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
           await fsp.rm(app.deps.sandbox.envFilePath(sandboxSlug), { force: true });
         }
 
-        if (req.query.deleteBranch === '1' && gitOwner) {
-          const meta = await state.get(target);
-          const branch =
-            meta?.title ? buildWorktreeSlug(meta.ticketId ?? '', meta.title) : null;
-          if (branch) await app.deps.git.deleteBranch(gitRepoPath, branch).catch(() => undefined);
+        // The branch git had checked out here, not one named after the title: that can be edited.
+        if (req.query.deleteBranch === '1' && gitOwner?.branch) {
+          await app.deps.git.deleteBranch(gitRepoPath, gitOwner.branch).catch((err: Error) =>
+            app.deps.debugLog.log('server', `branch ${gitOwner.branch} not deleted: ${err.message}`));
         }
 
         await state.remove(target);

@@ -209,6 +209,20 @@ describe('DELETE /api/w/default/worktrees/:encodedPath', () => {
     expect(await defaultStores.state.get(target)).toBeNull();
   });
 
+  it('deletes the branch the worktree is on, whatever its title says now', async () => {
+    const target = path.join(worktreesDir, 'FD-1_fix_login');
+    for (const branch of ['FD-1_fix_login', 'FD-1_fix_signup']) await exec('git', ['-C', repo, 'branch', branch]);
+    await exec('git', ['-C', repo, 'worktree', 'add', target, 'FD-1_fix_login']);
+    const url = `/api/w/default/worktrees/${encodeURIComponent(target)}`;
+    await app.inject({ method: 'POST', url: `${url}/adopt`, payload: { repoId: 'react-app', ticketId: 'FD-1', title: 'fix login' } });
+    await app.inject({ method: 'PATCH', url, payload: { title: 'fix signup' } });
+
+    const del = await app.inject({ method: 'DELETE', url: `${url}?deleteBranch=1` });
+    expect((await app.deps.jobs.wait(del.json().jobId)).status).toBe('done');
+    const { stdout } = await exec('git', ['-C', repo, 'branch', '--format=%(refname:short)']);
+    expect(stdout.trim().split('\n')).toEqual(['FD-1_fix_signup', 'main']);
+  });
+
   it('drops the sandbox identity as soon as the container is gone, even if the rest of the delete fails', async () => {
     await fs.mkdir(path.join(repo, 'node_modules', 'a'), { recursive: true });
     await fs.writeFile(path.join(repo, 'package-lock.json'), '{}');
