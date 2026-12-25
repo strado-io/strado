@@ -101,7 +101,9 @@ describe('RunnersPanel runner rows expand in place', () => {
 
   it('a collapsed row keeps its Connections mounted, so a connect in flight carries on', async () => {
     vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: [row()] });
-    render(<RunnersPanel initialHost={{ runnerId: 'r1', tab: 'connections' }} />);
+    render(<RunnersPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'runner-dev' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Connections' }));
     const tab = await screen.findByTestId('connections-tab');
     fireEvent.click(toggleOf('runner-dev'));
     expect(screen.getByTestId('connections-tab')).toBe(tab);
@@ -110,20 +112,11 @@ describe('RunnersPanel runner rows expand in place', () => {
     expect(tab).toBeVisible();
   });
 
-  it('a deep link expands that runner on its tab and scrolls it into view', async () => {
+  it('the SSH dialog\'s "Open host" closes it, expands that runner on Connections and scrolls it into view', async () => {
     const scrolled: Element[] = [];
     // jsdom has no scrollIntoView; give it one for this test only.
     Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
     onTestFinished(() => { delete (Element.prototype as Partial<Element>).scrollIntoView; });
-    vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: two });
-    render(<RunnersPanel initialHost={{ runnerId: 'r2', tab: 'connections' }} />);
-    await screen.findByTestId('runner-r2');
-    expect(toggleOf('homebox')).toHaveAttribute('aria-expanded', 'true');
-    expect(within(details('r2')!).getByRole('tab', { name: 'Connections' })).toHaveAttribute('aria-selected', 'true');
-    await waitFor(() => expect(scrolled).toEqual([screen.getByTestId('runner-r2')]));
-  });
-
-  it('the SSH dialog\'s "Open host" closes it and expands that runner on Connections', async () => {
     vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: two });
     render(<RunnersPanel />);
     fireEvent.click(await screen.findByRole('button', { name: 'Add over SSH' }));
@@ -131,12 +124,6 @@ describe('RunnersPanel runner rows expand in place', () => {
     expect(screen.queryByRole('button', { name: 'fake Open host' })).not.toBeInTheDocument();
     expect(toggleOf('homebox')).toHaveAttribute('aria-expanded', 'true');
     expect(within(details('r2')!).getByRole('tab', { name: 'Connections' })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('a runner that is gone leaves the list as it is', async () => {
-    vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: [row()] });
-    render(<RunnersPanel initialHost={{ runnerId: 'gone' }} />);
-    expect(await screen.findByTestId('runner-r1')).toBeInTheDocument();
-    expect(toggleOf('runner-dev')).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(scrolled).toEqual([screen.getByTestId('runner-r2')]));
   });
 });

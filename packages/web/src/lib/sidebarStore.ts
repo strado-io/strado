@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from 'react';
 import { markLayoutJump } from './layoutMotion';
 
+// v2: the Dock build starts with the sidebar hidden, whatever an older build stored.
 const STORE_KEY = 'strado:sidebar-collapsed:v2';
 let collapsed = true;
 const listeners = new Set<() => void>();

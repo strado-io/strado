@@ -37,10 +37,7 @@ function openRunnerWindow(url: string): void {
   else window.open(url, '_blank', 'noopener');
 }
 
-export function RunnersPanel({ initialHost }: {
-  /** Open with one runner expanded on a tab (deep link from the settings opener). */
-  initialHost?: { runnerId: string; tab?: HostTab };
-} = {}) {
+export function RunnersPanel() {
   const [runners, setRunners] = useState<RunnerRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pairing, setPairing] = useState<{ code: string; expiresAt: string; installCommand: string; pairCommand: string } | null>(null);
@@ -55,10 +52,10 @@ export function RunnersPanel({ initialHost }: {
   // The expanded runner, each runner's tab, and every runner opened so far:
   // those stay mounted (hidden when collapsed) so a connect in flight keeps
   // its job through a collapse.
-  const [expanded, setExpanded] = useState<string | null>(initialHost?.runnerId ?? null);
-  const [tabs, setTabs] = useState<Record<string, HostTab>>(initialHost ? { [initialHost.runnerId]: initialHost.tab ?? 'overview' } : {});
-  const [opened, setOpened] = useState<Set<string>>(() => new Set(initialHost ? [initialHost.runnerId] : []));
-  const [scrollTo, setScrollTo] = useState<string | null>(initialHost?.runnerId ?? null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [tabs, setTabs] = useState<Record<string, HostTab>>({});
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const [scrollTo, setScrollTo] = useState<string | null>(null);
   const rowEls = useRef(new Map<string, HTMLLIElement>());
 
   const expand = (runnerId: string, tab?: HostTab) => {
@@ -76,7 +73,7 @@ export function RunnersPanel({ initialHost }: {
     toggle(runnerId);
   };
 
-  // A deep link lands on its row once the list has it.
+  // "Open host" lands on its row once the list has it.
   useEffect(() => {
     if (!scrollTo) return;
     const el = rowEls.current.get(scrollTo);

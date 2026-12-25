@@ -12,7 +12,6 @@ import { ProfileSection } from './ProfileSection';
 import { WorkspaceManagementSection } from '../../pages/WorkspacesPage';
 import { ProjectsSection, type ProjectsProps } from './ProjectsSection';
 import { RunnersPanel } from '../RunnersPanel';
-import type { HostTab } from '../hosts/HostDetails';
 import { useEntitlements } from '../../hooks/entitlements';
 import { useEscape } from '../../hooks/useDismiss';
 import type { Feature } from '../../api';
@@ -156,7 +155,6 @@ function ProUpsell({ name }: { name: string }) {
 
 export function SettingsPage({
   section = 'profile',
-  host,
   onClose,
   onJiraConnected,
   onOpenFeedback,
@@ -166,8 +164,6 @@ export function SettingsPage({
   project = null,
 }: {
   section?: SettingsSection;
-  /** With section 'runners': open that runner's host page, on this tab. */
-  host?: { runnerId: string; tab?: HostTab };
   /** Leave the bottom strip for the command box, which stays over Settings. */
   bottomInset?: boolean;
   onClose: () => void;
@@ -309,7 +305,7 @@ export function SettingsPage({
             {active === 'agents' && <AgentsPage initial={agentsTab} />}
             {active === 'editor' && <EditorSection />}
             {active === 'languageServers' && <LanguageServersSection install={lspInstall} />}
-            {active === 'runners' && (locked('runners') ? <ProUpsell name="Runners" /> : <RunnersPanel initialHost={host} />)}
+            {active === 'runners' && (locked('runners') ? <ProUpsell name="Runners" /> : <RunnersPanel />)}
             {active === 'integrations' && (
               <IntegrationsSection
                 initial={initialIntegration}
