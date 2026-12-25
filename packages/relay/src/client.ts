@@ -51,8 +51,18 @@ export interface TunnelClientOptions {
 /** Buffered client→local frames while the local WS is still CONNECTING. */
 const MAX_PENDING_FRAMES = 256;
 
-// TODO: wire outbound proxy env into fetch calls in packages/runner (identity.ts, selfUpdate.ts, index.ts).
-export function resolveProxyUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
+/** The proxy to dial `url` through. NO_PROXY is matched the way undici matches it
+ * for the runner's fetches (runner/src/proxy.ts), and loopback is always direct. */
+export function resolveProxyUrl(url: URL, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const host = url.hostname.toLowerCase();
+  const port = url.port || (url.protocol === 'wss:' ? '443' : '80');
+  const direct = ['127.0.0.1', 'localhost', '[::1]', ...(env.no_proxy ?? env.NO_PROXY ?? '').toLowerCase().split(/[,\s]+/)];
+  for (const entry of direct) {
+    if (!entry) continue;
+    const [, name = entry, onlyPort] = /^(.+):(\d+)$/.exec(entry) ?? [];
+    if (onlyPort && onlyPort !== port) continue;
+    if (/^[.*]/.test(name) ? host.endsWith(name.replace(/^\*/, '')) : host === name) return undefined;
+  }
   return env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || undefined;
 }
 
@@ -117,6 +127,7 @@ export class TunnelClient {
   stop(): void {
     this.stopped = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.stopWatchdog();
     this.teardown('client stopped');
     this.ws?.close(1000, 'Client stopped');
     this.ws = null;
@@ -130,7 +141,7 @@ export class TunnelClient {
     // The long-lived runner token rides a header, never the URL: a query
     // string lands in the relay's front-proxy access log and in any
     // TLS-terminating corporate proxy on the way.
-    const proxyUrl = resolveProxyUrl();
+    const proxyUrl = resolveProxyUrl(url);
     const ws = new WebSocket(url.toString(), {
       headers: { authorization: `Bearer ${this.opts.token}` },
       ...(proxyUrl ? { agent: new HttpsProxyAgent(proxyUrl) } : {}),

@@ -2,7 +2,7 @@ import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TunnelClient, resolveProxyUrl } from '../src/client.js';
-import { CLOSE_BAD_VERSION, CLOSE_SILENCE, CONNECT_TIMEOUT_MS } from '../src/protocol.js';
+import { CLOSE_BAD_VERSION, CLOSE_SILENCE, CONNECT_TIMEOUT_MS, WATCHDOG_INTERVAL_MS } from '../src/protocol.js';
 
 function waitFor(cond: () => boolean, ms = 3000): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -123,11 +123,42 @@ describe('TunnelClient close handling', () => {
     expect(serverSawCloseCode).toBe(CLOSE_SILENCE);
   });
 
+  it('stop() ends the silence watchdog', async () => {
+    const port = await startFakeRelay((ws) => {
+      ws.on('message', () => ws.send(JSON.stringify({ type: 'hello-ack', v: 1 })));
+    });
+    let connected = false;
+    const watchdogs: unknown[] = [];
+    const realSetInterval = globalThis.setInterval;
+    vi.spyOn(globalThis, 'setInterval').mockImplementation(((fn: () => void, ms?: number) => {
+      const t = realSetInterval(fn, ms);
+      if (ms === WATCHDOG_INTERVAL_MS) watchdogs.push(t);
+      return t;
+    }) as typeof setInterval);
+    const cleared = vi.spyOn(globalThis, 'clearInterval');
+    const client = new TunnelClient({
+      relayUrl: `ws://127.0.0.1:${port}`,
+      runnerId: 'r1',
+      token: 'tok',
+      accessKey: 'key',
+      localPort: 7777,
+      log: () => {},
+      onStatusChange: (s) => { connected = s === 'connected'; },
+    });
+    cleanups.push(() => client.stop());
+    client.start();
+    await waitFor(() => connected);
+    client.stop();
+    expect(watchdogs).toHaveLength(1);
+    expect(cleared).toHaveBeenCalledWith(watchdogs[0]);
+  });
+
   it('routes the tunnel WebSocket through HttpsProxyAgent when HTTPS_PROXY/HTTP_PROXY (or lowercase) is set', async () => {
-    expect(resolveProxyUrl({ HTTPS_PROXY: 'http://p1:8080' })).toBe('http://p1:8080');
-    expect(resolveProxyUrl({ https_proxy: 'http://p2:8080' })).toBe('http://p2:8080');
-    expect(resolveProxyUrl({ HTTP_PROXY: 'http://p3:8080' })).toBe('http://p3:8080');
-    expect(resolveProxyUrl({ http_proxy: 'http://p4:8080' })).toBe('http://p4:8080');
+    const url = new URL('wss://relay.example');
+    expect(resolveProxyUrl(url, { HTTPS_PROXY: 'http://p1:8080' })).toBe('http://p1:8080');
+    expect(resolveProxyUrl(url, { https_proxy: 'http://p2:8080' })).toBe('http://p2:8080');
+    expect(resolveProxyUrl(url, { HTTP_PROXY: 'http://p3:8080' })).toBe('http://p3:8080');
+    expect(resolveProxyUrl(url, { http_proxy: 'http://p4:8080' })).toBe('http://p4:8080');
 
     let proxyConnectTarget = '';
     const proxyServer = http.createServer();
@@ -159,6 +190,28 @@ describe('TunnelClient close handling', () => {
 
     await waitFor(() => proxyConnectTarget !== '');
     expect(proxyConnectTarget).toBe('relay.example:8443');
+  });
+});
+
+describe('resolveProxyUrl and NO_PROXY', () => {
+  const via = (url: string, noProxy?: string) =>
+    resolveProxyUrl(new URL(url), { HTTPS_PROXY: 'http://p:8080', NO_PROXY: noProxy }) !== undefined;
+
+  it('dials a relay listed in NO_PROXY directly, like the fetches do', () => {
+    expect(via('wss://relay.corp', 'other.corp, relay.corp')).toBe(false);
+    expect(via('wss://relay.corp', 'RELAY.corp:443')).toBe(false);
+    expect(via('wss://relay.corp', '.corp')).toBe(false);
+    expect(via('wss://relay.corp', '*.corp')).toBe(false);
+    expect(via('wss://relay.corp', '*')).toBe(false);
+    expect(via('wss://relay.corp', 'relay.corp:8443')).toBe(true);
+    expect(via('wss://relay.corp', 'corp')).toBe(true);
+    expect(via('wss://relay.corp')).toBe(true);
+  });
+
+  it('never proxies loopback', () => {
+    expect(via('ws://127.0.0.1:8791')).toBe(false);
+    expect(via('ws://localhost:8791')).toBe(false);
+    expect(via('ws://[::1]:8791')).toBe(false);
   });
 });
 
