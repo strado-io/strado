@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { parseUnifiedDiff, type ParsedDiff } from '../lib/diff';
+import { shortRelativeTime } from '../lib/relativeTime';
 import { buildGraph, type GraphSegment } from './commitGraph';
 import { GIT_REFRESH_EVENT } from './GitPill';
 
@@ -12,12 +13,13 @@ const ROW = 30;
 const LANE_W = 13;
 const LANE_COLORS = ['#38bdf8', '#a78bfa', '#34d399', '#fbbf24', '#f87171', '#f472b6', '#22d3ee', '#a3e635'];
 
-// Bare colored monograms, same grammar as DiffView's file list.
-const STATUS_CHIP: Record<string, string> = {
+// Bare colored monograms (VS Code style) — the letter is the signal, no box.
+export const STATUS_CHIP: Record<string, string> = {
   A: 'text-emerald-400',
   M: 'text-amber-400',
   D: 'text-red-400',
   R: 'text-blue-400',
+  U: 'text-blue-400',
 };
 
 function laneX(lane: number): number {
@@ -38,15 +40,10 @@ function segPath(s: GraphSegment, dotLane: number): string {
   return `M ${x1} ${y1} C ${x1} ${ym}, ${x2} ${ym}, ${x2} ${y2}`;
 }
 
+/** History goes back years: past a month "3mo" / "2y", where a day and month alone would be ambiguous. */
 function relTime(iso: string): string {
-  const ms = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(ms / 60_000);
-  if (mins < 1) return 'now';
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d`;
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+  if (days < 30) return shortRelativeTime(iso);
   const months = Math.floor(days / 30);
   if (months < 12) return `${months}mo`;
   return `${Math.floor(months / 12)}y`;

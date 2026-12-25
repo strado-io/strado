@@ -5,10 +5,9 @@ import { api } from '../api';
 import type { MergeRequest } from '../types';
 
 vi.mock('../api', () => ({
-  api: { worktrees: { mergeRequests: vi.fn(), mergeRequestsBatch: vi.fn() } },
+  api: { worktrees: { mergeRequestsBatch: vi.fn() } },
 }));
 
-const mocked = vi.mocked(api.worktrees.mergeRequests);
 const batched = vi.mocked(api.worktrees.mergeRequestsBatch);
 
 function mr(over: Partial<MergeRequest>): MergeRequest {
@@ -21,7 +20,6 @@ function mr(over: Partial<MergeRequest>): MergeRequest {
 
 beforeEach(() => {
   __resetMrCache();
-  mocked.mockReset();
   batched.mockReset();
 });
 

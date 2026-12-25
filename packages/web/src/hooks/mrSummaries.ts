@@ -70,16 +70,8 @@ function fetchSummaries(wsId: string, paths: string[]): Promise<Map<string, Merg
   }
 
   if (wanted.length) {
-    // call the api synchronously (tests dedupe on the mock being invoked
-    // before the microtask queue drains) but route a synchronous throw
-    // (e.g. an incomplete api mock) into the same rejection path as an
-    // async one, so both keep the last cached value below.
-    let call: Promise<Awaited<ReturnType<typeof api.worktrees.mergeRequestsBatch>>>;
-    try {
-      call = api.worktrees.mergeRequestsBatch(wsId, wanted);
-    } catch (err) {
-      call = Promise.reject(err);
-    }
+    // async: a call that throws keeps the last cached value too.
+    const call = (async () => api.worktrees.mergeRequestsBatch(wsId, wanted))();
     for (const path of wanted) {
       const per: Promise<MergeRequest | null> = call
         .then((r) => summaryOf(r?.results?.[path]))

@@ -6,7 +6,7 @@ import { useOutsideClick } from '../hooks/useDismiss';
 import { api, ApiClientError } from '../api';
 import { parseUnifiedDiff, hunkPatch, type ParsedDiff, type DiffHunk, type DiffLine } from '../lib/diff';
 import { SearchSelect } from '../components/SearchSelect';
-import { GitTreePanel } from '../components/GitTreePanel';
+import { GitTreePanel, STATUS_CHIP } from '../components/GitTreePanel';
 import { announceGitChange, GIT_REFRESH_EVENT } from '../components/GitPill';
 import { MrReviewModal } from '../components/MrReviewModal';
 import { MrReview } from '../components/MrReview';
@@ -44,15 +44,6 @@ const PIPE_GLYPH: Record<NonNullable<MergeRequest['pipeline']>, string> = {
 };
 type ChangeFile = Awaited<ReturnType<typeof api.worktrees.git.changes>>['files'][number];
 type BranchFile = Awaited<ReturnType<typeof api.worktrees.git.branchChanges>>['files'][number];
-
-// Bare colored monograms (VS Code style) — the letter is the signal, no box.
-const STATUS_CHIP: Record<string, string> = {
-  A: 'text-emerald-400',
-  M: 'text-amber-400',
-  D: 'text-red-400',
-  R: 'text-blue-400',
-  U: 'text-blue-400',
-};
 
 function errMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);

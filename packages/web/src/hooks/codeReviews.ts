@@ -56,25 +56,12 @@ export function useCodeReviews(wsId: string, reviewState: MergeRequest['state'] 
         ? { ...current, refreshing: true, error: null }
         : { ...EMPTY });
 
-    let request: ReturnType<typeof api.reviews.list>;
-    try {
-      // Optional at runtime so older/incomplete test API mocks degrade to an
-      // empty inbox instead of crashing unrelated dashboard tests.
-      request = api.reviews?.list(wsId, reviewState, requestedPage, search, repoId) ?? Promise.resolve({
-        reviews: [], repositories: [], counts: { open: 0, merged: 0, closed: 0 }, page: 1, pageSize: 20, hasMore: false, pageLimit: null,
-      });
-    } catch (error) {
-      request = Promise.reject(error);
-    }
-    request.then(({ reviews, repositories, counts, page, pageSize, hasMore, pageLimit }) => {
+    // async: a call that throws is a failed load too.
+    (async () => api.reviews.list(wsId, reviewState, requestedPage, search, repoId))().then(({ reviews, repositories, counts, page, pageSize, hasMore, pageLimit }) => {
       if (alive && requestId === requestSeq.current) setState({
         reviews,
         repositories,
-        counts: counts ?? {
-          open: reviews.filter((review) => review.state === 'open').length,
-          merged: reviews.filter((review) => review.state === 'merged').length,
-          closed: reviews.filter((review) => review.state === 'closed').length,
-        },
+        counts,
         loading: false,
         refreshing: false,
         page: page ?? 1,
