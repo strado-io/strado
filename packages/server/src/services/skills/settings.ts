@@ -3,6 +3,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
+import { mainCheckout } from '../extras/read.js';
 
 export type Json = Record<string, unknown>;
 export const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -35,8 +36,9 @@ export type ClaudeSettings = {
 };
 
 export async function claudeSettings(home: string, worktree?: string): Promise<ClaudeSettings> {
+  // A linked worktree also gets its main checkout's settings.local.json.
   const files = [path.join(home, '.claude/settings.json'),
-    ...(worktree ? [path.join(worktree, '.claude/settings.json'), path.join(worktree, '.claude/settings.local.json')] : [])];
+    ...(worktree ? [path.join(worktree, '.claude/settings.json'), path.join(await mainCheckout(worktree), '.claude/settings.local.json'), path.join(worktree, '.claude/settings.local.json')] : [])];
   const [state, ...settings] = await Promise.all([path.join(home, '.claude.json'), ...files].map(readJson));
   const merged = (key: string): Json => Object.assign({}, ...settings.map((s) => (isObj(s[key]) ? s[key] : {})));
   const account = isObj(state!.oauthAccount) ? state!.oauthAccount : {};
