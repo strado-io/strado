@@ -5,9 +5,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import path from 'node:path';
-import { backupBeforeWrite, keepCorrupt } from './backups.js';
+import { keepCorrupt } from './backups.js';
 import { AppError } from './errors.js';
+import { createJsonStore } from './jsonStore.js';
 
 export type FocusTicket = { provider: string; key: string };
 export type Focus = { id: string; name: string; members: string[]; createdAt: string; lastActiveAt: string; ticket?: FocusTicket };
@@ -55,8 +55,6 @@ function readRow(g: unknown): Focus | null {
 }
 
 export function createFocusStore(filePath: string): FocusStore {
-  let queue: Promise<void> = Promise.resolve();
-
   async function read(): Promise<FocusesFile> {
     if (!fs.existsSync(filePath)) return { focuses: [] };
     const raw = await fsp.readFile(filePath, 'utf8');
@@ -71,28 +69,8 @@ export function createFocusStore(filePath: string): FocusStore {
     }
   }
 
-  async function write(file: FocusesFile): Promise<void> {
-    await backupBeforeWrite(filePath);
-    await fsp.mkdir(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify(file, null, 2));
-    await fsp.rename(tmp, filePath);
-  }
-
-  function enqueue<T>(fn: () => Promise<T>): Promise<T> {
-    const next = queue.then(fn);
-    queue = next.then(() => undefined, () => undefined);
-    return next;
-  }
-
-  function mutate<T>(fn: (file: FocusesFile) => T): Promise<T> {
-    return enqueue(async () => {
-      const file = await read();
-      const result = fn(file);
-      await write(file);
-      return result;
-    });
-  }
+  const { view, run } = createJsonStore(filePath, read);
+  const mutate = <T>(fn: (file: FocusesFile) => T): Promise<T> => run(async (file) => ({ result: fn(file), state: file }));
 
   function find(file: FocusesFile, id: string): Focus {
     const f = file.focuses.find((x) => x.id === id);
@@ -101,7 +79,7 @@ export function createFocusStore(filePath: string): FocusStore {
   }
 
   return {
-    list: () => enqueue(async () => (await read()).focuses),
+    list: () => view((file) => file.focuses),
     // async so a bad name rejects rather than throwing synchronously
     create: async (input) => {
       const name = cleanName(input.name);

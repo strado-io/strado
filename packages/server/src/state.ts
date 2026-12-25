@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import path from 'node:path';
-import { backupBeforeWrite, keepCorrupt } from './backups.js';
+import { keepCorrupt } from './backups.js';
+import { createJsonStore } from './jsonStore.js';
 
 export type WorktreeMeta = {
   repoId: string;
@@ -12,7 +12,6 @@ export type WorktreeMeta = {
   port: number | null;
   env: Record<string, string>;
   lastStartedAt: string | null;
-  activeEnvProfile?: string | null;
   workflowStatus?: 'todo' | 'in_progress' | 'ready_for_qa' | 'retest_failed' | 'verified' | 'done' | null;
   note?: string | null;
   order?: number | null;
@@ -43,8 +42,6 @@ export type StateStore = {
 };
 
 export function createStateStore(filePath: string): StateStore {
-  let queue: Promise<void> = Promise.resolve();
-
   async function read(): Promise<StateFile> {
     if (!fs.existsSync(filePath)) return { worktrees: {} };
     const raw = await fsp.readFile(filePath, 'utf8');
@@ -59,38 +56,7 @@ export function createStateStore(filePath: string): StateStore {
     }
   }
 
-  async function write(state: StateFile): Promise<void> {
-    await backupBeforeWrite(filePath);
-    await fsp.mkdir(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify(state, null, 2));
-    await fsp.rename(tmp, filePath);
-  }
-
-  function run<T>(fn: (state: StateFile) => Promise<{ state: StateFile; result: T }>): Promise<T> {
-    const next = queue.then(async () => {
-      const state = await read();
-      const { state: nextState, result } = await fn(state);
-      await write(nextState);
-      return result;
-    });
-    queue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
-  }
-
-  // Reads must never write the file back: every rewrite is a chance to
-  // persist a bad read (the dashboard polls list() continuously).
-  function view<T>(fn: (state: StateFile) => T): Promise<T> {
-    const next = queue.then(async () => fn(await read()));
-    queue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
-  }
+  const { view, run } = createJsonStore(filePath, read);
 
   return {
     list: () =>
