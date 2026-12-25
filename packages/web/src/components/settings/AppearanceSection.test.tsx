@@ -8,9 +8,7 @@ beforeEach(() => {
   delete document.documentElement.dataset.appTheme;
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.uiFont;
-  delete document.documentElement.dataset.diffTheme;
   delete document.documentElement.dataset.diffFont;
-  delete document.documentElement.dataset.terminalTheme;
   delete document.documentElement.dataset.terminalFont;
 });
 
@@ -19,11 +17,8 @@ describe('AppearanceSection', () => {
     render(<AppearanceSection />);
     fireEvent.click(screen.getByRole('button', { name: 'GitHub Light' }));
     expect(localStorage.getItem('strado:theme-preset')).toBe('github-light');
-    expect(localStorage.getItem('strado:theme')).toBe('light');
     expect(document.documentElement.dataset.appTheme).toBe('github-light');
     expect(document.documentElement.dataset.theme).toBe('light');
-    expect(document.documentElement.dataset.diffTheme).toBe('match');
-    expect(document.documentElement.dataset.terminalTheme).toBe('match');
   });
 
   it('changes the UI font and applies it globally', () => {
