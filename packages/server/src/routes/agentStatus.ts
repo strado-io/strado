@@ -1,8 +1,6 @@
-import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { assertPathUnder } from '../paths.js';
-import { AppError } from '../errors.js';
+import { assertOwnedByAnyWorkspace } from './ownership.js';
 import type { ClaudeStatusStore } from '../services/claudeStatusStore.js';
 import { sessionKeyFor } from '../services/terminalManager.js';
 
@@ -23,24 +21,7 @@ export async function registerAgentStatusRoute(app: FastifyInstance, mode: 'code
     const { cwd, status, sessionId, providerSessionId, transcriptPath, prompt } = Body.parse(req.body);
     const turnDone = status === 'waiting' && !prompt;
 
-    // Same lexical-ownership check as /api/claude/status: cwd must be a repo
-    // root or live under a repo's worktrees dir in some workspace.
-    const workspaces = await app.deps.workspaces.list();
-    let owned = false;
-    for (const ws of workspaces) {
-      const stores = await app.deps.registry.get(ws.id);
-      const repos = await stores.repos.list();
-      const repo = findOwningRepo(repos, cwd, app.deps.homeStateDir, { includeRepoRoot: true });
-      if (!repo) continue;
-      try {
-        assertPathUnder(cwd, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
-        owned = true;
-        break;
-      } catch {
-        // keep searching other workspaces
-      }
-    }
-    if (!owned) throw new AppError('NOT_FOUND', `no repo owns ${cwd}`);
+    await assertOwnedByAnyWorkspace(app, cwd);
 
     if (providerSessionId) {
       await app.deps.agentSessions.set({

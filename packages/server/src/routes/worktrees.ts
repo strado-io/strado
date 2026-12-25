@@ -1,64 +1,31 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { buildWorktreeSlug } from '../slug.js';
 import { assertPathUnder } from '../paths.js';
 import { findFreePort } from '../ports.js';
 import { AppError } from '../errors.js';
+import type { RepoConfig } from '../repoConfig.js';
+import type { StateStore } from '../state.js';
 import { linkNodeModules, unlinkNodeModules } from '../services/nodeModulesLink.js';
-import { detectNodeModules, NodeModulesStatus } from '../services/nodeModulesStatus.js';
+import { detectNodeModules } from '../services/nodeModulesStatus.js';
 import { findExternalProcesses, hasChildProcess } from '../services/externalProcess.js';
-import { isLive, type ProcStatus } from '../services/processManager.js';
+import { isLive } from '../services/processManager.js';
 import { resolveProfile } from '../profile.js';
 import { addGitExclude } from '../services/gitExclude.js';
 import { stepReporter } from '../services/jobSteps.js';
 import { addSandboxWorktree, bareRepoPath, ensureBareRepo, sandboxReposDir } from '../services/sandbox/bareRepo.js';
 import { provisionSandbox } from '../services/sandbox/provision.js';
 import { sandboxSlugFor } from '../services/sandbox/sandboxes.js';
-import { canonicalWorktreesDir, findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
+import { canonicalWorktreesDir, findOwningRepo, owningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
+import { ownedTarget } from './ownership.js';
 import { claudeKey, sessionKeyFor, sessionsPayload, tabModeOf } from '../services/terminalManager.js';
 import { githubProjectFromCloneUrl, runnerGitCredential } from '../services/runnerGitCredential.js';
 import { credentialFromSandboxEnv } from '../services/modelCredential.js';
 import { parseRemoteUrl } from '../services/gitProviders.js';
 import { explainCloneFailure } from '../services/cloneAuthHint.js';
 import { currentBranch } from '../services/gitWorktree.js';
-
-export type WorktreeRow = {
-  path: string;
-  repoId: string | null;
-  branch: string | null;
-  head: string;
-  prunable: boolean;
-  tracked: boolean;
-  meta: unknown;
-  process: unknown;
-  nodeModules: NodeModulesStatus;
-  claudeStatus: 'idle' | 'working' | 'waiting' | undefined;
-  claudeStatusById: Record<string, 'idle' | 'working' | 'waiting'>;
-  codexStatus: 'idle' | 'working' | 'waiting' | undefined;
-  codexStatusById: Record<string, 'idle' | 'working' | 'waiting'>;
-  opencodeStatus: 'idle' | 'working' | 'waiting' | undefined;
-  opencodeStatusById: Record<string, 'idle' | 'working' | 'waiting'>;
-  piStatus: 'idle' | 'working' | 'waiting' | undefined;
-  piStatusById: Record<string, 'idle' | 'working' | 'waiting'>;
-  antigravityStatus: 'idle' | 'working' | 'waiting' | undefined;
-  antigravityStatusById: Record<string, 'idle' | 'working' | 'waiting'>;
-  hasClaudeSession: boolean;
-  hasCodexSession: boolean;
-  hasOpencodeSession: boolean;
-  hasPiSession: boolean;
-  hasAntigravitySession: boolean;
-  hasShellSession: boolean;
-  shellSessions: string[];
-  claudeSessions: string[];
-  codexSessions: string[];
-  opencodeSessions: string[];
-  piSessions: string[];
-  antigravitySessions: string[];
-  diffStats: { additions: number; deletions: number; files: number } | null;
-  activitySeconds: number;
-};
 
 const CreateBody = z.object({
   repoId: z.string(),
@@ -84,6 +51,13 @@ const CreateBody = z.object({
  *  Sandboxes tab's Rebuild body. */
 export const SandboxEnvSchema = CreateBody.shape.sandboxEnv;
 
+/** The repo's fixed port, or the next one no other worktree has. */
+async function defaultPortFor(state: StateStore, repo: RepoConfig): Promise<number> {
+  if (repo.fixedPort) return repo.defaultPort;
+  const ports = (await state.list()).map((e) => e.meta.port);
+  return findFreePort(repo.defaultPort, new Set(ports.filter((p): p is number => typeof p === 'number')));
+}
+
 export async function registerWorktreesRoutes(app: FastifyInstance) {
   /**
    * The repo's bare clone, if it has one — the second place its worktrees can
@@ -96,10 +70,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
    */
   async function bareRepoFor(repoId: string): Promise<string | null> {
     const p = bareRepoPath(sandboxReposDir(app.deps.homeStateDir), repoId);
-    return fsp.realpath(p).then(
-      (resolved) => resolved,
-      () => null,
-    );
+    return fsp.realpath(p).catch(() => null);
   }
 
   // Worktree state is useful metadata, but Git remains the authority for which
@@ -112,7 +83,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     repoPath: string,
     repoId: string,
     target: string,
-  ): Promise<{ repoPath: string; bare: boolean } | null> {
+  ): Promise<{ repoPath: string; bare: boolean; branch: string | null } | null> {
     const bare = await bareRepoFor(repoId);
     const sameAsBare = bare !== null && path.resolve(repoPath) === path.resolve(bare);
     const candidates = sameAsBare
@@ -126,8 +97,11 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
       candidate,
       worktrees: await app.deps.git.list(candidate.repoPath).catch(() => []),
     })));
-    return lists.find(({ worktrees }) =>
-      worktrees.some((worktree) => path.resolve(worktree.path) === normalizedTarget))?.candidate ?? null;
+    for (const { candidate, worktrees } of lists) {
+      const found = worktrees.find((worktree) => path.resolve(worktree.path) === normalizedTarget);
+      if (found) return { ...candidate, branch: found.branch };
+    }
+    return null;
   }
 
   app.get('/worktrees', async (req) => {
@@ -197,7 +171,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     // Per-worktree node_modules + diff stats are independent read-only probes;
     // fan them all out at once instead of awaiting each in a chain. Promise.all
     // preserves order, so rows keep their original repo/worktree ordering.
-    const rows: WorktreeRow[] = await Promise.all(
+    const rows = await Promise.all(
       flat.map(async ({ repo, w }) => {
         const [nodeModules, diffStats] = await Promise.all([
           detectNodeModules(w.path, repo.projectSubdir),
@@ -263,7 +237,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     const probeTargets = flat.map(({ repo, w }, i) => ({
       worktreePath: w.path,
       projectSubdir: repo.projectSubdir,
-      port: (rows[i]?.meta as { port?: number | null } | null)?.port ?? repo.defaultPort ?? null,
+      port: rows[i]?.meta?.port ?? repo.defaultPort ?? null,
     }));
     const external = await findExternalProcesses(probeTargets, app.deps.proc.ownedPids(), {
       ignorePorts: new Set([profile.port, profile.cdpPort]),
@@ -271,11 +245,10 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     for (const row of rows) {
       const hit = external.get(row.path);
       if (!hit) continue;
-      const proc = row.process as { status?: ProcStatus };
       // A managed process that is up, coming up or on its way down owns the
       // row — re-detecting a stopping server as "external" would make Stop
       // look like it did nothing.
-      if (proc?.status && isLive(proc.status)) continue;
+      if (isLive(row.process.status)) continue;
       row.process = {
         status: 'running',
         pid: hit.pid,
@@ -296,13 +269,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     const repo = await repos.get(body.repoId);
     if (!repo) throw new AppError('NOT_FOUND', `repo ${body.repoId} not found`);
 
-    const reservedPorts = new Set(
-      (await state.list())
-        .map((e) => e.meta.port)
-        .filter((p): p is number => typeof p === 'number'),
-    );
-    const port = body.port
-      ?? (repo.fixedPort ? repo.defaultPort : await findFreePort(repo.defaultPort, reservedPorts));
+    const port = body.port ?? await defaultPortFor(state, repo);
 
     // Sandboxing is all-or-nothing per install: non-null only on a runner with
     // a container runtime. Captured once so every branch below reads the same
@@ -519,7 +486,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
    */
   app.post<{ Params: { encodedPath: string } }>('/worktrees/:encodedPath/sandbox', async (req, reply) => {
     const { repos, state } = req.workspace!.stores;
-    const target = decodeURIComponent(req.params.encodedPath);
+    const target = req.params.encodedPath;
     const sandbox = app.deps.sandbox;
     const sandboxRuntime = app.deps.sandboxRuntime;
     if (!sandbox || !sandboxRuntime) {
@@ -562,7 +529,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     '/worktrees/:encodedPath',
     async (req, reply) => {
       const { repos, state, focuses } = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const allRepos = await repos.list();
       const repo = findOwningRepo(allRepos, target, app.deps.homeStateDir);
       if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
@@ -664,11 +631,10 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
           await fsp.rm(app.deps.sandbox.envFilePath(sandboxSlug), { force: true });
         }
 
-        if (req.query.deleteBranch === '1' && gitOwner) {
-          const meta = await state.get(target);
-          const branch =
-            meta?.title ? buildWorktreeSlug(meta.ticketId ?? '', meta.title) : null;
-          if (branch) await app.deps.git.deleteBranch(gitRepoPath, branch).catch(() => undefined);
+        // The branch git had checked out here, not one named after the title: that can be edited.
+        if (req.query.deleteBranch === '1' && gitOwner?.branch) {
+          await app.deps.git.deleteBranch(gitRepoPath, gitOwner.branch).catch((err: Error) =>
+            app.deps.debugLog.log('server', `branch ${gitOwner.branch} not deleted: ${err.message}`));
         }
 
         await state.remove(target);
@@ -700,20 +666,20 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     },
   );
 
+  /** The tab a sessions route names, checked to be in a folder one of the repos owns. */
+  async function sessionOf(req: FastifyRequest<{ Params: { encodedPath: string; mode: string }; Querystring: { id?: string } }>) {
+    const mode = tabModeOf(req.params.mode);
+    if (!mode) throw new AppError('VALIDATION', `unknown session type ${req.params.mode}`);
+    const id = /^\d+$/.test(req.query.id ?? '') ? req.query.id! : '1';
+    return { target: await ownedTarget(app, req), mode, id };
+  }
+
   // Is a command currently running in this session's pty? Used to warn before
   // closing a busy shell tab.
   app.get<{ Params: { encodedPath: string; mode: string }; Querystring: { id?: string } }>(
     '/worktrees/:encodedPath/sessions/:mode/busy',
     async (req) => {
-      const { repos } = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
-      const mode = tabModeOf(req.params.mode);
-      if (!mode) throw new AppError('VALIDATION', `unknown session type ${req.params.mode}`);
-      const id = /^\d+$/.test(req.query.id ?? '') ? req.query.id! : '1';
-      const allRepos = await repos.list();
-      const repo = findOwningRepo(allRepos, target, app.deps.homeStateDir, { includeRepoRoot: true });
-      if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
-      assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
+      const { target, mode, id } = await sessionOf(req);
       const key = sessionKeyFor(mode, target, id);
       const info = app.deps.terminal.status(key);
       const busy =
@@ -725,15 +691,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
   app.delete<{ Params: { encodedPath: string; mode: string }; Querystring: { id?: string } }>(
     '/worktrees/:encodedPath/sessions/:mode',
     async (req, reply) => {
-      const { repos } = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
-      const mode = tabModeOf(req.params.mode);
-      if (!mode) throw new AppError('VALIDATION', `unknown session type ${req.params.mode}`);
-      const id = /^\d+$/.test(req.query.id ?? '') ? req.query.id! : '1';
-      const allRepos = await repos.list();
-      const repo = findOwningRepo(allRepos, target, app.deps.homeStateDir, { includeRepoRoot: true });
-      if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
-      assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
+      const { target, mode, id } = await sessionOf(req);
 
       app.deps.terminal.kill(sessionKeyFor(mode, target, id));
       // Closing a parked tab is the only way it ends: there is no process.
@@ -773,23 +731,19 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
 
   app.patch<{ Params: { encodedPath: string } }>('/worktrees/:encodedPath', async (req) => {
     const { repos, state } = req.workspace!.stores;
-    const target = decodeURIComponent(req.params.encodedPath);
+    const target = req.params.encodedPath;
     const body = PatchBody.parse(req.body);
     const assignsMembership =
       body.workflowStatus !== undefined ||
       body.note !== undefined ||
       body.order !== undefined;
     if (assignsMembership && (await state.get(target)) === null) {
-      const repoList = await repos.list();
-      const owningRepo = repoList.find(
-        (r) => r.path === target || worktreeRootsFor(app.deps.homeStateDir, r).some((root) => target.startsWith(root + path.sep)),
-      );
-      if (!owningRepo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
+      const repo = owningRepo(await repos.list(), target, app.deps.homeStateDir);
       const basename = path.basename(target);
       const ticketMatch = basename.match(/^([A-Za-z]+-\d+)/);
       const ticketId = ticketMatch?.[1] ?? basename;
       await state.upsert(target, {
-        repoId: owningRepo.id,
+        repoId: repo.id,
         ticketId,
         title: basename,
         linkedFrom: null,
@@ -816,15 +770,11 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     '/worktrees/:encodedPath/adopt',
     async (req) => {
       const { repos, state } = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const body = AdoptBody.parse(req.body);
       const repo = await repos.get(body.repoId);
       if (!repo) throw new AppError('NOT_FOUND', `repo ${body.repoId} not found`);
-      const reserved = new Set(
-        (await state.list()).map((e) => e.meta.port).filter((p): p is number => typeof p === 'number'),
-      );
-      const port = body.port
-        ?? (repo.fixedPort ? repo.defaultPort : await findFreePort(repo.defaultPort, reserved));
+      const port = body.port ?? await defaultPortFor(state, repo);
       await state.upsert(target, {
         repoId: body.repoId,
         ticketId: body.ticketId,
@@ -846,15 +796,8 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
   });
 
   app.post<{ Params: { encodedPath: string } }>('/worktrees/:encodedPath/upload', { bodyLimit: 15 * 1024 * 1024 }, async (req, reply) => {
-    const { repos } = req.workspace!.stores;
-    const target = decodeURIComponent(req.params.encodedPath);
     const body = UploadBody.parse(req.body);
-    const repoList = await repos.list();
-    const owningRepo = repoList.find(
-      (r) => r.path === target || worktreeRootsFor(app.deps.homeStateDir, r).some((root) => target.startsWith(root + path.sep)),
-    );
-    if (!owningRepo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
-    assertPathUnder(target, [owningRepo.path, ...worktreeRootsFor(app.deps.homeStateDir, owningRepo)]);
+    const target = await ownedTarget(app, req);
     const bytes = Buffer.from(body.dataBase64, 'base64');
     if (bytes.length > 10 * 1024 * 1024) throw new AppError('VALIDATION', 'file exceeds 10MB');
     const safeName = path.basename(body.name).replace(/[^A-Za-z0-9._-]/g, '_');

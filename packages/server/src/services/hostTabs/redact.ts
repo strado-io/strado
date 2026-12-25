@@ -18,8 +18,8 @@ const SHAPED: RegExp[] = [
 /** A line that is nothing but base64, as in a key whose BEGIN line was not read. */
 const BASE64_LINE = /^[ \t]*[A-Za-z0-9+/]{60,}={0,2}[ \t]*$/gm;
 
-/** A whole PEM private key inside one message. */
-const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
+/** A whole PEM private key inside one message; one cut short runs to the end. */
+export const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
 
 /** An Authorization scheme followed by its credential. */
 const SCHEME = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{16,}/gi;

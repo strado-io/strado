@@ -1,44 +1,23 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp, buildDeps } from '../../src/app';
-import { exec } from '../../src/shell';
+import { appWithRepo, closeApp, tempRepo, type App } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
+let app: App;
 
 const base = () => `/api/w/default/worktrees/${encodeURIComponent(repo)}/files`;
 const get = (url: string) => app.inject({ method: 'GET', url });
 
 beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-search-')));
-  repo = path.join(tmp, 'repo');
-  await fs.mkdir(path.join(repo, 'src'), { recursive: true });
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'src', 'a.ts'), 'one\n');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'init'], { cwd: repo });
+  ({ tmp, repo } = await tempRepo({ 'src/a.ts': 'one\n' }));
   await fs.writeFile(path.join(repo, 'src', 'a.ts'), 'one\ntwo\n');
   await fs.writeFile(path.join(tmp, 'secret.txt'), 'secret');
-
-  const deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-  app = await buildApp(deps);
-  const res = await app.inject({
-    method: 'POST',
-    url: '/api/w/default/repos',
-    payload: { id: 'r', name: 'r', path: repo, projectSubdir: null, startCommand: 'npm start', defaultPort: 8080, editor: 'code' },
-  });
-  expect(res.statusCode).toBe(200);
+  ({ app } = await appWithRepo({ tmp, repo }));
 });
 
-afterEach(async () => {
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
-});
+afterEach(() => closeApp(app, tmp));
 
 describe('Files search route', () => {
   it('literal, word, case, regex, glob; answers SearchAnswer', async () => {

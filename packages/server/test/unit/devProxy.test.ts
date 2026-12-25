@@ -7,17 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { afterEach, describe, expect, it } from 'vitest';
+import { freePort } from '../helpers/run';
 import { createDevProxy, worktreeHostname, type DevProxy } from '../../src/services/devProxy.js';
-
-async function freePort(): Promise<number> {
-  const srv = net.createServer();
-  srv.listen(0, '127.0.0.1');
-  await once(srv, 'listening');
-  const port = (srv.address() as net.AddressInfo).port;
-  srv.close();
-  await once(srv, 'close');
-  return port;
-}
 
 // A dev server that echoes who it is and the Host it was asked for, and
 // answers a WebSocket-style upgrade by echoing raw bytes back.

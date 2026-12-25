@@ -1,36 +1,21 @@
-import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp, buildDeps } from '../../src/app';
-import { exec } from '../../src/shell';
 import { HUMAN } from '../../src/services/intercomStore';
 import { claudeKey, shellKey } from '../../src/services/terminalManager';
+import { appWithRepo, closeApp, listen, tempRepo, type App, type Deps } from '../helpers/app';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SHIM = path.resolve(__dirname, '../../hooks/bin/strado');
 
 let tmp: string;
 let repo: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
-let deps: Awaited<ReturnType<typeof buildDeps>>;
+let app: App;
+let deps: Deps;
 let port: number;
 let tokClaude: string;
 let tokShell: string;
-
-async function makeRepo(): Promise<void> {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'strado-cli-')));
-  repo = path.join(tmp, 'repo');
-  await fs.mkdir(repo);
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'a'), '1');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-}
 
 type Run = { stdout: string; stderr: string; code: number | null };
 function cli(args: string[], env: Record<string, string | undefined>): Promise<Run> {
@@ -55,20 +40,13 @@ function cli(args: string[], env: Record<string, string | undefined>): Promise<R
 const auth = (t: string) => ({ authorization: `Bearer ${t}` });
 
 beforeEach(async () => {
-  await makeRepo();
-  deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-  app = await buildApp(deps);
-  await app.inject({
-    method: 'POST', url: '/api/w/default/repos',
-    payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' },
-  });
+  ({ tmp, repo } = await tempRepo());
+  ({ deps, app } = await appWithRepo({ tmp, repo }));
   tokClaude = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
   tokShell = (await deps.agents.register({ key: shellKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
-  await app.listen({ port: 0, host: '127.0.0.1' });
-  const addr = app.server.address();
-  port = typeof addr === 'object' && addr ? addr.port : 0;
+  port = await listen(app);
 });
-afterEach(async () => { deps.terminal.killUnder(repo); await app.close(); await fs.rm(tmp, { recursive: true, force: true }); });
+afterEach(async () => { deps.terminal.killUnder(repo); await closeApp(app, tmp); });
 
 describe('strado CLI', () => {
   it('peers lists every agent in the tab\'s workspace and marks the caller', async () => {

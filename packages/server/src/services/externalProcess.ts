@@ -81,13 +81,6 @@ function psOutput(args: string[]): Promise<string> {
   });
 }
 
-// Process group of a pid (listeners are usually grandchildren of a managed
-// shell; the shell is its group leader thanks to detached spawn).
-export async function pgidOf(pid: number): Promise<number | null> {
-  const pgid = Number(await psOutput(['-o', 'pgid=', '-p', String(pid)]));
-  return Number.isInteger(pgid) && pgid > 0 ? pgid : null;
-}
-
 // SIGTERM every listener on a port, escalate to SIGKILL, and wait until the
 // socket is actually released so a follow-up bind cannot race EADDRINUSE.
 export async function evictPortListeners(port: number): Promise<void> {
@@ -133,15 +126,6 @@ function parseListeners(output: string): ExternalProcInfo[] {
     }
   }
   return listeners;
-}
-
-// Ports a process GROUP is listening on. A managed dev server is spawned
-// detached, so the shell is the group leader and whatever it launches (node,
-// vite, a Rails server) inherits the pgid — this is how the manager learns
-// that a start has actually come up, and on which port.
-export async function listeningPortsOfGroup(pgid: number): Promise<number[]> {
-  const out = await runLsofTolerant(['-a', '-g', String(pgid), '-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn']);
-  return [...new Set(parseListeners(out).map((l) => l.port))].sort((a, b) => a - b);
 }
 
 /** `root` and every process under it. A terminal's shell runs jobs in their

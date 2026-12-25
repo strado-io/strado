@@ -227,13 +227,18 @@ describe('remotes / push / pull', () => {
     await fs.writeFile(path.join(repo, 'p.txt'), 'push me\n');
     await git('add', '.');
     await git('commit', '-q', '-m', 'to push');
-    const pushed = await svc.push(repo, 'origin');
-    expect(typeof pushed.output).toBe('string');
+    await svc.push(repo, 'origin');
     const remoteLog = await exec('git', ['log', '--oneline', 'main'], { cwd: bare });
     expect(remoteLog.stdout).toContain('to push');
 
-    const pulled = await svc.pull(repo, 'origin/main');
-    expect(typeof pulled.output).toBe('string');
+    const other = path.join(tmp, 'other');
+    await exec('git', ['clone', '-q', '-b', 'main', bare, other]);
+    await fs.writeFile(path.join(other, 'theirs.txt'), 'pull me\n');
+    await exec('git', ['add', '.'], { cwd: other });
+    await exec('git', ['-c', 'user.email=x@y.z', '-c', 'user.name=x', 'commit', '-q', '-m', 'theirs'], { cwd: other });
+    await exec('git', ['push', '-q', 'origin', 'main'], { cwd: other });
+    await svc.pull(repo, 'origin/main');
+    expect(await fs.readFile(path.join(repo, 'theirs.txt'), 'utf8')).toBe('pull me\n');
   });
 
   it('rejects unknown or option-shaped remotes', async () => {

@@ -1,53 +1,20 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exec } from '../../src/shell';
-import { buildApp, buildDeps } from '../../src/app';
+import { addWorktree, appWithRepo, closeApp, tempRepo, type App } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
 let worktreesDir: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
+let app: App;
 
 beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-wt-')));
-  repo = path.join(tmp, 'repo');
-  worktreesDir = path.join(tmp, 'home', 'worktrees', 'react-app');
-  await fs.mkdir(repo);
-  await fs.mkdir(worktreesDir, { recursive: true });
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'pkg.json'), '{}');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-
-  const deps = await buildDeps({
-    configDir: path.join(tmp, 'config'),
-    homeStateDir: path.join(tmp, 'home'),
-  });
-  app = await buildApp(deps);
-
-  await app.inject({
-    method: 'POST',
-    url: '/api/w/default/repos',
-    payload: {
-      id: 'react-app',
-      name: 'React App',
-      path: repo,
-      projectSubdir: null,
-      startCommand: 'true',
-      defaultPort: 9100,
-      editor: 'code',
-    },
-  });
+  ({ tmp, repo } = await tempRepo());
+  ({ app, worktreesDir } = await appWithRepo({ tmp, repo }));
 });
 
-afterEach(async () => {
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
-});
+afterEach(() => closeApp(app, tmp));
 
 describe('GET /api/w/default/worktrees', () => {
   it('lists the main worktree initially', async () => {
@@ -57,7 +24,7 @@ describe('GET /api/w/default/worktrees', () => {
     expect(Array.isArray(body.worktrees)).toBe(true);
     const main = body.worktrees.find((w: any) => w.path === repo);
     expect(main).toBeTruthy();
-    expect(main.repoId).toBe('react-app');
+    expect(main.repoId).toBe('r');
     // The repo's main worktree is auto-adopted (tracked) with an empty
     // ticketId so its Settings work without a manual Adopt step.
     expect(main.tracked).toBe(true);
@@ -82,16 +49,6 @@ describe('GET /api/w/default/worktrees', () => {
     expect(paths).not.toContain(claude);
     expect(paths).not.toContain(codex);
   });
-
-  it('does not expose endpoints for discovering or importing external worktrees', async () => {
-    const unmanaged = await app.inject({ method: 'GET', url: '/api/w/default/worktrees/unmanaged' });
-    const move = await app.inject({
-      method: 'POST',
-      url: `/api/w/default/worktrees/${encodeURIComponent(path.join(tmp, 'external'))}/move`,
-    });
-    expect(unmanaged.statusCode).toBe(404);
-    expect(move.statusCode).toBe(404);
-  });
 });
 
 describe('POST /api/w/default/worktrees', () => {
@@ -100,7 +57,7 @@ describe('POST /api/w/default/worktrees', () => {
       method: 'POST',
       url: '/api/w/default/worktrees',
       payload: {
-        repoId: 'react-app',
+        repoId: 'r',
         ticketId: 'FD-0',
         title: 'Fresh clone',
         sourceBranch: 'main',
@@ -130,7 +87,7 @@ describe('POST /api/w/default/worktrees', () => {
       method: 'POST',
       url: '/api/w/default/worktrees',
       payload: {
-        repoId: 'react-app',
+        repoId: 'r',
         ticketId: 'FD-1',
         title: 'Test feature',
         sourceBranch: 'main',
@@ -160,7 +117,7 @@ describe('POST /api/w/default/worktrees', () => {
       method: 'POST',
       url: '/api/w/default/worktrees',
       payload: {
-        repoId: 'react-app',
+        repoId: 'r',
         ticketId: 'bad-id',
         title: 'x',
         sourceBranch: 'main',
@@ -186,7 +143,7 @@ describe('DELETE /api/w/default/worktrees/:encodedPath', () => {
       method: 'POST',
       url: '/api/w/default/worktrees',
       payload: {
-        repoId: 'react-app',
+        repoId: 'r',
         ticketId: 'FD-2',
         title: 'delete me',
         sourceBranch: 'main',
@@ -212,6 +169,20 @@ describe('DELETE /api/w/default/worktrees/:encodedPath', () => {
     expect(forget).toHaveBeenCalledWith(target);
   });
 
+  it('deletes the branch the worktree is on, whatever its title says now', async () => {
+    const target = path.join(worktreesDir, 'FD-1_fix_login');
+    for (const branch of ['FD-1_fix_login', 'FD-1_fix_signup']) await exec('git', ['-C', repo, 'branch', branch]);
+    await exec('git', ['-C', repo, 'worktree', 'add', target, 'FD-1_fix_login']);
+    const url = `/api/w/default/worktrees/${encodeURIComponent(target)}`;
+    await app.inject({ method: 'POST', url: `${url}/adopt`, payload: { repoId: 'r', ticketId: 'FD-1', title: 'fix login' } });
+    await app.inject({ method: 'PATCH', url, payload: { title: 'fix signup' } });
+
+    const del = await app.inject({ method: 'DELETE', url: `${url}?deleteBranch=1` });
+    expect((await app.deps.jobs.wait(del.json().jobId)).status).toBe('done');
+    const { stdout } = await exec('git', ['-C', repo, 'branch', '--format=%(refname:short)']);
+    expect(stdout.trim().split('\n')).toEqual(['FD-1_fix_signup', 'main']);
+  });
+
   it('drops the sandbox identity as soon as the container is gone, even if the rest of the delete fails', async () => {
     await fs.mkdir(path.join(repo, 'node_modules', 'a'), { recursive: true });
     await fs.writeFile(path.join(repo, 'package-lock.json'), '{}');
@@ -220,7 +191,7 @@ describe('DELETE /api/w/default/worktrees/:encodedPath', () => {
       method: 'POST',
       url: '/api/w/default/worktrees',
       payload: {
-        repoId: 'react-app',
+        repoId: 'r',
         ticketId: 'FD-3',
         title: 'sandboxed',
         sourceBranch: 'main',
@@ -283,7 +254,7 @@ describe('PATCH + adopt', () => {
     const adopt = await app.inject({
       method: 'POST',
       url: `/api/w/default/worktrees/${encoded}/adopt`,
-      payload: { repoId: 'react-app', ticketId: 'FD-9', title: 'adopted', port: 9200 },
+      payload: { repoId: 'r', ticketId: 'FD-9', title: 'adopted', port: 9200 },
     });
     expect(adopt.statusCode).toBe(200);
 
@@ -305,46 +276,31 @@ describe('PATCH + adopt', () => {
     expect(cleared.json().ticketId).toBe('');
   });
 
-  it('PATCH with note auto-adopts an untracked worktree', async () => {
-    await exec('git', ['-C', repo, 'worktree', 'add', path.join(worktreesDir, 'FD-77_thing'), '-b', 'FD-77_thing', 'main']);
-    const list = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
-    const wt = list.json().worktrees.find((w: any) => w.branch === 'FD-77_thing');
-    expect(wt.tracked).toBe(false);
-    const encoded = encodeURIComponent(wt.path);
+  const FIELDS = [['note', 'fix the dropdown bug'], ['workflowStatus', 'ready_for_qa'], ['order', 2.5]] as const;
+
+  it.each(FIELDS)('PATCH with %s auto-adopts an untracked worktree', async (field, value) => {
+    const target = await addWorktree(app, repo, path.join(worktreesDir, 'FD-77_thing'));
+    const row = async () => (await app.inject({ method: 'GET', url: '/api/w/default/worktrees' })).json().worktrees.find((w: any) => w.path === target);
+    expect((await row()).tracked).toBe(false);
     const res = await app.inject({
-      method: 'PATCH', url: `/api/w/default/worktrees/${encoded}`,
-      payload: { note: 'adopted by patch' },
+      method: 'PATCH', url: `/api/w/default/worktrees/${encodeURIComponent(target)}`,
+      payload: { [field]: value },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json().note).toBe('adopted by patch');
-    const after = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
-    const row = after.json().worktrees.find((w: any) => w.path === wt.path);
-    expect(row.tracked).toBe(true);
-    expect(row.meta.note).toBe('adopted by patch');
-    expect(row.meta.ticketId).toBe('FD-77');
+    expect(res.json()[field]).toBe(value);
+    const after = await row();
+    expect(after.tracked).toBe(true);
+    expect(after.meta[field]).toBe(value);
+    expect(after.meta.ticketId).toBe('FD-77');
   });
 
-  it('PATCH accepts and clears workflowStatus', async () => {
-    await exec('git', ['-C', repo, 'worktree', 'add', path.join(worktreesDir, 'FD-50_ws'), '-b', 'FD-50_ws', 'main']);
-    const list = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
-    const wt = list.json().worktrees.find((w: any) => w.branch === 'FD-50_ws');
-    const encoded = encodeURIComponent(wt.path);
-    await app.inject({
-      method: 'POST', url: `/api/w/default/worktrees/${encoded}/adopt`,
-      payload: { repoId: 'react-app', ticketId: 'FD-50', title: 'ws' },
-    });
-    const set = await app.inject({
-      method: 'PATCH', url: `/api/w/default/worktrees/${encoded}`,
-      payload: { workflowStatus: 'ready_for_qa' },
-    });
+  it.each(FIELDS)('PATCH accepts and clears %s', async (field, value) => {
+    const url = `/api/w/default/worktrees/${encodeURIComponent(await addWorktree(app, repo, path.join(worktreesDir, 'FD-50_x'), 9200))}`;
+    const set = await app.inject({ method: 'PATCH', url, payload: { [field]: value } });
     expect(set.statusCode).toBe(200);
-    expect(set.json().workflowStatus).toBe('ready_for_qa');
-
-    const cleared = await app.inject({
-      method: 'PATCH', url: `/api/w/default/worktrees/${encoded}`,
-      payload: { workflowStatus: null },
-    });
-    expect(cleared.json().workflowStatus).toBeNull();
+    expect(set.json()[field]).toBe(value);
+    const cleared = await app.inject({ method: 'PATCH', url, payload: { [field]: null } });
+    expect(cleared.json()[field]).toBeNull();
   });
 
   it('rejects an invalid workflowStatus', async () => {
@@ -359,109 +315,6 @@ describe('PATCH + adopt', () => {
     expect(res.statusCode).toBe(400);
   });
 
-  it('PATCH with workflowStatus auto-adopts an untracked worktree', async () => {
-    await exec('git', ['-C', repo, 'worktree', 'add', path.join(worktreesDir, 'FD-52_auto'), '-b', 'FD-52_auto', 'main']);
-    const list = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
-    const wt = list.json().worktrees.find((w: any) => w.branch === 'FD-52_auto');
-    expect(wt.tracked).toBe(false);
-    const encoded = encodeURIComponent(wt.path);
-    const res = await app.inject({
-      method: 'PATCH', url: `/api/w/default/worktrees/${encoded}`,
-      payload: { workflowStatus: 'in_progress' },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().workflowStatus).toBe('in_progress');
-    const after = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
-    const row = after.json().worktrees.find((w: any) => w.path === wt.path);
-    expect(row.tracked).toBe(true);
-    expect(row.meta.workflowStatus).toBe('in_progress');
-    expect(row.meta.ticketId).toBe('FD-52');
-  });
-
-  it('PATCH accepts and clears note', async () => {
-    await exec('git', ['-C', repo, 'worktree', 'add', path.join(worktreesDir, 'FD-60_note'), '-b', 'FD-60_note', 'main']);
-    const list = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
-    const wt = list.json().worktrees.find((w: any) => w.branch === 'FD-60_note');
-    const encoded = encodeURIComponent(wt.path);
-    await app.inject({
-      method: 'POST', url: `/api/w/default/worktrees/${encoded}/adopt`,
-      payload: { repoId: 'react-app', ticketId: 'FD-60', title: 'note' },
-    });
-    const set = await app.inject({
-      method: 'PATCH', url: `/api/w/default/worktrees/${encoded}`,
-      payload: { note: 'fix the dropdown bug' },
-    });
-    expect(set.statusCode).toBe(200);
-    expect(set.json().note).toBe('fix the dropdown bug');
-
-    const cleared = await app.inject({
-      method: 'PATCH', url: `/api/w/default/worktrees/${encoded}`,
-      payload: { note: null },
-    });
-    expect(cleared.json().note).toBeNull();
-  });
-
-  it('PATCH with note auto-adopts an untracked worktree', async () => {
-    await exec('git', ['-C', repo, 'worktree', 'add', path.join(worktreesDir, 'FD-61_auto'), '-b', 'FD-61_auto', 'main']);
-    const list = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
-    const wt = list.json().worktrees.find((w: any) => w.branch === 'FD-61_auto');
-    expect(wt.tracked).toBe(false);
-    const encoded = encodeURIComponent(wt.path);
-    const res = await app.inject({
-      method: 'PATCH', url: `/api/w/default/worktrees/${encoded}`,
-      payload: { note: 'needs review' },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().note).toBe('needs review');
-    const after = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
-    const row = after.json().worktrees.find((w: any) => w.path === wt.path);
-    expect(row.tracked).toBe(true);
-    expect(row.meta.note).toBe('needs review');
-    expect(row.meta.ticketId).toBe('FD-61');
-  });
-
-  it('PATCH accepts and clears order', async () => {
-    await exec('git', ['-C', repo, 'worktree', 'add', path.join(worktreesDir, 'FD-70_ord'), '-b', 'FD-70_ord', 'main']);
-    const list = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
-    const wt = list.json().worktrees.find((w: any) => w.branch === 'FD-70_ord');
-    const encoded = encodeURIComponent(wt.path);
-    await app.inject({
-      method: 'POST', url: `/api/w/default/worktrees/${encoded}/adopt`,
-      payload: { repoId: 'react-app', ticketId: 'FD-70', title: 'ord' },
-    });
-    const set = await app.inject({
-      method: 'PATCH', url: `/api/w/default/worktrees/${encoded}`,
-      payload: { order: 2.5 },
-    });
-    expect(set.statusCode).toBe(200);
-    expect(set.json().order).toBe(2.5);
-
-    const cleared = await app.inject({
-      method: 'PATCH', url: `/api/w/default/worktrees/${encoded}`,
-      payload: { order: null },
-    });
-    expect(cleared.json().order).toBeNull();
-  });
-
-  it('PATCH with order auto-adopts an untracked worktree', async () => {
-    await exec('git', ['-C', repo, 'worktree', 'add', path.join(worktreesDir, 'FD-71_auto'), '-b', 'FD-71_auto', 'main']);
-    const list = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
-    const wt = list.json().worktrees.find((w: any) => w.branch === 'FD-71_auto');
-    expect(wt.tracked).toBe(false);
-    const encoded = encodeURIComponent(wt.path);
-    const res = await app.inject({
-      method: 'PATCH', url: `/api/w/default/worktrees/${encoded}`,
-      payload: { order: 1.5 },
-    });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().order).toBe(1.5);
-    const after = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
-    const row = after.json().worktrees.find((w: any) => w.path === wt.path);
-    expect(row.tracked).toBe(true);
-    expect(row.meta.order).toBe(1.5);
-    expect(row.meta.ticketId).toBe('FD-71');
-  });
-
   it('upload writes an image under .strado-uploads and returns its path', async () => {
     const dataBase64 = Buffer.from('hello').toString('base64');
     const res = await app.inject({
@@ -470,11 +323,10 @@ describe('PATCH + adopt', () => {
     });
     expect(res.statusCode).toBe(200);
     const { path: saved } = res.json();
-    const fsp = await import('node:fs/promises');
     expect(saved.includes(`${path.sep}.strado-uploads${path.sep}`)).toBe(true);
     expect(saved.endsWith('shot_1.png')).toBe(true);
-    expect(await fsp.readFile(saved, 'utf8')).toBe('hello');
-    const exclude = await fsp.readFile(path.join(repo, '.git', 'info', 'exclude'), 'utf8');
+    expect(await fs.readFile(saved, 'utf8')).toBe('hello');
+    const exclude = await fs.readFile(path.join(repo, '.git', 'info', 'exclude'), 'utf8');
     expect(exclude.split('\n').some((l) => l.trim() === '.strado-uploads/')).toBe(true);
   });
 

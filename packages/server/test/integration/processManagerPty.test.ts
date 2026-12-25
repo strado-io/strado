@@ -1,10 +1,10 @@
 import fs from 'node:fs/promises';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEventBus } from '../../src/events/bus';
 import { createProcessManager, type ProcessManager } from '../../src/services/processManager';
+import { freePort } from '../helpers/run';
 import { createTerminalManager, runKey, type TerminalManager } from '../../src/services/terminalManager';
 
 // Run in a real terminal: the start command lives in the worktree's run PTY
@@ -26,12 +26,7 @@ http.createServer((_q, r) => r.end('ok')).listen(port, '127.0.0.1', () => {
 process.on('SIGINT', () => process.exit(130));
 `;
 
-const freePort = () => new Promise<number>((resolve) => {
-  const s = net.createServer();
-  s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => resolve(p)); });
-});
-
-const waitFor = (cond: () => boolean, timeout = 8_000) => vi.waitUntil(cond, { timeout, interval: 50 });
+const waitFor = (cond: () => boolean | Promise<boolean>, timeout = 8_000) => vi.waitUntil(cond, { timeout, interval: 50 });
 
 beforeEach(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'proc-pty-'));
@@ -39,7 +34,7 @@ beforeEach(async () => {
   await fs.writeFile(path.join(tmp, 'quiet.js'), "require('node:http').createServer((_q, r) => r.end('ok')).listen(Number(process.env.PORT), '127.0.0.1');");
   await fs.writeFile(path.join(tmp, 'crash.js'), 'console.log("boom"); process.exit(3);');
   term = createTerminalManager();
-  pm = createProcessManager(createEventBus(), undefined, undefined, () => term);
+  pm = createProcessManager(createEventBus(), () => term);
 });
 
 afterEach(async () => {
@@ -118,7 +113,7 @@ describe('process manager: the start command in a real terminal', () => {
       status: () => ({ status: 'exited', pid: null, exitCode: null }), ensure: async () => ({ status: 'running', pid: 1, exitCode: null }),
       subscribe: (_key: string, cb: (data: string) => void) => { feed = cb; return () => {}; }, onExit: () => () => {}, kill: () => {},
     } as unknown as TerminalManager;
-    const m = createProcessManager(createEventBus(), undefined, undefined, () => fake);
+    const m = createProcessManager(createEventBus(), () => fake);
     await m.start({ key: KEY, cwd: tmp, command: '/bin/sh', args: ['-c', 'x'], env: {}, port: 0, primary: false, shell: { file: '/bin/sh', args: [] } });
     for (const chunk of ['\x1b[3', '2mok\n', 'a\x1b', '[0mb\n', 'last', '\x1b]777;strado-r', 'un-exit;0\x07']) feed(chunk);
     expect(m.snapshot(KEY)).toEqual(['ok', 'ab', 'last']);
@@ -170,7 +165,7 @@ describe('several named runs in one worktree', () => {
     events.length = 0;
     const bus = createEventBus();
     bus.on('worktrees', (e) => events.push(e.data as Record<string, unknown>));
-    pm = createProcessManager(bus, undefined, undefined, () => term);
+    pm = createProcessManager(bus, () => term);
   });
 
   it('a second run gets its own terminal, alongside the default', async () => {

@@ -7,10 +7,9 @@ import fs from 'node:fs/promises';
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
-import { assertPathUnder } from '../paths.js';
 import type { Editors } from '../services/editors/open.js';
 import { EDITOR_ROUTES, EDITORS, type EditorId } from '../services/editors/types.js';
-import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
+import { owningRepo } from '../services/worktreeRoot.js';
 import { assertLocalHub } from './profile.js';
 
 const EditorIdSchema = z.enum(EDITORS.map((e) => e.id) as [EditorId, ...EditorId[]]);
@@ -56,9 +55,7 @@ export async function registerOpenInEditorRoute(app: FastifyInstance, editors: E
     assertLocalHub(req.headers);
     const body = OpenBody.parse(req.body);
     const { repos } = req.workspace!.stores;
-    const repo = findOwningRepo(await repos.list(), body.worktreePath, app.deps.homeStateDir, { includeRepoRoot: true });
-    if (!repo) throw new AppError('NOT_FOUND', 'no repo owns that worktree');
-    assertPathUnder(body.worktreePath, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
+    owningRepo(await repos.list(), body.worktreePath, app.deps.homeStateDir);
     await editors.open(body);
     return reply.code(204).send();
   });
