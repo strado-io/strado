@@ -1,11 +1,10 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 
-/** Mission Control's column, top to bottom: approvals waiting for you, then
- * the agent strip. In flow (never floating), so none
- * of them can land on another; the box sits right below. It never hides: the
- * bar's popover opens above it instead (`onHeight` tells the bar how far). */
-export function MissionStack({ approvals, strip, onHeight }: {
-  approvals: ReactNode; strip: ReactNode;
+/** Mission Control's agent strip. In flow (never floating); the box sits right
+ * below. It never hides: the bar's popover opens above it instead (`onHeight`
+ * tells the bar how far). */
+export function MissionStack({ strip, onHeight }: {
+  strip: ReactNode;
   onHeight?: (px: number) => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -23,7 +22,6 @@ export function MissionStack({ approvals, strip, onHeight }: {
   }, []);
   return (
     <div ref={ref} data-testid="mission-stack" className="flex min-w-0 flex-col gap-1">
-      {approvals}
       {strip}
     </div>
   );

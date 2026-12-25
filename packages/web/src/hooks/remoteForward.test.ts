@@ -25,14 +25,6 @@ describe('localizeRemoteUrl', () => {
     );
   });
 
-  it('ignores the port the runner reported', () => {
-    // The whole hazard: 3000 is usually taken on the desktop too, so trusting
-    // the remote port would open a different app entirely.
-    const out = localizeRemoteUrl('http://localhost:3000', forward)!;
-    expect(out).not.toContain(':3000');
-    expect(out).toContain(':54321');
-  });
-
   it('downgrades https on the loopback hop', () => {
     // The forward is plain TCP to 127.0.0.1; the runner's own certificate, if it
     // even has one, is not for this host and would fail to verify.

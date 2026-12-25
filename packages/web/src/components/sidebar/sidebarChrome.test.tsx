@@ -73,7 +73,7 @@ describe('sidebar chrome', () => {
 
   it('bottom bar: running is an icon and a count; its list floats above it like a tooltip, arrow on the icon', () => {
     const w = { path: '/r/a', branch: 'a', meta: {}, process: { status: 'running', port: 3002 } } as unknown as import('../../types').Worktree;
-    render(<RunningServers worktrees={[w]} onOpen={vi.fn()} onStop={vi.fn()} onKillExternal={vi.fn()} placement="up" />);
+    render(<RunningServers worktrees={[w]} onOpen={vi.fn()} onStop={vi.fn()} onKillExternal={vi.fn()} />);
     const chip = screen.getByRole('button', { name: 'Running dev servers' });
     expect(chip).toHaveTextContent(/^1$/);
     expect(chip.querySelector('svg')).not.toBeNull();

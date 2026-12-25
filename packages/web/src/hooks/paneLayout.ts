@@ -73,25 +73,21 @@ export function replaceLeaf(node: PaneNode, fromKey: string, toKey: string): Pan
   return { ...node, a: replaceLeaf(node.a, fromKey, toKey), b: replaceLeaf(node.b, fromKey, toKey) };
 }
 
-/** remove a leaf; its sibling takes the parent's place. null = tree gone. */
-export function removeLeaf(node: PaneNode, key: string): PaneNode | null {
-  if (node.kind === 'leaf') return node.key === key ? null : node;
-  const a = removeLeaf(node.a, key);
-  const b = removeLeaf(node.b, key);
+/** drop the leaves `keep` refuses; a sibling takes its parent's place. null = tree gone. */
+function filterLeaves(node: PaneNode, keep: (key: string) => boolean): PaneNode | null {
+  if (node.kind === 'leaf') return keep(node.key) ? node : null;
+  const a = filterLeaves(node.a, keep);
+  const b = filterLeaves(node.b, keep);
   if (a === null) return b;
   if (b === null) return a;
   return { ...node, a, b };
 }
 
-/** drop leaves whose sessions no longer exist; null when <2 leaves remain useful */
-export function pruneLeaves(node: PaneNode, valid: Set<string>): PaneNode | null {
-  if (node.kind === 'leaf') return valid.has(node.key) ? node : null;
-  const a = pruneLeaves(node.a, valid);
-  const b = pruneLeaves(node.b, valid);
-  if (a === null) return b;
-  if (b === null) return a;
-  return { ...node, a, b };
-}
+/** remove a leaf; null = tree gone */
+export const removeLeaf = (node: PaneNode, key: string) => filterLeaves(node, (k) => k !== key);
+
+/** drop leaves whose sessions no longer exist; null when none remain */
+export const pruneLeaves = (node: PaneNode, valid: Set<string>) => filterLeaves(node, (k) => valid.has(k));
 
 /** set the ratio of the split at an address path (0=a, 1=b per level) */
 export function withRatio(node: PaneNode, addr: number[], ratio: number): PaneNode {

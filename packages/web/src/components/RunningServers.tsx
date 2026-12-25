@@ -14,20 +14,16 @@ import { useRendererOverlay } from '../contexts/RendererOverlay';
  * chip hides itself at zero, so it never becomes another empty surface.
  */
 export function RunningServers({
-  worktrees, onOpen, onStop, onKillExternal, placement = 'down',
+  worktrees, onOpen, onStop, onKillExternal,
 }: {
   worktrees: Worktree[];
   onOpen: (w: Worktree) => void;
   onStop: (w: Worktree) => void;
   onKillExternal: (w: Worktree) => void;
-  /** Where the list opens: under the chip, or above the bar it sits in, at that
-   *  bar's width (the sidebar's bottom bar: its nearest positioned box), so it
-   *  stays over the sidebar, clear of a Browser tab's native view. */
-  placement?: 'down' | 'up';
 }) {
   const [open, setOpen] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
-  // Up, the list is portalled to the body at the chip's spot: inside the
+  // The list is portalled to the body at the chip's spot: inside the
   // sidebar's glass bar (its own stacking context) it would sit under the panes.
   const [anchor, setAnchor] = useState<{ left: number; bottom: number; mid: number } | null>(null);
   const toggle = () => {
@@ -55,14 +51,12 @@ export function RunningServers({
         : w.process.status === 'stopping' ? 'stopping…'
           : '';
 
-  // Up, it floats over the icon like a tooltip, its arrow on the icon, so it
+  // It floats over the icon like a tooltip, its arrow on the icon, so it
   // never reads as part of the sidebar; opaque (menu-solid), as frosted glass
   // over the bar's own glass composites see-through.
   const list = (
-    <div className={placement === 'up'
-      ? 'menu-solid fixed z-[91] w-max min-w-56 max-w-[320px] rounded-lg p-1 shadow-[0_12px_32px_-8px_rgb(0_0_0/0.6)]'
-      : 'surface-pop absolute right-0 top-full z-50 mt-1 min-w-56 rounded-md p-1'}
-      style={placement === 'up' && anchor ? { left: anchor.left, bottom: anchor.bottom + 10 } : undefined}>
+    <div className="menu-solid fixed z-[91] w-max min-w-56 max-w-[320px] rounded-lg p-1 shadow-[0_12px_32px_-8px_rgb(0_0_0/0.6)]"
+      style={anchor ? { left: anchor.left, bottom: anchor.bottom + 10 } : undefined}>
       {running.map((w) => (
         <div key={w.path} className="group flex items-center gap-2 rounded pr-1 hover:bg-zinc-900">
           <button
@@ -101,50 +95,28 @@ export function RunningServers({
           )}
         </div>
       ))}
-      {placement === 'up' && (
-        <span aria-hidden data-testid="running-arrow"
-          style={{ left: (anchor?.mid ?? 14) - 5 }}
-          className="absolute -bottom-[5px] h-2.5 w-2.5 rotate-45 border-b border-r border-white/[0.09] bg-[rgb(20_21_25)] [:root[data-theme=light]_&]:border-black/[0.12] [:root[data-theme=light]_&]:bg-white" />
-      )}
+      <span aria-hidden data-testid="running-arrow"
+        style={{ left: (anchor?.mid ?? 14) - 5 }}
+        className="absolute -bottom-[5px] h-2.5 w-2.5 rotate-45 border-b border-r border-white/[0.09] bg-[rgb(20_21_25)] [:root[data-theme=light]_&]:border-black/[0.12] [:root[data-theme=light]_&]:bg-white" />
     </div>
   );
 
   return (
     <div className="relative shrink-0 self-center">
-      {placement === 'up' ? (
-        // In the sidebar's bottom bar: an icon like its neighbours, and the count.
-        <button
-          ref={chip}
-          onClick={toggle}
-          aria-label="Running dev servers"
-          aria-expanded={open}
-          title={`${running.length} running`}
-          className={`flex h-7 shrink-0 items-center gap-1 rounded-md border px-1.5 transition-colors ${
-            open ? 'tab-pill text-zinc-100' : 'border-transparent text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'}`}
-        >
-          <ActivityIcon />
-          <span className="text-[11px] tabular-nums text-emerald-400">{running.length}</span>
-        </button>
-      ) : (
-        <button
-          onClick={() => setOpen((v) => !v)}
-          aria-label="Running dev servers"
-          aria-expanded={open}
-          title="Running dev servers"
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 text-[11px] text-zinc-300 hover:bg-zinc-800"
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-          <span className="tabular-nums">{running.length}</span>
-          <span className="text-zinc-500">running</span>
-        </button>
-      )}
-      {open && placement !== 'up' && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          {list}
-        </>
-      )}
-      {open && placement === 'up' && anchor && createPortal(
+      {/* In the sidebar's bottom bar: an icon like its neighbours, and the count. */}
+      <button
+        ref={chip}
+        onClick={toggle}
+        aria-label="Running dev servers"
+        aria-expanded={open}
+        title={`${running.length} running`}
+        className={`flex h-7 shrink-0 items-center gap-1 rounded-md border px-1.5 transition-colors ${
+          open ? 'tab-pill text-zinc-100' : 'border-transparent text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'}`}
+      >
+        <ActivityIcon />
+        <span className="text-[11px] tabular-nums text-emerald-400">{running.length}</span>
+      </button>
+      {open && anchor && createPortal(
         <>
           <div className="fixed inset-0 z-[90]" onClick={() => setOpen(false)} />
           {list}

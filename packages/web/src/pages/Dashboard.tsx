@@ -873,7 +873,7 @@ export function Dashboard(props: {
     ? <div data-testid="selected-agent-line" className="min-w-0 px-2 py-0.5">{missionBox.line}</div>
     : null;
   // In the bar it reports its height, so the popover opens above it (home's popover opens below the box).
-  const missionStack = (inBar: boolean) => <MissionStack onHeight={inBar ? setStackHeight : undefined} approvals={null} strip={agentStrip} />;
+  const missionStack = (inBar: boolean) => <MissionStack onHeight={inBar ? setStackHeight : undefined} strip={agentStrip} />;
   // The chip names the project too: "master" alone doesn't say which repo.
   const repoNameOf = (id: string | null | undefined) => (id ? state.repos.find((r) => r.id === id)?.name ?? null : null);
   const dockWorktree = selectedRemote
@@ -908,7 +908,6 @@ export function Dashboard(props: {
       onOpen={(w) => openInlineHub(w, typeof window !== 'undefined' && window.strado ? 'browser' : 'shell')}
       onStop={handleStop}
       onKillExternal={handleKillExternal}
-      placement="up"
     />
   );
 

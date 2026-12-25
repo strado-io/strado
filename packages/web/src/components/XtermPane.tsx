@@ -16,7 +16,8 @@ import { isLayoutJump, isLayoutMoving, onLayoutSettled } from '../lib/layoutMoti
 import { findFileLinks } from '../lib/fileLinks';
 import { SearchAddon } from '@xterm/addon-search';
 import { TerminalSearchBar, filePickerKey, filesSearchKey, searchKey, type SearchPort } from './TerminalSearchBar';
-import { AntigravityIcon, ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon, ShellIcon } from './hub/icons';
+import { MODE_ICON } from './hub/icons';
+import { AGENT_NAME } from '../hooks/agentTabStatus';
 
 const TRUE_BLACK_TERMINAL_THEME: ITheme = {
   background: '#000000', foreground: '#e5e5e5', cursor: '#f97f1b', cursorAccent: '#000000',
@@ -377,9 +378,8 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
       // other private mode (1049 alt-screen, 25 cursor, 2004 paste, 2027
       // graphemes) returns false and is handled as usual.
       // Our own hold (lib/reprintHold) passes: it always ends.
-      const isSyncMode = isProgramSync;
-      term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => isSyncMode(params));
-      term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => isSyncMode(params));
+      term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, isProgramSync);
+      term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, isProgramSync);
       // Answer DECRQM (CSI [?] Ps $ p) ourselves and stop xterm's own handler.
       // opencode's opentui probes mode 2026 (synchronized output) at startup
       // with DECRQM; xterm 6.0's requestMode() crashes in our production
@@ -742,13 +742,8 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
     // rAF and fonts.ready are the "layout settled" signals: re-fit and push the
     // size once the font has loaded and the box has its final dimensions, so a
     // pty that spawned against an early measurement gets corrected.
-    const raf = requestAnimationFrame(() => {
-      if (fitIfVisible()) sendResize();
-    });
-    document.fonts?.ready.then(() => {
-      if (disposed) return;
-      if (fitIfVisible()) sendResize();
-    });
+    const raf = requestAnimationFrame(refit);
+    document.fonts?.ready.then(() => { if (!disposed) refit(); });
 
     return () => {
       disposed = true;
@@ -814,6 +809,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
     return () => cancelAnimationFrame(raf);
   }, [visible, focused]);
 
+  const ConnectingIcon = MODE_ICON[connecting ?? 'shell'];
   return (
     <div
       data-testid={visible ? 'pane-leaf' : undefined}
@@ -846,20 +842,10 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
       {connecting && (
         <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-4">
           <span className="animate-pulse text-zinc-400">
-            {connecting === 'claude' ? <ClaudeIcon size={36} />
-            : connecting === 'codex' ? <CodexIcon size={36} />
-            : connecting === 'opencode' ? <OpencodeIcon size={36} />
-            : connecting === 'pi' ? <PiIcon size={36} />
-            : connecting === 'antigravity' ? <AntigravityIcon size={36} />
-            : <ShellIcon size={36} />}
+            <ConnectingIcon size={36} />
           </span>
           <span className="text-sm text-zinc-500">
-            {connecting === 'claude' ? 'Starting Claude…'
-            : connecting === 'codex' ? 'Starting Codex…'
-            : connecting === 'opencode' ? 'Starting OpenCode…'
-            : connecting === 'pi' ? 'Starting Pi…'
-            : connecting === 'antigravity' ? 'Starting Antigravity…'
-            : 'Starting shell…'}
+            Starting {connecting === 'shell' ? 'shell' : AGENT_NAME[connecting]}…
           </span>
         </div>
       )}
