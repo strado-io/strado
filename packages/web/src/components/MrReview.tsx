@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Worktree, MergeRequest, MergeRequestChange } from '../types';
 import { api } from '../api';
 import { useWorkspace } from '../hooks/useWorkspace';
+import { errMessage } from '../lib/errMessage';
 import { invalidateMrPath } from '../hooks/mrSummaries';
 import { PrStateIcon } from './sidebar/prVisuals';
 import { ChangedFiles, type LineJump } from './ChangedFiles';
@@ -86,7 +87,7 @@ export function MrReview({ worktree, mr, onClose }: { worktree: Worktree; mr: Me
       }
     } catch (e) {
       if (!aliveRef.current) return;
-      setMergeError(e instanceof Error ? e.message : String(e));
+      setMergeError(errMessage(e));
       setMerge('idle');
     }
   };
@@ -155,10 +156,10 @@ export function MrReview({ worktree, mr, onClose }: { worktree: Worktree; mr: Me
   const commitCount = commits.kind === 'list' ? commits.commits.length : null;
   const fileCount = probe.kind === 'list' ? (probe.total ?? probe.files.length) : null;
 
-  const openExternal = () => {
+  const openExternal = (url: string) => {
     const bridge = window.strado;
-    if (bridge?.preview) void bridge.preview('open-external', worktree.path, { url: mr.webUrl });
-    else window.open(mr.webUrl, '_blank', 'noopener');
+    if (bridge?.preview) void bridge.preview('open-external', worktree.path, { url });
+    else window.open(url, '_blank', 'noopener');
   };
   const effectiveTargetBranch = mergedMr?.targetBranch ?? mr.targetBranch;
 
@@ -175,7 +176,7 @@ export function MrReview({ worktree, mr, onClose }: { worktree: Worktree; mr: Me
     >
       <div className="flex items-center gap-3 border-b border-zinc-800 px-4 py-2 text-sm">
         <button
-          onClick={openExternal}
+          onClick={() => openExternal(mr.webUrl)}
           title={`Open in ${providerName}`}
           className="shrink-0 font-mono text-sky-400 hover:underline"
         >{provider === 'github' ? '#' : '!'}{mr.number}</button>
@@ -271,12 +272,7 @@ export function MrReview({ worktree, mr, onClose }: { worktree: Worktree; mr: Me
             if (r.kind === 'needsAuth') return { kind: 'needsAuth' as const };
             return { kind: 'list' as const, files: [] };
           }}
-          onOpenCommit={(commit) => {
-            if (!commit.webUrl) return;
-            const bridge = window.strado;
-            if (bridge?.preview) void bridge.preview('open-external', worktree.path, { url: commit.webUrl });
-            else window.open(commit.webUrl, '_blank', 'noopener');
-          }}
+          onOpenCommit={(commit) => { if (commit.webUrl) openExternal(commit.webUrl); }}
         />
       ) : probe.kind === 'loading' ? (
         <div role="status" aria-label="Loading code review" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4">
@@ -301,7 +297,7 @@ export function MrReview({ worktree, mr, onClose }: { worktree: Worktree; mr: Me
           collectionTruncated={probe.truncated}
           totalFiles={probe.total}
           providerName={providerName}
-          onOpenExternal={openExternal}
+          onOpenExternal={() => openExternal(mr.webUrl)}
           comments={discussion.kind === 'ready' ? discussion.discussion.comments : []}
           // Only offered once the provider has told us what to pin against.
           onAddComment={discussion.kind === 'ready' && discussion.discussion.anchor && selectedFile

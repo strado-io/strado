@@ -2,7 +2,7 @@
 // session: they outlive a tab or pane switch, the Files tab and the hub. The
 // same file in both panes is one buffer. Each buffer carries its writer, so
 // whatever closes files (a file tab, the Files tab in the hub) can save them.
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import type { FileWriteBody, FileWriteResult } from '../../types';
 
 export type Buffer = {
@@ -132,19 +132,11 @@ export function useBuffer(worktree: string, path: string, on = true): Buffer | u
 /** The dirty files of a worktree, as a set (stable while it doesn't change). */
 export function useDirtyFiles(worktree: string): ReadonlySet<string> {
   const joined = useSyncExternalStore(subscribe, () => dirtyFiles(worktree).join('\0'));
-  let set = dirtySets.get(joined);
-  if (!set) {
-    if (dirtySets.size > 64) dirtySets.clear();
-    set = new Set(joined ? joined.split('\0') : []);
-    dirtySets.set(joined, set);
-  }
-  return set;
+  return useMemo(() => new Set(joined ? joined.split('\0') : []), [joined]);
 }
-const dirtySets = new Map<string, ReadonlySet<string>>();
 
 /** Tests: start empty. */
 export function __resetBuffers(): void {
   buffers.clear();
-  dirtySets.clear();
   emit();
 }
