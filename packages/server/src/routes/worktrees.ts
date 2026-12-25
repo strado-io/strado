@@ -6,6 +6,7 @@ import { buildWorktreeSlug } from '../slug.js';
 import { assertPathUnder } from '../paths.js';
 import { findFreePort } from '../ports.js';
 import { AppError } from '../errors.js';
+import { linkNodeModules, unlinkNodeModules } from '../services/nodeModulesLink.js';
 import { detectNodeModules, NodeModulesStatus } from '../services/nodeModulesStatus.js';
 import { findExternalProcesses, hasChildProcess } from '../services/externalProcess.js';
 import { isLive, type ProcStatus } from '../services/processManager.js';
@@ -430,7 +431,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
         step.detail('skipped — install dependencies inside the sandbox');
       } else {
         try {
-          const link = await app.deps.link.link({
+          const link = await linkNodeModules({
             sourceProjectDir,
             targetProjectDir,
             replace: false,
@@ -643,7 +644,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
         step('unlink');
         const projectDir = repo.projectSubdir ? path.join(target, repo.projectSubdir) : target;
         if (targetExists) {
-          await app.deps.link.unlink(projectDir).catch((err) => {
+          await unlinkNodeModules(projectDir).catch((err) => {
             if (err.code !== 'NOT_SYMLINK') throw err;
           });
         }
