@@ -75,11 +75,7 @@ export class Cdp {
     this.listeners.set(method, list);
   }
   close() {
-    try {
-      this.ws?.close();
-    } catch {
-      /* ignore */
-    }
+    this.ws?.close();
   }
 }
 

@@ -10,53 +10,21 @@ function readStdinPayload() {
   return new Promise((resolve) => {
     if (process.stdin.isTTY) return resolve(null);
     let data = '';
-    let done = false;
-    const finish = (v) => {
-      if (!done) {
-        done = true;
-        resolve(v);
-      }
-    };
-    const timer = setTimeout(() => finish(null), 200);
+    const timer = setTimeout(() => resolve(null), 200);
     process.stdin.on('data', (c) => (data += c));
     process.stdin.on('end', () => {
       clearTimeout(timer);
       try {
         const parsed = JSON.parse(data);
-        finish(parsed && typeof parsed === 'object' ? parsed : null);
+        resolve(parsed && typeof parsed === 'object' ? parsed : null);
       } catch {
-        finish(null);
+        resolve(null);
       }
     });
     process.stdin.on('error', () => {
       clearTimeout(timer);
-      finish(null);
+      resolve(null);
     });
-  });
-}
-
-// Inside a sandbox there is no route to the host's loopback; the server is
-// reachable over a bind-mounted unix socket instead, whose path the container
-// wrapper exports as STRADO_SERVER_SOCKET. Only status routes are forwarded on
-// the other end. Best-effort like the fetch below: resolves on any failure.
-function postOverSocket(socketPath, urlPath, body) {
-  return new Promise((resolve) => {
-    import('node:http').then(({ request }) => {
-      const req = request(
-        {
-          socketPath,
-          path: urlPath,
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          timeout: 1000,
-        },
-        (res) => res.resume(),
-      );
-      req.on('timeout', () => req.destroy());
-      req.on('error', resolve);
-      req.on('close', resolve);
-      req.end(body);
-    }, resolve).catch(resolve); // a throw inside the then() must still settle
   });
 }
 
@@ -143,24 +111,7 @@ async function main() {
   });
 
   const socketPath = process.env.STRADO_SERVER_SOCKET;
-  if (socketPath) {
-    await postOverSocket(socketPath, '/api/claude/status', body);
-  } else {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1000);
-    try {
-      await fetch(`http://127.0.0.1:${port}/api/claude/status`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body,
-        signal: controller.signal,
-      });
-    } catch {
-      // Server down/slow — never block Claude.
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  await requestJson({ socketPath, port, urlPath: '/api/claude/status', body });
   await deliverIntercom({ payload, port, socketPath });
 }
 

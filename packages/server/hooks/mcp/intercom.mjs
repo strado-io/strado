@@ -243,7 +243,6 @@ export function intercomTools(env = process.env) {
         const timeoutMs = Math.min(600000, Math.max(5000, a.timeoutMs ?? ASK_DEFAULT_TIMEOUT_MS));
         const title = String(a.body).split('\n')[0].slice(0, 200) || 'question';
         const { escalation } = await call('POST', '/api/intercom/escalations', { title, body: a.body, to: a.to, timeoutMs });
-        if (/[\s/%?#]/.test(escalation.id)) throw new Error('bad escalation id');
         const deadline = Date.now() + timeoutMs + ASK_POLL_MS;
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, ASK_POLL_MS));

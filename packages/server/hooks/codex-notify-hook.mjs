@@ -4,30 +4,7 @@
 // agent-turn-complete we report the worktree as waiting for input.
 // Never blocks codex: ~1s timeout, errors swallowed, always exits 0.
 
-// Inside a sandbox there is no route to the host's loopback; the server is
-// reachable over a bind-mounted unix socket instead, whose path the container
-// wrapper exports as STRADO_SERVER_SOCKET. Only status routes are forwarded on
-// the other end. Best-effort like the fetch below: resolves on any failure.
-function postOverSocket(socketPath, urlPath, body) {
-  return new Promise((resolve) => {
-    import('node:http').then(({ request }) => {
-      const req = request(
-        {
-          socketPath,
-          path: urlPath,
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          timeout: 1000,
-        },
-        (res) => res.resume(),
-      );
-      req.on('timeout', () => req.destroy());
-      req.on('error', resolve);
-      req.on('close', resolve);
-      req.end(body);
-    }, resolve).catch(resolve); // a throw inside the then() must still settle
-  });
-}
+import { requestJson } from './lib/transport.mjs';
 
 async function main() {
   const port = process.argv[2] || '7777';
@@ -58,25 +35,7 @@ async function main() {
   });
 
   const socketPath = process.env.STRADO_SERVER_SOCKET;
-  if (socketPath) {
-    await postOverSocket(socketPath, '/api/codex/status', body);
-    return;
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1000);
-  try {
-    await fetch(`http://127.0.0.1:${port}/api/codex/status`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body,
-      signal: controller.signal,
-    });
-  } catch {
-    // Server down/slow — never block codex.
-  } finally {
-    clearTimeout(timer);
-  }
+  await requestJson({ socketPath, port, urlPath: '/api/codex/status', body }).catch(() => {}); // server down or slow
 }
 
 main().finally(() => process.exit(0));
