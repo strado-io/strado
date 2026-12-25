@@ -268,6 +268,33 @@ describe('after the run: the tab becomes a shell', () => {
     expect(pm.status(KEY).tab).toBeNull();
   });
 
+  // A login shell can take seconds over its rc files; Stop then found no
+  // command to signal and sat out the 5 s before the SIGKILL.
+  it.each([0, 100])('Stop while the shell is still starting (%i ms in) ends the run at once and leaves the shell', async (after) => {
+    const rc = path.join(tmp, 'slowrc');
+    await fs.writeFile(rc, 'sleep 0.4\n');
+    await pm.start({
+      key: KEY, cwd: tmp, command: '/bin/bash', args: ['--rcfile', rc, '-ic', 'sleep 30'], env: {}, port: 0,
+      primary: false, worktree: KEY, runId: 'job', name: 'job', shell: { file: '/bin/sh', args: [] },
+    });
+    await new Promise((r) => setTimeout(r, after));
+    const t = Date.now();
+    await pm.stop(KEY);
+    expect(Date.now() - t).toBeLessThan(3_000);
+    expect(pm.status(KEY).status).toBe('stopped');
+    expect(term.status(PTY()).status).toBe('running');
+  });
+
+  it('Stop signals the command once: what it starts to clean up is left to finish', async () => {
+    await fs.writeFile(path.join(tmp, 'graceful.js'), `
+      process.on('SIGTERM', () => require('node:child_process').spawn('/bin/sh', ['-c', 'sleep 0.5; echo cleaned-$((6*7))'], { stdio: 'inherit' }).on('exit', () => process.exit(0)));
+      console.log('up'); setInterval(() => {}, 1e6);`);
+    await run('exec node graceful.js');
+    await waitFor(() => term.snapshot(PTY()).includes('up'));
+    await pm.stop(KEY);
+    expect(term.snapshot(PTY())).toContain('cleaned-42');
+  });
+
   it('with no shell given (or a command not run by -c), the old way: the terminal ends with the run', async () => {
     await pm.start({ key: KEY, cwd: tmp, command: '/bin/sh', args: ['-c', 'echo x'], env: {}, port: 0, primary: false, worktree: KEY, runId: 'job', name: 'job' });
     await waitFor(() => term.status(PTY()).status === 'exited');
