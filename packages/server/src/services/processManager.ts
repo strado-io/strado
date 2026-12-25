@@ -86,6 +86,8 @@ const EXIT_SIGINT = 130;
 // What the run wrapper prints when the command ends (an OSC no terminal shows).
 // eslint-disable-next-line no-control-regex
 const EXIT_MARKER = /\x1b\]777;strado-run-exit;(\d+)\x07/;
+/** And when the command starts, after the login shell's own startup. */
+const START_MARKER = '\x1b]777;strado-run-start\x07';
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -99,6 +101,8 @@ export function afterRunShell(args: string[], shell: { file: string; args: strin
   const unset = envKeys.filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)).map((k) => `-u ${k}`).join(' ');
   const script = [
     'trap : INT',
+    // The shell's own startup is over: what runs under it now is the command.
+    "printf '\\033]777;strado-run-start\\007'",
     // A subshell: an `exit` in the command ends the run, not the wrapper.
     `(\n${args[args.length - 1]!}\n)`,
     '__strado_rc=$?',
@@ -400,10 +404,32 @@ export function createProcessManager(
         try { process.kill(pid, sig); } catch { /* gone */ }
       }
     };
+    // A Stop while the login shell is still reading its rc files finds no
+    // command to signal; it is kept and delivered, once, when the command is
+    // there. Once only: a server that is shutting down may start helpers.
+    let commandStarted = false;
+    let stopAsked = false;
+    const stopCommand = async () => {
+      while (!ended && run.pid) {
+        const pids = (await processTree(run.pid)).slice(1);
+        if (ended) return;
+        if (pids.length > 0) {
+          for (const pid of pids) {
+            try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ }
+          }
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 25)); // said it starts, not forked yet
+      }
+    };
     const run: Run = {
       pid: info.pid,
       pty: true,
-      stop: () => (shellAfter ? void signalRun('SIGTERM') : term.kill(key)),
+      stop: () => {
+        if (!shellAfter) { term.kill(key); return; }
+        stopAsked = true;
+        if (commandStarted) void stopCommand();
+      },
       kill: () => {
         if (!run.pid) return;
         if (shellAfter) { void signalRun('SIGKILL'); return; }
@@ -437,6 +463,10 @@ export function createProcessManager(
     const unsub = term.subscribe(key, (data) => {
       if (ended) return;
       const seen = tail + data;
+      if (!commandStarted && seen.includes(START_MARKER)) {
+        commandStarted = true;
+        if (stopAsked) void stopCommand();
+      }
       const m = EXIT_MARKER.exec(seen);
       if (!m) {
         lines(data);
