@@ -31,12 +31,25 @@ async function scan(base: number, reserved: Set<number>): Promise<number> {
   throw new AppError('PORT_IN_USE', `no free port near ${base}`);
 }
 
-function isFree(port: number): Promise<boolean> {
+async function isFree(port: number): Promise<boolean> {
+  // macOS lets us bind 127.0.0.1 while another program holds the port on every
+  // address (a Node dev server does), so ask whether anyone answers first.
+  if (await answers(port, '127.0.0.1') || await answers(port, '::1')) return false;
   return new Promise((resolve) => {
     const server = net.createServer();
     server.once('error', () => resolve(false));
     server.listen(port, '127.0.0.1', () => {
       server.close(() => resolve(true));
     });
+  });
+}
+
+function answers(port: number, host: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port, host, timeout: 500 });
+    const done = (yes: boolean) => { socket.destroy(); resolve(yes); };
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+    socket.once('timeout', () => done(false));
   });
 }
