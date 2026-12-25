@@ -94,14 +94,14 @@ export async function registerAgentLoginsRunnerRoutes(
   const writeVolume = deps.writeVolume ?? writeHomeVolume;
   const log = deps.log ?? (() => {});
 
+  const boxKey = () => loadOrCreateBoxKey().catch(() => {
+    log('agent-login sync failed: box key');
+    throw new AppError('SHELL_FAILED', 'runner box key unavailable');
+  });
+
   app.get(AGENT_LOGIN_PATHS.boxKey, async (): Promise<BoxKeyInfo> => {
-    try {
-      const { publicKey, fingerprint } = await loadOrCreateBoxKey();
-      return { publicKey, fingerprint };
-    } catch {
-      log('agent-login sync failed: box key');
-      throw new AppError('SHELL_FAILED', 'runner box key unavailable');
-    }
+    const { publicKey, fingerprint } = await boxKey();
+    return { publicKey, fingerprint };
   });
 
   // One store writer at a time (sync, disconnect, device logins): the pin and
@@ -127,13 +127,7 @@ export async function registerAgentLoginsRunnerRoutes(
       throw new AppError('FORBIDDEN', 'sender not trusted by this runner');
     }
 
-    let key: Awaited<ReturnType<typeof loadOrCreateBoxKey>>;
-    try {
-      key = await loadOrCreateBoxKey();
-    } catch {
-      log('agent-login sync failed: box key');
-      throw new AppError('SHELL_FAILED', 'runner box key unavailable');
-    }
+    const key = await boxKey();
 
     let bundle: AgentLoginBundle;
     try {
@@ -176,14 +170,14 @@ export async function registerAgentLoginsRunnerRoutes(
     // the minutes a fresh runner's image build takes, and every sandbox
     // provision re-applies what is stored here.
     let stored: RunnerAgentLogins;
-    let prevVolume: StoredVolume | undefined;
+    let prev: Pick<RunnerAgentLogins, 'volume' | 'unwritten'>;
     try {
       const cur = await readRunnerAgentLogins();
       const disconnected = new Set(cur.disconnected ?? []);
       if (bundle.connect) disconnected.delete(bundle.connect);
       present = present.filter((a) => !disconnected.has(a));
       const take = (a: AgentName) => present.includes(a);
-      prevVolume = cur.volume;
+      prev = cur;
       const volume: StoredVolume = { ...cur.volume };
       if (bundle.claude && take('claude')) {
         volume.claude = {
@@ -194,10 +188,21 @@ export async function registerAgentLoginsRunnerRoutes(
       if (bundle.codex && take('codex')) volume.codex = bundle.codex;
       if (bundle.opencode && take('opencode')) volume.opencode = bundle.opencode;
       if (bundle.pi && take('pi')) volume.pi = bundle.pi;
+      // Recorded before the write is tried, so a failed one leaves it behind.
+      const unwritten = { ...cur.unwritten };
+      for (const a of ['opencode', 'pi'] as const) {
+        if (!take(a)) continue;
+        const now = volume[a]!.providers;
+        const old = Object.entries({ ...cur.volume?.[a]?.providers, ...cur.unwritten?.[a] })
+          .filter(([id, entry]) => JSON.stringify(entry) !== JSON.stringify(now[id]));
+        if (old.length) unwritten[a] = Object.fromEntries(old);
+        else delete unwritten[a];
+      }
       stored = {
         ...cur,
         lastIssuedAt: bundle.issuedAt,
         volume,
+        unwritten,
         disconnected: [...disconnected],
         ...(bundle.claude && take('claude') ? { claudeToken: bundle.claude.token.trim() } : {}),
       };
@@ -223,7 +228,7 @@ export async function registerAgentLoginsRunnerRoutes(
     // What was sent before, so ids dropped from this bundle are removed and
     // only ids this runner was sent are replaced.
     for (const a of ['opencode', 'pi'] as const) {
-      if (payload[a]) payload[a] = { ...payload[a]!, prev: prevVolume?.[a]?.providers ?? {} };
+      if (payload[a]) payload[a] = { ...payload[a]!, prev: prev.volume?.[a]?.providers ?? {}, unwritten: prev.unwritten?.[a] };
     }
     let written: Record<AgentName, AgentOutcome>;
     try {
@@ -254,6 +259,11 @@ export async function registerAgentLoginsRunnerRoutes(
         // container logged out): still news to the user.
         agents[a] = 'written';
       }
+    }
+    const left = Object.entries(stored.unwritten ?? {}).filter(([a]) => !payload[a as AgentName] || written[a as AgentName] === 'failed');
+    if (left.length < Object.keys(stored.unwritten ?? {}).length) {
+      // Best effort: what stays recorded is only ever removed while unchanged.
+      await writeRunnerAgentLogins({ ...stored, unwritten: Object.fromEntries(left) }).catch(() => log('agent-login sync failed: store'));
     }
     return { fingerprint: key.fingerprint, agents };
   }

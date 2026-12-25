@@ -199,6 +199,27 @@ describe('runner agent-login routes', () => {
     expect((await readRunnerAgentLogins()).volume?.pi).toEqual({ providers: { a } });
   });
 
+  it('after a failed write, the next sync still names what the volume may hold', async () => {
+    const { publicKey } = await boxKey();
+    const key = (k: string) => ({ type: 'api' as const, key: k });
+    const sync = (providers: Record<string, ReturnType<typeof key>>) =>
+      app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal({ pi: { providers } }, publicKey) });
+    await sync({ a: key('a1'), b: key('b1') });
+    writeVolume.mockRejectedValueOnce(new Error('podman down'));
+    expect((await sync({ a: key('a2') })).json().agents.pi).toBe('failed');
+    findImage.mockResolvedValueOnce(null);
+    expect((await sync({ a: key('a3') })).json().agents.pi).toBe('pending');
+    expect((await readRunnerAgentLogins()).unwritten).toEqual({ pi: { a: key('a1'), b: key('b1') } });
+    await sync({ a: key('a4') });
+    expect(writeVolume.mock.calls.at(-1)![1].pi).toEqual({
+      providers: { a: key('a4') }, prev: { a: key('a3') }, unwritten: { a: key('a1'), b: key('b1') },
+    });
+    // That one landed: nothing is left over.
+    expect((await readRunnerAgentLogins()).unwritten).toBeUndefined();
+    await sync({ a: key('a4') });
+    expect(writeVolume.mock.calls.at(-1)![1].pi).toEqual({ providers: { a: key('a4') }, prev: { a: key('a4') } });
+  });
+
   it('a disconnected agent is skipped by a sync: neither stored nor written', async () => {
     const { publicKey } = await boxKey();
     await writeRunnerAgentLogins({ disconnected: ['claude', 'codex'] });

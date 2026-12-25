@@ -96,6 +96,15 @@ describe('disconnect', () => {
     expect(store.get().managed).toEqual({});
   });
 
+  it('pi removes what an earlier sync left behind when its write failed', async () => {
+    const key = (k: string) => ({ type: 'api' as const, key: k });
+    put('.pi/agent/auth.json', { a: key('a1'), b: key('b1'), mine: key('m') });
+    const { exec } = localRunner();
+    const store = memStore({ volume: { pi: { providers: { a: key('a2') } } }, unwritten: { pi: { a: key('a1'), b: key('b1') } } });
+    await disconnectAgent('pi', { oneShot: { rt, exec, image: 'img', userArgs: [] }, ...store });
+    expect(read('.pi/agent/auth.json')).toEqual({ mine: key('m') });
+  });
+
   it('opencode removes only the synced entries that still match, secrets on stdin only', async () => {
     put('.local/share/opencode/auth.json', {
       anthropic: { type: 'api', key: 'synced-key' },

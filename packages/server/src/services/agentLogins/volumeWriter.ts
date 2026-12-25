@@ -15,8 +15,13 @@ import { LOGIN_AGENTS, type AgentName, type AgentOutcome, type StaticEntry } fro
 /** prev: what this runner was last sent for the agent (the store's record of
  *  synced ids). An id is written only where the file lacks it or still holds
  *  exactly what was sent before; a previously sent id no longer in providers
- *  is removed on the same terms. Defaults to providers itself (a re-apply). */
-export type SyncedProviders = { providers: Record<string, StaticEntry>; prev?: Record<string, StaticEntry> };
+ *  is removed on the same terms. Defaults to providers itself (a re-apply).
+ *  unwritten: what was sent before that, while no write has landed since. */
+export type SyncedProviders = {
+  providers: Record<string, StaticEntry>;
+  prev?: Record<string, StaticEntry>;
+  unwritten?: Record<string, StaticEntry>;
+};
 
 export type VolumePayload = {
   claude?: { oauthAccount?: Record<string, unknown>; lastOnboardingVersion?: string; trustPaths?: string[] };
@@ -55,14 +60,16 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const mergeProviders = (f, p) => {
   const providers = p.providers || {};
   const prev = p.prev || providers;
+  const old = p.unwritten || {};
   const cur = read(f);
   if (cur === BAD || (cur !== null && !isObj(cur))) return 'failed';
   const next = { ...(cur || {}) };
-  for (const [name, entry] of Object.entries(prev)) {
-    if (!(name in providers) && same(next[name], entry)) delete next[name];
+  const sent = (name) => same(next[name], prev[name]) || same(next[name], old[name]);
+  for (const name of Object.keys({ ...prev, ...old })) {
+    if (!(name in providers) && sent(name)) delete next[name];
   }
   for (const [name, entry] of Object.entries(providers)) {
-    if (next[name] === undefined || same(next[name], prev[name])) next[name] = entry;
+    if (next[name] === undefined || sent(name)) next[name] = entry;
   }
   if (cur === null && !Object.keys(next).length) return 'unchanged';
   return save(f, cur, next);
