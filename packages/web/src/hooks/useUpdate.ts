@@ -13,10 +13,10 @@ const CHECK_INTERVAL_MS = 15 * 60 * 1000; // every 15 min
 //   none — no channel; don't poll or render update UI
 // New shells report window.strado.updateMode. Legacy shells (≤0.1.7) predate
 // it: darwin had the swap updater, everything else had nothing. A plain
-// browser (no window.strado) keeps polling as before.
+// browser (no window.strado) can't swap the app, so it gets the link.
 function shellMode(): UpdateMode | 'none' {
   const s = window.strado;
-  if (!s) return 'swap';
+  if (!s) return 'link';
   if (s.updateMode) return s.updateMode;
   return s.platform === 'darwin' ? 'swap' : 'none';
 }

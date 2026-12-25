@@ -65,8 +65,9 @@ describe('RunButton (split): the default command, and a menu of every run comman
 
   it('Esc closes the menu', () => {
     render(<RunButton entries={[e('dev', 'dev')]} defaultId="dev" {...handlers()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Run commands' }));
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    const arrow = screen.getByRole('button', { name: 'Run commands' });
+    fireEvent.click(arrow);
+    fireEvent.keyDown(arrow, { key: 'Escape' }); // where the focus still is
     expect(screen.queryByRole('menu')).toBeNull();
   });
 

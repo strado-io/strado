@@ -15,6 +15,16 @@ describe('useUpdate', () => {
     expect(result.current.info?.version).toBe('0.2.0');
   });
 
+  it('a plain browser opens the download instead of waiting on a shell that is not there', async () => {
+    vi.spyOn(api.update, 'check').mockResolvedValue(avail);
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { result } = renderHook(() => useUpdate());
+    await waitFor(() => expect(result.current.phase).toBe('available'));
+    act(() => { result.current.startDownload(); });
+    expect(open).toHaveBeenCalledWith('u', '_blank');
+    expect(result.current.phase).toBe('available');
+  });
+
   it('drives download → ready via bridge events', async () => {
     vi.spyOn(api.update, 'check').mockResolvedValue(avail);
     let emit: (e: any) => void = () => {};
