@@ -1,5 +1,3 @@
-// Shared bits for the sidebar's Focus list (FocusList): its icon and its
-// order, by last use (⌘1–⌘9 follow the same order).
 import type { Focus } from '../../api';
 
 const icon = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;

@@ -2,6 +2,7 @@
 // shell's Electron process list and the language servers into
 // repo → worktree → session rows, plus a by-kind breakdown for the memory map.
 import type { LanguageServerMetric, LspServerId, RepoConfig, SessionMetric, SessionMetrics, Worktree } from '../../types';
+import { SESSION_COLOR } from '../sidebar/sessionAvatars';
 
 export const MB = 1024 * 1024;
 
@@ -12,10 +13,8 @@ export const KIND_LABEL: Record<Kind, string> = {
   claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity', shell: 'Shell',
   lsp: 'Language servers', browser: 'Browser', server: 'Dev servers', app: 'Strado app',
 };
-// Same hues as the tab strip and sidebar avatars (sessionAvatars.tsx).
 export const KIND_TEXT: Record<Kind, string> = {
-  claude: 'text-amber-300', codex: 'text-sky-300', opencode: 'text-violet-300', pi: 'text-rose-300', antigravity: 'text-fuchsia-300',
-  shell: 'text-zinc-300', lsp: 'text-indigo-300', browser: 'text-emerald-400', server: 'text-teal-300', app: 'text-zinc-400',
+  ...SESSION_COLOR, lsp: 'text-indigo-300', server: 'text-teal-300', app: 'text-zinc-400',
 };
 export const KIND_BG: Record<Kind, string> = {
   claude: 'bg-amber-300', codex: 'bg-sky-300', opencode: 'bg-violet-300', pi: 'bg-rose-300', antigravity: 'bg-fuchsia-300',

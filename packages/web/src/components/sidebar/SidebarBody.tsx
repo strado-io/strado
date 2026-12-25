@@ -9,12 +9,13 @@ import { sessionChips } from '../../hooks/sessions';
 import { useBrowserTabs } from '../../hooks/browserTabs';
 import { useCapabilities } from '../../hooks/capabilities';
 import { openInEditor, useEditors } from '../../hooks/editors';
-import type { AddRepoAnchor } from '../Sidebar';
+import { isRunning } from '../../hooks/filters';
+import type { AddRepoAnchor } from '../AddRepoDialog';
 import { cardLines, worktreeLabel } from './labels';
 import { WorktreeCard } from './WorktreeCard';
 import { ticketRef, useTickets } from '../../hooks/tickets';
 import { WorktreeRowItem, type OpenWorktree, type WorktreeRowItemProps } from './WorktreeRowItem';
-import { HoverActions, Menu, MenuPopover, MergeRequestBadge, agentMark, agentWaiting, diffBadge, isRunning, type MenuItem } from './rowBits';
+import { HoverActions, Menu, MenuPopover, MergeRequestBadge, agentMark, agentWaiting, diffBadge, type MenuItem } from './rowBits';
 import { useFocuses } from '../../hooks/useFocuses';
 import { NEW_FOCUS_EVENT } from '../../hooks/focusShortcut';
 import { FocusList, type FocusFilter } from './FocusList';
@@ -26,7 +27,6 @@ import { FocusComposer, type AgentMode } from '../focus/FocusComposer';
 import { createJarvisServerPort } from '../../lib/jarvis/serverPort';
 import { AddWorktreesDialog } from '../focus/AddWorktreesDialog';
 import { AddToFocusDialog } from '../focus/AddToFocusDialog';
-export { BranchIcon, RepoIcon, type MenuItem } from './rowBits';
 import { localPinId, remotePinId } from './pinIds';
 
 export type SidebarBodyProps = {
@@ -42,7 +42,7 @@ export type SidebarBodyProps = {
   onOpenMr?: (w: Worktree, mr: MergeRequest) => void;
   /** The open worktree (localPinId / remotePinId): two machines can hold one at the same path. */
   activePinId: string | null;
-  /** New worktree with the repo still to pick (toolbar and blank-space menu); the empty Focus passes its ticket. */
+  /** New worktree with the repo still to pick (a Focus's ⋯ menu); the empty Focus passes its ticket. */
   onNewWorktree: (ticket?: FocusTicket) => void;
   /** New worktree in this repo, in no Focus (a repo heading's +). */
   onNewWorktreeIn?: (repoId: string) => void;
@@ -79,30 +79,28 @@ function SidebarRow({ drag, accepts, onDropped, ...row }: Omit<WorktreeRowItemPr
  * that adjacency is the point — but always badged with the machine, because
  * where it runs decides what it can see.
  */
-function RemoteRow({ w, repoName, reachable, activeRow, onRemove, removeLabel = 'Remove from focus', onOpenRemoteWorktree, onDeleteRemoteWorktree, onRebuildSandbox, onContextMenu, extraItems = [], extraOnly = false, rowProps }: {
+function RemoteRow({ w, repoName, reachable, activeRow, remove, onOpenRemoteWorktree, onDeleteRemoteWorktree, onRebuildSandbox, onContextMenu, extraItems, extraOnly, rowProps }: {
 w: RemoteWorktree;
 /** The repo it belongs to, for the card's first line. */
 repoName?: string;
 reachable: boolean;
 activeRow: boolean;
-/** Takes the row out of the Focus; the worktree itself is untouched. */
-onRemove?: () => void;
-removeLabel?: string;
+/** Takes the row out of its Focus; the worktree itself is untouched. */
+remove?: MenuItem;
 onOpenRemoteWorktree?: (w: RemoteWorktree, mode?: 'files') => void;
 onDeleteRemoteWorktree?: (w: RemoteWorktree) => void;
 /** Retry a failed sandbox build; offered only when the row runs unsandboxed on a sandboxing runner. */
 onRebuildSandbox?: (w: RemoteWorktree) => void;
 /** Right-click: the row's menu at the cursor. */
-onContextMenu?: (e: React.MouseEvent, items: MenuItem[]) => void;
+onContextMenu: (e: React.MouseEvent, items: MenuItem[]) => void;
 /** Put it in a Focus: first in its menu. */
-extraItems?: MenuItem[];
+extraItems: MenuItem[];
 /** Several cards are picked: the menu is only what acts on all of them. */
-extraOnly?: boolean;
+extraOnly: boolean;
 /** Picking and dragging. */
 rowProps: DragProps;
 }) {
   const chips = sessionChips([w as unknown as Worktree]);
-  // A worktree appears once, so a loose row keeps the plain id; a member is prefixed.
   const testIdSuffix = `${w.runnerId}:${w.path}`;
   const label = w.branch ?? w.name;
   // The one state worth flagging: this runner isolates worktrees, this one
@@ -110,7 +108,7 @@ rowProps: DragProps;
   const unsandboxed = w.sandbox === 'fallback';
   const menuItems: MenuItem[] = rowProps.picked && extraOnly ? extraItems : [
     ...extraItems,
-    ...(onRemove ? [{ text: removeLabel, onClick: onRemove }] : []),
+    ...(remove ? [remove] : []),
     ...(unsandboxed && onRebuildSandbox ? [{ text: 'Rebuild sandbox', onClick: () => onRebuildSandbox(w) }] : []),
     ...(onDeleteRemoteWorktree
       ? [{ text: 'Delete worktree', danger: true, onClick: () => onDeleteRemoteWorktree(w) }]
@@ -126,7 +124,7 @@ rowProps: DragProps;
       mr={null}
       runnerName={w.runnerName}
       onOpen={open}
-      onContextMenu={onContextMenu && menuItems.length > 0 ? (e) => onContextMenu(e, menuItems) : undefined}
+      onContextMenu={(e) => onContextMenu(e, menuItems)}
       active={activeRow}
       waiting={agentWaiting(w as unknown as Worktree)}
       className="group relative flex items-stretch"
@@ -167,14 +165,7 @@ rowProps: DragProps;
         )}
       />
       <HoverActions active={activeRow}>
-        {/* A repo's main working tree is not removable as a worktree — the
-            delete route refuses it — so its menu only offers Remove, if that. */}
-        {menuItems.length > 0 && (
-          <Menu
-            label={`${label} on ${w.runnerName} actions`}
-            items={menuItems}
-          />
-        )}
+        <Menu label={`${label} on ${w.runnerName} actions`} items={menuItems} />
       </HoverActions>
     </SidebarRow>
   );
@@ -190,13 +181,11 @@ export function SidebarBody({
   const mrByPath = useMrSummaries(wsId, worktrees.map((w) => w.path));
   const { focuses, loaded, active, activeId, activate, create, rename, remove, setMembership, addMembers } = useFocuses(wsId);
   const report = (what: string) => (err: unknown) => onError?.(`${what}: ${(err as Error).message}`);
-  // The composer (New focus, from the list's +, the empty state, the
-  // blank-space menu, ⇧⌘N and the hub gate, which seeds it with the worktree
-  // being opened) and Add worktrees.
+  // The composer (New focus, from the toolbar, a worktree's menu, ⇧⌘N or the
+  // command box) and Add worktrees.
   type Seed = { seedPinId?: string | null; name?: string | null; pinIds?: string[] };
   const [composer, setComposer] = useState<Seed | null>(null);
   const [addingMembers, setAddingMembers] = useState(false);
-  const openComposer = (seed: Seed = {}) => { setComposer(seed); };
   // The composer's agent: started with the task as its first prompt, then
   // its tab opened — a new worktree may take a moment to be listed.
   const worktreesRef = useRef(worktrees);
@@ -216,7 +205,7 @@ export function SidebarBody({
   // would each open one too.
   useEffect(() => {
     if (!isCurrent) return;
-    const onNew = (e: Event) => openComposer((e as CustomEvent<Seed | null>).detail ?? {});
+    const onNew = (e: Event) => setComposer((e as CustomEvent<Seed | null>).detail ?? {});
     window.addEventListener(NEW_FOCUS_EVENT, onNew);
     return () => window.removeEventListener(NEW_FOCUS_EVENT, onNew);
   }, [isCurrent]);
@@ -224,7 +213,7 @@ export function SidebarBody({
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const openContextMenu = (e: React.MouseEvent, items: MenuItem[]) => {
     e.preventDefault();
-    e.stopPropagation(); // a row's menu, not the blank-space one below
+    e.stopPropagation();
     setContextMenu({ x: e.clientX, y: e.clientY, items });
   };
   // Ticket summaries the Dashboard polls for every row: a card with no name of its own borrows its ticket's.
@@ -271,7 +260,7 @@ export function SidebarBody({
   // What an action on this card means: every picked one when it is among them.
   const actOn = (pinId: string) => (picked.has(pinId) ? [...picked] : [pinId]);
   const [placing, setPlacing] = useState<string[] | null>(null);
-  const newFocusWith = (pinIds: string[]) => { setPicked(new Set()); setPlacing(null); openComposer({ pinIds }); };
+  const newFocusWith = (pinIds: string[]) => { setPicked(new Set()); setPlacing(null); setComposer({ pinIds }); };
   const addTo = (f: Focus, pinIds: string[]) => {
     setPicked(new Set());
     setPlacing(null);
@@ -376,8 +365,6 @@ export function SidebarBody({
 
   const localByPinId = new Map(worktrees.map((w) => [localPinId(w), w]));
   const remoteByPinId = new Map(remoteWorktrees.map((w) => [remotePinId(w), w]));
-  // Members that resolve to nothing (deleted worktree, runner offline) render
-  // nothing; they are not pruned here so a runner coming back brings its row back.
   // The toolbar's search: a Focus shows if its name matches, or any of its
   // worktrees' (then it is expanded, with only the ones that match).
   const [query, setQuery] = useState('');
@@ -409,11 +396,13 @@ export function SidebarBody({
       <RemoteRow key={pinId} w={w} repoName={f ? repos.find((r) => r.id === w.localRepoId)?.name ?? w.remoteRepoName ?? '' : undefined}
         reachable={runnerOnline(w.runnerId)} activeRow={pinId === activePinId}
         extraItems={focusItems(pinId)} extraOnly={picked.size > 1} rowProps={rowProps(f, pinId)}
-        onRemove={f ? () => removeFromFocus(f, pinId) : undefined} removeLabel={f ? `Remove from ${f.name}` : undefined}
+        remove={f ? { text: `Remove from ${f.name}`, onClick: () => removeFromFocus(f, pinId) } : undefined}
         onContextMenu={openContextMenu} onOpenRemoteWorktree={onOpenRemoteWorktree && (f ? inFocus(f, onOpenRemoteWorktree) : onOpenRemoteWorktree)} onDeleteRemoteWorktree={onDeleteRemoteWorktree} onRebuildSandbox={onRebuildSandbox} />
     );
   };
   const membersShown = (f: Focus) => (q && !hit(f.name) ? f.members.filter(memberHit) : f.members);
+  // Members that resolve to nothing (deleted worktree, runner offline) render
+  // nothing; they are not pruned here so a runner coming back brings its row back.
   const rowsOf = (f: Focus) => membersShown(f).flatMap((pinId) => {
     const local = localByPinId.get(pinId);
     if (local) return [localRow(f, local, repos.find((r) => r.id === local.repoId)?.name ?? '')];
@@ -460,7 +449,7 @@ export function SidebarBody({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SidebarToolbar query={query} onQuery={setQuery} onAddProject={onAddRepo} onNew={() => openComposer()} shortcut={isActivePane} />
+      <SidebarToolbar query={query} onQuery={setQuery} onAddProject={onAddRepo} onNew={() => setComposer({})} shortcut={isActivePane} />
       {/* No menu on blank space: the Focus's ⋯ has New worktree and Add worktrees. */}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2" onContextMenu={(e) => e.preventDefault()}>
         <FocusList focuses={focuses} activeId={active?.id ?? null} menuFor={menuFor}
@@ -474,7 +463,6 @@ export function SidebarBody({
             return (
               <section aria-label={f.id === activeId ? 'Focus' : f.name}>
                 {rows.length === 0 ? (
-                  // Empty: one quiet line and two small actions, not two big dashed boxes.
                   <div className="flex flex-col gap-1.5 py-0.5 pl-6 pr-1">
                     <p className="px-1 text-[11px] text-zinc-600">No worktrees yet</p>
                     <div className="flex gap-1.5">

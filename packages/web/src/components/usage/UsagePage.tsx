@@ -6,6 +6,7 @@ import type { MachineSample } from '../../types';
 import { AccountCard, AGENT_NAME } from './AccountCard';
 import { ModelTable, WorktreeTable } from './BreakdownTables';
 import { MachineResources } from './MachineResources';
+import { AGENT_DOT } from './QuotaBar';
 import { SessionsSection } from './SessionsSection';
 import { StatStrip } from './StatStrip';
 import { UsageLoading } from './UsageLoading';
@@ -70,8 +71,6 @@ export function UsagePage({ wsId }: { wsId: string }) {
     });
     return () => { alive = false; };
   }, [tab, wsId, refreshing]);
-
-  const totals = summary?.totals;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -183,10 +182,7 @@ export function UsagePage({ wsId }: { wsId: string }) {
                   <ul className="mt-3 flex flex-col gap-1">
                     {(['claude', 'codex'] as const).map((agent) => (
                       <li key={agent} className="flex items-center gap-2 text-[11px]">
-                        <span
-                          aria-hidden
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${agent === 'claude' ? 'bg-sky-500' : 'bg-blue-400'}`}
-                        />
+                        <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${AGENT_DOT[agent]}`} />
                         <span className="min-w-0 flex-1 truncate text-zinc-400">{AGENT_NAME[agent]}</span>
                         <span className="font-mono tabular-nums text-zinc-300">
                           {metric === 'cost' ? money(summary.byAgent[agent].cost) : tokens(summary.byAgent[agent].tokens)}
@@ -204,7 +200,7 @@ export function UsagePage({ wsId }: { wsId: string }) {
               </div>
             )}
 
-            {totals && totals.tokens > 0 && <StatStrip totals={totals} />}
+            {summary && summary.totals.tokens > 0 && <StatStrip totals={summary.totals} />}
           </section>
 
           {summary && summary.models.length > 0 && (

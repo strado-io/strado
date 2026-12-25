@@ -27,11 +27,6 @@ const LIGHTS_WIDTH = 72;
  */
 export const TITLE_BAR_HEIGHT = 46;
 
-// Electron-only CSS: a strip that moves the window, and the controls inside it
-// that must stay clickable.
-export const DRAG = '[-webkit-app-region:drag]';
-export const NO_DRAG = '[-webkit-app-region:no-drag]';
-
 /** Lucide "panel-left". */
 function PanelIcon() {
   return (
@@ -57,16 +52,16 @@ export function SidebarToggleButton({ open, onClick }: { open: boolean; onClick:
   const label = open ? 'Collapse sidebar' : 'Open sidebar';
   return (
     <button type="button" aria-label={label} title={`${label} (⌘B)`} onClick={onClick}
-      className={`${NO_DRAG} flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200`}>
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200">
       {open ? <PanelCloseIcon /> : <PanelIcon />}
     </button>
   );
 }
 
-/** A blank, draggable slot under the traffic lights; nothing outside the macOS shell. */
+/** A blank slot under the traffic lights, in a row that drags the window (.app-drag); nothing outside the macOS shell. */
 export function TrafficLightsSpacer() {
   if (!useInsetTitleBar()) return null;
-  return <span aria-hidden className={`${DRAG} shrink-0 self-stretch`} style={{ width: LIGHTS_WIDTH }} />;
+  return <span aria-hidden className="shrink-0 self-stretch" style={{ width: LIGHTS_WIDTH }} />;
 }
 
 /**

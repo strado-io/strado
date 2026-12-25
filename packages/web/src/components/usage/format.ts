@@ -39,17 +39,21 @@ export function ringTone(used: number): string {
   return 'text-zinc-400';
 }
 
-/** `1h 9m`, `6d 2h`, `12m` — how long until a quota window resets. */
-export function untilReset(resetsAt: number | null, now = Date.now()): string | null {
-  if (!resetsAt) return null;
-  const ms = resetsAt - now;
-  if (ms <= 0) return 'now';
+/** `1h 9m`, `6d 2h`, `12m`; never less than a minute. */
+export function duration(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   const hours = Math.floor(minutes / 60);
   const days = Math.floor(hours / 24);
   if (days > 0) return `${days}d ${hours % 24}h`;
   if (hours > 0) return `${hours}h ${minutes % 60}m`;
   return `${Math.max(1, minutes)}m`;
+}
+
+/** How long until a quota window resets. */
+export function untilReset(resetsAt: number | null, now = Date.now()): string | null {
+  if (!resetsAt) return null;
+  const ms = resetsAt - now;
+  return ms <= 0 ? 'now' : duration(ms);
 }
 
 /** `3 Aug` — axis and range labels, from an ISO date. */

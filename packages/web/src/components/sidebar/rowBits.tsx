@@ -5,14 +5,9 @@ import { createPortal } from 'react-dom';
 import type { MergeRequest, Worktree } from '../../types';
 import { chipStatus, sessionChips } from '../../hooks/sessions';
 import { useEscape } from '../../hooks/useDismiss';
-import { SESSION_COLOR, SessionAvatarIcon } from './sessionAvatars';
 import { MR_STATE_COLOR, PIPELINE_DETAIL, PrStateIcon, prKind } from './prVisuals';
 import { useRowHoverCardDismiss } from './WorktreeRowItem';
 
-export function isRunning(w: Worktree): boolean {
-  const s = w.process.status;
-  return s === 'running' || s === 'starting' || s === 'stopping' || !!w.process.external;
-}
 export function agentWorking(w: Worktree): boolean {
   return w.claudeStatus === 'working' || w.codexStatus === 'working'
     || w.opencodeStatus === 'working' || w.piStatus === 'working' || w.antigravityStatus === 'working';
@@ -89,7 +84,7 @@ export function MergeRequestBadge({ worktree, mr, onOpen, testIdSuffix = worktre
 }
 
 export function RepoIcon() {
-  // book-with-bookmark repo glyph (hand-tuned SVG), always in the app's
+  // book-with-bookmark repo glyph, always in the app's
   // primary orange (sky-* is remapped to Strado orange) — one color for every repo
   return (
     <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center text-sky-400">
@@ -101,7 +96,6 @@ export function RepoIcon() {
   );
 }
 
-// small kebab (⋯) button + popover; closes on outside-click via a fixed backdrop
 export type MenuItem = { text: string; danger?: boolean; onClick: () => void };
 
 /**
@@ -150,6 +144,7 @@ export function MenuPopover({ pos, items, anchor, onClose }: {
   );
 }
 
+/** Small kebab (⋯) button + popover; closes on outside-click via a fixed backdrop. */
 export function Menu({ label, items, alwaysVisible = false }: {
   label: string;
   items: MenuItem[];
@@ -184,8 +179,6 @@ export function Menu({ label, items, alwaysVisible = false }: {
   );
 }
 
-// Uncommitted work on a worktree row: +adds −dels, the same numbers the task
-// table shows. Silent when the tree is clean, so a quiet row stays quiet.
 /** An agent in this worktree is waiting on the person. */
 export function agentWaiting(w: Worktree): boolean {
   return sessionChips([w]).map(chipStatus).includes('waiting');
@@ -199,6 +192,7 @@ export function agentMark(w: Worktree): React.ReactNode {
   return null;
 }
 
+/** Uncommitted work on a worktree row: +adds −dels. Silent when the tree is clean, so a quiet row stays quiet. */
 export function diffBadge(w: Worktree, testIdSuffix = w.path) {
   const d = w.diffStats;
   if (!d || (d.additions === 0 && d.deletions === 0)) return null;

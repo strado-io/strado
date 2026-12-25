@@ -38,11 +38,7 @@ const URGENCY: Record<string, number> = { working: 0, waiting: 1, idle: 2 };
 
 export function sortSessions(chips: SessionChip[]): SessionChip[] {
   const rank = (c: SessionChip) => URGENCY[chipStatus(c) ?? ''] ?? 3;
-  // decorate/sort/undecorate keeps ties in their original order on every engine
-  return chips
-    .map((chip, index) => ({ chip, index }))
-    .sort((a, b) => rank(a.chip) - rank(b.chip) || a.index - b.index)
-    .map((entry) => entry.chip);
+  return [...chips].sort((a, b) => rank(a) - rank(b));
 }
 
 const STATUS_TEXT: Record<string, string> = {
