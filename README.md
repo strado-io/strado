@@ -97,9 +97,8 @@ and MR creation. Arrow keys walk the file list.
 
 ### Jira, live — and honest time tracking
 
-Ticket badges tinted by real Jira status, sprint-scoped pickers, one-click
-sprint import that scaffolds worktrees from tickets. Hands-on time per
-worktree measured from real signals (keystrokes, agent turns, file saves),
+Ticket badges tinted by real Jira status, sprint-scoped pickers.
+Hands-on time per worktree measured from real signals (keystrokes, agent turns, file saves),
 sessionized with a 15-minute idle gap — no timers, no worklogs to remember.
 
 </td>
@@ -135,10 +134,12 @@ repo's own scripts set it for you.
 
 The dev profile starts empty — add your repos to it once. To point a repo build
 at your real state instead (to reproduce something against real worktrees), quit
-the installed app first and run `STRADO_PROFILE=stable npm run desktop`.
+the installed app first and run
+`STRADO_PROFILE=stable npm start -w @strado/desktop`.
 
-`STRADO_HOME`, `STRADO_CONFIG_DIR`, `PORT` and `STRADO_CDP_PORT` still override
-the profile individually.
+`STRADO_HOME`, `STRADO_CONFIG_DIR`, `PORT` and `STRADO_CDP_PORT` override the
+profile individually when you start it that way. The scripts in the table clear
+the first three, so that a run inside a Strado terminal does not inherit them.
 
 **The profile comes from the npm scripts, not from detection.** Running
 `electron .` directly inside `packages/desktop` bypasses them, so
