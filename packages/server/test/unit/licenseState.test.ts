@@ -19,6 +19,19 @@ describe('licenseState', () => {
     process.env.STRADO_HOME = home;
   });
 
+  it('replaces the file whole: a reader never finds it half written', async () => {
+    writeLicense(home);
+    const file = path.join(home, 'license.json');
+    const before = fs.openSync(file, 'r');
+    try {
+      await recordVerification(new Date());
+      expect(JSON.parse(fs.readFileSync(before, 'utf8')).lastVerifiedAt).toBeUndefined(); // the old file, untouched
+      expect(JSON.parse(fs.readFileSync(file, 'utf8')).lastVerifiedAt).toBeDefined();
+    } finally {
+      fs.closeSync(before);
+    }
+  });
+
   it('reports none when there is no license at all', async () => {
     expect((await licenseState(new Date())).status).toBe('none');
   });

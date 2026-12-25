@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { AppError, AuthError } from '../errors.js';
+import { writePrivateFile } from './agentLogins/store.js';
 import { clearHostHealth, hostReachable, markHostUnreachable } from './providerHealth.js';
 
 const ConfigSchema = z.record(z.string(), z.object({ token: z.string().min(1) }));
@@ -102,9 +103,7 @@ export async function writeGitlabHost(host: string, token: string): Promise<{ us
   const me = (await res.json()) as { username?: string };
   const cfg = await readGitlabConfig();
   cfg[host] = { token };
-  const file = gitlabConfigPath();
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(file, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  await writePrivateFile(gitlabConfigPath(), JSON.stringify(cfg, null, 2));
   return { username: me?.username ?? host };
 }
 
@@ -123,7 +122,7 @@ export async function removeGitlabHost(host: string): Promise<void> {
   const cfg = await readGitlabConfig();
   if (!(host in cfg)) return;
   delete cfg[host];
-  await fsp.writeFile(gitlabConfigPath(), JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  await writePrivateFile(gitlabConfigPath(), JSON.stringify(cfg, null, 2));
 }
 
 export type MergeRequest = {
