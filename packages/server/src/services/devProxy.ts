@@ -87,6 +87,7 @@ function stripPort(host: string | undefined): string {
 export function createDevProxy(debugLog?: DebugLog): DevProxy {
   const routes = new Map<string, Route>(); // key -> route
   const listeners = new Map<number, Listener>();
+  const opening = new Map<number, Promise<Listener>>();
   // Upgraded (WebSocket) sockets leave the HTTP server's bookkeeping, so
   // server.close() would wait on them forever; close() destroys them.
   const tunnels = new Set<net.Socket>();
@@ -121,7 +122,7 @@ export function createDevProxy(debugLog?: DebugLog): DevProxy {
   }
 
   function sendError(res: http.ServerResponse, status: number, message: string) {
-    if (res.headersSent) {
+    if (res.headersSent || res.destroyed) {
       res.destroy();
       return;
     }
@@ -161,12 +162,16 @@ export function createDevProxy(debugLog?: DebugLog): DevProxy {
       (upRes) => {
         // rawHeaders keeps repeated headers (set-cookie) intact
         res.writeHead(upRes.statusCode ?? 502, upRes.statusMessage, upRes.rawHeaders);
+        // The dev server died mid-response: end the browser's side too.
+        upRes.on('error', () => res.destroy());
         upRes.pipe(res);
       },
     );
     upstream.on('error', (err) => {
       sendError(res, 502, `${route.hostname} (port ${upstreamPort}) did not answer: ${err.message}`);
     });
+    // The browser left (a reload with an open event stream): let go of the dev server.
+    res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
     req.pipe(upstream);
   }
 
@@ -223,6 +228,8 @@ export function createDevProxy(debugLog?: DebugLog): DevProxy {
   }
 
   async function ensureListener(config: DevProxyConfig): Promise<Listener> {
+    // Another first start is opening this port: use its listener, don't clash with it.
+    while (opening.has(config.port)) await opening.get(config.port)!.catch(() => undefined);
     const wantsTls = Boolean(config.certFile && config.keyFile);
     const existing = listeners.get(config.port);
     if (existing) {
@@ -235,7 +242,16 @@ export function createDevProxy(debugLog?: DebugLog): DevProxy {
       if (wantsTls && !existing.contexts.has(config.host)) existing.contexts.set(config.host, secureContext(config));
       return existing;
     }
+    const opened = openListener(config, wantsTls);
+    opening.set(config.port, opened);
+    try {
+      return await opened;
+    } finally {
+      opening.delete(config.port);
+    }
+  }
 
+  async function openListener(config: DevProxyConfig, wantsTls: boolean): Promise<Listener> {
     const contexts = new Map<string, tls.SecureContext>();
     let server: http.Server | https.Server;
     if (wantsTls) {
@@ -262,7 +278,7 @@ export function createDevProxy(debugLog?: DebugLog): DevProxy {
     // macOS lets an unprivileged process bind a port below 1024 only on the
     // wildcard address, so those listen everywhere and drop non-loopback
     // peers unless the repo opted into LAN access.
-    const listenHost = config.port < 1024 ? undefined : LOOPBACK;
+    const listenHost = config.port < 1024 || config.allowLan ? undefined : LOOPBACK;
     if (!config.allowLan) {
       server.on('connection', (socket: net.Socket) => {
         const addr = socket.remoteAddress ?? '';
