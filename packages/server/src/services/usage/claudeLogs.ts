@@ -20,6 +20,11 @@ export type ReadResult = {
   skipped: number;
 };
 
+/** Where Claude Code keeps its state: CLAUDE_CONFIG_DIR when set, as Claude itself decides. */
+export function claudeConfigDir(homeDir: string): string {
+  return process.env.CLAUDE_CONFIG_DIR || path.join(homeDir, '.claude');
+}
+
 /**
  * Claude Code names a project directory after the session cwd with every
  * non-alphanumeric character replaced by a dash — the same encoding

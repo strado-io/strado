@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { exec } from '../shell.js';
 import { defaultShell } from './platform.js';
+import { claudeConfigDir, encodeProjectDir } from './usage/claudeLogs.js';
 import type { AgentSessionReference } from './agentSessionRegistry.js';
 import type { AgentMode, HandoffConversationMessage, HandoffContextSource } from './handoffStore.js';
 
@@ -200,51 +201,26 @@ async function filesUnder(root: string, accept: (fileName: string) => boolean): 
   return files;
 }
 
-async function newest(files: string[]): Promise<string[]> {
-  const stamped = await Promise.all(files.map(async (file) => {
-    try {
-      return { file, mtime: (await fsp.stat(file)).mtimeMs };
-    } catch {
-      return { file, mtime: 0 };
-    }
-  }));
-  return stamped.sort((a, b) => b.mtime - a.mtime).map(({ file }) => file);
-}
-
+// When the session's own file is not on disk (Claude writes it at the first
+// message), the answer is null, never the folder's newest file: that is another
+// tab's conversation, and the diary would file it under this tab.
 async function loadClaudeTranscript(cwd: string, reference: AgentSessionReference | null, homeDir: string): Promise<string | null> {
-  const root = path.join(homeDir, '.claude', 'projects');
-  const projectDir = path.join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'));
-  let transcript: string | null = null;
-  if (reference?.transcriptPath) transcript = await safeRead(reference.transcriptPath, root);
-  if (!transcript && reference?.providerSessionId) {
-    transcript = await safeRead(path.join(projectDir, `${reference.providerSessionId}.jsonl`), root);
-  }
-  if (!transcript) {
-    const candidates = await newest(await filesUnder(projectDir, (name) => name.endsWith('.jsonl')));
-    if (candidates[0]) transcript = await safeRead(candidates[0], root);
-  }
-  return transcript;
+  const root = path.join(claudeConfigDir(homeDir), 'projects');
+  const byPath = reference?.transcriptPath ? await safeRead(reference.transcriptPath, root) : null;
+  if (byPath || !reference?.providerSessionId) return byPath;
+  return safeRead(path.join(root, encodeProjectDir(cwd), `${reference.providerSessionId}.jsonl`), root);
 }
 
-async function loadCodexTranscript(cwd: string, reference: AgentSessionReference | null, homeDir: string): Promise<string | null> {
-  const root = path.join(homeDir, '.codex', 'sessions');
-  const files = await filesUnder(root, (name) => name.endsWith('.jsonl'));
-  let candidates = reference?.providerSessionId
-    ? files.filter((file) => path.basename(file).includes(reference.providerSessionId))
-    : [];
-  if (!candidates.length) {
-    const recent = (await newest(files)).slice(0, 50);
-    candidates = [];
-    for (const file of recent) {
-      const raw = await safeRead(file, root);
-      const meta = raw && parseJsonLines(raw).find((entry) => entry.type === 'session_meta');
-      if (meta && isRecord(meta.payload) && path.resolve(String(meta.payload.cwd ?? '')) === path.resolve(cwd)) {
-        candidates = [file];
-        break;
-      }
-    }
-  }
-  return candidates[0] ? safeRead(candidates[0], root) : null;
+async function loadCodexTranscript(reference: AgentSessionReference | null, homeDir: string): Promise<string | null> {
+  return readBySessionId(path.join(homeDir, '.codex', 'sessions'), reference);
+}
+
+/** Codex and Pi put the session id in the file name. */
+async function readBySessionId(root: string, reference: AgentSessionReference | null): Promise<string | null> {
+  const id = reference?.providerSessionId;
+  if (!id) return null;
+  const match = (await filesUnder(root, (name) => name.endsWith('.jsonl'))).find((file) => path.basename(file).includes(id));
+  return match ? safeRead(match, root) : null;
 }
 
 async function loadOpenCodeTranscript(
@@ -268,29 +244,10 @@ async function loadOpenCodeTranscript(
   }
 }
 
-async function loadPiTranscript(cwd: string, reference: AgentSessionReference | null, homeDir: string): Promise<string | null> {
+async function loadPiTranscript(reference: AgentSessionReference | null, homeDir: string): Promise<string | null> {
   const root = path.join(homeDir, '.pi', 'agent', 'sessions');
-  let raw = reference?.transcriptPath ? await safeRead(reference.transcriptPath, root) : null;
-  if (!raw) {
-    const files = await filesUnder(root, (name) => name.endsWith('.jsonl'));
-    if (reference?.providerSessionId) {
-      const id = reference.providerSessionId;
-      const match = files.find((file) => path.basename(file).includes(id));
-      if (match) raw = await safeRead(match, root);
-    }
-    // Pi groups sessions into a directory named after the working directory,
-    // but the `session` header carries the authoritative cwd — match on that
-    // rather than reproducing pi's slug, the same way Codex is resolved.
-    for (const file of raw ? [] : (await newest(files)).slice(0, 50)) {
-      const candidate = await safeRead(file, root);
-      const header = candidate && parseJsonLines(candidate).find((entry) => entry.type === 'session');
-      if (header && path.resolve(String(header.cwd ?? '')) === path.resolve(cwd)) {
-        raw = candidate;
-        break;
-      }
-    }
-  }
-  return raw;
+  const byPath = reference?.transcriptPath ? await safeRead(reference.transcriptPath, root) : null;
+  return byPath || readBySessionId(root, reference);
 }
 
 const defaultRunOpenCode = (): NonNullable<AgentConversationOptions['runOpenCode']> => async (args, worktree) =>
@@ -311,8 +268,8 @@ export async function loadTranscript(
 ): Promise<string | null> {
   const homeDir = options.homeDir ?? os.homedir();
   if (mode === 'claude') return loadClaudeTranscript(cwd, reference, homeDir);
-  if (mode === 'codex') return loadCodexTranscript(cwd, reference, homeDir);
-  if (mode === 'pi') return loadPiTranscript(cwd, reference, homeDir);
+  if (mode === 'codex') return loadCodexTranscript(reference, homeDir);
+  if (mode === 'pi') return loadPiTranscript(reference, homeDir);
   return loadOpenCodeTranscript(cwd, reference, options.runOpenCode ?? defaultRunOpenCode());
 }
 

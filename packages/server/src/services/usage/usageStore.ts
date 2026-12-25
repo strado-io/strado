@@ -1,6 +1,6 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { claudeProjectDirs, claudeTranscripts, readClaudeEvents, type UsageEvent } from './claudeLogs.js';
+import { claudeConfigDir, claudeProjectDirs, claudeTranscripts, readClaudeEvents, type UsageEvent } from './claudeLogs.js';
 import { codexRolloutFiles, readCodexEvents, type RateLimitSnapshot } from './codexLogs.js';
 import { createPricer, normalizeModelId, type Pricer, type TokenCounts } from './pricing.js';
 import type { PriceCatalog, PriceProvenance } from './priceCatalog.js';
@@ -214,7 +214,7 @@ export function createUsageStore({ agentHomeDir, stateDir, catalog }: UsageStore
 
   async function scanClaude(state: CacheShape, pricer: Pricer): Promise<number> {
     let bytes = 0;
-    const root = path.join(agentHomeDir, '.claude', 'projects');
+    const root = path.join(claudeConfigDir(agentHomeDir), 'projects');
     for (const dir of await claudeProjectDirs(root)) {
       for (const file of await claudeTranscripts(dir)) {
         const next = await pending(state, file, 'claude');
