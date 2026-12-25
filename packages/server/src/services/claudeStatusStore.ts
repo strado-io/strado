@@ -169,7 +169,3 @@ export function createAgentStatusStore(
     },
   };
 }
-
-export function createClaudeStatusStore(bus: EventBus): ClaudeStatusStore {
-  return createAgentStatusStore(bus, 'claudeStatus');
-}

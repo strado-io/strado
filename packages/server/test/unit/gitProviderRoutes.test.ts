@@ -1,33 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { resolveProvider, resolveProviderAliased } from '../../src/routes/gitProvider';
+import { resolveProviderAliased } from '../../src/routes/gitProvider';
 
-describe('resolveProvider', () => {
-  it('classifies gitlab.com and configured gitlab hosts', () => {
-    expect(resolveProvider('git@gitlab.com:g/p.git', new Set(), new Set())).toMatchObject({
+describe('resolveProviderAliased: hosts it recognizes', () => {
+  it('classifies gitlab.com and configured gitlab hosts', async () => {
+    expect(await resolveProviderAliased('git@gitlab.com:g/p.git', new Set(), new Set())).toMatchObject({
       provider: 'gitlab', host: 'gitlab.com', projectPath: 'g/p',
     });
-    expect(resolveProvider('https://git.corp.io/g/p.git', new Set(['git.corp.io']), new Set()))
+    expect(await resolveProviderAliased('https://git.corp.io/g/p.git', new Set(['git.corp.io']), new Set()))
       .toMatchObject({ provider: 'gitlab' });
   });
 
-  it('classifies github.com and configured GHE hosts', () => {
-    expect(resolveProvider('git@github.com:octo/app.git', new Set(), new Set())).toMatchObject({
+  it('classifies github.com and configured GHE hosts', async () => {
+    expect(await resolveProviderAliased('git@github.com:octo/app.git', new Set(), new Set())).toMatchObject({
       provider: 'github', host: 'github.com', projectPath: 'octo/app',
     });
-    expect(resolveProvider('https://ghe.corp.io/octo/app.git', new Set(), new Set(['ghe.corp.io'])))
+    expect(await resolveProviderAliased('https://ghe.corp.io/octo/app.git', new Set(), new Set(['ghe.corp.io'])))
       .toMatchObject({ provider: 'github' });
   });
 
-  it('configured gitlab wins over github heuristics and vice versa', () => {
+  it('configured gitlab wins over github heuristics and vice versa', async () => {
     // host literally named github.* but user saved it under gitlab config
-    expect(resolveProvider('https://github.corp.io/g/p.git', new Set(['github.corp.io']), new Set()))
+    expect(await resolveProviderAliased('https://github.corp.io/g/p.git', new Set(['github.corp.io']), new Set()))
       .toMatchObject({ provider: 'gitlab' });
   });
 
-  it('returns null for unknown hosts and unparseable urls', () => {
-    expect(resolveProvider('https://bitbucket.org/o/r.git', new Set(), new Set())).toBeNull();
-    expect(resolveProvider(null, new Set(), new Set())).toBeNull();
-    expect(resolveProvider('not a url', new Set(), new Set())).toBeNull();
+  it('returns null for unknown hosts and unparseable urls', async () => {
+    expect(await resolveProviderAliased('https://bitbucket.org/o/r.git', new Set(), new Set())).toBeNull();
+    expect(await resolveProviderAliased(null, new Set(), new Set())).toBeNull();
+    expect(await resolveProviderAliased('not a url', new Set(), new Set())).toBeNull();
   });
 });
 
