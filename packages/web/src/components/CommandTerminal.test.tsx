@@ -38,7 +38,7 @@ class FakeWs {
   frame(f: object) { act(() => this.onmessage?.({ data: JSON.stringify(f) })); }
 }
 
-import { CommandTerminal, keepTranscript } from './CommandTerminal';
+import { CommandTerminal, transcriptFilter } from './CommandTerminal';
 
 beforeEach(() => {
   xt.terms.length = 0;
@@ -99,10 +99,16 @@ describe('CommandTerminal (one transcript for a whole run)', () => {
   });
 
   it('pty output can\'t wipe or hide the transcript: resets, screen erases and the alternate screen are dropped', () => {
+    const keepTranscript = transcriptFilter();
     expect(keepTranscript('\x1bcA\x1b[2JB\x1b[3JC\x1b[?1049hD\x1b[?1049lE\x1b[?47hF\x1b[?1047lG')).toBe('ABCDEFG');
     expect(keepTranscript('\x1b[1;31mred\x1b[0m \x1b[K \x1b[2K')).toBe('\x1b[1;31mred\x1b[0m \x1b[K \x1b[2K');
     render(<CommandTerminal lines={['▸ Connect']} attach={{ url: '/ws/t?key=k', seq: 1 }} />);
     FakeWs.all[0]!.frame({ type: 'data', data: '\x1b[?1049h\x1b[2Jpassword: ' });
     expect(term().out).toEqual(['▸ Connect\r\n', 'password: ']);
+  });
+
+  it('a wipe cut in two by a frame is still dropped, and any other cut sequence arrives whole', () => {
+    const keep = transcriptFilter();
+    expect(['a\x1b[?10', '49hb\x1b', '[2', 'Jc\x1b[', '1mbold\x1b[2', 'Kd'].map(keep).join('')).toBe('abc\x1b[1mbold\x1b[2Kd');
   });
 });

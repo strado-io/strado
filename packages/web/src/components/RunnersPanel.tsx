@@ -46,6 +46,7 @@ export function RunnersPanel({ initialHost }: {
   const [pairing, setPairing] = useState<{ code: string; expiresAt: string; installCommand: string; pairCommand: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [uncopied, setUncopied] = useState<string | null>(null);
   // A bare "Loading…" that sits for 20s reads as broken. On a busy server
   // (worktree indexing at boot) the first list call really can take that long,
   // so say so instead of looking dead.
@@ -92,7 +93,8 @@ export function RunnersPanel({ initialHost }: {
       setError(null);
     } catch (err) {
       setError((err as Error).message);
-      setRunners([]);
+      // Keep the rows: dropping them unmounts an open runner and its connect in flight.
+      setRunners((rows) => rows ?? []);
     }
   }, []);
 
@@ -119,8 +121,14 @@ export function RunnersPanel({ initialHost }: {
     };
   }, [load]);
 
-  const copy = (text: string, what: string) => {
-    void navigator.clipboard?.writeText(text);
+  const copy = async (text: string, what: string) => {
+    setUncopied(null);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      setUncopied(text); // a link works once: show it rather than lose it
+      return;
+    }
     setCopied(what);
     setTimeout(() => setCopied((c) => (c === what ? null : c)), 1500);
   };
@@ -154,7 +162,7 @@ export function RunnersPanel({ initialHost }: {
     setBusy(r.runnerId);
     try {
       const { url } = await api.runners.attach(r.runnerId);
-      copy(url, r.runnerId);
+      await copy(url, r.runnerId);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -218,6 +226,12 @@ export function RunnersPanel({ initialHost }: {
         <p className="rounded border border-amber-900/60 bg-amber-950/40 px-2.5 py-2 text-xs text-amber-200">{error}</p>
       )}
 
+      {uncopied && (
+        <p className="rounded border border-amber-900/60 bg-amber-950/40 px-2.5 py-2 text-xs text-amber-200">
+          Couldn’t copy. Select it here: <code className="select-all break-all font-mono text-[11px]">{uncopied}</code>
+        </p>
+      )}
+
       {pairing && (
         <div className="flex flex-col gap-2 rounded border border-zinc-800 bg-zinc-900/60 p-3">
           <div className="flex items-center justify-between">
@@ -238,7 +252,7 @@ export function RunnersPanel({ initialHost }: {
                 </code>
                 <button
                   type="button"
-                  onClick={() => copy(s.cmd, s.label)}
+                  onClick={() => void copy(s.cmd, s.label)}
                   className="rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
                 >
                   {copied === s.label ? 'Copied' : 'Copy'}

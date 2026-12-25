@@ -17,7 +17,17 @@ type Frame = { type: 'data'; data: string } | { type: 'exit'; code: number | nul
  * reset (ESC c), erase display/scrollback (CSI 2J / 3J) and the alternate
  * screen (CSI ?47 / ?1047 / ?1049 h|l). Dropped; everything else passes. */
 const WIPES = /\x1bc|\x1b\[[23]J|\x1b\[\?(?:47|1047|1049)[hl]/g;
-export const keepTranscript = (data: string) => data.replace(WIPES, '');
+/** What may be the start of one, at the end of a frame. */
+const CUT_WIPE = /\x1b(?:\[(?:[23]|\?\d{0,4})?)?$/;
+/** One per pty: a sequence cut in two by a frame's end waits for the rest. */
+export function transcriptFilter(): (data: string) => string {
+  let held = '';
+  return (data) => {
+    const all = held + data;
+    held = CUT_WIPE.exec(all)?.[0] ?? '';
+    return all.slice(0, all.length - held.length).replace(WIPES, '');
+  };
+}
 
 /** A line for the transcript: xterm wants CRLF. */
 const asLine = (text: string) => `${text.replace(/\r?\n/g, '\r\n')}\r\n`;
@@ -76,6 +86,7 @@ export function CommandTerminal({ lines, attach, onExit, className = '' }: {
     const sep = url.includes('?') ? '&' : '?';
     const ws = new WebSocket(`${proto}://${location.host}${url}${sep}cols=${term.cols}&rows=${term.rows}`);
     let ended = false;
+    const keepTranscript = transcriptFilter();
     const send = (msg: object) => { if (!ended && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
     sendRef.current = send;
     const input = term.onData((data) => send({ type: 'data', data }));
