@@ -27,6 +27,8 @@ const KEYTERMS_MAX = 50;
 const KEYTERM_LEN_MAX = 20;
 /** After stop, how long to wait for the last commit before the last partial is used. */
 export const ELEVENLABS_FINAL_WAIT_MS = 1_500;
+/** A commit after stop may still be the engine's own, for an earlier pause: more words follow within this. */
+export const ELEVENLABS_COMMIT_SETTLE_MS = 250;
 
 const PROCESSOR = 'strado-pcm-tap';
 const WORKLET = `class P extends AudioWorkletProcessor {
@@ -144,10 +146,21 @@ export function createElevenLabsBridge(deps: ElevenLabsDeps): VoiceBridge & { av
     s.ws?.send(JSON.stringify({ message_type: 'input_audio_chunk', audio_base_64: encode(samples), commit, sample_rate: RATE }));
   };
   const pump = (s: Session) => {
-    while (s.started && !s.stopping && s.pending.length >= CHUNK) {
+    while (s.started && s.pending.length >= CHUNK) {
       send(s, s.pending.subarray(0, CHUNK), false);
       s.pending = s.pending.slice(CHUNK);
     }
+  };
+  const finishIn = (s: Session, ms: number) => {
+    if (s.timer) clearTimeout(s.timer);
+    s.timer = setTimeout(() => finish(s), ms);
+  };
+  /** After stop: everything not sent yet, committed, then the wait for its text. */
+  const commitRest = (s: Session) => {
+    pump(s);
+    send(s, s.pending, true);
+    s.pending = new Float32Array(0);
+    finishIn(s, ELEVENLABS_FINAL_WAIT_MS);
   };
   const onAudio = (s: Session, samples: Float32Array) => {
     if (s.done || s.stopping) return;
@@ -171,17 +184,18 @@ export function createElevenLabsBridge(deps: ElevenLabsDeps): VoiceBridge & { av
       case 'session_started':
         s.started = true;
         emit(s, { type: 'ready' });
-        pump(s);
+        if (s.stopping) commitRest(s); else pump(s);
         return;
       case 'partial_transcript':
         s.partial = text;
         emit(s, { type: 'partial', text: full(s), stable: stable(s) });
+        if (s.stopping) finishIn(s, ELEVENLABS_FINAL_WAIT_MS);
         return;
       case 'committed_transcript':
         if (text) s.committed.push(text);
         s.partial = '';
         emit(s, { type: 'partial', text: full(s), stable: stable(s) });
-        if (s.stopping) finish(s);
+        if (s.stopping) finishIn(s, ELEVENLABS_COMMIT_SETTLE_MS);
         return;
       default:
         if (typeof m.error === 'string' || /error|exceeded|limited|insufficient/.test(type)) {
@@ -235,10 +249,10 @@ export function createElevenLabsBridge(deps: ElevenLabsDeps): VoiceBridge & { av
     const s = cur;
     if (!s || s.done || s.stopping) return;
     s.stopping = true;
-    if (!s.started || !s.ws) return finish(s);
-    send(s, s.pending, true);
-    s.pending = new Float32Array(0);
-    s.timer = setTimeout(() => finish(s), ELEVENLABS_FINAL_WAIT_MS);
+    if (s.started) return commitRest(s);
+    // Still connecting: what was said waits for session_started.
+    if (s.pending.length === 0) return finish(s);
+    finishIn(s, ELEVENLABS_FINAL_WAIT_MS);
   };
 
   const cancel = () => { if (cur) release(cur); };
