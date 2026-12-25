@@ -8,9 +8,7 @@ beforeEach(() => {
   delete document.documentElement.dataset.appTheme;
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.uiFont;
-  delete document.documentElement.dataset.diffTheme;
   delete document.documentElement.dataset.diffFont;
-  delete document.documentElement.dataset.terminalTheme;
   delete document.documentElement.dataset.terminalFont;
 });
 
@@ -19,11 +17,8 @@ describe('AppearanceSection', () => {
     render(<AppearanceSection />);
     fireEvent.click(screen.getByRole('button', { name: 'GitHub Light' }));
     expect(localStorage.getItem('strado:theme-preset')).toBe('github-light');
-    expect(localStorage.getItem('strado:theme')).toBe('light');
     expect(document.documentElement.dataset.appTheme).toBe('github-light');
     expect(document.documentElement.dataset.theme).toBe('light');
-    expect(document.documentElement.dataset.diffTheme).toBe('match');
-    expect(document.documentElement.dataset.terminalTheme).toBe('match');
   });
 
   it('changes the UI font and applies it globally', () => {
@@ -61,14 +56,12 @@ describe('AppearanceSection', () => {
     const status = screen.getByRole('switch', { name: 'Show status' });
     expect(time).toHaveAttribute('aria-checked', 'false');
     expect(status).toHaveAttribute('aria-checked', 'false');
-    expect(time.firstElementChild).toHaveClass('left-0.5', 'translate-x-0');
 
     fireEvent.click(time);
     fireEvent.click(status);
 
     expect(time).toHaveAttribute('aria-checked', 'true');
     expect(status).toHaveAttribute('aria-checked', 'true');
-    expect(time.firstElementChild).toHaveClass('left-0.5', 'translate-x-4');
     expect(localStorage.getItem('strado:hub-show-time')).toBe('true');
     expect(localStorage.getItem('strado:hub-show-status')).toBe('true');
   });

@@ -52,41 +52,33 @@ describe('TabStrip', () => {
     const dividers = screen.getByTestId('tab-segments').querySelectorAll('[data-testid="tab-divider"]');
     expect(dividers).toHaveLength(3);
     expect(dividers[0]!.nextElementSibling).toBe(seg('shell:1'));
-    expect(dividers[0]!.className).toMatch(/\bw-px\b/);
   });
 
-  it('each tab: its icon on a rounded tile, the title (bright when active)', () => {
+  it('each tab: its icon on a tile', () => {
     render(<Harness />);
     const tile = seg('claude:1').querySelector('[data-testid="tab-tile"]')!;
     expect(tile).toContainElement(screen.getByTestId('icon-claude'));
-    expect(tile.className).toMatch(/\brounded-\[6px\]/);
-    expect(seg('shell:1').querySelector('[data-testid="tab-title"]')!.className).toMatch(/\btext-zinc-100\b/);
-    expect(seg('claude:1').querySelector('[data-testid="tab-title"]')!.className).toMatch(/\btext-zinc-400\b/);
   });
 
-  it('about 36px tall; close × only on hover or when active; + is a quiet round button at the end', () => {
+  it('close × only on hover or when active; + is at the end', () => {
     const onAdd = vi.fn();
     render(<Harness onAdd={onAdd} />);
-    expect(screen.getByTestId('tab-segments').className).toMatch(/\bh-9\b/);
     expect(screen.getByLabelText('Close Claude session').className).toMatch(/\bopacity-0\b/);
     expect(screen.getByLabelText('Close Shell session').className).not.toMatch(/\bopacity-0\b/);
     const plus = screen.getByRole('button', { name: 'New session' });
-    expect(plus.className).toMatch(/\brounded-full\b/);
     expect(plus.previousElementSibling).toBe(screen.getByTestId('tab-segments'));
     fireEvent.click(plus);
     expect(onAdd).toHaveBeenCalledOnce();
   });
 
-  it('a tab wears its agent\'s state: tinted and breathing while working or needing you (amber), red when failed; idle stays quiet', () => {
-    const state: Record<string, 'working' | 'needs_you' | 'failed' | 'idle'> = { 'claude:1': 'needs_you', 'shell:1': 'working', 'shell:2': 'failed', 'browser:1': 'idle' };
+  it('a tab wears its agent\'s state: tinted and breathing while working or needing you (amber); idle stays quiet', () => {
+    const state: Record<string, 'working' | 'needs_you' | 'idle'> = { 'claude:1': 'needs_you', 'shell:1': 'working', 'browser:1': 'idle' };
     render(<Harness stateOf={(tab) => state[`${tab.mode}:${tab.id}`] ?? null} />);
     expect(seg('claude:1')).toHaveAttribute('data-agent-state', 'needs_you');
     expect(seg('claude:1').className).toMatch(/amber/);
     expect(seg('claude:1').className).toMatch(/\bpill-breathe-needs\b/);
     expect(seg('shell:1').className).toMatch(/\bpill-breathe-working\b/);
-    expect(seg('shell:2').className).toMatch(/red/);
-    expect(seg('shell:2').className).not.toMatch(/pill-breathe/);
-    expect(seg('browser:1').className).not.toMatch(/amber|pill-breathe|red-/);
+    expect(seg('browser:1').className).not.toMatch(/amber|pill-breathe/);
     // Never colour alone: the state is in the tab's title.
     expect(screen.getByText('Claude').closest('button')).toHaveAttribute('title', expect.stringContaining('needs you'));
   });

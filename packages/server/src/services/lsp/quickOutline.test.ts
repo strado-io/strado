@@ -40,7 +40,7 @@ describe('quickOutline', () => {
       { name: 'Store', kind: 'interface', line: 9, col: 18 },
       { name: 'Mode', kind: 'enum', line: 10, col: 6 },
       { name: 'Cache', kind: 'class', line: 11, col: 14, children: [
-        { name: 'constructor', kind: 'constructor', line: 12, col: 3 },
+        { name: 'constructor', kind: 'ctor', line: 12, col: 3 },
         { name: 'get', kind: 'method', line: 14, col: 9 },
         { name: 'clear', kind: 'method', line: 18, col: 3 },
       ] },

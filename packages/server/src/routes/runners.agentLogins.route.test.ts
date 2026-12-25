@@ -9,7 +9,6 @@ import { buildApp, buildDeps } from '../app.js';
 import { VIA_RELAY_HEADER } from './appControl.js';
 import { fingerprintOf, generateBoxKey } from '../services/agentLogins/seal.js';
 import { checkPin, peekPin } from '../services/agentLogins/pins.js';
-import { loadSenderKey } from '../services/agentLogins/senderKey.js';
 
 // Never read the real ~/.claude.json, ~/.codex or opencode files from a test.
 vi.mock('../services/agentLogins/collect.js', () => ({
@@ -149,18 +148,6 @@ describe('/api/runners/:id/rpc denylist', () => {
     const res = await app.inject({ method: 'GET', url: `/api/runners/runner-1/rpc?path=${encodeURIComponent('/api/workspaces')}` });
     expect(res.statusCode).toBe(200);
     expect(calls.map((c) => c.url)).toEqual(['/api/workspaces']);
-  });
-});
-
-describe('/api/agent-logins/sender-fingerprint', () => {
-  it("creates the laptop sender key on first ask and returns only its fingerprint", async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/agent-logins/sender-fingerprint' });
-    expect(res.statusCode).toBe(200);
-    const key = await loadSenderKey();
-    expect(res.json()).toEqual({ fingerprint: fingerprintOf(key.publicKey) });
-    expect(res.body).not.toContain(key.publicKey);
-    expect(res.body).not.toContain(key.privateKey);
-    expect((await app.inject({ method: 'GET', url: '/api/agent-logins/sender-fingerprint' })).json()).toEqual(res.json());
   });
 });
 

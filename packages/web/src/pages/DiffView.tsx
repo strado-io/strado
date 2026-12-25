@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import type { MergeRequest, Worktree } from '../types';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useActivityBeacon } from '../hooks/useActivityBeacon';
+import { useOutsideClick } from '../hooks/useDismiss';
 import { api, ApiClientError } from '../api';
 import { parseUnifiedDiff, hunkPatch, type ParsedDiff, type DiffHunk, type DiffLine } from '../lib/diff';
 import { SearchSelect } from '../components/SearchSelect';
@@ -95,14 +96,7 @@ function RemoteMenu({
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [open]);
+  useOutsideClick(rootRef, open, () => setOpen(false));
 
   const toggle = () => {
     setOpen((p) => !p);

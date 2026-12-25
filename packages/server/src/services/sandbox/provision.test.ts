@@ -11,7 +11,6 @@ import { provisionSandbox, type ProvisionDeps } from './provision.js';
 import {
   readRunnerAgentLogins,
   writeRunnerAgentLogins,
-  writeRunnerClaudeToken,
 } from '../agentLogins/runnerStore.js';
 import { disconnectAgent } from '../connections/disconnect.js';
 import { writeHomeVolume } from '../agentLogins/volumeWriter.js';
@@ -71,7 +70,7 @@ afterEach(async () => {
 
 describe('provisionSandbox agent logins', () => {
   it('injects runner Claude token when sandboxEnv lacks one, and trusts the worktree', async () => {
-    await writeRunnerClaudeToken('sk-ant-oat01-RUNNER');
+    await writeRunnerAgentLogins({ claudeToken: 'sk-ant-oat01-RUNNER' });
     await provisionSandbox(deps(), input({ GIT_AUTHOR_NAME: 'me' }));
     expect(created[0]!.env).toMatchObject({ GIT_AUTHOR_NAME: 'me', CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-RUNNER' });
     expect(writeVolume).toHaveBeenCalledWith(
@@ -81,13 +80,13 @@ describe('provisionSandbox agent logins', () => {
   });
 
   it('does not override a token already in sandboxEnv', async () => {
-    await writeRunnerClaudeToken('sk-ant-oat01-RUNNER');
+    await writeRunnerAgentLogins({ claudeToken: 'sk-ant-oat01-RUNNER' });
     await provisionSandbox(deps(), input({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-DESKTOP' }));
     expect(created[0]!.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-DESKTOP');
   });
 
   it('a disconnected Claude: no stored token is injected, and a desktop-sent one is dropped', async () => {
-    await writeRunnerClaudeToken('sk-ant-oat01-RUNNER');
+    await writeRunnerAgentLogins({ claudeToken: 'sk-ant-oat01-RUNNER' });
     await disconnectAgent('claude', { oneShot: null, readStore: readRunnerAgentLogins, writeStore: writeRunnerAgentLogins });
     await provisionSandbox(deps(), input());
     expect(created[0]!.env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN');
@@ -105,7 +104,7 @@ describe('provisionSandbox agent logins', () => {
   // Claude Code prefers ANTHROPIC_API_KEY when both are set, so a synced
   // subscription token next to the desktop's API key bills the API instead.
   it('a synced Claude token drops the API key, so the subscription is used', async () => {
-    await writeRunnerClaudeToken('sk-ant-oat01-RUNNER');
+    await writeRunnerAgentLogins({ claudeToken: 'sk-ant-oat01-RUNNER' });
     await provisionSandbox(deps(), input({ ANTHROPIC_API_KEY: 'sk-ant-api03-KEY' }));
     expect(created[0]!.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-RUNNER');
     expect(created[0]!.env).not.toHaveProperty('ANTHROPIC_API_KEY');
@@ -140,7 +139,7 @@ describe('provisionSandbox agent logins', () => {
   });
 
   it('a failed volume write never fails the create', async () => {
-    await writeRunnerClaudeToken('sk-ant-oat01-RUNNER');
+    await writeRunnerAgentLogins({ claudeToken: 'sk-ant-oat01-RUNNER' });
     writeVolume.mockRejectedValueOnce(new Error('sk-ant-oat01-RUNNER'));
     await expect(provisionSandbox(deps(), input())).resolves.toMatch(/^one-/);
     expect(logs).toContain('agent-login volume write failed');

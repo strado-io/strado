@@ -2,18 +2,10 @@
 // Keys are `${mode}:${id}` locally and `${mode}@${runnerId}:${id}` remotely.
 // Tabs missing from the saved order keep their structural position after the
 // saved ones.
+import { readJsonObject } from '../lib/readJsonObject';
+
 const STORE = 'strado.tabOrder';
-
-type OrderMap = Record<string, string[]>;
-
-function readAll(): OrderMap {
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORE) ?? '{}') as unknown;
-    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as OrderMap) : {};
-  } catch {
-    return {};
-  }
-}
+const readAll = () => readJsonObject<string[]>(STORE);
 
 export function readTabOrder(path: string): string[] {
   const v = readAll()[path];

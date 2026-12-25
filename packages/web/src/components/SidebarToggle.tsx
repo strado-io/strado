@@ -74,18 +74,12 @@ export function TrafficLightsSpacer() {
  * open button. It comes and goes in the same frame as the sidebar, so the
  * toolbar moves once, with everything else.
  */
-export function OpenSidebarButton({ shown, onClick }: {
-  /** Overrides the live state (lib/sidebarStore), which it reads by default. */
-  shown?: boolean;
-  /** Defaults to showing the sidebar. */
-  onClick?: () => void;
-}) {
-  const collapsed = useSidebarCollapsed();
-  if (!(shown ?? collapsed)) return null;
+export function OpenSidebarButton() {
+  if (!useSidebarCollapsed()) return null;
   return (
     <>
       <TrafficLightsSpacer />
-      <SidebarToggleButton open={false} onClick={onClick ?? (() => setSidebarCollapsed(false))} />
+      <SidebarToggleButton open={false} onClick={() => setSidebarCollapsed(false)} />
     </>
   );
 }

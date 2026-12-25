@@ -30,6 +30,7 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { AppError } from '../../errors.js';
+import { exec } from '../../shell.js';
 import { LSP_LIMITS, type NavHit, type SearchAnswer, type SearchQuery } from '../lsp/types.js';
 
 const TIMEOUT_MS = 10_000;
@@ -92,10 +93,11 @@ function gitGrepArgs(q: SearchQuery): string[] {
 
 type Run = { hits: NavHit[]; truncated: boolean };
 
-function run(engine: Engine, root: string, q: SearchQuery, limit: number, signal?: AbortSignal): Promise<Run> {
+async function run(engine: Engine, root: string, q: SearchQuery, limit: number, signal?: AbortSignal): Promise<Run> {
+  const args = await engineArgs(engine, root, q);
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return resolve({ hits: [], truncated: true });
-    const child = spawn(engine === 'rg' ? 'rg' : 'git', engineArgs(engine, q), {
+    const child = spawn(engine === 'rg' ? 'rg' : 'git', args, {
       cwd: root,
       env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -144,14 +146,26 @@ function run(engine: Engine, root: string, q: SearchQuery, limit: number, signal
   });
 }
 
-function engineArgs(engine: Engine, q: SearchQuery): string[] {
+/** What git ignores here, whole folders as one entry (no more than fit on a command line). */
+async function ignoredPaths(root: string): Promise<string[]> {
+  const args = ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'];
+  const out = await exec('git', args, { cwd: root, timeoutMs: TIMEOUT_MS }).then((r) => r.stdout, () => '');
+  const paths = out.split('\0').filter(Boolean);
+  return [...paths.filter((p) => p.endsWith('/')), ...paths.filter((p) => !p.endsWith('/'))].slice(0, 2000);
+}
+
+async function engineArgs(engine: Engine, root: string, q: SearchQuery): Promise<string[]> {
   if (engine === 'git-grep') return gitGrepArgs(q);
+  // The last -g that matches wins, over .gitignore too: a wide filter would
+  // bring back .git and ignored files, so they are excluded again after it.
+  const excluded = q.glob ? ['.git', ...(await ignoredPaths(root)).map((p) => `/${p.replace(/[\\*?[\]{}]/g, '\\$&')}`)] : ['.git'];
   return [
-    '--json', '--no-config', '--hidden', '-g', '!.git',
+    '--json', '--no-config', '--hidden',
     ...(q.regex ? [] : ['--fixed-strings']),
     q.case ? '--case-sensitive' : '--ignore-case',
     ...(q.word ? ['--word-regexp'] : []),
     ...(q.glob ? ['-g', q.glob] : []),
+    ...excluded.flatMap((p) => ['-g', `!${p}`]),
     // -e: a query starting with '-' is still the query.
     '-e', q.q,
     '--', '.',
@@ -263,12 +277,4 @@ export function declFor(ext: string, sym: string): RegExp | null {
 /** Does this hit's line look like a declaration of `sym`, in its file's language? */
 export function isDefinition(hit: NavHit, sym: string): boolean {
   return declFor(path.posix.extname(hit.path), sym)?.test(hit.preview) ?? false;
-}
-
-/** Definitions first; otherwise the order is kept. */
-export function classifyDefinitions(hits: NavHit[], sym: string): NavHit[] {
-  const defs: NavHit[] = [];
-  const rest: NavHit[] = [];
-  for (const h of hits) (isDefinition(h, sym) ? defs : rest).push(h);
-  return [...defs, ...rest];
 }

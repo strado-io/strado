@@ -74,21 +74,9 @@ function classifyHost(
   return null;
 }
 
-// Pure classification: origin url + each provider's configured hosts →
-// provider + parsed project, or null when neither claims the host.
-export function resolveProvider(
-  url: string | null,
-  gitlabHosts: Set<string>,
-  githubHosts: Set<string>,
-): { provider: Provider; host: string; projectPath: string } | null {
-  const parsed = url ? parseRemoteUrl(url) : null;
-  if (!parsed) return null;
-  const provider = classifyHost(parsed.host, gitlabHosts, githubHosts);
-  return provider ? { provider, host: parsed.host, projectPath: parsed.projectPath } : null;
-}
-
-// Like resolveProvider, but when an SSH remote's host is unrecognized, ask
-// OpenSSH whether it's a ~/.ssh/config alias (git@github-strado:… →
+// Origin url + each provider's configured hosts → provider + parsed project,
+// or null when neither claims the host. When an SSH remote's host is
+// unrecognized, ask OpenSSH whether it's a ~/.ssh/config alias (git@github-strado:… →
 // github.com) and classify the REAL hostname. Multi-account setups live on
 // exactly these aliases. HTTPS remotes never carry aliases — no probe.
 export async function resolveProviderAliased(

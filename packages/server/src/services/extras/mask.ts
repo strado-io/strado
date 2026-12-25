@@ -13,6 +13,8 @@ const STUCK = String.raw`(?:"[^\s"]+"|'[^\s']+'|(?:\\[^"']|[^\s"'\\&;|<>,)}])+)*
 const VALUE = String.raw`(?:(?:\\"[^"\\]*\\"|\\'[^'\\]*\\'|"(?:\\.|[^"\\])*"|'[^']*')${STUCK}|(?:\\[^"']|[^\s"'\\&;|<>)}])+${STUCK})`;
 
 const ASSIGNED = new RegExp(String.raw`(?<![\w$])(-{0,2}${NAME}(?:\\?["'])?\s{0,4}[=:]\s{0,4})(${VALUE})`, 'gi');
+/** `aws configure set aws_secret_access_key x`, `npm config set _authToken x`. */
+const SET = new RegExp(String.raw`(\bset\s{1,4}["']?${NAME}["']?\s{1,4})(?!-)(${VALUE})`, 'gi');
 const FLAG = new RegExp(String.raw`(?<![\w-])(--?${NAME}["']?\s{1,4})(?!-)(${VALUE})`, 'gi');
 
 /** Shapes that are secrets wherever they stand. */
@@ -56,8 +58,11 @@ export function maskSecrets(command: string): string {
   s = s.replace(/((?<![\w-])(?:-u|--user|--proxy-user)[\s=]{0,4}["']?[^\s"':]{0,200}:)([^\s"']+)/g, hide);
   s = s.replace(/(\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^|;&\n]{0,400}?\s-p)([^\s"']+|"[^"]*"|'[^']*')/g, hide);
   s = s.replace(/(\b(?:sshpass\s{1,4}-p|redis-cli\b[^|;&\n]{0,200}?\s-a|docker\s{1,4}login\b[^|;&\n]{0,200}?\s-p)\s{0,4})([^\s"']+|"[^"]*"|'[^']*')/g, hide);
+  // curl -b name=value; without the = it names a file.
+  s = s.replace(/(\bcurl\b[^|;&\n]{0,400}?\s-b\s{0,4})([^\s"'=]+=[^\s"']+|"[^"=]*=[^"]*"|'[^'=]*=[^']*')/g, hide);
   s = s.replace(ASSIGNED, (all, before: string, value: string) => (/^(?:-{0,2})(?:proxy-)?authorization/i.test(before) ? all : hide(all, before, value)));
   s = s.replace(FLAG, hide);
+  s = s.replace(SET, hide);
   for (const shape of SHAPES) s = s.replace(shape, HIDDEN);
   // Anything else long and random enough to be a key: upper, lower and digits, unbroken.
   s = s.replace(/[A-Za-z\d_-]{24,}/g, (w) => (/[a-z]/.test(w) && /[A-Z]/.test(w) && (w.match(/\d/g)?.length ?? 0) >= 3 ? HIDDEN : w));

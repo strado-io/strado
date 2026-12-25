@@ -14,17 +14,15 @@ const card = (over: Partial<React.ComponentProps<typeof PaneCard>> = {}) => {
 };
 
 describe('PaneCard: one pane as its own card', () => {
-  it('a card with a header inside: the tab\'s icon, its title bold, the branch dim', () => {
+  it('a card with a header inside: the tab\'s icon, its title, the branch', () => {
     card();
     const host = screen.getByTestId('pane-host');
     expect(host).toHaveAttribute('data-pane-key', 'shell:1');
-    expect(host.className).toMatch(/\bpane-card\b/);
-    expect(host.className).toMatch(/\bglass\b/);
     const header = screen.getByTestId('pane-header');
     expect(host).toContainElement(header);
     expect(header).toContainElement(screen.getByTestId('tab-icon'));
-    expect(screen.getByText('Shell').className).toMatch(/\bfont-semibold\b/);
-    expect(screen.getByText('FD-1').className).toMatch(/text-zinc-500/);
+    expect(screen.getByText('Shell')).toBeInTheDocument();
+    expect(screen.getByText('FD-1')).toBeInTheDocument();
   });
 
   it('the focused pane in a split is marked (the brighter border); a lone card or an unfocused one is not', () => {
@@ -109,7 +107,6 @@ describe('PaneLayout: cards with gaps, the resize handle lives in the gap', () =
     expect(screen.getByTestId('leaf-a')).toBeInTheDocument();
     expect(screen.getByTestId('leaf-b')).toBeInTheDocument();
     const handle = screen.getByRole('separator', { name: 'Resize panes' });
-    expect(handle.className).toMatch(/\bw-2\b/);
     expect(handle.className).not.toMatch(/\bbg-zinc/);
     const line = handle.firstElementChild!;
     expect(line.className).toMatch(/bg-transparent/);

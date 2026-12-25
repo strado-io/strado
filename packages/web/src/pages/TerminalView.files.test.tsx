@@ -34,7 +34,7 @@ vi.mock('@xterm/addon-unicode-graphemes', () => ({ UnicodeGraphemesAddon: class 
 vi.mock('@xterm/addon-search', () => ({ SearchAddon: class { onDidChangeResults = () => ({ dispose: vi.fn() }); dispose = vi.fn(); } }));
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
 vi.mock('../hooks/useWorkspace', () => ({ useWorkspace: () => ({ workspace: { id: 'default' } }) }));
-vi.mock('../eventStream', () => ({ subscribeWorktrees: () => () => {}, subscribeLogs: () => () => {} }));
+vi.mock('../eventStream', () => ({ subscribeWorktrees: () => () => {} }));
 
 type FilesTabProps = {
   wsId: string; worktreePath: string; remote?: { runnerId: string; remoteWsId: string; name?: string };

@@ -1,5 +1,8 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { captureSetupToken, createSharedCapture, extractToken, SETUP_TOKEN_ERRORS, type PtyLike, type SpawnPty } from './claudeSetupToken.js';
+import { captureSetupToken, createSharedCapture, extractToken, resolveClaude, SETUP_TOKEN_ERRORS, type PtyLike, type SpawnPty } from './claudeSetupToken.js';
 
 const TOKEN = `sk-ant-oat01-${'Ab3_-x'.repeat(16)}`;
 
@@ -179,16 +182,31 @@ describe('captureSetupToken', () => {
 });
 
 describe('captureSetupToken: finding claude', () => {
+  it('finds a claude in a folder with a space, past what the rc files print', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'my tools '));
+    const claude = path.join(dir, 'claude');
+    const shell = path.join(dir, 'sh');
+    fs.writeFileSync(claude, '');
+    fs.writeFileSync(shell, `#!/bin/sh\necho '/etc/profile was read'\necho '${claude}'\n`, { mode: 0o755 });
+    vi.stubEnv('SHELL', shell);
+    try {
+      expect(await resolveClaude()).toBe(claude);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('no claude on the login PATH → a fixed error, nothing spawned', async () => {
     const f = fakePty();
     await expect(captureSetupToken({ onPhase: () => {}, signal: new AbortController().signal, spawn: f.spawn, save: vi.fn(), resolve: async () => null }))
-      .rejects.toThrow(/^Claude Code is not installed on this Mac$/);
+      .rejects.toThrow(/^Claude Code is not installed on this computer$/);
     expect(f.calls).toHaveLength(0);
   });
 
   it('every error it can raise is in SETUP_TOKEN_ERRORS', () => {
     expect([...SETUP_TOKEN_ERRORS].sort()).toEqual([
-      'Claude Code is not installed on this Mac', 'Claude sign-in cancelled', 'Claude sign-in finished without a token',
+      'Claude Code is not installed on this computer', 'Claude sign-in cancelled', 'Claude sign-in finished without a token',
       'Claude sign-in timed out', 'could not save the Claude token', 'could not start claude setup-token',
     ]);
   });

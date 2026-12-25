@@ -4,27 +4,17 @@ import { createAgentControl, describeTool } from './agentControl.js';
 const ask = { kind: 'command' as const, title: 'run a command', detail: 'rm -rf dist' };
 
 describe('agentControl: approvals', () => {
-  it('a request waits for the human; their decision resolves it and it leaves the list', async () => {
+  it('a request is listed until the tab answers (the hook is cancelled); then it leaves the list', async () => {
     const onChange = vi.fn();
     const c = createAgentControl({ onChange });
-    const p = c.request('ws', 'claude-1@a', ask);
+    const ac = new AbortController();
+    const p = c.request('ws', 'claude-1@a', ask, ac.signal);
     const [a] = c.approvals('ws', 'claude-1@a');
     expect(a).toMatchObject({ kind: 'command', title: 'run a command', detail: 'rm -rf dist' });
     expect(onChange).toHaveBeenCalledWith('ws', 'claude-1@a');
-    expect(c.decide('ws', a!.id, 'allow')).toBe('ok');
-    await expect(p).resolves.toBe('allow');
-    expect(c.approvals('ws', 'claude-1@a')).toEqual([]);
-  });
-
-  it('answered in the tab first (the hook is cancelled): null, and a late click is gone', async () => {
-    const c = createAgentControl({ onChange: () => {} });
-    const ac = new AbortController();
-    const p = c.request('ws', 'claude-1@a', ask, ac.signal);
-    const id = c.approvals('ws', 'claude-1@a')[0]!.id;
     ac.abort();
-    await expect(p).resolves.toBeNull();
+    await p;
     expect(c.approvals('ws', 'claude-1@a')).toEqual([]);
-    expect(c.decide('ws', id, 'allow')).toBe('gone');
   });
 
   it('nobody answers: the wait runs out and the tab\'s own dialog is the way', async () => {
@@ -33,19 +23,18 @@ describe('agentControl: approvals', () => {
       const c = createAgentControl({ onChange: () => {}, waitMs: 1000 });
       const p = c.request('ws', 'claude-1@a', ask);
       vi.advanceTimersByTime(1001);
-      await expect(p).resolves.toBeNull();
+      await p;
+      expect(c.approvals('ws', 'claude-1@a')).toEqual([]);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('decisions are per workspace: another workspace cannot answer it', async () => {
+  it('requests are listed per workspace', async () => {
     const c = createAgentControl({ onChange: () => {} });
     void c.request('ws', 'claude-1@a', ask);
-    const id = c.approvals('ws', 'claude-1@a')[0]!.id;
-    expect(c.decide('other', id, 'allow')).toBe('gone');
+    expect(c.approvals('other', 'claude-1@a')).toEqual([]);
     expect(c.approvals('ws', 'claude-1@a')).toHaveLength(1);
-    expect(c.decide('ws', 'nope', 'deny')).toBe('gone');
   });
 
   it('several requests list oldest first, per agent', () => {

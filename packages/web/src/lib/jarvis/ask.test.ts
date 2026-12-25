@@ -102,8 +102,8 @@ describe('agent.ask / agent.recap in runPlan', () => {
     expect(r.asks).toEqual([{ id: 'Q1', delivered: 'queued', to: { agentId: 'codex-1@app', alias: null } }]);
     expect(r.messages).toEqual([]);
   });
-  it('an older server\'s typed counts as sent; an answer with no id records nothing', async () => {
-    const message = vi.fn().mockResolvedValueOnce({ delivered: 'typed', id: 'Q2', to: { agentId: 'claude-1@app', alias: null } }).mockResolvedValueOnce({ delivered: 'sent', to: { agentId: 'claude-1@app', alias: null } });
+  it('an answer with no id records nothing', async () => {
+    const message = vi.fn().mockResolvedValueOnce({ delivered: 'sent', id: 'Q2', to: { agentId: 'claude-1@app', alias: null } }).mockResolvedValueOnce({ delivered: 'sent', to: { agentId: 'claude-1@app', alias: null } });
     const r = await runPlan(planFromModel([{ action: 'agent.ask', args: { to: 'reviewer', question: 'a' } }, { action: 'agent.ask', args: { to: 'reviewer', question: 'b' } }], ctx), ports({ message }));
     expect(r.asks).toEqual([{ id: 'Q2', delivered: 'sent', to: { agentId: 'claude-1@app', alias: null } }]);
   });

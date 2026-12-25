@@ -1,17 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createTerminalManager } from '../../src/services/terminalManager';
 
 // Use `cat` as a fake interactive program: it echoes stdin to stdout.
 const catSpec = () => ({ file: 'cat', args: [] as string[] });
 
-async function waitFor(predicate: () => boolean, timeoutMs = 3_000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (predicate()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error('timeout');
-}
+const waitFor = (cond: () => boolean, timeout = 3_000) => vi.waitUntil(cond, { timeout, interval: 25 });
 
 describe('terminalManager', () => {
   it('spawns, echoes input, and buffers output for replay', async () => {

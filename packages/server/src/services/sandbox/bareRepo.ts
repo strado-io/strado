@@ -25,14 +25,13 @@ export function bareRepoPath(reposDir: string, repoId: string): string {
   return path.join(reposDir, `${repoId}.git`);
 }
 
-/** One bare clone per repo, shared object store for every sandboxed worktree.
- * Lives under the runner's state dir; existing NORMAL clones are untouched
- * (spec: both shapes coexist, no migration, no flag day). */
 // One clone at a time per bare repo: two first creates for the same repo
 // both saw no HEAD and both ran `git clone --bare` into the same directory,
 // and the second died with "already exists and is not an empty directory".
 const inFlight = new Map<string, Promise<string>>();
 
+/** One bare clone per repo, shared object store for every sandboxed worktree.
+ * Lives under the runner's state dir; existing NORMAL clones are untouched. */
 export async function ensureBareRepo(opts: EnsureBareRepoOptions): Promise<string> {
   const key = path.join(opts.reposDir, opts.repoId);
   const pending = inFlight.get(key);
@@ -58,6 +57,11 @@ export type EnsureBareRepoOptions = {
   onStale?: (reason: string) => void;
 };
 
+// A bare clone has no remote-tracking fetch refspec by default; add one so
+// fetches see origin branches the way a normal clone would.
+const addRefspec = (target: string) =>
+  git(['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'], target);
+
 async function ensureBareRepoNow(opts: EnsureBareRepoOptions): Promise<string> {
   await fsp.mkdir(opts.reposDir, { recursive: true });
   // Resolve once, up front: on macOS (and anywhere state dirs live behind a
@@ -76,6 +80,8 @@ async function ensureBareRepoNow(opts: EnsureBareRepoOptions): Promise<string> {
     if (current.code === 0 && current.stdout.trim() !== opts.cloneUrl) {
       await git(['remote', 'set-url', 'origin', opts.cloneUrl], target);
     }
+    // A first clone that was cut off (crash, timeout) left HEAD but not this.
+    await git(['config', '--get', 'remote.origin.fetch'], target).catch(() => addRefspec(target));
     // Reuse is the common case, and a bare clone is otherwise frozen at the
     // moment the FIRST sandboxed worktree for this repo was created — every
     // later one would silently branch from a stale origin/main. Loud on
@@ -90,9 +96,7 @@ async function ensureBareRepoNow(opts: EnsureBareRepoOptions): Promise<string> {
     return target;
   }
   await git(['clone', '--bare', opts.cloneUrl, target], undefined, opts.credential);
-  // A bare clone has no remote-tracking fetch refspec by default; add one so
-  // later fetches see origin branches the way a normal clone would.
-  await git(['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'], target);
+  await addRefspec(target);
   await git(['fetch', 'origin'], target, opts.credential);
   return target;
 }

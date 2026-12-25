@@ -33,7 +33,6 @@ vi.mock('../hooks/useWorkspace', () => ({
 const wtStream = vi.hoisted(() => ({ handlers: new Set<(e: { type: 'worktree.updated'; data: Record<string, unknown> }) => void>() }));
 vi.mock('../eventStream', () => ({
   subscribeWorktrees: (h: (e: { type: 'worktree.updated'; data: Record<string, unknown> }) => void) => { wtStream.handlers.add(h); return () => { wtStream.handlers.delete(h); }; },
-  subscribeLogs: () => () => {},
 }));
 
 vi.mock('../api', async () => (await import('./terminalTestKit')).hubApi());

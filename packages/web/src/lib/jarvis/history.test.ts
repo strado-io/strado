@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { FALLTHROUGH_MAX, HISTORY_MAX, clearHistory, frecencyScore, logFallthrough, looksSecret, readFallthrough, readHistory, readHistoryEntries, recordUse, rememberCommand } from './history';
+import { FALLTHROUGH_MAX, HISTORY_MAX, frecencyScore, logFallthrough, looksSecret, readFallthrough, readHistory, readHistoryEntries, recordUse, rememberCommand } from './history';
 
 beforeEach(() => { localStorage.clear(); vi.useRealTimers(); });
 
@@ -54,17 +54,6 @@ describe('jarvis history', () => {
     expect(readHistory('ws1')).toEqual([]);
     expect(readFallthrough()).toEqual([]);
     for (const t of ['$ git status', 'shell right npm run dev', 'open localhost:5173', '$ npm run test -- --token-count']) expect(looksSecret(t)).toBe(false);
-  });
-  it('clearHistory forgets this workspace\'s commands, its frecency, and the fall-through log', () => {
-    rememberCommand('ws1', 'split down');
-    rememberCommand('ws2', 'split down');
-    recordUse('ws1', 'k');
-    logFallthrough('make it pop');
-    clearHistory('ws1');
-    expect(readHistory('ws1')).toEqual([]);
-    expect(readHistory('ws2')).toEqual(['split down']);
-    expect(frecencyScore('ws1', 'k')).toBe(0);
-    expect(readFallthrough()).toEqual([]);
   });
   it('ignores blank input and survives corrupt storage', () => {
     rememberCommand('ws1', '   ');

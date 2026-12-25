@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../errors.js';
+import { shQuote } from '../shell.js';
 import { AGENT_MODES, type AgentMode } from './terminalManager.js';
 import { withFileLock } from './agentConfig/engine.js';
 
@@ -80,8 +81,6 @@ export function checkFlags(mode: AgentMode, text: string): string[] {
   return words;
 }
 
-const quoted = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`;
-
 const file = (home: string) => path.join(home, 'launch-flags.json');
 
 /** What is saved; a missing or damaged file means no flags, never a tab that won't open. */
@@ -110,6 +109,6 @@ export async function saveLaunchFlags(home: string, mode: AgentMode, text: strin
 /** Ready for the launch command: '' or " '--flag' 'value'". */
 export async function launchFlagsFor(home: string, mode: AgentMode | 'shell'): Promise<string> {
   if (mode === 'shell') return '';
-  try { return checkFlags(mode, (await readLaunchFlags(home))[mode]).map((w) => ` ${quoted(w)}`).join(''); }
+  try { return checkFlags(mode, (await readLaunchFlags(home))[mode]).map((w) => ` ${shQuote(w)}`).join(''); }
   catch { return ''; } // edited by hand into something a tab can't start with
 }

@@ -20,6 +20,7 @@ import { readBrowserTabs } from '../hooks/browserTabs';
 import { readKbTabs } from '../hooks/kbTabs';
 import { readWorktreeLru, compareByActivityThenRecency, type RankableWorktree } from '../lib/worktreeLru';
 import { byCreated } from './sidebar/FocusSwitcher';
+import { worktreeLabel } from './sidebar/labels';
 import { JarvisModelRow, JarvisRow, type JarvisRowState, type ModelRowView } from './jarvis/JarvisRow';
 import { createThread, describeRun, modelText, sendable, type ModelStep, type Turn } from '../lib/jarvis/model';
 import type { ModelErrorReason, ModelResult } from '../lib/jarvis/modelClient';
@@ -196,9 +197,8 @@ function matches(q: string, ...fields: (string | null | undefined)[]): boolean {
   return fields.some((f) => f?.toLowerCase().includes(q));
 }
 
-// The command bar, docked at the bottom of the board: one always-visible box
-// over everything navigable — worktrees (opens the hub, into the active
-// Focus), repos (starts a worktree), workspaces — and, with Jarvis, commands.
+// The command bar: one box over everything navigable — worktrees (opens the
+// hub), repos (starts a worktree), workspaces — and, with Jarvis, commands.
 // It only takes keys once focused (click or ⌘K); what it has to say opens as a
 // popover above it, and finishing hands focus back to the pane that had it.
 export function CommandPalette({
@@ -209,7 +209,6 @@ export function CommandPalette({
   onOpenWorktree,
   onGoRepo,
   onSwitchWorkspace,
-  onClose,
   remoteWorktrees = NO_REMOTE,
   onOpenRemoteWorktree,
   focusName,
@@ -220,7 +219,6 @@ export function CommandPalette({
   jarvis,
   barRef,
   onOpen,
-  embedded = false,
   hero = false,
   dropDown = false,
   stations,
@@ -239,9 +237,7 @@ export function CommandPalette({
   onOpenWorktree: (w: Worktree, wsId?: string) => void;
   onGoRepo: (repoId: string) => void;
   onSwitchWorkspace: (wsId: string) => void;
-  onClose: () => void;
-  // This workspace's runner worktrees: ⌘K and the Worktrees page are how one
-  // outside the active Focus gets opened.
+  // This workspace's runner worktrees: ⌘K is how one outside the active Focus gets opened.
   remoteWorktrees?: RemoteWorktree[];
   onOpenRemoteWorktree?: (w: RemoteWorktree) => void;
   /** The active Focus: its members get a small tag, so you can tell what opening will add. */
@@ -255,8 +251,6 @@ export function CommandPalette({
   barRef?: { current: CommandBarHandle | null };
   /** The bar took focus (telemetry, refreshing what the host reads on open). */
   onOpen?: () => void;
-  /** Inside the Dock row: no border or gutters of its own, it fills the middle. */
-  embedded?: boolean;
   /** The intercom stations, for the `@` picker. */
   stations?: StationDto[];
   /** The home screen's big box: focused on arrival, results drop below it, and
@@ -666,7 +660,6 @@ export function CommandPalette({
     };
     // After the run's own renders (a newly focused tab mounts its pane).
     if (hadFocus) setTimeout(() => target()?.focus(), 0);
-    onClose();
   };
   const [quiet, setQuiet] = useState(false);
   /** Done with this command, but you are still talking: clear the box and
@@ -1065,7 +1058,7 @@ export function CommandPalette({
 
   const pick = (r: Result) => {
     // As a mid-window dialog, going somewhere closes it; as the bottom bar it keeps the keyboard.
-    if (document.activeElement === inputRef.current && !dropDown) { settle(); onClose(); } else dismiss();
+    if (document.activeElement === inputRef.current && !dropDown) settle(); else dismiss();
     if (r.kind === 'worktree') {
       if (r.remote) onOpenRemoteWorktree?.(r.remote);
       else onOpenWorktree(r.worktree, r.wsId);
@@ -1086,7 +1079,7 @@ export function CommandPalette({
       const lru = readWorktreeLru();
       return { kind: 'worktrees', rows: rankWorktrees(worktrees.map((w) => ({
         path: w.path,
-        name: w.meta?.ticketId || w.branch || w.path.split('/').pop() || w.path,
+        name: worktreeLabel(w),
         branch: w.branch ?? null,
         ticket: w.meta?.ticketId ?? null,
         repo: repos.find((r) => r.id === w.repoId)?.name ?? '',
@@ -1228,7 +1221,7 @@ export function CommandPalette({
   useEffect(() => { if (hero) inputRef.current?.focus(); }, [hero]);
 
   return (
-    <div ref={barElRef} data-testid="command-bar" className={hero ? 'relative w-full' : embedded ? 'relative min-w-0 flex-1' : 'relative w-full shrink-0 border-t border-zinc-900 bg-zinc-950 px-4'}>
+    <div ref={barElRef} data-testid="command-bar" className={hero ? 'relative w-full' : 'relative min-w-0 flex-1'}>
       {popover && (
         <div
           data-testid="command-bar-popover"
@@ -1238,7 +1231,7 @@ export function CommandPalette({
           style={hero || dropDown ? undefined : { marginBottom: `${4 + popoverLift}px` }}
           className={hero || dropDown
             ?'surface-pop absolute left-0 right-0 top-full z-[60] mt-2 overflow-hidden rounded-lg'
-            :`surface-pop absolute bottom-full left-0 right-0 z-[60] overflow-hidden sm:right-auto sm:w-[36rem] sm:max-w-[calc(100vw-2rem)] sm:rounded-lg ${embedded ?'sm:left-0' :'sm:left-4'}`}
+            :'surface-pop absolute bottom-full left-0 right-0 z-[60] overflow-hidden sm:right-auto sm:w-[36rem] sm:max-w-[calc(100vw-2rem)] sm:rounded-lg'}
         >
         <div ref={listRef} className="max-h-80 overflow-y-auto p-1">
           {picker?.kind === 'worktrees' && (

@@ -7,7 +7,7 @@ import { api } from '../../../api';
 vi.mock('../../../api', () => ({
   api: {
     agentConfig: {
-      agents: vi.fn(), read: vi.fn(), patch: vi.fn(), raw: vi.fn(), saveRaw: vi.fn(), removeSkill: vi.fn(),
+      agents: vi.fn(), read: vi.fn(), patch: vi.fn(), raw: vi.fn(), saveRaw: vi.fn(),
       launchFlags: vi.fn(() => new Promise(() => {})), // its own tests: LaunchOptions.test.tsx
     },
   },

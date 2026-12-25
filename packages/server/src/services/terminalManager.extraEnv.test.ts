@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { outputUntil } from './terminalOutput.fixture.js';
 import { createTerminalManager, isRunKey, runKey, shellKey, type TerminalManager } from './terminalManager.js';
 
 let m: TerminalManager | null = null;
@@ -13,28 +14,16 @@ describe('createTerminalManager extraEnv', () => {
     );
     const key = shellKey('/tmp', '1');
     await m.ensure(key, '/tmp');
-    const seen = await new Promise<string>((resolve) => {
-      let buf = '';
-      const unsub = m!.subscribe(key, (d) => { buf += d; if (buf.includes('\n')) { unsub(); resolve(buf); } });
-      buf += m!.snapshot(key);
-      if (buf.includes('\n')) { unsub(); resolve(buf); }
-    });
-    expect(seen).toContain('id-for-tmp|/tmp');
+    expect(await outputUntil(m, key, '\n')).toContain('id-for-tmp|/tmp');
   });
 });
 
 describe('createTerminalManager: per-spawn env (the Run terminal)', () => {
-  const output = (mgr: TerminalManager, key: string, until: string) => new Promise<string>((resolve) => {
-    let buf = mgr.snapshot(key);
-    if (buf.includes(until)) return resolve(buf);
-    const unsub = mgr.subscribe(key, (d) => { buf += d; if (buf.includes(until)) { unsub(); resolve(buf); } });
-  });
-
   it('ensure(…, { env }) sets the env on the spawn itself, over sessionEnv and extraEnv; nothing is typed', async () => {
     m = createTerminalManager(undefined, undefined, undefined, undefined, () => ({ API_TOKEN: 'from-extra', KEEP: 'kept' }));
     const key = runKey('/tmp');
     await m.ensure(key, '/tmp', { file: '/bin/sh', args: ['-c', 'echo "[$API_TOKEN|$PORT|$KEEP]"; sleep 5'] }, undefined, { env: { API_TOKEN: 's3cret', PORT: '4321' } });
-    const seen = await output(m, key, ']');
+    const seen = await outputUntil(m, key, ']');
     expect(seen).toContain('[s3cret|4321|kept]');
     // Only the program's own output: the value never appears as typed input.
     expect(seen.split('s3cret')).toHaveLength(2);

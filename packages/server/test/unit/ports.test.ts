@@ -12,11 +12,11 @@ afterEach(async () => {
   );
 });
 
-function holdPort(port: number): Promise<void> {
+function holdPort(port: number, host: string | undefined = '127.0.0.1'): Promise<void> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => {
+    server.listen(port, host, () => {
       servers.push(server);
       resolve();
     });
@@ -38,6 +38,11 @@ describe('findFreePort', () => {
     await holdPort(45_500);
     const port = await findFreePort(45_500, new Set());
     expect(port).toBe(45_501);
+  });
+
+  it('skips a port a dev server holds on every address', async () => {
+    await holdPort(45_600, '::');
+    expect(await findFreePort(45_600, new Set())).toBe(45_601);
   });
 
   it('trusts privileged base port if not reserved', async () => {

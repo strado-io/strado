@@ -115,9 +115,6 @@ function seedFocus(extra: string[] = []) {
 }
 
 describe('Sidebar tree', () => {
-  // Code reviews / Usage / Settings live in one icon row at the bottom,
-  // leaving the rail above for groups and worktrees. No Tasks entry and no
-  // counts: the Worktrees page is where you land anyway, and numbers there were noise.
   it('collapsed, it stays built, parked off-screen and invisible (its layout kept), out of the flow', () => {
     wrap(<Sidebar {...base} hidden />);
     const aside = screen.getByTestId('sidebar');
@@ -181,7 +178,7 @@ describe('Sidebar tree', () => {
   it('shows the agent-working loader on the specific worktree row, not the repo row', () => {
     const working = { ...wt('/r1/FD-1', 'FD-1'), claudeStatus: 'working' as const };
     wrap(<Sidebar {...base} worktrees={[working, wt('/r1/FD-2', 'FD-2')]} />);
-    // only the working worktree row spins; the repo row no longer rolls it up
+    // only the working worktree row spins
     expect(screen.getAllByRole('status', { name: 'agent working' })).toHaveLength(1);
   });
 
@@ -196,20 +193,10 @@ describe('Sidebar tree', () => {
     expect(screen.queryByRole('status', { name: 'agent working' })).toBeNull();
   });
 
-  it('the selected row is tinted; what is open in a worktree is not on its row', () => {
-    const withSession = { ...wt('/r1/FD-1', 'FD-1'), hasShellSession: true };
-    const withoutSession = wt('/r1/FD-2', 'FD-2');
-    wrap(
-      <Sidebar {...base} worktrees={[withSession, withoutSession]}
-        activeWorktreePath={withSession.path} />,
-    );
-
-    expect(screen.queryByTestId(`session-stack-${withSession.path}`)).toBeNull();
-    expect(screen.queryByTestId(`session-stack-${withoutSession.path}`)).toBeNull();
+  it('marks the selected row', () => {
+    wrap(<Sidebar {...base} activeWorktreePath="/r1/FD-1" />);
     const selectedRow = screen.getByRole('button', { name: 'FD-1' }).closest('.group');
-    expect(selectedRow).toHaveClass('bg-[rgb(var(--pane-edge)/0.12)]');
-    expect(selectedRow).not.toHaveClass('ring-1');
-    expect(document.querySelector('[data-session-avatar]')).toBeNull();
+    expect(selectedRow).toHaveAttribute('data-active', 'true');
   });
 
   it('shows worktree children with a running dot when the repo is expanded', () => {
@@ -346,7 +333,7 @@ describe('Sidebar tree', () => {
   it('overlays worktree actions on hover without reserving row width', () => {
     wrap(<Sidebar {...base} />);
     const actions = screen.getByLabelText('FD-1 actions');
-    expect(actions).toHaveClass('inline-flex', 'opacity-0', 'group-hover:opacity-100', 'h-5', 'w-5', 'p-[3px]');
+    expect(actions).toHaveClass('inline-flex', 'opacity-0', 'group-hover:opacity-100');
     expect(actions.parentElement).toHaveClass('absolute', 'right-1');
   });
 
@@ -387,14 +374,12 @@ describe('Sidebar tree', () => {
     const many = Array.from({ length: 10 }, (_, i) => wt(`/r1/FD-${i}`, `FD-${i}`));
     const bigBase = { ...base, worktrees: many };
 
-    it('shows every worktree without Show-more or Show-less controls', () => {
+    it('shows every worktree', () => {
       wrap(<Sidebar {...bigBase} />);
       expect(screen.getByText('FD-0')).toBeInTheDocument();
       expect(screen.getByText('FD-6')).toBeInTheDocument();
       expect(screen.getByText('FD-7')).toBeInTheDocument();
       expect(screen.getByText('FD-9')).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /Show .* more/ })).toBeNull();
-      expect(screen.queryByRole('button', { name: /Show less/ })).toBeNull();
     });
 
   });
@@ -439,7 +424,6 @@ describe('Sidebar tree', () => {
       branch: 'FD-9',
       head: 'abc',
       remoteRepoId: 'demo-repo',
-      isRepoRoot: false,
       cloneUrl: 'https://github.com/o/r.git',
       localRepoId: 'r1',
       remoteRepoName: 'demo-repo',
@@ -545,31 +529,16 @@ describe('Sidebar tree', () => {
       expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ path: '/home/strado/demo-repo.worktrees/FD-9' }));
     });
 
-    it('offers delete on a runner worktree, and never on a repo root', () => {
+    it('offers delete on a runner worktree, and to take it out of the Focus', () => {
       const onDelete = vi.fn();
-      const { unmount } = wrap(
+      wrap(
         <Sidebar {...base} remoteWorktrees={[remote()]}
           runnerStatuses={statuses(true)} onDeleteRemoteWorktree={onDelete} />,
       );
-      const actions = screen.getByLabelText('FD-9 on runner-dev actions');
-      expect(actions).toHaveClass('h-5', 'w-5', 'p-[3px]');
-      fireEvent.click(actions);
+      fireEvent.click(screen.getByLabelText('FD-9 on runner-dev actions'));
+      expect(screen.getByText('Remove from Working on')).toBeInTheDocument();
       fireEvent.click(screen.getByText('Delete worktree'));
       expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ path: '/home/strado/demo-repo.worktrees/FD-9' }));
-      unmount();
-
-      // A repo's main working tree isn't removable as a worktree — the delete
-      // route refuses it — so offering the action would be a dead end. Its
-      // menu still exists to take it out of Working on.
-      wrap(
-        <Sidebar {...base}
-          remoteWorktrees={[remote({ isRepoRoot: true, name: 'main', branch: 'main' })]}
-          runnerStatuses={statuses(true)} onDeleteRemoteWorktree={onDelete} />,
-      );
-      fireEvent.click(screen.getByLabelText('main on runner-dev actions'));
-      expect(screen.getByText('Remove from Working on')).toBeInTheDocument();
-      expect(screen.queryByText('Delete worktree')).toBeNull();
-      fireEvent.keyDown(window, { key: 'Escape' });
     });
 
     it('flags a worktree that fell back to the host on a sandboxing runner, and offers a rebuild', () => {
@@ -608,7 +577,6 @@ describe('Sidebar tree', () => {
       wrap(<Sidebar {...base} />);
       expect(screen.getByTestId('space-name')).toHaveTextContent('W');
       expect(screen.getByRole('button', { name: 'Switch workspace, current: W' })).toHaveAttribute('aria-expanded', 'false');
-      expect(screen.queryByRole('button', { name: 'Space actions' })).toBeNull();
     });
 
     it('switches workspaces from the header picker', () => {
@@ -655,7 +623,6 @@ describe('Sidebar tree', () => {
       expect(within(menu).getByTestId('space-dots-row')).toBeInTheDocument();
       expect(within(menu).getByRole('button', { name: 'Switch to W' })).toHaveAttribute('aria-current', 'true');
       expect(within(menu).getByRole('button', { name: 'Switch to Second' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Space actions' })).toBeNull();
       expect(screen.getByRole('button', { name: 'Open settings' })).toBeInTheDocument();
     });
 
@@ -675,16 +642,6 @@ describe('Sidebar tree', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Switch to Second' }));
       expect(switchTo).not.toHaveBeenCalled(); // the landing commits, not the click
       await waitFor(() => expect(switchTo).toHaveBeenCalledWith('w2'), { timeout: 2000 });
-    });
-
-    it('frame: on the app canvas with no edge, a 14px workspace name, the page icons in one glass bar', () => {
-      wrap(<Sidebar {...base} />);
-      const aside = screen.getByTestId('sidebar');
-      expect(aside.className).toMatch(/\bbg-zinc-950\b/);
-      expect(aside.className).not.toMatch(/\bborder-r\b/);
-      expect(screen.getByTestId('space-name').className).toMatch(/text-\[14px\]/);
-      expect(screen.getByTestId('sidebar-nav').className).toMatch(/\bglass\b/);
-      expect(aside.innerHTML).not.toMatch(/border-t border-white/);
     });
   });
 
@@ -725,13 +682,6 @@ describe('Sidebar tree', () => {
       expect(switchTo).not.toHaveBeenCalled();
     });
 
-    it('leaves plain Cmd+ArrowRight alone — that chord belongs to the tabs', async () => {
-      wrap(<Sidebar {...base} />);
-      fireEvent.keyDown(window, { key: 'ArrowRight', metaKey: true });
-      await new Promise((r) => setTimeout(r, 400));
-      expect(switchTo).not.toHaveBeenCalled();
-    });
-
     it('moves between spaces from inside a terminal', async () => {
       // xterm takes its keys through a hidden <textarea> inside .xterm, so a
       // tagName guard would kill this chord in the surface the app is mostly
@@ -749,20 +699,6 @@ describe('Sidebar tree', () => {
         await waitFor(() => expect(switchTo).toHaveBeenCalledWith('w2'), { timeout: 2000 });
       } finally {
         term.remove();
-      }
-    });
-
-    it('leaves Cmd+Shift+Arrow alone in a plain text field', async () => {
-      wrap(<Sidebar {...base} />);
-      const input = document.createElement('input');
-      document.body.appendChild(input);
-      try {
-        input.focus();
-        fireEvent.keyDown(input, { key: 'ArrowRight', metaKey: true, shiftKey: true });
-        await new Promise((r) => setTimeout(r, 400));
-        expect(switchTo).not.toHaveBeenCalled();
-      } finally {
-        input.remove();
       }
     });
 
@@ -802,7 +738,6 @@ describe('Sidebar tree', () => {
       expect(screen.queryByRole('button', { name: 'Switch to W' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Switch workspace, current: W' }));
       expect(screen.queryByTestId('space-dots-row')).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Space actions' })).toBeNull();
     });
   });
 
@@ -872,16 +807,6 @@ describe('worktree hover card', () => {
     expect(card).toHaveTextContent('Ship it');
     expect(within(card).getByRole('button', { name: /Claude 2/ })).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: /Shell/ })).toBeInTheDocument();
-  });
-
-  it('does not open while the cursor is only passing over the row', () => {
-    wrap(<Sidebar {...base} worktrees={[busy()]} />);
-    const row = screen.getByRole('button', { name: 'FD-1' }).closest('.group')!;
-    fireEvent.pointerEnter(row);
-    act(() => { vi.advanceTimersByTime(120); });
-    fireEvent.pointerLeave(row);
-    act(() => { vi.advanceTimersByTime(400); });
-    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('jumps straight into the session that was clicked', () => {

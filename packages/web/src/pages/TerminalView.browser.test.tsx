@@ -27,7 +27,6 @@ vi.mock('../hooks/useWorkspace', () => ({
 
 vi.mock('../eventStream', () => ({
   subscribeWorktrees: () => () => {},
-  subscribeLogs: () => () => {},
 }));
 
 vi.mock('../api', async () => (await import('./terminalTestKit')).hubApi());

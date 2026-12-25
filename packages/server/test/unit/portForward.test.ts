@@ -1,6 +1,6 @@
 import http from 'node:http';
 import net from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   forwardChannelUrl,
@@ -56,17 +56,7 @@ function connect(port: number): Promise<net.Socket> {
   });
 }
 
-function waitFor(cond: () => boolean, ms = 3000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const start = Date.now();
-    const tick = () => {
-      if (cond()) return resolve();
-      if (Date.now() - start > ms) return reject(new Error('waitFor timeout'));
-      setTimeout(tick, 10);
-    };
-    tick();
-  });
-}
+const waitFor = (cond: () => boolean, timeout = 3000) => vi.waitUntil(cond, { timeout, interval: 10 });
 
 let relay: FakeRelay | null = null;
 let listener: ForwardListener | null = null;
@@ -202,6 +192,27 @@ describe('startForwardListener', () => {
     socket.write('x');
     await waitFor(() => closed);
     expect(lines.some((l) => l.includes('503'))).toBe(true);
+  });
+
+  it('a client that ends its side right after the request still gets the whole reply', async () => {
+    relay = await fakeRelay();
+    relay.onChannel((ws) => {
+      ws.on('message', () => setTimeout(() => { ws.send(Buffer.from('one ')); ws.send(Buffer.from('two')); ws.close(1000); }, 50));
+    });
+    listener = await startForwardListener({
+      remotePort: 3000,
+      getCredential: async () => ({ ticket: 't', runnerOrigin: relay!.origin }),
+      idleMs: 0,
+    });
+    const socket = await connect(listener.localPort);
+    const seen: Buffer[] = [];
+    socket.on('data', (c) => seen.push(c));
+    let closed = false;
+    socket.on('close', () => { closed = true; });
+    socket.end('GET / HTTP/1.0\r\n\r\n');
+    await waitFor(() => closed);
+    expect(Buffer.concat(seen).toString()).toBe('one two');
+    expect(listener.active()).toBe(0);
   });
 
   it('reports idle only once nothing is connected', async () => {

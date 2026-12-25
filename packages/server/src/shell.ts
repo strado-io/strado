@@ -13,6 +13,11 @@ export type ShellOptions = {
   timeoutMs?: number;
 };
 
+/** One word for a POSIX shell: single-quoted, embedded quotes escaped. */
+export function shQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
 const COMMAND_PATTERN = /^[A-Za-z0-9._/-]+$/;
 
 export async function exec(
@@ -38,8 +43,9 @@ export async function exec(
       timer = setTimeout(() => child.kill('SIGKILL'), options.timeoutMs);
     }
 
-    child.stdout.on('data', (b) => (stdout += b.toString()));
-    child.stderr.on('data', (b) => (stderr += b.toString()));
+    // Decoded by the stream: a character can be split between two chunks.
+    child.stdout.setEncoding('utf8').on('data', (s) => (stdout += s));
+    child.stderr.setEncoding('utf8').on('data', (s) => (stderr += s));
 
     child.on('error', (err) => {
       if (timer) clearTimeout(timer);

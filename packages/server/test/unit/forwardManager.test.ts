@@ -114,10 +114,10 @@ describe('createForwardManager', () => {
     // that silently refuses connections.
     const m = build({ autoPort: 54321 });
     await m.open('r', 3000);
-    expect(m.get('r', 3000)).toBeDefined();
+    expect(m.list('r')).toHaveLength(1);
     spawned[0]!.exit(0);
     await new Promise((r) => setTimeout(r, 0));
-    expect(m.get('r', 3000)).toBeUndefined();
+    expect(m.list('r')).toEqual([]);
   });
 
   it('a dead child\'s exit does not evict its replacement', async () => {
@@ -131,7 +131,7 @@ describe('createForwardManager', () => {
     expect(spawned.length).toBe(2);
     first.emit('exit', 0); // late duplicate from the already-dead child
     await new Promise((r) => setTimeout(r, 0));
-    expect(m.get('r', 3000)).toBeDefined();
+    expect(m.list('r')).toHaveLength(1);
   });
 
   it('close terminates the child and forgets the mapping', async () => {
@@ -140,6 +140,17 @@ describe('createForwardManager', () => {
     await m.close('r', 3000);
     expect(spawned[0]!.killed).toContain('SIGTERM');
     expect(m.list()).toEqual([]);
+  });
+
+  it('close and closeAll also stop a forward that is still starting', async () => {
+    for (const stop of [(m: ForwardManager) => m.close('r', 3000), (m: ForwardManager) => m.closeAll()]) {
+      const m = build({ autoPort: null });
+      const open = m.open('r', 3000).then(() => 'open', (e: Error) => e.message);
+      await stop(m);
+      expect(spawned[0]!.killed).toContain('SIGTERM');
+      expect(await open).toBe('exit code 0'); // nothing on stderr: say how it ended
+      expect(m.list()).toEqual([]);
+    }
   });
 
   it('closeAll stops every child', async () => {

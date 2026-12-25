@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { claudeProjectDirs, claudeTranscripts, encodeProjectDir, matchProjectDir, readClaudeEvents } from './claudeLogs.js';
+import { claudeProjectDirs, claudeTranscripts, encodeProjectDir, readClaudeEvents } from './claudeLogs.js';
 
 let dir = '';
 
@@ -39,7 +39,7 @@ afterEach(async () => {
 });
 
 describe('readClaudeEvents', () => {
-  it('maps every token class from an assistant line', async () => {
+  it('maps every token class from an assistant line; a cache write with no TTL breakdown is a five-minute one', async () => {
     const file = await write('a.jsonl', [line()]);
     const { events } = await readClaudeEvents(file, 0);
     expect(events).toHaveLength(1);
@@ -88,15 +88,6 @@ describe('readClaudeEvents', () => {
     expect(events[0]!.tokens).toEqual({
       input: 5, cacheWrite: 400, cacheWrite1h: 600, cacheRead: 0, output: 7,
     });
-  });
-
-  it('treats a write with no TTL breakdown as a five-minute write', async () => {
-    const file = await write('a.jsonl', [line()]);
-
-    const { events } = await readClaudeEvents(file, 0);
-
-    expect(events[0]!.tokens.cacheWrite).toBe(20);
-    expect(events[0]!.tokens.cacheWrite1h).toBe(0);
   });
 
   it('ignores lines without usage', async () => {
@@ -174,13 +165,6 @@ describe('project directory mapping', () => {
     expect(encodeProjectDir('/Users/me/.strado/worktrees/app/add_usage')).toBe(
       '-Users-me--strado-worktrees-app-add-usage',
     );
-  });
-
-  it('matches an encoded directory back to a known path', () => {
-    const known = ['/Users/me/code/app', '/Users/me/.strado/worktrees/app/feature_x'];
-    expect(matchProjectDir('-Users-me--strado-worktrees-app-feature-x', known))
-      .toBe('/Users/me/.strado/worktrees/app/feature_x');
-    expect(matchProjectDir('-Users-me-elsewhere', known)).toBeNull();
   });
 
   it('lists project directories, skipping files', async () => {

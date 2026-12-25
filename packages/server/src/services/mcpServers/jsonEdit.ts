@@ -38,7 +38,7 @@ export function setJson(text: string, path: Path, value: unknown): string {
   if (node) {
     const item: Node = node.parent?.type === 'property' ? node.parent : node;
     const all = item.parent!.children!;
-    let from = item.offset, to = item.offset + item.length;
+    const from = item.offset, to = item.offset + item.length;
     const comma = commaAfter(text, to);
     let before = text.slice(0, from), after = text.slice(comma ?? to);
     if (comma === null && all.length > 1) {
@@ -47,11 +47,10 @@ export function setJson(text: string, path: Path, value: unknown): string {
       const cut = commaAfter(text, prev.offset + prev.length)!;
       before = text.slice(0, cut - 1) + text.slice(cut, from);
     }
-    from = before.length; to = 0;
     // Its line goes too, if nothing else is on it.
     const lead = /[ \t]*$/.exec(before)![0].length;
     const rest = /^[ \t]*(\r?\n)?/.exec(after)![0];
-    if (/(^|\n)$/.test(before.slice(0, from - lead)) && rest.includes('\n')) { before = before.slice(0, from - lead); after = after.slice(rest.length); }
+    if (/(^|\n)$/.test(before.slice(0, before.length - lead)) && rest.includes('\n')) { before = before.slice(0, before.length - lead); after = after.slice(rest.length); }
     else if (/^[ \t]/.test(after) && /[ \t]$/.test(before)) after = after.replace(/^[ \t]+/, '');
     return before + after;
   }
@@ -68,7 +67,7 @@ export function setJson(text: string, path: Path, value: unknown): string {
     const indent = indentAt(text, into.offset);
     const open = into.offset + 1;
     const inside = text.slice(open, into.offset + into.length - 1);
-    return `${text.slice(0, open)}${nl}${indent}${unit}${label}${pretty(whole, indent + unit)}${inside.trim() ? '' : nl + indent}${inside.trim() ? inside : ''}${text.slice(into.offset + into.length - 1)}`;
+    return `${text.slice(0, open)}${nl}${indent}${unit}${label}${pretty(whole, indent + unit)}${inside.trim() ? inside : nl + indent}${text.slice(into.offset + into.length - 1)}`;
   }
   const end = last.offset + last.length;
   if (!text.slice(end, into.offset + into.length).includes('\n')) return `${text.slice(0, end)}, ${label}${flat(whole)}${text.slice(end)}`;

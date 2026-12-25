@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertPathUnder, encodePath, decodePath } from '../../src/paths';
+import { assertPathUnder } from '../../src/paths';
 import { AppError } from '../../src/errors';
 
 describe('assertPathUnder', () => {
@@ -58,12 +58,5 @@ describe('assertPathUnder', () => {
       const appErr = err as AppError;
       expect(appErr.details).toEqual({ target, allowedRoots });
     }
-  });
-});
-
-describe('encodePath/decodePath', () => {
-  it('round trips an absolute path', () => {
-    const p = '/Users/dev/code/repo.worktrees/FD-123_thing';
-    expect(decodePath(encodePath(p))).toBe(p);
   });
 });

@@ -101,7 +101,7 @@ describe('SidebarBody: the active Focus', () => {
     expect(onDeleteWorktree).not.toHaveBeenCalled();
   });
 
-  it('a row marks an agent only while it works or waits, never what is merely open; the PR stays', () => {
+  it('a row marks an agent only while it works or waits; the PR stays', () => {
     withFocus('local:/r1/wt', 'local:/r2/wt');
     const working = { ...wt('/r1/wt', 'r1'), claudeStatus: 'working', hasClaudeSession: true, claudeSessions: ['1'] } as Worktree;
     const waiting = { ...wt('/r2/wt', 'r2'), claudeStatus: 'waiting', hasClaudeSession: true, claudeSessions: ['1'] } as Worktree;
@@ -111,7 +111,6 @@ describe('SidebarBody: the active Focus', () => {
     expect(within(cards[0]!).getByRole('status', { name: 'agent working' })).toBeInTheDocument();
     expect(within(cards[0]!).getByTestId('pr-status-/r1/wt')).toBeInTheDocument();
     expect(within(cards[1]!).getByRole('status', { name: 'agent waiting' })).toBeInTheDocument();
-    expect(document.querySelector('[data-session-avatar]')).toBeNull();
     expect(cards[1]!).toHaveAttribute('data-waiting', 'true');
     expect(cards[0]!).not.toHaveAttribute('data-waiting');
   });
@@ -149,7 +148,7 @@ describe('SidebarBody: the active Focus', () => {
     const remote = {
       runnerId: 'rn1', runnerName: 'gpu-box', wsBase: 'wss://rn1', remoteWsId: 'default',
       path: '/srv/wt/FX-77', name: 'FX-77', branch: 'fx-77', head: 'h', remoteRepoId: null,
-      isRepoRoot: false, cloneUrl: null, localRepoId: 'r1', remoteRepoName: null,
+      cloneUrl: null, localRepoId: 'r1', remoteRepoName: null,
     } as RemoteWorktree;
     withFocus('remote:rn1:/srv/wt/FX-77');
     render(<SidebarBody {...props({ remoteWorktrees: [remote], runnerStatuses: [{ runnerId: 'rn1', name: 'gpu-box', online: true, error: null }] as never })} />);
@@ -162,7 +161,7 @@ describe('SidebarBody: the active Focus', () => {
     const remote = {
       runnerId: 'rn1', runnerName: 'gpu-box', wsBase: 'wss://rn1', remoteWsId: 'default',
       path: '/srv/wt/FX-77', name: 'FX-77', branch: 'fx-77', head: 'h', remoteRepoId: null,
-      isRepoRoot: false, cloneUrl: null, localRepoId: 'r1', remoteRepoName: null,
+      cloneUrl: null, localRepoId: 'r1', remoteRepoName: null,
     } as RemoteWorktree;
     withFocus('remote:rn1:/srv/wt/FX-77');
     render(<SidebarBody {...props({ remoteWorktrees: [remote], runnerStatuses: [{ runnerId: 'rn1', name: 'gpu-box', online: true, error: null }] as never })} />);
@@ -269,7 +268,6 @@ describe('SidebarBody: the active Focus', () => {
     const onAddRepo = vi.fn();
     render(<SidebarBody {...props({ onAddRepo })} />);
     const toolbar = within(screen.getByTestId('sidebar-toolbar'));
-    expect(screen.getByTestId('sidebar-toolbar').className.split(/\s+/)).toContain('h-8');
     expect(toolbar.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Search', 'Add project', 'New focus']);
     expect(toolbar.getByRole('button', { name: 'Add project' })).toHaveAttribute('title', 'Add project');
     fireEvent.click(toolbar.getByRole('button', { name: 'Add project' }));
@@ -287,7 +285,6 @@ describe('SidebarBody: the active Focus', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     const input = screen.getByRole('textbox', { name: 'Search focuses and worktrees' });
     expect(input).toHaveFocus();
-    expect(screen.getByTestId('sidebar-toolbar').className.split(/\s+/)).toContain('h-8');
     fireEvent.change(input, { target: { value: 'per' } });
     expect(names()).toEqual(['Perf']);
     // A worktree's name: its Focus shows, expanded though it isn't active, with that card.

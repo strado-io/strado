@@ -1,20 +1,16 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { AppError } from '../errors.js';
 import { exec } from '../shell.js';
 import { defaultReposDir } from './repoClone.js';
-import { slugify } from './repoDetect.js';
+import { expandHome, slugify } from './repoDetect.js';
 
 export async function createLocalRepo(opts: { name: string; parent?: string }): Promise<{ path: string; alreadyPresent: boolean }> {
   const folder = slugify(opts.name);
   if (!folder) throw new AppError('VALIDATION', 'Enter a project name with at least one letter or number');
 
   const rawParent = opts.parent?.trim() || defaultReposDir();
-  const expandedParent = rawParent === '~'
-    ? os.homedir()
-    : rawParent.startsWith('~/') ? path.join(os.homedir(), rawParent.slice(2)) : rawParent;
-  const parent = path.resolve(expandedParent);
+  const parent = path.resolve(expandHome(rawParent));
   const target = path.join(parent, folder);
 
   const stat = await fsp.stat(target).catch(() => null);

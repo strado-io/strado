@@ -5,7 +5,7 @@ import { resolveProfile, listenErrorMessage } from './profile.js';
 const HOME = '/Users/test';
 
 describe('resolveProfile', () => {
-  it('defaults to stable with today\'s exact values', () => {
+  it('defaults to stable with today\'s exact values (runners rely on it: they set no STRADO_PROFILE)', () => {
     expect(resolveProfile({}, HOME)).toEqual({
       name: 'stable',
       homeDir: path.join(HOME, '.strado'),
@@ -69,12 +69,6 @@ describe('resolveProfile', () => {
 
   it('allows STRADO_CDP_PORT=0 to disable CDP', () => {
     expect(resolveProfile({ STRADO_PROFILE: 'dev', STRADO_CDP_PORT: '0' }, HOME).cdpPort).toBe(0);
-  });
-
-  it('keeps a runner (no STRADO_PROFILE) on the stable home and cwd/config', () => {
-    const p = resolveProfile({}, HOME);
-    expect(p.homeDir).toBe(path.join(HOME, '.strado'));
-    expect(p.configDir).toBeNull();
   });
 
   it('a nested dev launch cannot be subverted by an ambient stable env leaked into its process env', () => {

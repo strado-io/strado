@@ -145,6 +145,8 @@ function createChokidarWatcher(
   const queued = new Set<string>();
   let draining = false;
   let closed = false;
+  // Ends the wait for the scan under way.
+  let scan: { path: string; finish: () => void } | null = null;
 
   // Ignore the configured segments RELATIVE to the worktree root. Matching
   // against the absolute path would wrongly ignore an entire worktree that
@@ -172,6 +174,7 @@ function createChokidarWatcher(
     // the async close() settles; then tear the watcher down.
     w.removeAllListeners();
     void Promise.resolve(w.close()).catch(() => { /* already closing */ });
+    if (scan?.path === worktreePath) scan.finish(); // its 'ready' will never come
   }
 
   async function drain(): Promise<void> {
@@ -200,15 +203,13 @@ function createChokidarWatcher(
         // Wait for this tree's initial scan before starting the next one, with
         // a cap so one wedged scan can't stall the queue forever.
         await new Promise<void>((resolve) => {
-          let done = false;
           const finish = () => {
-            if (done) return;
-            done = true;
             clearTimeout(cap);
             resolve();
           };
           const cap = setTimeout(finish, 60_000);
           cap.unref?.();
+          scan = { path: p, finish };
           // Versioned only once the initial scan is done: before 'ready' a
           // change can land in a directory chokidar hasn't reached yet.
           watcher.once('ready', () => {
@@ -217,6 +218,7 @@ function createChokidarWatcher(
           });
           watcher.once('error', finish);
         });
+        scan = null;
       }
     } finally {
       draining = false;

@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { readJiraConfig, writeJiraConfig, testJiraConfig, getIssue, getIssues, getTransitions, doTransition, getMyOpenIssues, getOpenSprints, getSprintIssues } from '../services/jira.js';
+import { readJiraConfig, writeJiraConfig, testJiraConfig, getIssue, getIssues, getTransitions, doTransition, getMyOpenIssues } from '../services/jira.js';
 import { AppError } from '../errors.js';
 import { hasFeature } from '../services/entitlements.js';
 
@@ -9,7 +9,7 @@ const TransitionBody = z.object({ transitionId: z.string().min(1) });
 
 // Jira is a Pro (cloud) feature that runs locally. Every data route funnels
 // through requireConfig(), so the plan gate lives here too — one refusal covers
-// issues, sprints and transitions alike. `config` POST and `status` are gated
+// issues and transitions alike. `config` POST and `status` are gated
 // separately below (they don't call this).
 async function requireConfig() {
   if (!(await hasFeature('jira'))) {
@@ -71,21 +71,6 @@ export async function registerJiraRoutes(app: FastifyInstance) {
     const cfg = await requireConfig();
     return { issues: await getMyOpenIssues(cfg) };
   });
-
-  app.get<{ Querystring: { project?: string } }>('/api/jira/sprints', async (req) => {
-    const cfg = await requireConfig();
-    const project = z.string().min(1).max(20).parse(req.query.project);
-    return { sprints: await getOpenSprints(cfg, project) };
-  });
-
-  app.get<{ Params: { sprintId: string }; Querystring: { mine?: string } }>(
-    '/api/jira/sprint/:sprintId/issues',
-    async (req) => {
-      const cfg = await requireConfig();
-      const sprintId = z.coerce.number().int().positive().parse(req.params.sprintId);
-      return { issues: await getSprintIssues(cfg, sprintId, req.query.mine === '1') };
-    },
-  );
 
   app.get<{ Params: { key: string } }>('/api/jira/issue/:key/transitions', async (req) => {
     const cfg = await requireConfig();

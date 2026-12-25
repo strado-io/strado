@@ -9,7 +9,6 @@ import { useEffect, useState } from 'react';
 export interface Capabilities {
   /** The preview browser (an Electron WebContentsView feature). */
   embeds: boolean;
-  notifications: boolean;
   /** True when served by a self-hosted runner rather than the desktop app. */
   runner: boolean;
   /** Which instance this is — a dev build announces itself in the title. */
@@ -21,7 +20,6 @@ export interface Capabilities {
 // far worse failure than briefly showing a tab a runner can't honour.
 export const DEFAULT_CAPABILITIES: Capabilities = {
   embeds: true,
-  notifications: true,
   runner: false,
   profile: 'stable',
 };
@@ -33,7 +31,6 @@ export async function fetchCapabilities(): Promise<Capabilities> {
     const body = (await res.json()) as Partial<Capabilities>;
     return {
       embeds: body.embeds ?? DEFAULT_CAPABILITIES.embeds,
-      notifications: body.notifications ?? DEFAULT_CAPABILITIES.notifications,
       runner: body.runner ?? DEFAULT_CAPABILITIES.runner,
       // An unexpected value must never produce a bogus title.
       profile: body.profile === 'dev' ? 'dev' : 'stable',

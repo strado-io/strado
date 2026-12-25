@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkPin, peekPin, pinsPath, replacePin, resetPin } from './pins.js';
+import { checkPin, peekPin, pinsPath, replacePin } from './pins.js';
 
 let tmp: string;
 let prevHome: string | undefined;
@@ -20,22 +20,18 @@ afterEach(async () => {
 });
 
 describe('runner key pins', () => {
-  it('first call new, same match, different changed, after reset new', async () => {
+  it('first call new, same match, different changed', async () => {
     expect(await checkPin('r1', 'aaaa-bbbb-cccc-dddd')).toBe('new');
     expect(await checkPin('r1', 'aaaa-bbbb-cccc-dddd')).toBe('match');
     expect(await checkPin('r1', 'ffff-bbbb-cccc-dddd')).toBe('changed');
     expect(await checkPin('r1', 'aaaa-bbbb-cccc-dddd')).toBe('match');
-    await resetPin('r1');
-    expect(await checkPin('r1', 'ffff-bbbb-cccc-dddd')).toBe('new');
-    expect(await checkPin('r1', 'ffff-bbbb-cccc-dddd')).toBe('match');
   });
 
-  it('pins are per runner; reset touches only its own', async () => {
+  it('pins are per runner', async () => {
     await checkPin('r1', 'aaaa');
     await checkPin('r2', 'bbbb');
-    await resetPin('r1');
     expect(await checkPin('r2', 'bbbb')).toBe('match');
-    expect(await checkPin('r1', 'cccc')).toBe('new');
+    expect(await checkPin('r1', 'bbbb')).toBe('changed');
   });
 
   it('the file is mode 600 under STRADO_HOME', async () => {
@@ -77,7 +73,6 @@ describe('pins: hardening', () => {
 
   it('leaves no temp files behind', async () => {
     await checkPin('r1', 'aaaa');
-    await resetPin('r1');
     expect(await fsp.readdir(tmp)).toEqual(['runner-key-pins.json']);
   });
 });

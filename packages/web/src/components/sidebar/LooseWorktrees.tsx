@@ -3,6 +3,7 @@
 // A repo folds; with many rows they start folded, so the Focuses stay in view.
 import { useState } from 'react';
 import type { RepoConfig } from '../../types';
+import { readJsonObject } from '../../lib/readJsonObject';
 import { PlusIcon } from '../hub/icons';
 import { FocusPanel } from './FocusList';
 import { Menu, type MenuItem } from './rowBits';
@@ -13,12 +14,7 @@ export const LOOSE_OPEN_MAX = 12;
 
 export type LooseGroup = { id: string; name: string; repo: RepoConfig | null; rows: React.ReactNode[]; hasActive: boolean };
 
-function readOpen(): Record<string, boolean> {
-  try {
-    const v = JSON.parse(localStorage.getItem(OPEN_KEY) || '{}') as unknown;
-    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, boolean> : {};
-  } catch { return {}; }
-}
+const readOpen = () => readJsonObject<boolean>(OPEN_KEY);
 
 export function LooseWorktrees({ groups, heading, forceOpen, onNewWorktree, menuFor }: {
   groups: LooseGroup[];

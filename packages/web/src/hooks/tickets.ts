@@ -67,7 +67,3 @@ export function useTickets(): TicketsState {
   }, []);
   return snap;
 }
-
-export function jiraIssueUrl(baseUrl: string, key: string): string {
-  return `${baseUrl.replace(/\/$/, '')}/browse/${encodeURIComponent(key)}`;
-}

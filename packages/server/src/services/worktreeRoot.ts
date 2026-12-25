@@ -1,12 +1,8 @@
 // Where a repo's worktrees live.
 //
 // One place, not a choice: `<homeStateDir>/worktrees/<repoId>`, computed from
-// the repo id alone — there is no per-repo `worktreesDir` field and no
-// workspace setting any more. The location used to be configurable (sibling
-// `<repo>.worktrees`, a workspace-chosen root, per-repo overrides), which
-// scattered worktrees across layouts and made "is this path mine" answers
-// drift between installs. Worktrees that still sit in the old locations (or
-// wherever an agent created them) remain on disk and in git's registry, but
+// the repo id alone. Worktrees elsewhere (older versions let you choose the
+// location; agents create their own) remain on disk and in git's registry, but
 // Strado neither lists nor operates on them.
 import path from 'node:path';
 import { AppError } from '../errors.js';
@@ -81,12 +77,7 @@ function underAnyRoot(target: string, roots: string[]): boolean {
   return roots.some((root) => target === root || target.startsWith(root + path.sep));
 }
 
-/**
- * The repo that owns a path, by worktree root (and optionally its own checkout).
- *
- * Replaces fifteen hand-rolled `target.startsWith(r.worktreesDir)` checks that
- * had drifted apart — only two of them appended a separator.
- */
+/** The repo that owns a path, by worktree root (and optionally its own checkout). */
 export function findOwningRepo<T extends { id: string; path: string }>(
   repos: T[],
   target: string,

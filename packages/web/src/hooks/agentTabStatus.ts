@@ -13,6 +13,7 @@ export const isAgentMode = (mode: string): mode is AgentMode => (AGENT_MODES as 
 /** One value per agent. */
 export const byAgent = <T>(of: (mode: AgentMode) => T): Record<AgentMode, T> =>
   Object.fromEntries(AGENT_MODES.map((m) => [m, of(m)])) as Record<AgentMode, T>;
+export const AGENT_NAME: Record<AgentMode, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity' };
 
 /** Session key a Shell tab's hand-launched agents report under. */
 export function shellAgentKey(shellId: string): string {

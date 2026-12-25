@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { claudeProjectDirs, claudeTranscripts, readClaudeEvents, type UsageEvent } from './claudeLogs.js';
@@ -80,6 +81,12 @@ type FileState = {
   /** Model in force at the last read, so appended turns stay attributed. */
   model?: string;
   days: Record<string, Record<string, Tally>>;
+  /**
+   * The API calls (shortened hashes) this file was first to report, per day. A
+   * message goes on over several lines and a resumed session copies the earlier
+   * ones into a new file, so a call can come up again in a later read.
+   */
+  calls?: Record<string, string[]>;
 };
 
 type CacheShape = {
@@ -141,20 +148,22 @@ export type UsageStore = {
  */
 export function createUsageStore({ agentHomeDir, stateDir, catalog }: UsageStoreOptions): UsageStore {
   const cacheFile = path.join(stateDir, 'usage-cache.json');
-  let cache: CacheShape | null = null;
+  let loading: Promise<CacheShape> | null = null;
   let scanning: Promise<number> | null = null;
 
-  async function load(): Promise<CacheShape> {
-    if (cache) return cache;
-    try {
-      const parsed = JSON.parse(await fsp.readFile(cacheFile, 'utf8')) as CacheShape;
-      // A version bump means the tally shape, or how a turn is counted, changed; a stale cache would
-      // report wrong numbers, so start over rather than migrate.
-      cache = parsed.version === CACHE_VERSION ? parsed : emptyCache();
-    } catch {
-      cache = emptyCache();
-    }
-    return cache;
+  /** One cache object for everyone, however many ask before it is read. */
+  function load(): Promise<CacheShape> {
+    loading ??= (async () => {
+      try {
+        const parsed = JSON.parse(await fsp.readFile(cacheFile, 'utf8')) as CacheShape;
+        // A version bump means the tally shape, or how a turn is counted, changed;
+        // a stale cache would report wrong numbers, so start over rather than migrate.
+        return parsed.version === CACHE_VERSION ? parsed : emptyCache();
+      } catch {
+        return emptyCache();
+      }
+    })();
+    return loading;
   }
 
   async function persist(state: CacheShape): Promise<void> {
@@ -162,6 +171,9 @@ export function createUsageStore({ agentHomeDir, stateDir, catalog }: UsageStore
     for (const file of Object.values(state.files)) {
       for (const date of Object.keys(file.days)) {
         if (date < cutoff) delete file.days[date];
+      }
+      for (const date of Object.keys(file.calls ?? {})) {
+        if (date < cutoff) delete file.calls![date];
       }
     }
     try {
@@ -215,6 +227,8 @@ export function createUsageStore({ agentHomeDir, stateDir, catalog }: UsageStore
   async function scanClaude(state: CacheShape, pricer: Pricer): Promise<number> {
     let bytes = 0;
     const root = path.join(agentHomeDir, '.claude', 'projects');
+    const callsOf = (file: FileState | undefined) => Object.values(file?.calls ?? {}).flat();
+    let counted: Set<string> | null = null; // built only when some file has something new
     for (const dir of await claudeProjectDirs(root)) {
       for (const file of await claudeTranscripts(dir)) {
         const next = await pending(state, file, 'claude');
@@ -222,7 +236,18 @@ export function createUsageStore({ agentHomeDir, stateDir, catalog }: UsageStore
         const { events, offset, skipped } = await readClaudeEvents(file, next.offset);
         bytes += offset - next.offset;
         state.skipped += skipped;
-        for (const event of events) add(next, event, pricer);
+        counted ??= new Set(Object.values(state.files).flatMap(callsOf));
+        // Read again from the top: what it had counted, it counts anew.
+        if (next.offset === 0) for (const call of callsOf(state.files[file])) counted.delete(call);
+        for (const event of events) {
+          if (event.call) {
+            const call = createHash('sha1').update(event.call).digest('base64url').slice(0, 10);
+            if (counted.has(call)) continue;
+            counted.add(call);
+            ((next.calls ??= {})[dayKey(event.ts)] ??= []).push(call);
+          }
+          add(next, event, pricer);
+        }
         next.offset = offset;
         state.files[file] = next;
       }
@@ -335,10 +360,8 @@ export function createUsageStore({ agentHomeDir, stateDir, catalog }: UsageStore
      */
     const labelFor = (cwd: string): WorktreeLabel | null => {
       if (!cwd) return null;
-      const exact = worktrees.find((tree) => tree.path === cwd);
-      if (exact) return exact;
       return worktrees
-        .filter((tree) => cwd.startsWith(`${tree.path}/`))
+        .filter((tree) => cwd === tree.path || cwd.startsWith(`${tree.path}/`))
         .sort((a, b) => b.path.length - a.path.length)[0] ?? null;
     };
 
@@ -346,7 +369,6 @@ export function createUsageStore({ agentHomeDir, stateDir, catalog }: UsageStore
       const match = labelFor(file.cwd);
       const treeKey = match ? match.path : 'unattributed';
       for (const [date, byModel] of Object.entries(file.days)) {
-        if (date < fromDate) continue;
         const point = series.get(date);
         if (!point) continue;
         for (const [tallyKey, tally] of Object.entries(byModel)) {

@@ -67,6 +67,26 @@ describe('detectRepo', () => {
     expect(d.startCommand).toBe('npm start');
   });
 
+  it('a path through a symlink still names the subfolder inside the repo', async () => {
+    await fs.mkdir(path.join(tmp, 'svc'));
+    await fs.writeFile(path.join(tmp, 'svc', 'go.mod'), 'module svc\n');
+    const link = `${tmp}-link`;
+    await fs.symlink(tmp, link);
+    try {
+      expect(await detectRepo(path.join(link, 'svc'))).toMatchObject({ path: tmp, projectSubdir: 'svc', startCommand: 'go run .' });
+      await fs.rename(path.join(tmp, 'svc', 'go.mod'), path.join(tmp, 'go.mod'));
+      expect((await detectRepo(link)).projectSubdir).toBeNull();
+    } finally {
+      await fs.rm(link);
+    }
+  });
+
+  it('a folder name with no ASCII letters or digits still gets an id', async () => {
+    const dir = path.join(tmp, 'проект');
+    await exec('git', ['init', '-q', dir]);
+    expect((await detectRepo(dir)).id).toBe('repo');
+  });
+
   it('returns git-level detection with no start command when there is no package.json', async () => {
     // A repo without package.json is not assumed to be a Node project: no npm
     // default and no warning — a language-neutral repo is a valid answer.
@@ -74,7 +94,12 @@ describe('detectRepo', () => {
     expect(d.path).toBe(tmp);
     expect(d.startCommand).toBe('');
     expect(d.defaultPort).toBe(8080);
-    expect(d.warnings.some((w) => w.includes('package.json'))).toBe(false);
+    expect(d.warnings).toEqual([]);
+  });
+
+  it('detects a Rust project', async () => {
+    await fs.writeFile(path.join(tmp, 'Cargo.toml'), '[package]\nname = "service"\nversion = "0.1.0"\n');
+    expect(await detectRepo(tmp)).toMatchObject({ startCommand: 'cargo run', warnings: [] });
   });
 
   it('rejects a directory outside any git repo', async () => {
