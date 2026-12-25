@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { claudeKey, type LiveSession } from './terminalManager.js';
+import { writeFileAtomic } from './stateFiles.js';
 
 // Parking an idle Claude tab: its `claude` process (~300 MB each) is stopped,
 // but the tab stays in the list and remembers which conversation it was
@@ -68,10 +69,7 @@ export function createParkStore(filePath: string): ParkStore {
     const snapshot = JSON.stringify({ parked: [...entries.values()] }, null, 2);
     writing = writing.then(async () => {
       try {
-        await fsp.mkdir(path.dirname(filePath), { recursive: true });
-        const tmp = `${filePath}.${process.pid}.tmp`;
-        await fsp.writeFile(tmp, snapshot);
-        await fsp.rename(tmp, filePath);
+        await writeFileAtomic(filePath, snapshot);
       } catch {
         // best-effort: losing it only means a parked tab disappears on restart
       }
@@ -131,7 +129,8 @@ export async function noTranscriptSince(dir: string, sinceMs: number): Promise<b
 /** Start time of a process (ms since epoch), or null if it can't be read. */
 export function processStartMs(pid: number): Promise<number | null> {
   return new Promise((resolve) => {
-    execFile('ps', ['-o', 'lstart=', '-p', String(pid)], (err, stdout) => {
+    // LC_ALL=C: Date.parse only reads the English month and day names.
+    execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C' } }, (err, stdout) => {
       const t = err ? NaN : Date.parse(stdout.trim());
       resolve(Number.isFinite(t) ? t : null);
     });
@@ -218,9 +217,9 @@ export function startClaudeParkSweep(opts: {
     if (started === null) return null;
     const since = started - START_SLACK_MS;
     const convo = await opts.conversation(s.path, s.id).catch(() => null);
-    // The tab-id → conversation mapping outlives the process (it is kept for
-    // handoffs), so a recorded id from before this process started belongs to
-    // an EARLIER Claude in this tab. Resuming it would swap conversations.
+    // The tab-id → conversation mapping outlives the process, so a recorded
+    // id from before this process started belongs to an EARLIER Claude in
+    // this tab. Resuming it would swap conversations.
     if (convo && Date.parse(convo.updatedAt) >= since) {
       // Transcript gone: resuming would open a blank Claude — leave it.
       if (convo.transcriptPath && !fs.existsSync(convo.transcriptPath)) return null;

@@ -3,8 +3,8 @@ import type { SandboxService } from './sandboxes.js';
 
 // A sandbox idle this long gets its container STOPPED — never removed. The
 // worktree, its env file, and the container itself are untouched; the next
-// terminal attach starts it right back up (Task 7 made `<runtime> start`
-// idempotent in the spawn wrapper).
+// terminal attach starts it right back up (`<runtime> start` in the spawn
+// wrapper is idempotent).
 export const IDLE_STOP_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -102,8 +102,6 @@ export function createLastActivityTracker(opts: { now?: () => number } = {}) {
     },
   };
 }
-
-export type LastActivityTracker = ReturnType<typeof createLastActivityTracker>;
 
 /** True when something accepts a TCP connection on 127.0.0.1:`port` within
  * `timeoutMs`. The sandbox publishes the worktree's port to loopback, so an

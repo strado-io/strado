@@ -23,6 +23,19 @@ vi.stubGlobal('fetch', fetchMock);
 
 afterEach(() => fetchMock.mockReset());
 
+/** Saving a connection drops every cached ticket. */
+async function forgetIssues() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jira-home-'));
+  vi.stubEnv('STRADO_HOME', home);
+  try {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
+    await writeJiraConfig(cfg);
+  } finally {
+    vi.unstubAllEnvs();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
 describe('jira service', () => {
   it('getIssue maps summary and status category', async () => {
     fetchMock.mockResolvedValue(
@@ -99,6 +112,37 @@ describe('jira service', () => {
     const out = await getIssues(cfg, ['FD-20', 'FD-99999']);
     expect(Object.keys(out.issues)).toEqual(['FD-20']);
     expect(out.missing).toEqual(['FD-99999']);
+  });
+
+  it.each([['offline', null], ['401', 401], ['429', 429], ['503', 503]])('getIssues reports a failure (%s) and never calls the tickets missing', async (_name, status) => {
+    if (status === null) fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+    else fetchMock.mockResolvedValue(jsonResponse(status, {}));
+    await expect(getIssues(cfg, ['FD-501'])).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Jira is back: the ticket is looked up again at once.
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(jsonResponse(200, { issues: [] }));
+    await getIssues(cfg, ['FD-501']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await forgetIssues();
+  });
+
+  it('getIssues leaves out, uncached, a ticket whose own lookup failed', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(400, {}))
+      .mockResolvedValueOnce(jsonResponse(503, {}))
+      .mockResolvedValueOnce(jsonResponse(404, {}));
+    expect(await getIssues(cfg, ['FD-601', 'FD-602'])).toEqual({ issues: {}, missing: ['FD-602'] });
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { issues: [{ key: 'FD-601', fields: {} }] }));
+    expect(Object.keys((await getIssues(cfg, ['FD-601'])).issues)).toEqual(['FD-601']);
+  });
+
+  it('getIssues asks again after the connection is saved', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { issues: [] }));
+    expect((await getIssues(cfg, ['FD-701'])).missing).toEqual(['FD-701']);
+    await forgetIssues();
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { issues: [{ key: 'FD-701', fields: {} }] }));
+    expect(Object.keys((await getIssues(cfg, ['FD-701'])).issues)).toEqual(['FD-701']);
   });
 
   it('getIssues caches misses so unknown tickets stop hitting Jira', async () => {

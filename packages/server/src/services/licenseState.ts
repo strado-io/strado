@@ -1,4 +1,4 @@
-import { writePrivateFile } from './agentLogins/store.js';
+import { writePrivateFile } from './stateFiles.js';
 import { licensePath, readLicense } from './licenseFile.js';
 
 /** Seven days: long enough for a normal offline stretch, short enough that

@@ -47,24 +47,9 @@ describe('profile resolver parity', () => {
   });
 
   it('agrees that an unknown profile throws with identical message', () => {
-    let tsError: Error | undefined;
-    let cjsError: Error | undefined;
-
-    try {
-      resolveProfile({ STRADO_PROFILE: 'staging' }, HOME);
-    } catch (e) {
-      tsError = e as Error;
+    const error = new Error('STRADO_PROFILE must be "stable" or "dev" (got "staging")');
+    for (const resolve of [resolveProfile, desktop.resolveProfile]) {
+      expect(() => resolve({ STRADO_PROFILE: 'staging' }, HOME)).toThrow(error);
     }
-
-    try {
-      desktop.resolveProfile({ STRADO_PROFILE: 'staging' }, HOME);
-    } catch (e) {
-      cjsError = e as Error;
-    }
-
-    expect(tsError).toBeDefined();
-    expect(cjsError).toBeDefined();
-    expect(cjsError?.message).toBe(tsError?.message);
-    expect(tsError?.message).toMatch(/STRADO_PROFILE must be "stable" or "dev"/);
   });
 });

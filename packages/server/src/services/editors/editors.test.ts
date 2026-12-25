@@ -73,13 +73,16 @@ describe('listEditors', () => {
     expect(list.map((e) => e.id)).toEqual(['vscode', 'vscode-insiders', 'cursor', 'windsurf', 'antigravity', 'zed', 'sublime', 'webstorm', 'idea', 'pycharm', 'goland', 'xcode', 'system']);
   });
 
-  it('VS Code Insiders on its own: its CLI, or its app bundle', async () => {
-    const byCli = await listEditors({ detect: detect({ 'code-insiders': '/usr/local/bin/code-insiders' }), platform: 'darwin', appDirs: [apps] });
-    expect(byCli.find((e) => e.id === 'vscode-insiders')).toEqual({ id: 'vscode-insiders', label: 'VS Code Insiders', available: true, lines: true });
+  it.each([
+    ['vscode-insiders', 'VS Code Insiders', 'code-insiders', 'Visual Studio Code - Insiders.app'],
+    ['antigravity', 'Antigravity', 'antigravity', 'Antigravity.app'],
+  ])('%s on its own: its CLI, or its app bundle', async (id, label, cli, app) => {
+    const byCli = await listEditors({ detect: detect({ [cli]: `/usr/local/bin/${cli}` }), platform: 'darwin', appDirs: [apps] });
+    expect(byCli.find((e) => e.id === id)).toEqual({ id, label, available: true, lines: true });
     expect(byCli.find((e) => e.id === 'vscode')!.available).toBe(false);
-    await fs.mkdir(path.join(apps, 'Visual Studio Code - Insiders.app'));
+    await fs.mkdir(path.join(apps, app));
     const byApp = await listEditors({ detect: detect({}), platform: 'darwin', appDirs: [apps] });
-    expect(byApp.find((e) => e.id === 'vscode-insiders')).toMatchObject({ available: true, lines: false });
+    expect(byApp.find((e) => e.id === id)).toMatchObject({ available: true, lines: false });
   });
 
   it('app bundles count only on macOS; the default app is the File manager on Linux', async () => {
@@ -87,14 +90,6 @@ describe('listEditors', () => {
     const list = await listEditors({ detect: detect({}), platform: 'linux', appDirs: [apps] });
     expect(list.find((e) => e.id === 'zed')!.available).toBe(false);
     expect(list.find((e) => e.id === 'system')!.label).toBe('File manager');
-  });
-
-  it('Antigravity: by its CLI (vscode-style lines) or its app', async () => {
-    const byCli = await listEditors({ detect: detect({ antigravity: '/bin/antigravity' }), platform: 'darwin', appDirs: [apps] });
-    expect(byCli.find((e) => e.id === 'antigravity')).toEqual({ id: 'antigravity', label: 'Antigravity', available: true, lines: true });
-    await fs.mkdir(path.join(apps, 'Antigravity.app'));
-    const byApp = await listEditors({ detect: detect({}), platform: 'darwin', appDirs: [apps] });
-    expect(byApp.find((e) => e.id === 'antigravity')).toMatchObject({ available: true, lines: false });
   });
 });
 

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { claudeProjectDirs, claudeTranscripts, readClaudeEvents, type UsageEvent } from './claudeLogs.js';
-import { codexRolloutFiles, readCodexEvents, type RateLimitSnapshot } from './codexLogs.js';
+import { claudeConfigDir, claudeProjectDirs, jsonlFiles, readClaudeEvents, type UsageEvent } from './claudeLogs.js';
+import { readCodexEvents, type RateLimitSnapshot } from './codexLogs.js';
 import { createPricer, normalizeModelId, type Pricer, type TokenCounts } from './pricing.js';
 import type { PriceCatalog, PriceProvenance } from './priceCatalog.js';
 
@@ -226,11 +226,11 @@ export function createUsageStore({ agentHomeDir, stateDir, catalog }: UsageStore
 
   async function scanClaude(state: CacheShape, pricer: Pricer): Promise<number> {
     let bytes = 0;
-    const root = path.join(agentHomeDir, '.claude', 'projects');
+    const root = path.join(claudeConfigDir(agentHomeDir), 'projects');
     const callsOf = (file: FileState | undefined) => Object.values(file?.calls ?? {}).flat();
     let counted: Set<string> | null = null; // built only when some file has something new
     for (const dir of await claudeProjectDirs(root)) {
-      for (const file of await claudeTranscripts(dir)) {
+      for (const file of await jsonlFiles(dir)) {
         const next = await pending(state, file, 'claude');
         if (!next) continue;
         const { events, offset, skipped } = await readClaudeEvents(file, next.offset);
@@ -259,7 +259,7 @@ export function createUsageStore({ agentHomeDir, stateDir, catalog }: UsageStore
     let bytes = 0;
     const root = path.join(agentHomeDir, '.codex', 'sessions');
     let newest: RateLimitSnapshot | null = state.codexRateLimits;
-    for (const file of await codexRolloutFiles(root)) {
+    for (const file of await jsonlFiles(root)) {
       const next = await pending(state, file, 'codex');
       if (!next) continue;
       const read = await readCodexEvents(file, next.offset, { cwd: next.cwd, model: next.model });
@@ -285,7 +285,7 @@ export function createUsageStore({ agentHomeDir, stateDir, catalog }: UsageStore
    */
   async function newestCodexSnapshot(): Promise<RateLimitSnapshot | null> {
     const root = path.join(agentHomeDir, '.codex', 'sessions');
-    const files = await codexRolloutFiles(root);
+    const files = await jsonlFiles(root);
     const stamped: { file: string; mtimeMs: number; size: number }[] = [];
     for (const file of files) {
       try {

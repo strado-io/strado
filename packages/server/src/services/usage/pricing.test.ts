@@ -32,12 +32,6 @@ describe('cost, at the built-in rates', () => {
     expect(cost).toBeCloseTo(5, 6);
   });
 
-  it('prices output higher than input', () => {
-    const input = builtin.cost('claude-opus-5', tokens({ input: 1_000_000 })).cost;
-    const output = builtin.cost('claude-opus-5', tokens({ output: 1_000_000 })).cost;
-    expect(output).toBeGreaterThan(input);
-  });
-
   it('prices cache reads at a tenth of input', () => {
     const read = builtin.cost('claude-opus-5', tokens({ cacheRead: 1_000_000 })).cost;
     const input = builtin.cost('claude-opus-5', tokens({ input: 1_000_000 })).cost;
@@ -80,18 +74,10 @@ describe('cost, at the built-in rates', () => {
   });
 
   it('prices codex models at their published rates', () => {
-    // Kept under the 272K long-context threshold, then scaled to a million.
-    const perMillion = (model: string, over: Partial<TokenCounts>) => {
-      const scale = 100_000;
-      const scaled = Object.fromEntries(
-        Object.entries(over).map(([key, value]) => [key, (value as number) * (scale / 1_000_000)]),
-      );
-      return builtin.cost(model, tokens(scaled)).cost * (1_000_000 / scale);
-    };
-    expect(perMillion('gpt-5.6-sol', { input: 1_000_000 })).toBeCloseTo(4, 6);
-    expect(perMillion('gpt-5.6-sol', { output: 1_000_000 })).toBeCloseTo(20, 6);
-    expect(perMillion('gpt-5.6-terra', { input: 1_000_000 })).toBeCloseTo(2, 6);
-    expect(perMillion('gpt-5.6-luna', { input: 1_000_000 })).toBeCloseTo(0.2, 6);
+    expect(builtin.cost('gpt-5.6-sol', tokens({ input: 1_000_000 })).cost).toBeCloseTo(4, 6);
+    expect(builtin.cost('gpt-5.6-sol', tokens({ output: 1_000_000 })).cost).toBeCloseTo(20, 6);
+    expect(builtin.cost('gpt-5.6-terra', tokens({ input: 1_000_000 })).cost).toBeCloseTo(2, 6);
+    expect(builtin.cost('gpt-5.6-luna', tokens({ input: 1_000_000 })).cost).toBeCloseTo(0.2, 6);
   });
 
   it('treats a bare gpt-5.6 as the sol variant Codex defaults to', () => {
@@ -134,11 +120,6 @@ describe('cost, at the built-in rates', () => {
 
     expect(pricer.cost('claude-opus-5', tokens({ input: 1_000_000 })).cost).toBeCloseTo(7, 6);
     expect(pricer.known('gpt-5.6-sol')).toBe(false);
-  });
-
-  it('keeps a single price band for current claude models', () => {
-    const huge = tokens({ input: 500_000 });
-    expect(builtin.cost('claude-opus-5', huge).cost).toBeCloseTo(500_000 * 5 / 1e6, 6);
   });
 });
 

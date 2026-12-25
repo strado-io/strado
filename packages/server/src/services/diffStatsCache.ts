@@ -18,6 +18,8 @@ import type { DiffStats } from './gitChanges.js';
 // MAX_AGE_MS is the backstop for anything both miss (a tracked file under an
 // ignored dir like build/, a raw update-ref).
 const MAX_AGE_MS = 5 * 60_000;
+// Null is git failing (or a repo with no commit yet): asked again soon.
+const NULL_MAX_AGE_MS = 30_000;
 
 export type DiffStatsCache = {
   get(worktreePath: string): Promise<DiffStats | null>;
@@ -47,7 +49,7 @@ export function createDiffStatsCache(deps: {
       // bumps it, so the next listing misses and recomputes.
       const key = `${version}|${stamp}`;
       const hit = entries.get(worktreePath);
-      if (hit && hit.key === key && now() - hit.at < maxAgeMs) return hit.value;
+      if (hit && hit.key === key && now() - hit.at < (hit.value ? maxAgeMs : NULL_MAX_AGE_MS)) return hit.value;
       const running = inflight.get(worktreePath);
       if (running && running.key === key) return running.promise;
       const promise = deps.shortStat(worktreePath).then((value) => {

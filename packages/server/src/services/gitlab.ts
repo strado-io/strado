@@ -1,37 +1,17 @@
-import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { z } from 'zod';
 import { AppError, AuthError } from '../errors.js';
-import { writePrivateFile } from './agentLogins/store.js';
-import { clearHostHealth, hostReachable, markHostUnreachable } from './providerHealth.js';
+import { clearHostHealth } from './providerHealth.js';
+import { mapConcurrent, providerFetch, tokenStore, type ProviderTokens } from './providerHttp.js';
 
-const ConfigSchema = z.record(z.string(), z.object({ token: z.string().min(1) }));
-export type GitlabConfig = z.infer<typeof ConfigSchema>;
+const store = tokenStore('gitlab.json');
+export const { path: gitlabConfigPath, read: readGitlabConfig, remove: removeGitlabHost } = store;
+export type GitlabConfig = ProviderTokens;
 export const REVIEW_PAGE_SIZE = 20;
-
-export function gitlabConfigPath(): string {
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'gitlab.json');
-}
-
-export async function readGitlabConfig(): Promise<GitlabConfig> {
-  try {
-    return ConfigSchema.parse(JSON.parse(await fsp.readFile(gitlabConfigPath(), 'utf8')));
-  } catch {
-    return {};
-  }
-}
 
 export function gitlabHostToken(cfg: GitlabConfig, host: string): string | null {
   return cfg[host]?.token ?? null;
 }
 
-// An unreachable host (VPN off, DNS blackhole) otherwise hangs the TCP
-// connect for ~75s per request and stalls everything queued behind it.
-const REQUEST_TIMEOUT_MS = 10_000;
-
-// Shared fetch: PRIVATE-TOKEN auth, normalized error mapping.
+// PRIVATE-TOKEN auth, normalized error mapping.
 export async function gitlabApiFetch(
   host: string,
   token: string,
@@ -41,36 +21,15 @@ export async function gitlabApiFetch(
   // read_api-only token reads everything and refuses every write.
   opts?: { allowForbidden?: boolean },
 ): Promise<Response> {
-  // A host we just failed to reach is refused without touching the network:
-  // one blackholed repo would otherwise cost 10s per call, per worktree, per
-  // poll tick — enough to keep every browser socket parked.
-  if (!(await hostReachable(host))) throw unreachableError(host);
-  let res: Response;
-  try {
-    res = await fetch(`https://${host}/api/v4${pathname}`, {
-      ...init,
-      signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      headers: { 'PRIVATE-TOKEN': token, accept: 'application/json', ...(init?.headers ?? {}) },
-    });
-  } catch (err) {
-    // A caller-supplied abort is the caller giving up, not the host failing.
-    if (init?.signal?.aborted) throw err;
-    markHostUnreachable(host);
-    if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-      throw new AppError('VALIDATION', `GitLab at ${host} did not respond within 10s — check your network/VPN`);
-    }
-    throw err;
-  }
-  // Any response at all proves the host is reachable — even a 401.
-  clearHostHealth(host);
-  if (res.status === 401 || (res.status === 403 && !opts?.allowForbidden)) {
-    throw new AuthError('GitLab rejected the token — check its scope (api) and expiry');
-  }
+  const res = await providerFetch('GitLab', host, `https://${host}/api/v4${pathname}`, {
+    'PRIVATE-TOKEN': token, accept: 'application/json',
+  }, init);
+  // GitLab also answers 401 to a good token whose user may not merge or approve.
+  const rejected = res.status === 401
+    ? !(opts?.allowForbidden && await gitlabApiFetch(host, token, '/user').then((me) => me.ok, () => false))
+    : res.status === 403 && !opts?.allowForbidden;
+  if (rejected) throw new AuthError('GitLab rejected the token — check its scope (api) and expiry');
   return res;
-}
-
-function unreachableError(host: string): AppError {
-  return new AppError('VALIDATION', `GitLab at ${host} is unreachable — check your network/VPN`);
 }
 
 /** Read every page of a GitLab REST collection instead of silently stopping at 100. */
@@ -88,10 +47,15 @@ async function gitlabCollection<T>(
   }
 }
 
-/** A GitLab write refusal, said plainly — usually a read-only token scope. */
-function gitlabForbidden(body: unknown): AppError {
-  const reason = gitlabMessage(body, 'GitLab refused the write');
-  return new AppError(
+/** Throws a GitLab write refusal, said plainly: a user without the right (401),
+ *  or, usually, a read-only token scope (403). */
+async function assertAllowed(res: Response): Promise<void> {
+  if (res.status === 401) {
+    throw new AppError('VALIDATION', 'GitLab refused: your account is not allowed to do this in this project');
+  }
+  if (res.status !== 403) return;
+  const reason = gitlabMessage(await res.json().catch(() => null), 'GitLab refused the write');
+  throw new AppError(
     'VALIDATION',
     `${reason} — the saved token cannot write here. A token with the "api" scope is required ("read_api" can only read.)`,
   );
@@ -101,9 +65,7 @@ export async function writeGitlabHost(host: string, token: string): Promise<{ us
   const res = await gitlabApiFetch(host, token, '/user');
   if (!res.ok) throw new AppError('VALIDATION', `GitLab responded ${res.status} validating the token`);
   const me = (await res.json()) as { username?: string };
-  const cfg = await readGitlabConfig();
-  cfg[host] = { token };
-  await writePrivateFile(gitlabConfigPath(), JSON.stringify(cfg, null, 2));
+  await store.set(host, token);
   return { username: me?.username ?? host };
 }
 
@@ -116,13 +78,6 @@ export async function testGitlabConfig(): Promise<{ accounts: number }> {
     if (!res.ok) throw new AppError('VALIDATION', `GitLab at ${host} responded ${res.status}`);
   }));
   return { accounts: entries.length };
-}
-
-export async function removeGitlabHost(host: string): Promise<void> {
-  const cfg = await readGitlabConfig();
-  if (!(host in cfg)) return;
-  delete cfg[host];
-  await writePrivateFile(gitlabConfigPath(), JSON.stringify(cfg, null, 2));
 }
 
 export type MergeRequest = {
@@ -161,20 +116,6 @@ function mapState(s?: string): MergeRequest['state'] {
 const cache = new Map<string, { at: number; mrs: MergeRequest[] }>();
 const TTL_MS = 60_000;
 
-async function mapConcurrent<T, R>(items: T[], worker: (item: T) => Promise<R>): Promise<R[]> {
-  const output = new Array<R>(items.length);
-  let cursor = 0;
-  const run = async () => {
-    for (;;) {
-      const index = cursor++;
-      if (index >= items.length) return;
-      output[index] = await worker(items[index]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(6, items.length) }, run));
-  return output;
-}
-
 async function mergeRequests(
   host: string,
   token: string,
@@ -202,35 +143,27 @@ async function mergeRequests(
   if (!listRes.ok) throw new AppError('SHELL_FAILED', `GitLab responded ${listRes.status} listing MRs`);
   const raw = (await listRes.json()) as GitlabMr[];
 
-  const mrs = await mapConcurrent(raw, async (m): Promise<MergeRequest> => {
-    const state = mapState(m.state);
-    let approvals: MergeRequest['approvals'] = null;
-    if (state === 'open') {
+  const mrs = await mapConcurrent(raw, 6, async (m): Promise<MergeRequest> => {
+    const mr = mapMr(m, branch ?? '');
+    if (mr.state !== 'open') return mr;
+    const read = async <T>(pathname: string): Promise<T | null> => {
       try {
-        const aRes = await gitlabApiFetch(host, token, `/projects/${proj}/merge_requests/${m.iid}/approvals`);
-        if (aRes.ok) {
-          const a = (await aRes.json()) as { approvals_required?: number; approved_by?: unknown[] };
-          if (typeof a.approvals_required === 'number') {
-            approvals = { given: a.approved_by?.length ?? 0, required: a.approvals_required };
-          }
-        }
+        const res = await gitlabApiFetch(host, token, `/projects/${proj}/merge_requests/${m.iid}${pathname}`);
+        return res.ok ? ((await res.json()) as T) : null;
       } catch {
-        approvals = null; // CE / no approval rules
+        return null;
       }
-    }
+    };
+    const [full, a] = await Promise.all([
+      read<GitlabMr>(''), // the list leaves the pipeline out
+      read<{ approvals_required?: number; approved_by?: unknown[] }>('/approvals'), // CE: 404
+    ]);
     return {
-      number: m.iid,
-      title: m.title ?? '',
-      state,
-      webUrl: m.web_url ?? '',
-      pipeline: mapPipeline(m.head_pipeline?.status ?? m.pipeline?.status),
-      approvals,
-      sourceBranch: m.source_branch ?? branch ?? '',
-      targetBranch: m.target_branch ?? null,
-      updatedAt: m.updated_at ?? '',
-      author: m.author?.name || m.author?.username || null,
-      createdAt: m.created_at ?? null,
-      mergedAt: m.merged_at ?? null,
+      ...mr,
+      pipeline: full ? mapMr(full, '').pipeline : mr.pipeline,
+      approvals: typeof a?.approvals_required === 'number'
+        ? { given: a.approved_by?.length ?? 0, required: a.approvals_required }
+        : null,
     };
   });
   // open first, then most-recently-updated
@@ -257,7 +190,7 @@ export function mergeRequestsForProject(
   host: string,
   token: string,
   projectPath: string,
-  opts?: { force?: boolean; state?: MergeRequest['state']; page?: number; search?: string; limit?: number },
+  opts?: { state?: MergeRequest['state']; page?: number; search?: string; limit?: number },
 ): Promise<MergeRequest[]> {
   return mergeRequests(host, token, projectPath, null, opts);
 }
@@ -308,12 +241,10 @@ export async function mergeRequestCountsForProject(
   host: string,
   token: string,
   projectPath: string,
-  opts?: { force?: boolean },
 ): Promise<ReviewCounts> {
   const key = `${host}\0${projectPath}`;
   const hit = countCache.get(key);
-  if (!opts?.force && hit && Date.now() - hit.at < TTL_MS) return hit.counts;
-  if (opts?.force) clearHostHealth(host);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.counts;
   const proj = encodeURIComponent(projectPath);
   const entries = await Promise.all(([
     ['open', 'opened'], ['merged', 'merged'], ['closed', 'closed'],
@@ -401,6 +332,19 @@ type GitlabChange = {
   diff?: string;
 };
 
+function mapChange(c: GitlabChange): MergeRequestChange {
+  const status = c.new_file ? 'A' : c.deleted_file ? 'D' : c.renamed_file ? 'R' : 'M';
+  const diff = c.diff ?? '';
+  return {
+    path: c.new_path || c.old_path || '',
+    oldPath: c.renamed_file ? c.old_path : undefined,
+    status,
+    diff,
+    // GitLab collapses large diffs: a non-add file with no diff string is truncated/binary.
+    truncated: !diff && status !== 'A' ? true : undefined,
+  };
+}
+
 const changesCache = new Map<string, { at: number; changes: ReviewChanges }>();
 
 export async function mergeRequestChanges(
@@ -415,19 +359,7 @@ export async function mergeRequestChanges(
   if (!res.ok) throw new AppError('SHELL_FAILED', `GitLab responded ${res.status} fetching MR changes`);
   const body = (await res.json()) as { changes?: GitlabChange[]; overflow?: boolean; changes_count?: string | number };
 
-  const files: MergeRequestChange[] = (body.changes ?? []).map((c) => {
-    const status: MergeRequestChange['status'] =
-      c.new_file ? 'A' : c.deleted_file ? 'D' : c.renamed_file ? 'R' : 'M';
-    const diff = c.diff ?? '';
-    return {
-      path: c.new_path || c.old_path || '',
-      oldPath: c.renamed_file ? c.old_path : undefined,
-      status,
-      diff,
-      // GitLab collapses large diffs: a non-add file with no diff string is truncated/binary.
-      truncated: !diff && status !== 'A' ? true : undefined,
-    };
-  });
+  const files: MergeRequestChange[] = (body.changes ?? []).map(mapChange);
   const parsedTotal = typeof body.changes_count === 'number'
     ? body.changes_count
     : /^\d+$/.test(body.changes_count ?? '') ? Number.parseInt(body.changes_count!, 10) : Number.NaN;
@@ -522,7 +454,7 @@ export async function postMergeRequestReview(
   // retry that posts it twice.
   if (input.event === 'approve') {
     const res = await post(`/projects/${proj}/merge_requests/${iid}/approve`, {});
-    if (res.status === 403) throw gitlabForbidden(await res.json().catch(() => null));
+    await assertAllowed(res);
     if (res.status === 404) {
       // Approvals are a paid feature on some instances; the endpoint simply
       // isn't there, which reads as 404 rather than a permissions error.
@@ -537,7 +469,7 @@ export async function postMergeRequestReview(
   }
   if (input.body.trim()) {
     const res = await post(`/projects/${proj}/merge_requests/${iid}/notes`, { body: input.body });
-    if (res.status === 403) throw gitlabForbidden(await res.json().catch(() => null));
+    await assertAllowed(res);
     if (!res.ok) {
       throw new AppError('SHELL_FAILED', gitlabMessage(await res.json().catch(() => null), `GitLab responded ${res.status} posting the comment`));
     }
@@ -591,20 +523,27 @@ export async function commitChanges(
     host, token, `/projects/${proj}/repository/commits/${encodeURIComponent(sha)}/diff`, 'the commit diff',
   );
 
-  const files: MergeRequestChange[] = raw.map((c) => {
-    const status: MergeRequestChange['status'] =
-      c.new_file ? 'A' : c.deleted_file ? 'D' : c.renamed_file ? 'R' : 'M';
-    const diff = c.diff ?? '';
-    return {
-      path: c.new_path || c.old_path || '',
-      oldPath: c.renamed_file ? c.old_path : undefined,
-      status,
-      diff,
-      truncated: !diff && status !== 'A' ? true : undefined,
-    };
-  });
+  const files: MergeRequestChange[] = raw.map(mapChange);
   commitChangesCache.set(key, { at: Date.now(), files });
   return files;
+}
+
+/** The old-side number of `newLine` where the diff shows it as unchanged, else null. */
+function unchangedOldLine(diff: string, newLine: number): number | null {
+  let oldNo = 0;
+  let newNo = 0;
+  for (const line of diff.split('\n')) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+    if (hunk) { oldNo = Number(hunk[1]); newNo = Number(hunk[2]); }
+    else if (line.startsWith('-')) oldNo++;
+    else if (line.startsWith('+')) newNo++;
+    else if (line.startsWith(' ')) {
+      if (newNo === newLine) return oldNo;
+      oldNo++;
+      newNo++;
+    }
+  }
+  return null;
 }
 
 /**
@@ -624,15 +563,22 @@ export async function postMergeRequestLineComment(
     new_path: input.path,
     old_path: input.oldPath || input.path,
   };
-  if (input.side === 'new') position.new_line = input.line;
-  else position.old_line = input.line;
+  if (input.side === 'old') position.old_line = input.line;
+  else {
+    position.new_line = input.line;
+    // An unchanged line needs its old number too, and only the diff has it.
+    const changes = await mergeRequestChanges(host, token, projectPath, iid).catch(() => null);
+    const file = changes?.files.find((f) => f.path === input.path);
+    const oldLine = file ? unchangedOldLine(file.diff, input.line) : null;
+    if (oldLine !== null) position.old_line = oldLine;
+  }
 
   const res = await gitlabApiFetch(host, token, `/projects/${proj}/merge_requests/${iid}/discussions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ body: input.body, position }),
   }, { allowForbidden: true });
-  if (res.status === 403) throw gitlabForbidden(await res.json().catch(() => null));
+  await assertAllowed(res);
   if ([400, 422].includes(res.status)) {
     throw new AppError('VALIDATION', gitlabMessage(await res.json().catch(() => null), 'GitLab could not pin a note to that line'));
   }
@@ -685,7 +631,8 @@ export async function createMergeRequest(
       title: input.title,
       ...(input.description ? { description: input.description } : {}),
     }),
-  });
+  }, { allowForbidden: true });
+  await assertAllowed(res);
   if (res.status === 409 || res.status === 422 || res.status === 400) {
     throw new AppError('VALIDATION', gitlabMessage(await res.json().catch(() => null), `GitLab refused to create the MR (${res.status})`));
   }
@@ -704,7 +651,7 @@ export async function mergeMergeRequest(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({}),
   }, { allowForbidden: true });
-  if (res.status === 403) throw gitlabForbidden(await res.json().catch(() => null));
+  await assertAllowed(res);
   if ([405, 406, 409, 422].includes(res.status)) {
     throw new AppError('VALIDATION', gitlabMessage(await res.json().catch(() => null), 'GitLab refused the merge (conflicts or unmet requirements)'));
   }
