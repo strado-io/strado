@@ -152,7 +152,7 @@ export function FeedbackDialog({
           </button>
           <button
             onClick={submit}
-            disabled={!message.trim() || sending}
+            disabled={!message.trim() || sending || sent}
             className="rounded bg-sky-700 px-3 py-1 text-sm font-medium text-white hover:bg-sky-600 disabled:opacity-40"
           >
             {sending ? 'Sending…' : error ? 'Retry' : 'Send'}
