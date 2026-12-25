@@ -71,6 +71,14 @@ describe('git worktree service', () => {
     await expect(fs.stat(dest)).rejects.toThrow();
   });
 
+  it('a failed removal is not called dirty because of a word in the path', async () => {
+    const svc = createGitWorktreeService();
+    const dest = path.join(worktreesDir, 'fix-modified-date');
+    await fs.mkdir(dest, { recursive: true });
+    await expect(svc.remove({ repoPath: repo, targetPath: dest, force: false }))
+      .rejects.toMatchObject({ code: 'SHELL_FAILED', message: expect.stringContaining('is not a working tree') });
+  });
+
   it('refuses to remove a dirty worktree without force', async () => {
     const svc = createGitWorktreeService();
     const dest = path.join(worktreesDir, 'FD-1_thing');

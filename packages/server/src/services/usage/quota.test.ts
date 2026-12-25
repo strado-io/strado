@@ -78,6 +78,14 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+it('every vendor call gives up on a server that never answers', async () => {
+  await writeClaudeAccount();
+  const signals: unknown[] = [];
+  const fetchImpl = (async (_url: string, init: RequestInit) => { signals.push(init.signal); throw new Error('offline'); }) as unknown as typeof fetch;
+  await service({ fetchImpl }).accounts();
+  expect(signals).toEqual([expect.any(AbortSignal)]);
+});
+
 describe('dropRolledOverWindows', () => {
   const now = Date.parse('2026-09-01T18:00:00Z');
 
@@ -298,16 +306,10 @@ describe('codex account card', () => {
   });
 
   it('reads the plan from the namespaced claim object', async () => {
-    await fsp.mkdir(path.join(home, '.codex'), { recursive: true });
-    const body = Buffer.from(JSON.stringify({
-      email: 'dev@example.com',
-      'https://api.openai.com/auth': { chatgpt_plan_type: 'plus', chatgpt_account_id: 'acct' },
-    })).toString('base64url');
-    await fsp.writeFile(
-      path.join(home, '.codex', 'auth.json'),
-      JSON.stringify({ tokens: { id_token: `h.${body}.s` } }),
-      'utf8',
-    );
+    await writeCodexAuth({
+      'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' },
+      'https://api.openai.com/auth.chatgpt_plan_type': undefined,
+    });
 
     const cards = await service().accounts();
 
@@ -556,6 +558,5 @@ describe('antigravity does not hold up the other cards', () => {
     release(AGY_SAMPLE);
     expect((await fresh).some((c) => c.agent === 'antigravity')).toBe(true);
     expect(calls).toBe(2);
-    vi.useRealTimers();
   });
 });

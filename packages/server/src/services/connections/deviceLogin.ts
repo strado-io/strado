@@ -45,15 +45,15 @@ type Login = {
 
 export type DeviceLogins = {
   /** run: the runtime and image for this start (the image can change after
-   *  the registry is made — a first sandbox builds it); defaults to deps. */
-  start(agent: DeviceAgent, run?: OneShotDeps): Promise<DeviceLoginPrompt & { loginId: string }>;
+   *  the registry is made — a first sandbox builds it). */
+  start(agent: DeviceAgent, run: OneShotDeps): Promise<DeviceLoginPrompt & { loginId: string }>;
   status(loginId: string): { done: boolean; ok?: boolean } | null;
   /** False when no such login is running. */
   cancel(loginId: string): Promise<boolean>;
 };
 
 export function createDeviceLogins(
-  deps: OneShotDeps & {
+  deps: {
     now?: () => number;
     startTimeoutMs?: number;
     /** Awaited before the login reads done: records it as Strado-managed. */
@@ -69,9 +69,7 @@ export function createDeviceLogins(
   };
 
   return {
-    async start(agent, run = deps) {
-      const cmd = COMMANDS[agent as DeviceAgent];
-      if (!cmd) throw new AppError('VALIDATION', 'no device login for this agent');
+    async start(agent, run) {
       prune();
       // One at a time per agent: a retry replaces the run that is waiting.
       for (const l of logins.values()) {
@@ -109,7 +107,7 @@ export function createDeviceLogins(
           buf = '';
           resolve({ loginId, url, code, expiresAt: now() + CODE_TTL_MS });
         };
-        void runOneShot(run, { volume: true, cmd, timeoutMs: DEVICE_LOGIN_TIMEOUT_MS, onOutput, name: login.name })
+        void runOneShot(run, { volume: true, cmd: COMMANDS[agent], timeoutMs: DEVICE_LOGIN_TIMEOUT_MS, onOutput, name: login.name })
           .then((r) => r.code, () => 1)
           .then(async (code) => {
             let ok = code === 0 && !login.ended;

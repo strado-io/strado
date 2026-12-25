@@ -9,7 +9,7 @@ import path from 'node:path';
 
 const TSSERVER = path.join('typescript', 'lib', 'tsserver.js');
 
-const isFile = (p: string) => fs.stat(p).then((s) => s.isFile(), () => false);
+export const isFile = (p: string) => fs.stat(p).then((s) => s.isFile(), () => false);
 
 /** Shown when the only TypeScript around is 7+, the native one with no tsserver. */
 export const TS7_ONLY =
@@ -22,11 +22,12 @@ export type TsserverLookup = {
   onlyTs7: boolean;
 };
 
-export function npmGlobalRoot(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+/** npm's global prefix, or the node_modules under it. */
+export function npmGlobal(sub: 'prefix' | 'root', env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile('npm', ['root', '-g'], { timeout: 5000, env }, (err, stdout) => {
-      const root = String(stdout ?? '').trim();
-      resolve(err || !root ? null : root);
+    execFile('npm', [sub, '-g'], { timeout: 5000, env }, (err, stdout) => {
+      const dir = String(stdout ?? '').trim();
+      resolve(err || !dir ? null : dir);
     });
   });
 }

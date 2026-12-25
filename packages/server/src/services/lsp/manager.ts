@@ -15,10 +15,10 @@ import { AppError } from '../../errors.js';
 import { redact } from '../hostTabs/redact.js';
 import { sampleProcesses, subtreeTotals, type ProcSample } from '../sessionMetrics.js';
 import { LspClient, LspError } from './client.js';
-import { npmGlobalRoot, TS7_ONLY, tsserverPathFor } from './tsserver.js';
+import { npmGlobal, TS7_ONLY, tsserverPathFor } from './tsserver.js';
 import { installOptions, type Detect } from './detect.js';
 import type { LspEnabledStore } from './store.js';
-import { importDefinition } from './importDefinition.js';
+import { identifierAt, importDefinition } from './importDefinition.js';
 import { quickOutline } from './quickOutline.js';
 import {
   LSP_LIMITS,
@@ -175,15 +175,7 @@ function toOutline(list: RawSymbol[]): OutlineSymbol[] {
 /** The identifier at a 1-based (line, col) of the file, or null. */
 async function wordAt(abs: string, line: number, col: number): Promise<string | null> {
   const text = (await fs.readFile(abs, 'utf8').catch(() => '')).split('\n')[line - 1] ?? '';
-  const isWord = (ch: string | undefined) => !!ch && /[\p{L}\p{N}_$]/u.test(ch);
-  let from = Math.min(Math.max(col - 1, 0), text.length);
-  // Just after a word (the caret at its end) still means that word.
-  if (!isWord(text[from]) && isWord(text[from - 1])) from--;
-  if (!isWord(text[from])) return null;
-  let to = from;
-  while (from > 0 && isWord(text[from - 1])) from--;
-  while (isWord(text[to])) to++;
-  return text.slice(from, to);
+  return identifierAt(text, col)?.word ?? null;
 }
 
 /** Names that look like a secret. AUTH also drops SSH_AUTH_SOCK: harmless
@@ -240,7 +232,7 @@ export function createLspManager(deps: LspManagerDeps): LspManager {
   const failedConfig = new Map<string, string>();
   /** Why each server last failed, for Settings. */
   const lastError = new Map<LspServerId, string>();
-  const npmRoot = deps.npmRoot ?? (async () => npmGlobalRoot(await serverEnv(null)));
+  const npmRoot = deps.npmRoot ?? (async () => npmGlobal('root', await serverEnv(null)));
 
   function recordError(id: LspServerId, message: string): void {
     const clean = redact(message).trim().slice(-2048);

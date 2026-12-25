@@ -11,6 +11,7 @@ import {
 } from './intercomSchema.js';
 import { INTERCOM_CHANNEL, type IntercomStore } from './intercomStore.js';
 import type { PtyActivity } from './ptyActivity.js';
+import { defaultSchedule, type Schedule } from './schedule.js';
 import { sessionKeyFor, type TerminalManager } from './terminalManager.js';
 
 export type PushReason = 'arrival' | 'stop';
@@ -27,7 +28,7 @@ export type IntercomPushDeps = {
   bus: EventBus;
   enabled: () => boolean;
   /** Test seam for the quiet-gate retries and the deferred Enter. Production: setTimeout + unref. */
-  schedule?: (fn: () => void, ms: number) => { cancel(): void };
+  schedule?: Schedule;
   /** Test seam for the once-per-idle marker's lapse. Production: Date.now. */
   now?: () => number;
   log?: (message: string, err: unknown) => void;
@@ -38,7 +39,7 @@ export type IntercomPush = {
   consider(scopeId: string, agentId: string, trigger: PushReason): Promise<'sent' | 'skipped'>;
   /**
    * Force one line into a tab (a prompt typed on an agent's behalf, e.g. by
-   * the human's hub routes or a tab operation). Neither the claude-only mode gate nor the once-per-idle
+   * the human's hub routes or a tab operation). Neither the mode gate nor the once-per-idle
    * -period dedupe applies — the caller, not the inbox, decided this line is
    * owed. The kill switch, the typing guard and the repaint guard still do:
    * writing over someone's half-typed command, into a TUI mid-paint, or after
@@ -67,12 +68,6 @@ export const MCP_NUDGE = (count: number): string =>
  * treated as a paste, or the Enter withheld because someone began typing)
  * starts no turn, so nothing would ever clear the marker otherwise. */
 export const PUSHED_MARKER_TTL_MS = 60_000;
-
-const defaultSchedule: NonNullable<IntercomPushDeps['schedule']> = (fn, ms) => {
-  const t = setTimeout(fn, ms);
-  t.unref();
-  return { cancel: () => clearTimeout(t) };
-};
 
 export function createIntercomPush(deps: IntercomPushDeps): IntercomPush {
   const schedule = deps.schedule ?? defaultSchedule;
@@ -245,30 +240,27 @@ export function createIntercomPush(deps: IntercomPushDeps): IntercomPush {
 
   const nudge: IntercomPush['nudge'] = (key, text) => track(force(key, text));
 
+  /** What a new turn and a closed tab both end: the marker, the pending writes and the skip dedupe. */
+  const clearIdlePeriod = (key: string): void => {
+    pushed.delete(key);
+    cancelPending(key);
+    enters.get(key)?.cancel();
+    enters.delete(key);
+    const agentId = agentOfKey.get(key);
+    if (agentId === undefined) return;
+    for (const k of [...skipped]) if (k.startsWith(`${agentId}\0`)) skipped.delete(k);
+  };
+
   const turnStarted: IntercomPush['turnStarted'] = (key) => {
     turnEpoch += 1;
     turnAt.set(key, turnEpoch);
-    pushed.delete(key);
-    cancelPending(key);
-    enters.get(key)?.cancel();
-    enters.delete(key);
-    const agentId = agentOfKey.get(key);
-    if (agentId !== undefined) {
-      for (const k of [...skipped]) if (k.startsWith(`${agentId}\0`)) skipped.delete(k);
-    }
+    clearIdlePeriod(key);
   };
 
   const forget: IntercomPush['forget'] = (key) => {
-    cancelPending(key);
-    enters.get(key)?.cancel();
-    enters.delete(key);
-    pushed.delete(key);
+    clearIdlePeriod(key);
     turnAt.delete(key);
     nudgedHead.delete(key);
-    const agentId = agentOfKey.get(key);
-    if (agentId !== undefined) {
-      for (const k of [...skipped]) if (k.startsWith(`${agentId}\0`)) skipped.delete(k);
-    }
     agentOfKey.delete(key);
   };
 

@@ -119,6 +119,16 @@ describe('installClaudeHooks', () => {
     expect(stopCmds.filter((c: string) => c.includes('STRADO_CLAUDE_HOOK'))).toHaveLength(2); // status + mission control
   });
 
+  it('keeps a user\'s hook that sits in the same group as an old Strado one', async () => {
+    await fs.mkdir(path.join(tmp, '.claude'));
+    const legacy = 'node "/old/path/packages/server/hooks/claude-status-hook.mjs" idle 7777';
+    await fs.writeFile(path.join(tmp, '.claude', 'settings.local.json'), JSON.stringify({
+      hooks: { Stop: [{ matcher: 'x', hooks: [{ type: 'command', command: legacy }, { type: 'command', command: 'say done' }] }] },
+    }));
+    await installClaudeHooks(tmp);
+    expect((await readSettings()).hooks.Stop[0]).toEqual({ matcher: 'x', hooks: [{ type: 'command', command: 'say done' }] });
+  });
+
   it('is idempotent — re-install does not duplicate entries', async () => {
     await installClaudeHooks(tmp);
     await installClaudeHooks(tmp);

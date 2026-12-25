@@ -17,6 +17,14 @@ describe('parseEnvFile', () => {
   });
 });
 
+describe('parseEnvFile comments', () => {
+  it('drops a comment after a quoted value and after an empty one, and keeps a # that starts a value', () => {
+    expect(parseEnvFile('A="abc" # staging\nB= # not set\nC="x" # say "hi"\nD=\'a # b\'\nE=#fff\nF="a "b" c"')).toEqual({
+      A: 'abc', B: '', C: 'x', D: 'a # b', E: '#fff', F: 'a "b" c',
+    });
+  });
+});
+
 describe('resolveStartEnv', () => {
   const dirs: string[] = [];
   afterEach(async () => { for (const d of dirs) await fs.rm(d, { recursive: true, force: true }); dirs.length = 0; });

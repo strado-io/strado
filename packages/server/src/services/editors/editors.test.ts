@@ -53,6 +53,14 @@ afterEach(async () => {
 });
 
 describe('listEditors', () => {
+  it('Xcode: macOS ships xed without it, so xed alone counts only when a full Xcode is selected', async () => {
+    const xcode = async (developerDir: string | null, xed = '/usr/bin/xed') =>
+      (await listEditors({ detect: detect({ xed }), platform: 'darwin', appDirs: [apps], developerDir: async () => developerDir })).find((e) => e.id === 'xcode')!;
+    expect(await xcode(null)).toMatchObject({ available: false, lines: false });
+    expect(await xcode('/Library/Developer/CommandLineTools')).toMatchObject({ available: false, lines: false });
+    expect(await xcode('/Applications/Xcode-beta.app/Contents/Developer')).toMatchObject({ available: true, lines: true });
+  });
+
   it('a CLI or (macOS) an app makes it available; lines only with a CLI; system always', async () => {
     await fs.mkdir(path.join(apps, 'Zed.app'));
     const list = await listEditors({ detect: detect({ code: '/bin/code', webstorm: '/bin/webstorm' }), platform: 'darwin', appDirs: [apps] });

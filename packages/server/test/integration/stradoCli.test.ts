@@ -190,7 +190,7 @@ describe('strado CLI', () => {
     const answer = await pending;
     expect(answer.code).toBe(0);
     expect(answer.stdout).toBe('yes\n');
-    const t = await cli(['ask', 'claude-1@repo', 'again?', '--timeout', '5'], {});
+    const t = await cli(['ask', 'claude-1@repo', '\nagain?', '--timeout', '5'], {}); // a message may start with a newline
     expect(t.code).toBe(3);
     expect(t.stderr).toContain('no reply after 5 s');
   }, 20_000);

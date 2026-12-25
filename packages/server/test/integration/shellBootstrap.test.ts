@@ -44,13 +44,13 @@ const shells: ShellCase[] = [
   },
 ];
 
-async function run(shellCase: ShellCase, shell: string): Promise<string> {
+async function run(shellCase: ShellCase, shell: string, rc = ''): Promise<string> {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'shell-bootstrap-'));
   const home = path.join(tmp, 'home');
   const realBin = path.join(tmp, 'profile-bin');
   await fs.mkdir(realBin, { recursive: true });
   await fs.mkdir(path.dirname(shellCase.rcPath(home)), { recursive: true });
-  await fs.writeFile(shellCase.rcPath(home), shellCase.rcContents(realBin));
+  await fs.writeFile(shellCase.rcPath(home), shellCase.rcContents(realBin) + rc);
   const realCodex = path.join(realBin, 'codex');
   await fs.writeFile(realCodex, '#!/bin/sh\nexit 0\n');
   await fs.chmod(realCodex, 0o755);
@@ -80,7 +80,7 @@ async function run(shellCase: ShellCase, shell: string): Promise<string> {
       if (code !== 0) reject(new Error(`${shellCase.name} exited ${code}: ${output}`));
       else resolve(output);
     });
-    child.stdin.end('echo STRADO_RC_MARKER=$STRADO_RC_MARKER\ncommand -v codex\nexit\n');
+    child.stdin.end('echo HISTFILE=$HISTFILE\necho STRADO_RC_MARKER=$STRADO_RC_MARKER\ncommand -v codex\nexit\n');
   });
 }
 
@@ -92,5 +92,14 @@ describe('Shell bootstrap', () => {
     const output = await run(shellCase, shell);
     expect(output).toContain('STRADO_RC_MARKER=loaded');
     expect(output).toContain(path.join(AGENT_BIN, 'codex'));
+  });
+
+  it('zsh: history stays in the user\'s own file, theirs when they chose one, never in Strado\'s folder', async () => {
+    const zsh = shells[0]!.candidates.find(fsSync.existsSync);
+    if (!zsh) return;
+    expect(await run(shells[0]!, zsh, 'HISTFILE=$HOME/.cache/history\n')).toContain(`HISTFILE=${tmp}/home/.cache/history\n`);
+    await fs.rm(tmp!, { recursive: true, force: true });
+    const output = await run(shells[0]!, zsh);
+    expect(output).toContain(`HISTFILE=${tmp}/home/.zsh_history\n`);
   });
 });

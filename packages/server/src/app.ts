@@ -416,7 +416,6 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   shellRunner = createShellRunner({
     terminal: () => liveTerminal,
     activity: ptyActivity,
-    bus,
     log: (message, err) => debugLog.log('intercom', `${message}: ${err instanceof Error ? err.message : String(err)}`),
   });
   const statusKeeper = createStatusKeeper({

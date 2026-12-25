@@ -16,6 +16,10 @@ describe('parseRemoteUrl', () => {
     expect(parseRemoteUrl('ssh://git@gitlab.example.com:2222/team/app.git'))
       .toEqual({ host: 'gitlab.example.com', projectPath: 'team/app', ssh: true });
   });
+  it('parses an scp-style remote with no user (an ssh config alias), and nothing that only looks like one', () => {
+    expect(parseRemoteUrl('github-work:acme/app.git')).toEqual({ host: 'github-work', projectPath: 'acme/app', ssh: true });
+    for (const s of ['C:/x/y', 'file:///x/y', 'git://host/x/y', 'ext::sh -c a/b', './a:b/c', '-oProxyCommand=x:a/b']) expect(parseRemoteUrl(s)).toBeNull();
+  });
   it('returns null for a path without a namespace or garbage', () => {
     expect(parseRemoteUrl('git@host:justrepo.git')).toBeNull();
     expect(parseRemoteUrl('not a url')).toBeNull();
@@ -76,6 +80,11 @@ describe('resolveSshAlias', () => {
 
   it('returns null on resolver failure', async () => {
     expect(await resolveSshAlias('alias-c', async () => null)).toBeNull();
+  });
+
+  it('a lookup that failed is tried again', async () => {
+    expect(await resolveSshAlias('alias-e', async () => null)).toBeNull();
+    expect(await resolveSshAlias('alias-e', async () => 'github.com')).toBe('github.com');
   });
 
   it('caches per host — resolver runs once', async () => {

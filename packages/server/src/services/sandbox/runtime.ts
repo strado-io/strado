@@ -89,7 +89,7 @@ export async function detectRuntime(
       if (r.code !== 0) continue;
       const info = await exec(bin, ['info'], 20_000);
       if (info.code === 0) return { bin };
-      log(`${bin} is installed but cannot run containers for this user (skipping): ${info.stderr.trim().split('\n').pop() ?? `exit ${info.code}`}`);
+      log(`${bin} is installed but cannot run containers for this user (skipping): ${info.stderr.trim().split('\n').pop() || `exit ${info.code}`}`);
     } catch { /* treat as absent */ }
   }
   return null;

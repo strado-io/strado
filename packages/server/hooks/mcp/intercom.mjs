@@ -3,7 +3,7 @@
 // Identity is the TAB's execution token; the server is reached over the
 // sandbox socket when present, else loopback — the same transport the
 // status hook and the `strado` CLI use, so this works inside a sandbox.
-import { requestJson, serverFromEnv } from '../lib/transport.mjs';
+import { callApi, serverFromEnv } from '../lib/transport.mjs';
 import { text } from './rpc.mjs';
 
 const NOT_A_TAB = 'this is not a Strado tab; open it from Strado to talk to peers';
@@ -19,16 +19,11 @@ export const ASK_DEFAULT_TIMEOUT_MS = 120000;
 export class NoTab extends Error {}
 
 export function makeCall(env) {
-  return async function call(method, urlPath, body, timeoutMs = TIMEOUT_MS) {
+  return async function call(method, urlPath, body, timeoutMs) {
     const token = env.STRADO_AGENT_TOKEN;
     const server = serverFromEnv(env);
     if (!token || !server) throw new NoTab();
-    const res = await requestJson({ ...server, method, urlPath, token, timeoutMs, body: body === undefined ? undefined : JSON.stringify(body) });
-    if (res.status < 200 || res.status >= 300) {
-      const msg = res.json && res.json.error && typeof res.json.error.message === 'string' ? res.json.error.message : `HTTP ${res.status}`;
-      throw new Error(msg);
-    }
-    return res.json;
+    return callApi({ server, token, method, urlPath, body, timeoutMs });
   };
 }
 

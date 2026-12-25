@@ -599,6 +599,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
 
         step('stop');
         await app.deps.proc.stopAll(target);
+        app.deps.devProxy.unregister(target);
         app.deps.terminal.killUnder(target);
         app.deps.parked.removeUnder(target);
         if (sandboxSlug && app.deps.sandbox) {

@@ -56,13 +56,17 @@ function line(ts: number, raw: string, base: Level, redact: (s: string) => strin
   return { ts: p?.time ?? ts, level, text };
 }
 
-function finish(lines: LogLine[], q: LogQuery, n: number): LogLine[] {
+/** A line with the journal's own time, whole ms: pino's stamp can be a little
+ *  earlier than the line before it, so following goes by this one. */
+type Entry = { at: number; line: LogLine };
+
+function finish(entries: Entry[], q: LogQuery, n: number): Entry[] {
   const g = q.grep?.trim().toLowerCase();
-  const kept = lines.filter((l) => (q.since === undefined || l.ts > q.since) && (!g || l.text.toLowerCase().includes(g)));
+  const kept = entries.filter((e) => (q.since === undefined || e.at > q.since) && (!g || e.line.text.toLowerCase().includes(g)));
   return kept.slice(-n);
 }
 
-async function fromJournal(q: LogQuery, n: number, exec: ExecFn): Promise<LogLine[] | null> {
+async function fromJournal(q: LogQuery, n: number, exec: ExecFn): Promise<Entry[] | null> {
   const read = q.grep ? Math.min(n * GREP_FACTOR, MAX_READ) : n;
   const args = ['--user', '-u', UNIT, '-t', UNIT, '-t', 'systemd', '-o', 'json', '--no-pager'];
   if (q.since !== undefined) args.push('--since', `@${Math.floor(q.since / 1000)}`);
@@ -74,16 +78,16 @@ async function fromJournal(q: LogQuery, n: number, exec: ExecFn): Promise<LogLin
     return null;
   }
   if (r.code !== 0) return null;
-  const out: LogLine[] = [];
+  const out: Entry[] = [];
   const redact = lineRedactor();
   for (const raw of r.stdout.split('\n')) {
     if (!raw.trim()) continue;
     try {
       const j = JSON.parse(raw) as { __REALTIME_TIMESTAMP?: string; MESSAGE?: unknown; PRIORITY?: string };
       const msg = Array.isArray(j.MESSAGE) ? Buffer.from(j.MESSAGE as number[]).toString('utf8') : String(j.MESSAGE ?? '');
-      const ts = Number(j.__REALTIME_TIMESTAMP) / 1000;
-      if (!Number.isFinite(ts)) continue;
-      out.push(line(ts, msg, fromPriority(Number(j.PRIORITY ?? 6)), redact));
+      const at = Math.floor(Number(j.__REALTIME_TIMESTAMP) / 1000);
+      if (!Number.isFinite(at)) continue;
+      out.push({ at, line: line(at, msg, fromPriority(Number(j.PRIORITY ?? 6)), redact) });
     } catch {
       /* not a journal entry */
     }
@@ -109,22 +113,15 @@ async function fromFile(q: LogQuery, n: number, file: string): Promise<LogPage> 
     if (start > 0) raws.shift(); // a partial first line
     // Lines carry no time unless pino wrote them; each takes the last known one.
     let ts = mtimeMs;
-    let seen = false;
-    const out: LogLine[] = [];
+    const out: Entry[] = [];
     const redact = lineRedactor();
     for (const raw of raws) {
       if (!raw.trim()) continue;
       const l = line(ts, raw, 'info', redact);
-      const t = pino(raw)?.time;
-      if (t != null) {
-        ts = t;
-        seen = true;
-      } else if (seen) {
-        l.ts = ts;
-      }
-      out.push(l);
+      ts = l.ts;
+      out.push({ at: ts, line: l });
     }
-    return { lines: finish(out, q, n), source: 'file', nextSince: null };
+    return { lines: finish(out, q, n).map((e) => e.line), source: 'file', nextSince: null };
   } finally {
     await fh.close();
   }
@@ -135,8 +132,8 @@ export async function readRunnerLogs(q: LogQuery, deps: LogDeps): Promise<LogPag
   if (deps.underSystemd) {
     const all = await fromJournal(q, n, deps.exec);
     if (all) {
-      const lines = finish(all, q, n);
-      return { lines, source: 'journal', nextSince: lines.at(-1)?.ts ?? q.since ?? null };
+      const kept = finish(all, q, n);
+      return { lines: kept.map((e) => e.line), source: 'journal', nextSince: kept.at(-1)?.at ?? q.since ?? null };
     }
   }
   return fromFile(q, n, deps.logFile);

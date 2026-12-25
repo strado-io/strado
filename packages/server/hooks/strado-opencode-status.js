@@ -26,14 +26,14 @@ function reporter() {
   // server is bind-mounted in as a unix socket that forwards status routes.
   const socketPath = process.env.STRADO_SERVER_SOCKET;
 
-  // Inside a sandbox. Best-effort like the fetch below: resolves on any
-  // failure, so a status post never blocks or crashes opencode.
-  function postOverSocket(body) {
+  // Best-effort: resolves on any failure (server down or slow), so a status
+  // post never blocks or crashes opencode.
+  function post(body) {
     return new Promise((resolve) => {
       import('node:http').then(({ request }) => {
         const req = request(
           {
-            socketPath,
+            ...(socketPath ? { socketPath } : { host: '127.0.0.1', port }),
             path: '/api/opencode/status',
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -59,38 +59,27 @@ function reporter() {
       ...(sessionId ? { sessionId } : {}),
       ...(typeof providerSessionId === 'string' ? { providerSessionId } : {}),
     });
-    if (socketPath) {
-      await postOverSocket(body);
-      return;
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1000);
-    try {
-      await fetch(`http://127.0.0.1:${port}/api/opencode/status`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body,
-        signal: controller.signal,
-      });
-    } catch {
-      // server down/slow — never block opencode
-    } finally {
-      clearTimeout(timer);
-    }
+    await post(body);
   }
 
   return report;
 }
 
 // OpenCode 1.
-export const StradoStatus = async () => {
+export const StradoStatus = async ({ client } = {}) => {
   const report = reporter();
+  // A subagent is a session of its own, with a parent: the tab is the main one's.
+  const mains = new Map();
+  const isMain = (id) => {
+    if (!mains.has(id)) mains.set(id, Promise.resolve().then(() => client.session.get({ path: { id } })).then((s) => !s?.data?.parentID, () => true));
+    return mains.get(id);
+  };
+  const reportMain = async (status, id) => { if (await isMain(id)) await report(status, id); };
   return {
-    'chat.message': async ({ sessionID } = {}) => {
-      await report('working', sessionID);
-    },
+    // Not awaited: the prompt waits for this hook.
+    'chat.message': async ({ sessionID } = {}) => { void reportMain('working', sessionID); },
     event: async ({ event }) => {
-      if (event?.type === 'session.idle') await report('waiting', event.properties?.sessionID);
+      if (event?.type === 'session.idle') await reportMain('waiting', event.properties?.sessionID);
     },
   };
 };

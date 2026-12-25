@@ -12,17 +12,11 @@ export function parseEnvFile(text: string): Record<string, string> {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
     if (!m) continue;
-    let value = m[2]!.trim();
-    const quote = value[0];
-    if ((quote === '"' || quote === "'") && value.length >= 2 && value.endsWith(quote)) {
-      value = value.slice(1, -1);
-    } else {
-      // unquoted: a ` #` starts a comment
-      const hash = value.search(/\s#/);
-      if (hash >= 0) value = value.slice(0, hash).trim();
-    }
+    const quoted = /^\s*(["'])(.*?)\1(?:\s+#.*)?$/.exec(m[2]!);
+    // Unquoted: a ` #` starts a comment.
+    const value = quoted ? quoted[2]! : m[2]!.replace(/\s#.*$/, '').trim();
     out[m[1]!] = value;
   }
   return out;

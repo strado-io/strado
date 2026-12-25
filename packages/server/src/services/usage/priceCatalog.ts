@@ -121,7 +121,7 @@ export function createPriceCatalog({
 
   async function refresh(): Promise<void> {
     try {
-      const res = await fetchImpl(LITELLM_URL, { headers: { accept: 'application/json' } });
+      const res = await fetchImpl(LITELLM_URL, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
       if (!res.ok) return;
       const rates = parseLiteLLM(await res.json());
       if (Object.keys(rates).length < MIN_ROWS) return;

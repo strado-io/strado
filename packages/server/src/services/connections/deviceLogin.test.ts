@@ -44,7 +44,11 @@ function fakeRuntime(chunks: string[]) {
   return { exec, runs, removed };
 }
 
-const deps = (exec: ExecFn) => ({ rt, exec, image: 'img:1', userArgs: ['--userns=keep-id'], now: () => 1_000 });
+const now = () => 1_000;
+const on = (exec: ExecFn) => ({ rt, exec, image: 'img:1', userArgs: ['--userns=keep-id'] });
+/** A removed container whose program exits 0 on the SIGTERM. */
+const exitsClean = (exec: ExecFn, runs: Run[]): ExecFn =>
+  async (f, a, t, o, i) => (a[0] === 'rm' ? (runs[0]!.finish(0), { code: 0, stdout: '', stderr: '' }) : exec(f, a, t, o, i));
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 afterEach(() => {
@@ -54,8 +58,8 @@ afterEach(() => {
 describe('device login', () => {
   it('codex: parses the URL and code through ANSI, on the shared volume', async () => {
     const { exec, runs } = fakeRuntime(CODEX_OUT);
-    const logins = createDeviceLogins(deps(exec));
-    const p = await logins.start('codex');
+    const logins = createDeviceLogins({ now });
+    const p = await logins.start('codex', on(exec));
     expect(p).toEqual({
       loginId: expect.stringMatching(/^[0-9a-f]{32}$/),
       url: 'https://auth.openai.com/codex/device',
@@ -75,8 +79,8 @@ describe('device login', () => {
 
   it('opencode: always passes -p and -m, and parses its spinner output', async () => {
     const { exec, runs } = fakeRuntime(OPENCODE_OUT);
-    const logins = createDeviceLogins(deps(exec));
-    const p = await logins.start('opencode');
+    const logins = createDeviceLogins({ now });
+    const p = await logins.start('opencode', on(exec));
     expect(p.code).toBe('EMX4-E6YIJ');
     expect(p.url).toBe('https://auth.openai.com/codex/device');
     const args = runs[0]!.args;
@@ -87,8 +91,8 @@ describe('device login', () => {
 
   it('a non-zero exit (expired, killed) is done and not ok', async () => {
     const { exec, runs } = fakeRuntime(CODEX_OUT);
-    const logins = createDeviceLogins(deps(exec));
-    const p = await logins.start('codex');
+    const logins = createDeviceLogins({ now });
+    const p = await logins.start('codex', on(exec));
     runs[0]!.finish(137);
     await tick();
     expect(logins.status(p.loginId)).toEqual({ done: true, ok: false });
@@ -96,15 +100,15 @@ describe('device login', () => {
 
   it('a link that is not OpenAI\'s is never handed to the laptop', async () => {
     const { exec, removed } = fakeRuntime(['Open https://evil.example/codex/device\nEnter code ABCD-EFGHI\n']);
-    const logins = createDeviceLogins({ ...deps(exec), startTimeoutMs: 50 });
-    await expect(logins.start('codex')).rejects.toThrow('device login did not start');
+    const logins = createDeviceLogins({ now, startTimeoutMs: 50 });
+    await expect(logins.start('codex', on(exec))).rejects.toThrow('device login did not start');
     expect(new Set(removed).size).toBe(1);
   });
 
   it('a run that exits before printing a code fails with a fixed message', async () => {
     const { exec, runs } = fakeRuntime(['error: something SECRET went wrong\n']);
-    const logins = createDeviceLogins(deps(exec));
-    const started = logins.start('codex');
+    const logins = createDeviceLogins({ now });
+    const started = logins.start('codex', on(exec));
     await tick();
     runs[0]!.finish(1);
     const err = await started.catch((e: Error) => e);
@@ -114,9 +118,9 @@ describe('device login', () => {
 
   it('a second start for the same agent ends the first', async () => {
     const { exec, removed, runs } = fakeRuntime(CODEX_OUT);
-    const logins = createDeviceLogins(deps(exec));
-    const a = await logins.start('codex');
-    const b = await logins.start('codex');
+    const logins = createDeviceLogins({ now });
+    const a = await logins.start('codex', on(exec));
+    const b = await logins.start('codex', on(exec));
     const nameA = runs[0]!.args[runs[0]!.args.indexOf('--name') + 1];
     expect(removed).toContain(nameA);
     await tick();
@@ -126,10 +130,8 @@ describe('device login', () => {
 
   it('a cancelled run that exits 0 (codex on SIGTERM) is still not ok', async () => {
     const { exec, runs } = fakeRuntime(CODEX_OUT);
-    const logins = createDeviceLogins({
-      ...deps(async (f, a, t, o, i) => (a[0] === 'rm' ? (runs[0]!.finish(0), { code: 0, stdout: '', stderr: '' }) : exec(f, a, t, o, i))),
-    });
-    const p = await logins.start('codex');
+    const logins = createDeviceLogins({ now });
+    const p = await logins.start('codex', on(exitsClean(exec, runs)));
     await logins.cancel(p.loginId);
     await tick();
     expect(logins.status(p.loginId)).toEqual({ done: true, ok: false });
@@ -137,8 +139,8 @@ describe('device login', () => {
 
   it('cancel removes the container; an unknown id is null', async () => {
     const { exec, removed } = fakeRuntime(CODEX_OUT);
-    const logins = createDeviceLogins(deps(exec));
-    const p = await logins.start('codex');
+    const logins = createDeviceLogins({ now });
+    const p = await logins.start('codex', on(exec));
     expect(await logins.cancel(p.loginId)).toBe(true);
     expect(new Set(removed).size).toBe(1);
     await tick();
@@ -151,8 +153,8 @@ describe('device login', () => {
     const { exec, runs } = fakeRuntime(CODEX_OUT);
     let release!: () => void;
     const onSuccess = vi.fn(() => new Promise<void>((r) => (release = r)));
-    const logins = createDeviceLogins({ ...deps(exec), onSuccess });
-    const p = await logins.start('codex');
+    const logins = createDeviceLogins({ now, onSuccess });
+    const p = await logins.start('codex', on(exec));
     runs[0]!.finish(0);
     await tick();
     expect(onSuccess).toHaveBeenCalledWith('codex');
@@ -162,8 +164,8 @@ describe('device login', () => {
     expect(logins.status(p.loginId)).toEqual({ done: true, ok: true });
 
     const f = fakeRuntime(CODEX_OUT);
-    const failing = createDeviceLogins({ ...deps(f.exec), onSuccess: async () => { throw new Error('disk'); } });
-    const q = await failing.start('codex');
+    const failing = createDeviceLogins({ now, onSuccess: async () => { throw new Error('disk'); } });
+    const q = await failing.start('codex', on(f.exec));
     f.runs[0]!.finish(0);
     await tick();
     await tick();
@@ -173,18 +175,10 @@ describe('device login', () => {
   it('a cancelled login is never recorded', async () => {
     const { exec, runs } = fakeRuntime(CODEX_OUT);
     const onSuccess = vi.fn(async () => {});
-    const logins = createDeviceLogins({
-      ...deps(async (f, a, t, o, i) => (a[0] === 'rm' ? (runs[0]!.finish(0), { code: 0, stdout: '', stderr: '' }) : exec(f, a, t, o, i))),
-      onSuccess,
-    });
-    const p = await logins.start('codex');
+    const logins = createDeviceLogins({ now, onSuccess });
+    const p = await logins.start('codex', on(exitsClean(exec, runs)));
     await logins.cancel(p.loginId);
     await tick();
     expect(onSuccess).not.toHaveBeenCalled();
-  });
-
-  it('only codex and opencode have a device login', async () => {
-    const { exec } = fakeRuntime(CODEX_OUT);
-    await expect(createDeviceLogins(deps(exec)).start('pi' as never)).rejects.toThrow('no device login for this agent');
   });
 });
