@@ -7,10 +7,9 @@
 // - beside the agent, the projects it touches (any number) and a worktree in
 //   each: a new one (its branch named from the first line), an existing one, or
 //   the main checkout. No project: a Focus with just what's chipped (or nothing).
-// A seed worktree (the hub gate's pending open) arrives as a chip and names it.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { FocusTicket, RemoteWorktree, TicketIssueDto, TicketProviderId } from '../../api';
+import type { AgentMode, FocusTicket, RemoteWorktree, TicketIssueDto, TicketProviderId } from '../../api';
 import type { RepoConfig, Worktree } from '../../types';
 import { useTickets } from '../../hooks/tickets';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
@@ -26,7 +25,6 @@ import { startWorktreeJob } from '../../lib/worktreeJob';
 import { AntigravityIcon, ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon, BranchIcon, ChevronIcon, strokeIcon } from '../hub/icons';
 import { errMessage } from '../../lib/errMessage';
 
-export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity';
 const AGENTS: { mode: AgentMode; label: string; icon: ReactNode }[] = [
   { mode: 'claude', label: 'Claude', icon: <ClaudeIcon size={13} /> },
   { mode: 'codex', label: 'Codex', icon: <CodexIcon size={13} /> },
@@ -49,14 +47,12 @@ function distinctNames(list: Worktree[]): Map<string, string> {
   return new Map(list.map((w) => [w.path, count.get(worktreeLabel(w))! > 1 ? `${worktreeLabel(w)} (${w.path.split('/').slice(-2).join('/')})` : worktreeLabel(w)]));
 }
 
-export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, seedPinId, seedName, seedPinIds, onCreate, onStartAgent, onClose }: {
+export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, seedName, seedPinIds, onCreate, onStartAgent, onClose }: {
   /** Where a new worktree is made; without it, projects can't make one. */
   workspaceId?: string;
   repos: RepoConfig[];
   worktrees: Worktree[];
   remoteWorktrees: RemoteWorktree[];
-  /** A worktree to start from: a chip, and the name when nothing else gives one. */
-  seedPinId?: string | null;
   /** Opened by the app for the person ("create a Focus called …"): the text and chips to start with. */
   seedName?: string | null;
   seedPinIds?: string[];
@@ -67,18 +63,10 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
 }) {
   useRendererOverlay(true);
   const { configured } = useTickets();
-  const seed = useMemo(() => {
-    if (!seedPinId) return null;
-    const local = worktrees.find((w) => localPinId(w) === seedPinId);
-    if (local) return { pinId: seedPinId, label: worktreeLabel(local), ticket: local.meta?.ticketId?.trim() || null, provider: local.meta?.ticketProvider as TicketProviderId | undefined };
-    const remote = remoteWorktrees.find((w) => remotePinId(w) === seedPinId);
-    if (remote) return { pinId: seedPinId, label: remote.branch ?? remote.name, ticket: null, provider: undefined };
-    return null;
-  }, [seedPinId, worktrees, remoteWorktrees]);
 
-  const [text, setText] = useState(seedName || seed?.label || '');
-  const [chips, setChips] = useState<Set<string>>(() => new Set([...(seed ? [seed.pinId] : []), ...(seedPinIds ?? [])]));
-  const [ticket, setTicket] = useState<FocusTicket | null>(seed?.ticket ? { provider: seed.provider ?? 'jira', key: seed.ticket } : null);
+  const [text, setText] = useState(seedName || '');
+  const [chips, setChips] = useState<Set<string>>(() => new Set(seedPinIds));
+  const [ticket, setTicket] = useState<FocusTicket | null>(null);
   const [agent, setAgent] = useState<AgentMode | null>(null);
   // The projects picked, in order, and where in each. The agent starts in the first.
   const [picks, setPicks] = useState<RepoPick[]>([]);
