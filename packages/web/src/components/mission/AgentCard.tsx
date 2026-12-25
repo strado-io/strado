@@ -1,4 +1,4 @@
-import type { AgentStateName } from './tone';
+import type { StationState } from '../../lib/dock/stations';
 
 // The selected agent's shape (from a station) and the box keys that act on it;
 // its line in the strip is AgentLine.
@@ -6,13 +6,7 @@ export type CardAgent = {
   agentId: string;
   name: string;
   mode: string;
-  worktree: string;
-  state: AgentStateName;
-  word: string;
-  /** "3m" in the current state, when known. */
-  elapsed: string | null;
-  /** The current activity, else the last result (or the open call that needs you). */
-  detail: string | null;
+  state: StationState;
   /** Open calls to the human: a needs-you agent can dismiss them. */
   calls: { id: string; title: string }[];
 };
