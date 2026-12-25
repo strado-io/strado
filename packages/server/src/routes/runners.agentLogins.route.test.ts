@@ -54,6 +54,7 @@ describe('/api/runners/:id/rpc denylist', () => {
     const calls = stubRunner();
     const url = `/api/runners/runner-1/rpc?path=${encodeURIComponent(p)}`;
     expect((await t.app.inject({ method: 'GET', url })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(403);
     expect(calls).toHaveLength(0);
   });
 
@@ -100,7 +101,16 @@ describe('/api/runners/:id/rpc denylist', () => {
     const calls = stubRunner();
     const url = `/api/runners/runner-1/rpc?path=${encodeURIComponent(p)}`;
     expect((await t.app.inject({ method: 'GET', url })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(403);
     expect(calls).toHaveLength(0);
+  });
+
+  it("a POST reaches the runner: Run on a runner's worktree", async () => {
+    const start = `/api/w/default/worktrees/${encodeURIComponent('/home/strado/wt')}/start`;
+    const calls = stubRunner({ extra: (u) => (new URL(u).pathname === start ? new Response('{"status":"running"}', { headers: { 'content-type': 'application/json' } }) : undefined) });
+    const res = await t.app.inject({ method: 'POST', url: `/api/runners/runner-1/rpc?path=${encodeURIComponent(start)}`, payload: { force: true } });
+    expect(res.json()).toEqual({ status: 'running' });
+    expect(calls).toEqual([{ url: start, method: 'POST', body: { force: true } }]);
   });
 
   it('other paths still pass through', async () => {

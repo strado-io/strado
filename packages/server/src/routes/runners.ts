@@ -242,6 +242,14 @@ export async function registerRunnerRoutes(app: FastifyInstance): Promise<Runner
     return runner.fetch<unknown>(id, path);
   });
 
+  // Run and Stop on a runner's worktree (the web's remoteRunUrl).
+  app.post('/api/runners/:id/rpc', async (req) => {
+    const { id } = RunnerParams.parse(req.params);
+    const { path } = RpcQuery.parse(req.query);
+    assertRpcPath(path);
+    return runner.fetch<unknown>(id, path, { method: 'POST', body: req.body, timeoutMs: 60_000 });
+  });
+
   // Agent logins are sent by a host's Connect (routes/connections.ts), the only
   // place a runner's key is pinned or re-pinned, and by the auto-sync below.
 
