@@ -37,8 +37,7 @@ function askShellPath(shell = process.env.SHELL || '/bin/zsh', timeout = 5000) {
  * The PATH to start the server with. `path` is ready at once when a last one
  * is known; `fresh` is what the shell says now when that differs, else null.
  */
-async function shellPath({ file, ask = askShellPath, platform = process.platform }) {
-  if (platform === 'win32') return { path: null, fresh: Promise.resolve(null) };
+async function shellPath({ file, ask = askShellPath }) {
   let last = null;
   try { last = fs.readFileSync(file, 'utf8').trim() || null; } catch { /* first launch */ }
   const asked = ask().then((p) => {

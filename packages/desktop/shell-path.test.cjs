@@ -10,7 +10,7 @@ const file = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'strado-path-
 
 test('the first launch waits for the shell and remembers its answer', async () => {
   const f = file();
-  const r = await shellPath({ file: f, ask: async () => '/a:/b', platform: 'darwin' });
+  const r = await shellPath({ file: f, ask: async () => '/a:/b' });
   assert.equal(r.path, '/a:/b');
   assert.equal(await r.fresh, null);
   assert.equal(fs.readFileSync(f, 'utf8'), '/a:/b');
@@ -20,7 +20,7 @@ test('later launches use the last answer at once; a changed one follows and is k
   const f = file();
   fs.writeFileSync(f, '/old');
   let say;
-  const r = await shellPath({ file: f, ask: () => new Promise((res) => { say = res; }), platform: 'darwin' });
+  const r = await shellPath({ file: f, ask: () => new Promise((res) => { say = res; }) });
   assert.equal(r.path, '/old'); // the shell has not answered yet
   say('/new');
   assert.equal(await r.fresh, '/new');
@@ -31,7 +31,7 @@ test('the same answer, or none, changes nothing', async () => {
   const f = file();
   fs.writeFileSync(f, '/old');
   for (const said of ['/old', null]) {
-    const r = await shellPath({ file: f, ask: async () => said, platform: 'linux' });
+    const r = await shellPath({ file: f, ask: async () => said });
     assert.equal(r.path, '/old');
     assert.equal(await r.fresh, null);
     assert.equal(fs.readFileSync(f, 'utf8'), '/old');

@@ -2,7 +2,7 @@
 
 ## Setup
 
-Node 20 is the supported and CI version (`nvm use 20`).
+Node 24 is the supported and CI version (`nvm use` reads it from `.nvmrc`).
 
     npm install
     npm run dev

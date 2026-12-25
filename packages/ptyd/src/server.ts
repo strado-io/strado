@@ -51,10 +51,6 @@ interface Conn {
   pendingReplays: Array<{ id: string; buf: Buffer }>;
 }
 
-interface LiveSession extends Session {
-  pty: Pty;
-}
-
 function socketAnswers(socketPath: string, timeoutMs = 500): Promise<boolean> {
   return new Promise((resolve) => {
     const probe = net.connect(socketPath);
@@ -127,7 +123,7 @@ export class PtydServer {
     this.conns.clear();
     if (killSessions) {
       for (const s of this.store.all()) {
-        if (!s.exited) (s as LiveSession).pty.killNow();
+        s.pty.killNow();
       }
     }
     // The accept loop may already be closed — the handoff path stops accepting
@@ -171,7 +167,7 @@ export class PtydServer {
   private flushReplays(conn: Conn): void {
     while (conn.pendingReplays.length > 0 && !conn.socket.destroyed && conn.socket.writableLength <= PAUSE_THRESHOLD) {
       const next = conn.pendingReplays.shift()!;
-      // Dropped between queue and flush (unsubscribe/exit): nothing to replay.
+      // Dropped between queue and flush (exit): nothing to replay.
       if (!conn.subscriptions.has(next.id)) continue;
       this.send(conn, { type: 'output', id: next.id }, next.buf);
     }
@@ -254,15 +250,14 @@ export class PtydServer {
     }
     switch (msg.type) {
       case 'open': {
-        const existing = this.store.get(msg.id);
-        if (existing && !existing.exited) {
+        if (this.store.get(msg.id)) {
           this.send(conn, { type: 'open-err', id: msg.id, message: `session exists: ${msg.id}` });
           return;
         }
         let pty: Pty | null = null;
         try {
           pty = spawnPty(msg.meta);
-          const session = this.store.add(msg.id, pty) as LiveSession;
+          const session = this.store.add(msg.id, pty);
           this.wireSession(session);
           this.send(conn, { type: 'open-ack', id: msg.id, pid: pty.pid });
         } catch (err) {
@@ -274,28 +269,29 @@ export class PtydServer {
         return;
       }
       case 'input': {
-        const s = this.store.get(msg.id) as LiveSession | undefined;
-        if (s && !s.exited && payload) s.pty.write(payload);
+        const s = this.store.get(msg.id);
+        if (s && payload) s.pty.write(payload);
         return;
       }
       case 'resize': {
-        const s = this.store.get(msg.id) as LiveSession | undefined;
-        if (s && !s.exited) {
+        const s = this.store.get(msg.id);
+        if (s) {
           try { s.pty.resize(msg.cols, msg.rows); } catch { /* invalid dims — ignore like today */ }
         }
         return;
       }
       case 'close': {
-        const s = this.store.get(msg.id) as LiveSession | undefined;
-        if (s && !s.exited) s.pty.kill();
+        const s = this.store.get(msg.id);
+        if (s) {
+          s.closing = true;
+          s.pty.kill();
+        }
         return;
       }
       case 'list': {
         const sessions: SessionInfo[] = [];
         for (const s of this.store.all()) {
-          if (s.exited) continue;
-          const live = s as LiveSession;
-          sessions.push({ id: s.id, pid: live.pty.pid, cols: live.pty.cols, rows: live.pty.rows });
+          sessions.push({ id: s.id, pid: s.pty.pid, cols: s.pty.cols, rows: s.pty.rows });
         }
         this.send(conn, { type: 'list-reply', sessions });
         return;
@@ -311,10 +307,6 @@ export class PtydServer {
           const buf = this.store.replay(s);
           if (buf.byteLength > 0) this.sendReplay(conn, msg.id, buf);
         }
-        return;
-      }
-      case 'unsubscribe': {
-        conn.subscriptions.delete(msg.id);
         return;
       }
       case 'prepare-upgrade': {
@@ -338,7 +330,7 @@ export class PtydServer {
     }
   }
 
-  private wireSession(session: LiveSession): void {
+  private wireSession(session: Session): void {
     session.pty.onData((chunk) => {
       this.store.appendOutput(session, chunk);
       let congested = false;
@@ -353,11 +345,6 @@ export class PtydServer {
       if (congested) session.pty.pause();
     });
     session.pty.onExit((code) => {
-      session.exited = true;
-      session.exitCode = code;
-      // Guard: an explicitly closed id can be reopened before the old exit
-      // callback lands — never broadcast a stale exit for the replacement.
-      if (this.store.get(session.id) !== session) return;
       // Exit is a session-lifecycle event, not a stream event: broadcast to
       // every negotiated conn, not just subscribers, so a client learns a
       // detached session died without polling list.
@@ -384,13 +371,12 @@ export class PtydServer {
       // restart our reads, they would take output from the successor. If the
       // handoff fails, its resumeAll lifts the freeze.
       if (this.upgradeInFlight) continue;
-      const s = this.store.get(id) as LiveSession | undefined;
-      if (s && !s.exited) s.pty.resume();
+      this.store.get(id)?.pty.resume();
     }
   }
 
   /**
-   * Phase 2 handoff (sender): spawn the NEW bundle at our own script path,
+   * Handoff (sender): spawn the NEW bundle at our own script path,
    * hand it the live PTY master fds via stdio inheritance, await its IPC
    * ack, then exit without killing sessions. On any failure the successor
    * is killed, the snapshot removed, and we keep serving — sessions are
@@ -417,7 +403,7 @@ export class PtydServer {
   }
 
   private async doPrepareUpgrade(runtime?: UpgradeRuntime): Promise<UpgradeResult> {
-    const live = [...this.store.all()].filter((s) => !s.exited) as LiveSession[];
+    const live = [...this.store.all()];
 
     // stdio: [0]=ignore [1]=inherit [2]=inherit [3]=ipc [4..]=master fds
     const FD_BASE = 4;
@@ -428,12 +414,10 @@ export class PtydServer {
     // (or throw 'adopted pty disposed' mid-collection); staying sync means the
     // fd set we captured is exactly the fd set the successor inherits.
     const sessions: SnapshotSession[] = [];
-    const paused: LiveSession[] = [];
+    const paused: Session[] = [];
     // Any failure after this point leaves US serving, so the freeze must lift.
     const resumeAll = () => {
-      for (const s of paused) {
-        if (!s.exited) s.pty.resume();
-      }
+      for (const s of paused) s.pty.resume(); // a no-op for one that exited meanwhile
     };
     try {
       live.forEach((s, i) => {
@@ -445,6 +429,7 @@ export class PtydServer {
           rows: s.pty.rows,
           fdIndex: FD_BASE + i,
           buffer: this.store.replay(s),
+          closing: s.closing,
         });
         // Freeze the stream for the handoff window: bytes stay in the kernel
         // pty buffer for the successor instead of being drained (and lost) by
@@ -606,13 +591,13 @@ export class PtydServer {
   }
 
   /**
-   * Phase 2 handoff (receiver): rebuild the store from the snapshot, taking
+   * Handoff (receiver): rebuild the store from the snapshot, taking
    * each session's master fd from our inherited stdio at `fdIndex`. All-or-
    * nothing: on any failure, close only OUR inherited copies and rethrow —
    * the predecessor keeps ownership and keeps serving.
    */
   adoptSnapshot(snapshot: HandoffSnapshot): void {
-    const adopted: LiveSession[] = [];
+    const adopted: Session[] = [];
     try {
       for (const s of snapshot.sessions) {
         // fdIndex 0..3 are our own stdio/IPC slots — a snapshot claiming one
@@ -621,13 +606,18 @@ export class PtydServer {
         if (!Number.isInteger(s.fdIndex) || s.fdIndex < 4) throw new Error(`invalid fdIndex ${s.fdIndex}`);
         const pty = adoptFromFd({ fd: s.fdIndex, pid: s.pid, cols: s.cols, rows: s.rows });
         try {
-          const session = this.store.add(s.id, pty) as LiveSession;
+          const session = this.store.add(s.id, pty);
           // Registered before anything else can throw — rollback must see it.
           adopted.push(session);
           // Through appendOutput so the restored bytes obey the ring cap (a
           // snapshot from a daemon with a larger cap must not raise ours).
           if (s.buffer.byteLength > 0) this.store.appendOutput(session, s.buffer);
           this.wireSession(session);
+          // The predecessor's own SIGKILL timer may die with it: start over.
+          if (s.closing) {
+            session.closing = true;
+            pty.kill();
+          }
         } catch (err) {
           pty.closeLocal?.();
           throw err;
@@ -673,10 +663,7 @@ function realRuntime(): string {
 
 const HANDOFF_ACK_TIMEOUT_MS = 5_000;
 
-function waitForHandoffAck(
-  child: childProcess.ChildProcess,
-  timeoutMs: number = HANDOFF_ACK_TIMEOUT_MS,
-): Promise<UpgradeResult> {
+function waitForHandoffAck(child: childProcess.ChildProcess): Promise<UpgradeResult> {
   return new Promise((resolve) => {
     let settled = false;
     const settle = (r: UpgradeResult) => {
@@ -715,7 +702,7 @@ function waitForHandoffAck(
     child.on('error', onError);
     child.on('disconnect', onDisconnect);
     const timer = setTimeout(() => {
-      settle({ ok: false, reason: `successor ack timed out after ${timeoutMs}ms` });
-    }, timeoutMs);
+      settle({ ok: false, reason: `successor ack timed out after ${HANDOFF_ACK_TIMEOUT_MS}ms` });
+    }, HANDOFF_ACK_TIMEOUT_MS);
   });
 }

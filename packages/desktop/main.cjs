@@ -12,7 +12,7 @@ const path = require('node:path');
 const { resolveProfile } = require('./profile.cjs');
 const { rotateIfOversized } = require('./log-rotate.cjs');
 const { shellPath } = require('./shell-path.cjs');
-const { createVoice, resolveHelper } = require('./voice.cjs');
+const { createVoice, eachLine, resolveHelper } = require('./voice.cjs');
 // Which instance is this? Packaged builds get `stable`; the repo's npm scripts
 // set STRADO_PROFILE=dev. See profile.cjs.
 const PROFILE = resolveProfile();
@@ -37,7 +37,7 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 // and the cmdwatch binary under Resources/ (see scripts/package-mac.mjs).
 const RESOURCES = process.resourcesPath ?? REPO_ROOT;
 
-// CDP endpoint: agents attach to the Browser-preview pages (strado-preview
+// CDP endpoint: agents attach to the Browser-preview pages (the `strado`
 // MCP) and share the user's live, signed-in session. The port comes from the
 // profile (stable 9222, dev 9322) so two running instances never collide —
 // whichever bound first would otherwise win and the other would silently get
@@ -83,10 +83,10 @@ function translocationDialog() {
 }
 
 let serverLogPath = null;
-function serverLogTail(lines = 12) {
+function serverLogTail() {
   try {
     const text = fs.readFileSync(serverLogPath, 'utf8');
-    return text.trimEnd().split('\n').slice(-lines).join('\n');
+    return text.trimEnd().split('\n').slice(-12).join('\n');
   } catch {
     return '(no server log written)';
   }
@@ -119,8 +119,7 @@ async function ensureServer() {
           // still overridable per-launch for throwaway test homes. The profile
           // leaves configDir null for stable (so a runner keeps cwd/config);
           // a packaged app has no usable cwd, so fall back to <home>/config.
-          STRADO_CONFIG_DIR:
-            process.env.STRADO_CONFIG_DIR ?? PROFILE.configDir ?? path.join(PROFILE.homeDir, 'config'),
+          STRADO_CONFIG_DIR: PROFILE.configDir ?? path.join(PROFILE.homeDir, 'config'),
           // invite-code gate is enforced only in shipped builds; the cloud
           // API base can be overridden per-launch (STRADO_LICENSE_API)
           STRADO_LICENSE_REQUIRED: '1',
@@ -130,7 +129,7 @@ async function ensureServer() {
         },
       }
     : {
-        command: process.platform === 'win32' ? 'node.exe' : 'node',
+        command: 'node',
         args: ['packages/server/dist/index.js'],
         cwd: REPO_ROOT,
         env: {},
@@ -171,7 +170,6 @@ async function ensureServer() {
   serverChild.on('exit', (code, signal) => {
     fs.writeSync(logFd, `[server exited] code=${code} signal=${signal}\n`);
     serverChild = null;
-    if (code !== 0 && !app.isReady()) return;
   });
 
   const deadline = Date.now() + 15_000;
@@ -203,11 +201,9 @@ function buildMenu({ onReload, onToggleDevtools }) {
         // DevTools for that page (the renderer owns the dock); anywhere else it
         // toggles the app's own DevTools.
         //
-        // NO accelerator here: Cmd+Opt+I is owned solely by the
-        // before-input-event intercept in wireEmbedHotkeys. A menu accelerator
-        // ALSO firing double-toggles (open then close = nothing happens),
-        // because a child WebContentsView's preventDefault doesn't suppress the
-        // window-level menu accel. The label alone keeps the item clickable.
+        // NO accelerator here: registerDevtoolsShortcut owns Cmd+Opt+I. A menu
+        // accelerator ALSO firing would toggle twice (open then close =
+        // nothing happens). The label alone keeps the item clickable.
         {
           label: 'Toggle DevTools',
           click: (_i, win) => win && onToggleDevtools(win),
@@ -249,8 +245,6 @@ function createWindow() {
       // needs no Node access.
       nodeIntegration: false,
       contextIsolation: true,
-      // Browser preview tabs render as <webview> (own process, real DevTools).
-      webviewTag: true,
       // Chromium throttles a window's requestAnimationFrame/timers when it deems
       // the window occluded — and we overlay WebContentsViews (browser/
       // preview) on this one. xterm's DOM renderer paints on rAF, so a throttled
@@ -276,8 +270,7 @@ function createWindow() {
   // can tell them apart: 'gestureScrollBegin' when the fingers land,
   // 'gestureScrollEnd'/'gestureFlingStart' the instant they LIFT (the latter
   // when the lift carries momentum). The sidebar carousel holds the drag until
-  // it hears an end, then snaps and commits. (The older BrowserWindow
-  // 'scroll-touch-*' events were removed in Electron 33.)
+  // it hears an end, then snaps and commits.
   win.webContents.on('input-event', (_e, input) => {
     if (win.isDestroyed()) return;
     if (input.type === 'gestureScrollBegin') win.webContents.send('strado:scroll-touch', 'begin');
@@ -296,7 +289,7 @@ if (!gotLock) {
   // silently blanks. Accept certificate errors ONLY for Browser previews;
   // the app window itself (plain localhost HTTP) keeps strict TLS.
   app.on('certificate-error', (event, wc, _url, _error, _cert, callback) => {
-    if (wc?.getType?.() === 'webview' || previewWcIds.has(wc?.id)) {
+    if (previewWcIds.has(wc?.id)) {
       event.preventDefault();
       callback(true);
       return;
@@ -304,12 +297,23 @@ if (!gotLock) {
     callback(false);
   });
 
+  // The dashboard's window; null until the server is up. A runner's window or a
+  // preview's popup can outlive it, so counting windows does not say whether it
+  // is open.
+  let mainWindow = null;
+  const openMainWindow = () => {
+    mainWindow = createWindow();
+    wireWindow(mainWindow);
+  };
+
   app.on('second-instance', () => {
-    const win = BrowserWindow.getAllWindows()[0];
-    if (win) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
+    if (!mainWindow) return;
+    if (mainWindow.isDestroyed()) {
+      openMainWindow();
+      return;
     }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
   });
 
   // Docked DevTools for Browser-preview webviews. A <webview> CANNOT host
@@ -338,8 +342,6 @@ if (!gotLock) {
     if (input.key === ',' && !input.alt && !input.shift && input.meta !== input.control) return 'settings';
     if (!input.meta || input.control) return null;
     // Cmd+Arrow = tabs, Cmd+Shift+Arrow = spaces, Cmd+Opt+Arrow = Focuses.
-    // Shift used to fall through to the tab move, which silently ate the space
-    // chord inside the Browser embed.
     if (input.key === 'ArrowRight')
       return input.alt ? (input.shift ? null : 'focus-next') : input.shift ? 'space-next' : 'tab-next';
     if (input.key === 'ArrowLeft')
@@ -358,13 +360,12 @@ if (!gotLock) {
     if (input.key.toLowerCase() === 'f' && !input.alt && input.shift) return 'files-search';
     return null;
   };
-  const wireEmbedHotkeys = (wc, win, isActive = () => true) => {
+  const wireEmbedHotkeys = (wc, win) => {
     wc.on('before-input-event', (ev, input) => {
       if (win.isDestroyed()) return;
       // NOTE: Cmd+Opt+I is NOT handled here. Chromium reserves it as the
       // DevTools shortcut and never delivers it to before-input-event, so the
-      // chord is owned by a focus-scoped globalShortcut (see wireDevtoolsShortcut).
-      if (!isActive()) return;
+      // chord is owned by a focus-scoped globalShortcut (see registerDevtoolsShortcut).
       if (input.type === 'keyUp' && input.key === 'Meta') {
         win.webContents.send('strado:hotkey', 'meta-up');
         return;
@@ -411,24 +412,23 @@ if (!gotLock) {
     const run = () => {
       lastSpawn = Date.now();
       child = spawn(bin, [], { stdio: ['ignore', 'pipe', 'ignore'] });
-      let buf = '';
-      child.stdout.on('data', (d) => {
-        buf += d.toString();
-        let nl;
-        while ((nl = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (line !== 'up') continue;
-          for (const w of BrowserWindow.getAllWindows()) {
-            if (!w.isDestroyed()) w.webContents.send('strado:hotkey', 'meta-up');
-          }
+      eachLine(child.stdout, (line) => {
+        if (line !== 'up') return;
+        for (const w of BrowserWindow.getAllWindows()) {
+          if (!w.isDestroyed()) w.webContents.send('strado:hotkey', 'meta-up');
         }
       });
-      child.on('exit', () => {
+      const gone = () => {
         child = null;
         if (cmdWatchStopping) return;
         fastExits = Date.now() - lastSpawn < 5000 ? fastExits + 1 : 0;
         if (fastExits < 3) setTimeout(run, 1000);
+      };
+      child.on('exit', gone);
+      // A failed spawn reports only this, never 'exit'.
+      child.on('error', (err) => {
+        console.warn('[strado] cmdwatch:', err.message);
+        gone();
       });
     };
     run();
@@ -498,7 +498,7 @@ if (!gotLock) {
   ipcMain.handle('strado:devtools', (e, action, targetId, bounds) => {
     const id = Number(targetId);
     const target = webContents.fromId(id);
-    const zoom = e.sender.getZoomFactor?.() ?? 1;
+    const zoom = e.sender.getZoomFactor();
     if (action === 'dock') {
       const win = BrowserWindow.fromWebContents(e.sender);
       if (!target || !win || !bounds) return false;
@@ -746,11 +746,10 @@ if (!gotLock) {
     }
   }
   function unregisterPreviewTarget(key) {
-    const body = key ? parsePreviewKey(key) : {};
     fetch(`${URL}/api/preview-targets`, {
       method: 'DELETE',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(key ? { path: body.path, tabId: body.tabId } : {}),
+      body: JSON.stringify(key ? parsePreviewKey(key) : {}),
     }).catch(() => undefined);
   }
   // Open a self-hosted runner's dashboard in its own window. The URL is a
@@ -782,11 +781,23 @@ if (!gotLock) {
     return true;
   });
 
+  function closePreview(key) {
+    const { view, win } = previews.get(key);
+    const wc = view.webContents;
+    previews.delete(key);
+    unregisterPreviewTarget(key);
+    previewWcIds.delete(wc.id);
+    const dtWc = removePane(wc.id); // tear down any docked devtools with it
+    if (dtWc && !dtWc.isDestroyed()) dtWc.close();
+    if (!win.isDestroyed()) win.contentView.removeChildView(view);
+    if (!wc.isDestroyed()) wc.close();
+  }
+
   const PREVIEW_CLICK_MS = 800;
   const PREVIEW_FOCUS_SETTLE_MS = 150;
   ipcMain.handle('strado:preview', (e, action, key, payload) => {
     const win = BrowserWindow.fromWebContents(e.sender);
-    const zoom = e.sender.getZoomFactor?.() ?? 1;
+    const zoom = e.sender.getZoomFactor();
     if (action === 'open') {
       if (!win || !payload?.bounds) return false;
       let entry = previews.get(key);
@@ -808,8 +819,8 @@ if (!gotLock) {
         const sendUrl = (url) => send({
           type: 'url',
           url,
-          canBack: wc.navigationHistory?.canGoBack() ?? wc.canGoBack(),
-          canForward: wc.navigationHistory?.canGoForward() ?? wc.canGoForward(),
+          canBack: wc.navigationHistory.canGoBack(),
+          canForward: wc.navigationHistory.canGoForward(),
         });
         wc.on('did-navigate', (_ev, url) => sendUrl(url));
         wc.on('did-navigate-in-page', (_ev, url, isMainFrame) => {
@@ -871,8 +882,7 @@ if (!gotLock) {
         wc.setBackgroundThrottling(false);
         wireEmbedHotkeys(wc, win);
         // Opened parked (its card is still animating in): in place, unseen.
-        entry.parked = !!payload.parked;
-        view.setVisible(!entry.parked);
+        view.setVisible(!payload.parked);
         win.contentView.addChildView(view);
         entry.shown = true;
         view.setBounds(paneBounds(payload.bounds, zoom));
@@ -883,8 +893,7 @@ if (!gotLock) {
         // The renderer heartbeats this action to self-heal stray detaches,
         // so repaint/snapshot work only runs on a real hidden->shown edge.
         const wasShown = entry.shown === true;
-        entry.parked = !!payload.parked;
-        entry.view.setVisible(!entry.parked);
+        entry.view.setVisible(!payload.parked);
         win.contentView.addChildView(entry.view);
         entry.shown = true;
         entry.view.setBounds(paneBounds(payload.bounds, zoom));
@@ -924,12 +933,10 @@ if (!gotLock) {
     // instead of as a blank sheet.
     if (action === 'park') {
       if (!entry.win.isDestroyed() && entry.view.webContents.isFocused()) entry.win.webContents.focus();
-      entry.parked = true;
       entry.view.setVisible(false);
       return true;
     }
     if (action === 'unpark') {
-      entry.parked = false;
       if (payload?.bounds) {
         const b = paneBounds(payload.bounds, zoom);
         if (!entry.shown) b.y += OFFSCREEN_Y;
@@ -961,15 +968,15 @@ if (!gotLock) {
     }
     if (action === 'back') {
       const wc = entry.view.webContents;
-      if (wc.navigationHistory?.canGoBack() ?? wc.canGoBack()) {
-        (wc.navigationHistory ?? wc).goBack();
+      if (wc.navigationHistory.canGoBack()) {
+        wc.navigationHistory.goBack();
       }
       return true;
     }
     if (action === 'forward') {
       const wc = entry.view.webContents;
-      if (wc.navigationHistory?.canGoForward() ?? wc.canGoForward()) {
-        (wc.navigationHistory ?? wc).goForward();
+      if (wc.navigationHistory.canGoForward()) {
+        wc.navigationHistory.goForward();
       }
       return true;
     }
@@ -1010,7 +1017,7 @@ if (!gotLock) {
       return true;
     }
     if (action === 'clear-history') {
-      entry.view.webContents.navigationHistory?.clear();
+      entry.view.webContents.navigationHistory.clear();
       return true;
     }
     // Data clearing is scoped to the CURRENT page's origin: previews share
@@ -1031,14 +1038,7 @@ if (!gotLock) {
       });
     }
     if (action === 'close') {
-      previews.delete(key);
-      unregisterPreviewTarget(key);
-      const wcId = entry.view.webContents.id;
-      previewWcIds.delete(wcId);
-      const dtWc = removePane(wcId); // tear down any docked devtools with it
-      if (dtWc && !dtWc.isDestroyed()) dtWc.close();
-      if (!entry.win.isDestroyed()) entry.win.contentView.removeChildView(entry.view);
-      entry.view.webContents.close();
+      closePreview(key);
       return true;
     }
     return false;
@@ -1053,10 +1053,7 @@ if (!gotLock) {
   // The running bundle's .app root, derived from the executable path:
   // …/Strado.app/Contents/MacOS/Strado -> …/Strado.app
   function installBundlePath() {
-    const exe = process.execPath; // .../Strado.app/Contents/MacOS/Strado
-    const macos = path.dirname(exe);        // .../Contents/MacOS
-    const contents = path.dirname(macos);   // .../Contents
-    const appRoot = path.dirname(contents); // .../Strado.app
+    const appRoot = path.resolve(process.execPath, '..', '..', '..');
     return appRoot.endsWith('.app') ? appRoot : null;
   }
 
@@ -1208,7 +1205,7 @@ if (!gotLock) {
           }
           fs.chmodSync(tmp, 0o755);
           pendingAppImage = tmp;
-          send({ type: 'ready', version: payload.version || '' });
+          send({ type: 'ready', version: '' });
           return { ok: true };
         } catch (err) {
           try { fs.rmSync(tmp, { force: true }); } catch { /* best-effort */ }
@@ -1295,7 +1292,7 @@ if (!gotLock) {
           return { ok: false };
         }
         pendingApp = staged;
-        send({ type: 'ready', version: payload.version || '' });
+        send({ type: 'ready', version: '' });
         return { ok: true };
       } catch (err) {
         send({ type: 'error', message: String((err && err.message) || err) });
@@ -1370,10 +1367,13 @@ if (!gotLock) {
       else if (/^x-apple\.systempreferences:com\.apple\.preference\.security\?Privacy_[A-Za-z|_]+$/.test(url)) shell.openExternal(url);
       return { action: 'deny' };
     });
-    win.webContents.on('did-start-navigation', (e, _url, isInPlace, legacyMainFrame) => {
-      const isMainFrame = typeof e?.isMainFrame === 'boolean' ? e.isMainFrame : legacyMainFrame;
-      const isSameDocument = typeof e?.isSameDocument === 'boolean' ? e.isSameDocument : isInPlace;
-      if (isMainFrame === false || isSameDocument) return;
+    // Views are not destroyed with their window: a dashboard opened later would
+    // pick up previews still tied to this one.
+    win.on('closed', () => {
+      for (const [key, entry] of [...previews]) if (entry.win === win) closePreview(key);
+    });
+    win.webContents.on('did-start-navigation', (e) => {
+      if (!e.isMainFrame || e.isSameDocument) return;
       for (const entry of previews.values()) {
         if (entry.win !== win) continue;
         // park offscreen, don't detach — the surface stays alive so the
@@ -1386,11 +1386,10 @@ if (!gotLock) {
       }
       for (const [id, entry] of [...dtPanes.entries()]) {
         if (entry.win !== win) continue;
-        dtPanes.delete(id);
+        const wc = removePane(id);
         const target = webContents.fromId(id);
         if (target && !target.isDestroyed()) target.closeDevTools();
-        if (!win.isDestroyed()) win.contentView.removeChildView(entry.view);
-        entry.view.webContents.close();
+        wc.close();
       }
     });
   };
@@ -1420,10 +1419,10 @@ if (!gotLock) {
     }
     // entries from a previous shell run are stale the moment it died
     unregisterPreviewTarget(null);
-    wireWindow(createWindow());
+    openMainWindow();
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) wireWindow(createWindow());
+      if (mainWindow.isDestroyed()) openMainWindow();
     });
   });
 

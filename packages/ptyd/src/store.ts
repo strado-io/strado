@@ -2,20 +2,15 @@
 // Buffer is memory-only by design: it survives server restarts (the daemon
 // does), not daemon restarts. 2MB: room for the terminal's 10,000-line scrollback.
 
-/** Structural minimum the store needs from a PTY; pty.ts's Pty satisfies it. */
-export interface PtyLike {
-  pid: number;
-  cols: number;
-  rows: number;
-}
+import type { Pty } from './pty.js';
 
 export interface Session {
   id: string;
-  pty: PtyLike;
+  pty: Pty;
   buffer: Buffer[];
   bufferBytes: number;
-  exited: boolean;
-  exitCode: number | null;
+  /** Asked to close: SIGHUP sent, SIGKILL due. A handoff passes this on. */
+  closing?: boolean;
 }
 
 const DEFAULT_BUFFER_CAP = 2 * 1024 * 1024;
@@ -28,10 +23,9 @@ export class SessionStore {
     this.bufferCap = opts.bufferCap ?? DEFAULT_BUFFER_CAP;
   }
 
-  add(id: string, pty: PtyLike): Session {
-    const existing = this.sessions.get(id);
-    if (existing && !existing.exited) throw new Error(`session exists: ${id}`);
-    const session: Session = { id, pty, buffer: [], bufferBytes: 0, exited: false, exitCode: null };
+  add(id: string, pty: Pty): Session {
+    if (this.sessions.has(id)) throw new Error(`session exists: ${id}`);
+    const session: Session = { id, pty, buffer: [], bufferBytes: 0 };
     this.sessions.set(id, session);
     return session;
   }
