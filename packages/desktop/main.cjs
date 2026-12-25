@@ -783,13 +783,14 @@ if (!gotLock) {
 
   function closePreview(key) {
     const { view, win } = previews.get(key);
-    const wc = view.webContents;
+    const wc = view.webContents; // gone when the page closed itself (window.close())
     previews.delete(key);
     unregisterPreviewTarget(key);
+    if (!win.isDestroyed()) win.contentView.removeChildView(view);
+    if (!wc) return;
     previewWcIds.delete(wc.id);
     const dtWc = removePane(wc.id); // tear down any docked devtools with it
     if (dtWc && !dtWc.isDestroyed()) dtWc.close();
-    if (!win.isDestroyed()) win.contentView.removeChildView(view);
     if (!wc.isDestroyed()) wc.close();
   }
 
