@@ -797,7 +797,8 @@ describe('shell adapters', () => {
     const res = await run({ target: 'shell-1@repo', command: 'sleep 5', timeoutMs: 1000 });
     expect(res.statusCode).toBe(200);
     expect(res.json().settled).toBe(false);
-    expect(res.json().durationMs).toBeGreaterThanOrEqual(1000);
+    // A timer may fire a hair early by the wall clock: CI has seen 999.
+    expect(res.json().durationMs).toBeGreaterThanOrEqual(990);
     expect(res.json().durationMs).toBeLessThan(3000);
     // Interrupt the sleep so the tab is idle again (afterEach kills it anyway).
     deps.terminal.write(shellK, '\x03');
