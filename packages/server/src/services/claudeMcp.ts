@@ -50,7 +50,7 @@ export function installClaudeMcp(worktreePath: string, opts: { file?: string } =
  * parsed root in place; nothing else in the file changes. */
 async function editClaudeJson(mutate: (root: Json) => void, opts: { file?: string }): Promise<'written' | 'unchanged' | 'skipped'> {
   const file = opts.file ?? defaultFile();
-  const run = async (): Promise<'written' | 'unchanged' | 'skipped'> => {
+  const run = async (target: string): Promise<'written' | 'unchanged' | 'skipped'> => {
     let raw: string | null = null;
     try { raw = await fsp.readFile(file, 'utf8'); } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; }
     let root: Json;
@@ -65,11 +65,6 @@ async function editClaudeJson(mutate: (root: Json) => void, opts: { file?: strin
     mutate(root);
     if (JSON.stringify(root) === before) return 'unchanged';
     const indent = raw !== null && /^\{\n(\s+)"/.test(raw) ? (/^\{\n(\s+)"/.exec(raw)?.[1]?.length ?? 2) : 2;
-
-    // If `file` is a symlink (e.g. dotfiles-managed), write through it: stat,
-    // temp path and rename all target the link's destination, so the symlink
-    // itself survives instead of being replaced by a regular file.
-    const target = await fsp.realpath(file).catch(() => file);
 
     // ~/.claude.json holds OAuth account data and is 0600; preserve whatever
     // mode it already has (0600 for a brand-new file), never widen it via the
@@ -95,5 +90,8 @@ async function editClaudeJson(mutate: (root: Json) => void, opts: { file?: strin
     }
     return 'written';
   };
-  return withFileLock(await resolveWriteTarget(file).catch(() => file), run);
+  // If `file` is a symlink (e.g. dotfiles-managed), write through it: the link
+  // itself survives, and one whose target is not there yet gets its target.
+  const target = await resolveWriteTarget(file).catch(() => file);
+  return withFileLock(target, () => run(target));
 }

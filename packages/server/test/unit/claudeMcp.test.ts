@@ -138,6 +138,14 @@ describe('installClaudeMcp', () => {
     expect(JSON.parse(await fs.readFile(real, 'utf8')).projects['/w/one'].mcpServers.strado).toEqual(claudeMcpEntry());
   });
 
+  it('follows a dangling link and creates its target, folder included', async () => {
+    const real = path.join(tmp, 'dotfiles', 'claude.json');
+    await fs.symlink(real, file);
+    expect(await installClaudeMcp('/w/one', { file })).toBe('written');
+    expect((await fs.lstat(file)).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await fs.readFile(real, 'utf8')).projects['/w/one'].mcpServers.strado).toEqual(claudeMcpEntry());
+  });
+
   it('a bad parent path fails before any write is attempted (mkdir rejects with ENOTDIR)', async () => {
     // `not-a-dir` is a plain file, so mkdir(dirname(file), { recursive: true })
     // rejects with ENOTDIR before any temp file is ever created — this proves

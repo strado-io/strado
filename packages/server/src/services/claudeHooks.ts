@@ -100,17 +100,16 @@ function isStradoStatusHook(h: unknown): boolean {
 
 const sameSpec = (h: unknown, spec: HookSpec) => JSON.stringify(h) === JSON.stringify(spec);
 
-/** Drops every Strado hook group that is not exactly one of `current` —
- * legacy path-baked entries, or an older form of ours. Foreign hooks are
- * kept. Returns whether anything was removed. */
-function pruneStradoHooks(entries: unknown[], current: HookSpec[]): { kept: unknown[]; removed: boolean } {
+/** Drops the stale hooks, and a group left with none. A user's own hook stays,
+ * also one that shares a group with ours. Returns whether anything was removed. */
+function pruneHooks(entries: unknown[], isStale: (h: unknown) => boolean): { kept: unknown[]; removed: boolean } {
   let removed = false;
-  const kept = entries.filter((g) => {
+  const kept = entries.flatMap((g) => {
     const hooks = (g as HookEntry)?.hooks;
-    if (!Array.isArray(hooks)) return true;
-    const stale = hooks.some((h) => isStradoStatusHook(h) && !current.some((spec) => sameSpec(h, spec)));
-    if (stale) removed = true;
-    return !stale;
+    if (!Array.isArray(hooks) || !hooks.some(isStale)) return [g];
+    removed = true;
+    const rest = hooks.filter((h) => !isStale(h));
+    return rest.length > 0 ? [{ ...(g as HookEntry), hooks: rest }] : [];
   });
   return { kept, removed };
 }
@@ -133,18 +132,6 @@ async function readSettings(settingsPath: string): Promise<Record<string, any> |
 function isLegacyPathBakedHook(h: unknown): boolean {
   const command = (h as { command?: unknown })?.command;
   return typeof command === 'string' && command.includes(HOOK_SCRIPT_NAME) && !command.includes('STRADO_CLAUDE_HOOK');
-}
-
-function pruneLegacyPathBakedHooks(entries: unknown[]): { kept: unknown[]; removed: boolean } {
-  let removed = false;
-  const kept = entries.filter((g) => {
-    const hooks = (g as HookEntry)?.hooks;
-    if (!Array.isArray(hooks)) return true;
-    const stale = hooks.some((h) => isLegacyPathBakedHook(h));
-    if (stale) removed = true;
-    return !stale;
-  });
-  return { kept, removed };
 }
 
 /** Claude Code merges the MAIN checkout's `.claude/settings.local.json` into
@@ -171,7 +158,7 @@ async function pruneMainCheckoutHooks(worktreePath: string): Promise<void> {
   for (const event of Object.keys(settings.hooks)) {
     const entries = settings.hooks[event];
     if (!Array.isArray(entries)) continue;
-    const { kept, removed } = pruneLegacyPathBakedHooks(entries);
+    const { kept, removed } = pruneHooks(entries, isLegacyPathBakedHook);
     if (removed) {
       settings.hooks[event] = kept;
       changed = true;
@@ -191,7 +178,8 @@ export async function installClaudeHooks(worktreePath: string): Promise<void> {
 
   for (const [event, specs] of Object.entries(desiredHooks())) {
     const existing = Array.isArray(settings.hooks[event]) ? settings.hooks[event] : [];
-    const { kept } = pruneStradoHooks(existing, specs);
+    // Anything of ours that is not exactly what we write now: a legacy path-baked entry, or an older form.
+    const { kept } = pruneHooks(existing, (h) => isStradoStatusHook(h) && !specs.some((spec) => sameSpec(h, spec)));
     for (const spec of specs) {
       const already = kept.some(
         (g) => Array.isArray((g as HookEntry)?.hooks) && ((g as HookEntry).hooks as unknown[]).some((h) => sameSpec(h, spec)),
