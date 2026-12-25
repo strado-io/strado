@@ -315,6 +315,22 @@ describe('CodeReviewsPage', () => {
     expect(screen.getByText(/combined view shows the newest 100 reviews/i)).toBeInTheDocument();
   });
 
+  it('stops at the last reachable page while searching too', () => {
+    vi.useFakeTimers();
+    const { unmount } = render(<CodeReviewsPage {...props} reviews={[review()]} page={5} pageLimit={5} hasMore />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'fix' } });
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.getByRole('button', { name: '›' })).toBeDisabled();
+    unmount();
+    vi.useRealTimers();
+  });
+
+  it('says a refresh or page change failed above the rows it kept', () => {
+    render(<CodeReviewsPage {...props} reviews={[review()]} error="offline" />);
+    expect(screen.getByText('Fix reconnect handling')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('offline');
+  });
+
   it('debounces provider-backed search', () => {
     vi.useFakeTimers();
     const onSearchChange = vi.fn();

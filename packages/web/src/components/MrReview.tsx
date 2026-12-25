@@ -163,7 +163,16 @@ export function MrReview({ worktree, mr, onClose }: { worktree: Worktree; mr: Me
   const effectiveTargetBranch = mergedMr?.targetBranch ?? mr.targetBranch;
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col bg-zinc-950">
+    <div
+      className="absolute inset-0 z-40 flex flex-col bg-zinc-950"
+      // Esc in a text box leaves the box; it must not close the review and lose the draft.
+      onKeyDown={(e) => {
+        const field = e.target as HTMLElement;
+        if (e.key !== 'Escape' || !field.matches('input, textarea')) return;
+        e.stopPropagation();
+        field.blur();
+      }}
+    >
       <div className="flex items-center gap-3 border-b border-zinc-800 px-4 py-2 text-sm">
         <button
           onClick={openExternal}

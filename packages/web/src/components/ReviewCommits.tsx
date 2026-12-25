@@ -35,10 +35,11 @@ export function ReviewCommits({ probe, providerName, onConnect, onOpenCommit, lo
   // The full sha, not the abbreviation on screen — it is what a git command
   // wants pasted into it.
   const copySha = (commit: ReviewCommit) => {
-    void navigator.clipboard?.writeText(commit.sha).catch(() => {});
-    setCopied(commit.sha);
-    if (copyTimer.current) clearTimeout(copyTimer.current);
-    copyTimer.current = setTimeout(() => setCopied(null), 1200);
+    void navigator.clipboard?.writeText(commit.sha).then(() => {
+      setCopied(commit.sha);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(null), 1200);
+    }, () => { /* refused: don't say Copied */ });
   };
 
   useEffect(() => {

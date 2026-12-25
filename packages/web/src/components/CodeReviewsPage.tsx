@@ -371,6 +371,9 @@ export function CodeReviewsPage({
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto">
+          {!loading && error && reviews.length > 0 && (
+            <div role="alert" className="mx-2.5 mt-3 rounded-md bg-red-950/60 px-3 py-2 text-xs text-red-200">Couldn’t load the latest reviews. {error}</div>
+          )}
           {!loading && filtered.length > 0 && problemRepos.length > 0 && (
             <div className="mx-2.5 mt-3 flex items-center justify-between gap-3 rounded-md border border-zinc-800 bg-zinc-900/30 px-3 py-2 text-xs text-zinc-500">
               <span>{problemRepos.length} repositor{problemRepos.length === 1 ? 'y is' : 'ies are'} unavailable</span>
@@ -446,7 +449,7 @@ export function CodeReviewsPage({
                 <button
                   type="button"
                   onClick={() => onPageChange(page + 1)}
-                  disabled={!hasMore || (!searchActive && page >= totalPages)}
+                  disabled={!hasMore || page >= totalPages}
                   className="px-2.5 py-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200 disabled:cursor-not-allowed disabled:text-zinc-700"
                 >›</button>
               </nav>
