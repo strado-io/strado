@@ -33,6 +33,9 @@ interface Manifest {
 }
 
 const PROBE_TIMEOUT_MS = 1_000;
+// A dead daemon refuses at once; one that accepts and says nothing is busy (a
+// loaded machine), and replacing it would end every session it holds.
+const ADOPT_TIMEOUT_MS = 10_000;
 const SPAWN_WAIT_MS = 5_000;
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
 
@@ -534,7 +537,7 @@ export async function ensurePtyDaemon(opts: {
   const manifest = readManifest(opts.stateDir);
   if (manifest && manifest.socketPath === socketPath) {
     try {
-      const { daemonVersion, daemonPid } = await probeDaemon(socketPath);
+      const { daemonVersion, daemonPid } = await probeDaemon(socketPath, ADOPT_TIMEOUT_MS);
       // A handoff may have swapped in a successor since this manifest was
       // written — the pid we adopted no longer owns the socket. Rewrite so
       // the manifest tracks whoever actually answers (Task 7's upgrade test

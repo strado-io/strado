@@ -405,16 +405,17 @@ describe('DaemonTerminalManager', () => {
 
     const manager2 = await createDaemonTerminalManager({ stateDir, daemonScript });
     try {
-      await vwait(() => manager2.status(key).status === 'running');
+      await vwait(() => manager2.snapshot(key).includes('ready')); // the replay at boot has landed
       let exits = 0;
       manager2.onExit(key, () => { exits++; });
+      const got: string[] = [];
+      manager2.subscribe(key, (d) => got.push(d));
       for (const w of wires) w.destroy(); // the wire drops; the daemon does not
       // Reconnect + resync must settle with the session still running.
       await new Promise((r) => setTimeout(r, 1500));
       expect(manager2.status(key).status).toBe('running');
       expect(exits).toBe(0);
-      const got: string[] = [];
-      manager2.subscribe(key, (d) => got.push(d));
+      expect(got.join('')).toBe(''); // an open tab is not sent its old output again
       manager2.write(key, 'still-here\n');
       await vwait(() => got.join('').includes('still-here'));
     } finally {
