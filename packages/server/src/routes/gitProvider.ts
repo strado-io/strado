@@ -120,13 +120,7 @@ export async function registerGitProviderConfigRoutes(app: FastifyInstance) {
   app.delete<{ Params: { host: string } }>('/api/github/config/:host', async (req) => {
     const Params = z.object({ host: z.string().min(1).max(354) });
     const { host } = Params.parse(req.params);
-    let key: string;
-    try {
-      key = decodeURIComponent(host);
-    } catch {
-      throw new AppError('VALIDATION', 'malformed host key');
-    }
-    await removeGithubHost(key);
+    await removeGithubHost(host);
     return { ok: true };
   });
 
@@ -276,11 +270,11 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
     const repos = await req.workspace!.stores.repos.list();
     // One repository, or one picked: that repository's own paging is exact, so
     // ask it for the page directly. A merged inbox asks every provider for one
-    // growing page-1 window through the requested row. Asking each repository
-    // for only page N loses rows discarded by the earlier global merge forever.
+    // growing page-1 window through the requested row, plus one row to know
+    // whether a next page exists. Asking each repository for only page N loses rows discarded by the earlier global merge forever.
     const scoped = !!repoId || repos.length === 1;
     const windowEnd = page * REVIEW_PAGE_SIZE;
-    const limit = scoped ? REVIEW_PAGE_SIZE : Math.min(windowEnd, AGGREGATE_MAX_ITEMS);
+    const limit = scoped ? REVIEW_PAGE_SIZE : Math.min(windowEnd + 1, AGGREGATE_MAX_ITEMS);
     const listPage = scoped ? page : 1;
     const results = await Promise.all(repos.map(async (repo) => {
       // Every repository still reports its counts — they fill the state tabs
@@ -388,7 +382,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string } }>(
     '/worktrees/:encodedPath/merge-requests',
     async (req, reply) => {
-      const entry = await branchMergeRequests(req, decodeURIComponent(req.params.encodedPath));
+      const entry = await branchMergeRequests(req, req.params.encodedPath);
       if (entry.kind === 'absent') return reply.code(204).send();
       if (entry.kind === 'needsAuth') return { needsAuth: true, provider: entry.provider };
       if (entry.kind === 'error') throw entry.error;
@@ -426,7 +420,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/changes',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
       const t = await resolveProviderTarget(req, target);
       if (t.kind === 'absent') return reply.code(204).send();
@@ -450,7 +444,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/discussion',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
       const t = await resolveProviderTarget(req, target);
       if (t.kind === 'absent') return reply.code(204).send();
@@ -472,7 +466,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/commits',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
       const t = await resolveProviderTarget(req, target);
       if (t.kind === 'absent') return reply.code(204).send();
@@ -496,7 +490,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string; sha: string } }>(
     '/worktrees/:encodedPath/commits/:sha/changes',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const sha = z.string().regex(/^[0-9a-f]{7,64}$/i, 'invalid commit sha').parse(req.params.sha);
       const t = await resolveProviderTarget(req, target);
       if (t.kind === 'absent') return reply.code(204).send();
@@ -524,7 +518,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/review',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
       const input = ReviewBody.parse(req.body);
       const t = await resolveProviderTarget(req, target);
@@ -553,7 +547,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/line-comment',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
       const input = LineCommentBody.parse(req.body);
       const t = await resolveProviderTarget(req, target);
@@ -586,7 +580,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string } }>(
     '/worktrees/:encodedPath/merge-requests',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const body = CreateBody.parse(req.body);
       const t = await resolveProviderTarget(req, target);
       if (t.kind === 'absent') return reply.code(204).send();
@@ -609,7 +603,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/merge',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
       const t = await resolveProviderTarget(req, target);
       if (t.kind === 'absent') return reply.code(204).send();
