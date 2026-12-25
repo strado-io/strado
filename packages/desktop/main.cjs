@@ -1047,9 +1047,8 @@ if (!gotLock) {
   // --- Self-update (we stage + swap the .app ourselves; staged bundles
   // must pass the codesign/TeamIdentifier gate below) ---
   const crypto = require('node:crypto');
-  const https = require('node:https');
-  const httpMod = require('node:http');
   const os = require('node:os');
+  const { createUpdateFiles, download, reasonOf } = require('./update-files.cjs');
 
   // The running bundle's .app root, derived from the executable path:
   // …/Strado.app/Contents/MacOS/Strado -> …/Strado.app
@@ -1075,19 +1074,24 @@ if (!gotLock) {
   // with the exit status, mirroring spawnSync's no-throw contract.
   function run(cmd, cmdArgs, { timeout } = {}) {
     return new Promise((resolve) => {
+      let stdout = '';
       let stderr = '';
       let timer = null;
-      const child = spawn(cmd, cmdArgs, { stdio: ['ignore', 'ignore', 'pipe'] });
+      const child = spawn(cmd, cmdArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+      child.stdout.on('data', (d) => { stdout += d; });
       child.stderr.on('data', (d) => { stderr += d; });
       const settle = (status) => {
         if (timer) clearTimeout(timer);
-        resolve({ status, stderr });
+        resolve({ status, stdout, stderr });
       };
       if (timeout) timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* already gone */ } }, timeout);
       child.on('error', () => settle(-1));
       child.on('close', (code) => settle(code === null ? -1 : code));
     });
   }
+
+  const updateRoot = path.join(os.tmpdir(), 'strado-update');
+  const updateFiles = createUpdateFiles({ run, root: updateRoot });
 
   // The TeamIdentifier baked into a bundle's signature, or null for ad-hoc/
   // unsigned bundles ("not set") and any codesign failure.
@@ -1135,42 +1139,6 @@ if (!gotLock) {
     } catch {
       return false;
     }
-  }
-
-  function download(url, dest, onProgress) {
-    return new Promise((resolve, reject) => {
-      const mod = url.startsWith('https:') ? https : httpMod;
-      const file = fs.createWriteStream(dest);
-      let settled = false;
-      // A mid-download connection drop or a write error (disk full, EACCES)
-      // fires an async 'error' on `res` or `file` — without these handlers
-      // it would be an unhandled error event, crashing the main process.
-      const fail = (err) => {
-        if (settled) return;
-        settled = true;
-        file.close(() => {
-          try { fs.rmSync(dest, { force: true }); } catch { /* best-effort cleanup */ }
-          reject(err);
-        });
-      };
-      file.on('error', fail);
-      mod.get(url, (res) => {
-        res.on('error', fail);
-        if (res.statusCode !== 200) { res.resume(); fail(new Error(`download HTTP ${res.statusCode}`)); return; }
-        const total = Number(res.headers['content-length'] || 0);
-        let got = 0;
-        res.on('data', (chunk) => {
-          got += chunk.length;
-          if (total) onProgress(Math.min(100, Math.round((got / total) * 100)));
-        });
-        res.pipe(file);
-        file.on('finish', () => {
-          if (settled) return;
-          settled = true;
-          file.close(() => resolve());
-        });
-      }).on('error', fail);
-    });
   }
 
   // Streamed on purpose: readFileSync pulled the whole ~200MB DMG into
@@ -1300,45 +1268,30 @@ if (!gotLock) {
         return { ok: false };
       }
       updateBusy = true;
+      let attempt = null;
       try {
-        const dir = path.join(os.tmpdir(), 'strado-update');
-        fs.mkdirSync(dir, { recursive: true });
-        const dmg = path.join(dir, 'Strado.dmg');
+        await updateFiles.clearOld();
+        attempt = updateFiles.newAttempt();
+        const dmg = path.join(attempt, 'Strado.dmg');
         await download(payload.url, dmg, (pct) => send({ type: 'progress', pct }));
         if ((await sha256File(dmg)) !== payload.sha256) {
-          fs.rmSync(dmg, { force: true });
           send({ type: 'error', message: 'download verification failed' });
           return { ok: false };
         }
-        // Unique mountpoint per attempt: a stale mount left by a crashed run
-        // makes a fixed-path attach fail 'Resource busy'.
-        const mount = fs.mkdtempSync(path.join(dir, 'mnt-'));
-        const attachResult = await run('hdiutil', ['attach', '-nobrowse', '-mountpoint', mount, dmg], { timeout: 60_000 });
-        if (attachResult.status !== 0) {
-          try { fs.rmdirSync(mount); } catch { /* best-effort */ }
-          send({ type: 'error', message: 'could not mount the update image' });
-          return { ok: false };
-        }
         const staged = path.join(app.getPath('userData'), 'pending', 'Strado.app');
-        let copyOk = false;
-        try {
+        const copy = await updateFiles.withImage(dmg, async (mount) => {
           // Use a shell rm, NOT fs.rmSync: Electron's asar patch makes fs treat
           // a bundled app.asar as a directory, so fs.rmSync(recursive) tries to
           // rmdir the asar file and throws ENOTDIR when a prior .app is staged.
           await run('rm', ['-rf', path.dirname(staged)], { timeout: 30_000 });
           fs.mkdirSync(path.dirname(staged), { recursive: true });
-          const cpResult = await run('cp', ['-R', path.join(mount, 'Strado.app'), staged], { timeout: 300_000 });
-          copyOk = cpResult.status === 0;
-        } finally {
-          // Always try to unmount the DMG, even if staging above threw —
-          // otherwise it stays mounted and breaks the next update's attach.
-          try { await run('hdiutil', ['detach', mount], { timeout: 30_000 }); } catch { /* best-effort */ }
-          try { fs.rmdirSync(mount); } catch { /* best-effort */ }
-        }
+          return run('cp', ['-R', path.join(mount, 'Strado.app'), staged], { timeout: 300_000 });
+        });
+        const copyOk = copy.status === 0;
         if (!copyOk || !stagedAppLooksSane(staged) || !(await stagedAppSignatureOk(staged))) {
           // Never leave a bad copy where a later install could swap it in.
           await run('rm', ['-rf', path.dirname(staged)], { timeout: 30_000 });
-          send({ type: 'error', message: 'staging failed' });
+          send({ type: 'error', message: copyOk ? 'the downloaded app did not pass its checks' : `could not copy the update: ${reasonOf(copy)}` });
           return { ok: false };
         }
         pendingApp = staged;
@@ -1348,6 +1301,7 @@ if (!gotLock) {
         send({ type: 'error', message: String((err && err.message) || err) });
         return { ok: false };
       } finally {
+        if (attempt) await updateFiles.removeAttempt(attempt);
         updateBusy = false;
       }
     }
@@ -1368,7 +1322,8 @@ if (!gotLock) {
       // app is never deleted until the new one has fully landed — a failed or
       // partial copy leaves the existing install running (a plain
       // rm-then-cp bricked an install when it copied a hollow bundle).
-      const script = path.join(os.tmpdir(), 'strado-update', 'swap.sh');
+      fs.mkdirSync(updateRoot, { recursive: true });
+      const script = path.join(updateRoot, 'swap.sh');
       fs.writeFileSync(script, [
         '#!/bin/bash',
         'PID="$1"; STAGED="$2"; DEST="$3"',
