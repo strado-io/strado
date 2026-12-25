@@ -1,6 +1,7 @@
 // Which editors are on this machine: a CLI found the way language servers are
 // (PATH, the common bin dirs, node version managers), or on macOS an app
 // bundle in /Applications or ~/Applications (opened with `open -a`).
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +13,8 @@ export type EditorDetectDeps = {
   platform?: NodeJS.Platform;
   /** Where macOS app bundles are looked for. */
   appDirs?: string[];
+  /** `xcode-select -p`: the developer folder in use, or null. */
+  developerDir?: () => Promise<string | null>;
 };
 
 export type FoundEditor = {
@@ -25,21 +28,32 @@ export type FoundEditor = {
 
 const defaultAppDirs = () => ['/Applications', path.join(os.homedir(), 'Applications')];
 
+const selectedDeveloperDir = () => new Promise<string | null>((resolve) => {
+  execFile('xcode-select', ['-p'], { timeout: 3_000 }, (err, stdout) => resolve(err ? null : stdout.trim()));
+});
+
 const isDir = (p: string) => fs.stat(p).then((s) => s.isDirectory(), () => false);
 
 export async function findEditor(spec: EditorSpec, deps: EditorDetectDeps): Promise<FoundEditor> {
   if (spec.id === 'system') return { spec, cli: null, app: null, available: true };
-  const cli = spec.cli ? await deps.detect.which(spec.cli) : null;
+  let cli = spec.cli ? await deps.detect.which(spec.cli) : null;
+  // macOS ships /usr/bin/xed with or without Xcode; alone it only prints an error.
+  if (cli === '/usr/bin/xed' && !(await (deps.developerDir ?? selectedDeveloperDir)())?.includes('.app/')) cli = null;
   let app: string | null = null;
   if (spec.macApp && (deps.platform ?? process.platform) === 'darwin') {
-    for (const dir of deps.appDirs ?? defaultAppDirs()) {
-      if (await isDir(path.join(dir, `${spec.macApp}.app`))) {
-        app = spec.macApp;
-        break;
-      }
-    }
+    if (await macAppPath(spec, deps.appDirs)) app = spec.macApp;
   }
   return { spec, cli, app, available: cli !== null || app !== null };
+}
+
+/** The editor's app bundle, where macOS keeps them, or null. */
+export async function macAppPath(spec: EditorSpec, dirs = defaultAppDirs()): Promise<string | null> {
+  if (!spec.macApp) return null;
+  for (const dir of dirs) {
+    const app = path.join(dir, `${spec.macApp}.app`);
+    if (await isDir(app)) return app;
+  }
+  return null;
 }
 
 /** The label shown: 'system' is named for what it is on this OS. */

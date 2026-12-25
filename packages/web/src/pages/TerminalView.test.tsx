@@ -1,17 +1,10 @@
-import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act, within } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// TerminalView reads intercom state for the focused tab's escalation banner;
-// these tests mount it without the provider, so stub a quiet, "loaded" context.
-// `intercomStub` is mutable so the banner tests below can seed one escalation.
-const intercomStub = vi.hoisted(() => ({
-  peers: [] as unknown[],
-}));
+// TerminalView reads the intercom peers; these tests mount it without the provider.
 vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: intercomStub.peers, loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
+  useIntercom: () => ({ peers: [], loaded: true, error: null }),
 }));
 
 // --- Mock xterm so jsdom (no canvas) can run ---
@@ -73,7 +66,6 @@ vi.mock('../eventStream', () => ({
     sseHandler = handler;
     return () => { sseHandler = null; };
   },
-  subscribeLogs: () => () => {},
 }));
 
 // --- Mock the api module (the component calls killSession/upload/lists) ---
@@ -82,17 +74,14 @@ const sessionBusy = vi.fn().mockResolvedValue({ busy: false });
 const reposList = vi.fn().mockResolvedValue([]);
 const worktreesList = vi.fn().mockResolvedValue([]);
 const gitChanges = vi.fn().mockResolvedValue({ files: [] });
-const mergeRequests = vi.fn().mockResolvedValue({ kind: 'absent' });
 const procStart = vi.fn().mockResolvedValue({});
 const procStop = vi.fn().mockResolvedValue(undefined);
 const closeRunTab = vi.fn().mockResolvedValue({ ok: true });
 const setRunCommands = vi.fn(async (_ws: string, _id: string, list: { id?: string; name: string; command: string }[]) => list.map((c) => ({ id: c.id ?? c.name, ...c })));
-const procLogs = vi.fn().mockResolvedValue({ lines: ['boot line'] });
 const wtPatch = vi.fn().mockResolvedValue({});
 const envCheck = vi.fn().mockResolvedValue([]);
 const kbFiles = vi.fn().mockResolvedValue({ files: [], truncated: false });
 const kbFile = vi.fn().mockResolvedValue({ content: '', size: 0, mtimeMs: 0 });
-const runnersList = vi.fn().mockResolvedValue({ runners: [] });
 const socketTicket = vi.fn().mockResolvedValue({
   ticket: 't'.repeat(48),
   expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
@@ -117,21 +106,17 @@ vi.mock('../api', () => ({
       stop: (...a: unknown[]) => procStop(...a),
       closeRunTab: (...a: unknown[]) => closeRunTab(...a),
       patch: (...a: unknown[]) => wtPatch(...a),
-      logs: (...a: unknown[]) => procLogs(...a),
       upload: vi.fn(),
       list: (...a: unknown[]) => worktreesList(...a),
-      mergeRequests: (...a: unknown[]) => mergeRequests(...a),
       git: {
         changes: (...a: unknown[]) => gitChanges(...a),
         branches: vi.fn().mockResolvedValue({ branches: [] }),
-        branchChanges: vi.fn().mockResolvedValue({ base: '', baseBranch: 'main', files: [] }),
         diff: vi.fn().mockResolvedValue({ diff: '' }),
         remotes: vi.fn().mockResolvedValue({ remotes: [] }),
       },
     },
     repos: { list: (...a: unknown[]) => reposList(...a), setRunCommands: (...a: unknown[]) => (setRunCommands as (...x: unknown[]) => unknown)(...a) },
     runners: {
-      list: (...a: unknown[]) => runnersList(...a),
       socketTicket: (...a: unknown[]) => socketTicket(...a),
       rpc: (...a: unknown[]) => runnerRpc(...a),
     },
@@ -155,7 +140,9 @@ class FakeWS {
 }
 
 import { TerminalView } from './TerminalView';
+import { mockPaneRect, mockTabRect } from './terminalTestKit';
 import { renderClaudeLight } from '../components/XtermPane';
+import type { AgentMode } from '../hooks/agentTabStatus';
 import type { Worktree } from '../types';
 // Tab lookups: the strip only (a pane card's header repeats the tab's title).
 const strip = () => within(screen.getByTestId('tab-segments'));
@@ -173,12 +160,19 @@ describe('Claude light terminal rendering', () => {
     expect(renderClaudeLight('\x1b[1;7mhey\x1b[27m')).toBe(
       '\x1b[1;48;2;228;228;231;38;2;39;39;42mhey\x1b[49;39m',
     );
+    // A 7 or 27 inside a colour is not reverse video.
+    for (const colour of ['\x1b[38;5;7m', '\x1b[48;5;27m', '\x1b[1;38;2;27;7;35m']) expect(renderClaudeLight(colour)).toBe(colour);
+    expect(renderClaudeLight('\x1b[38;5;7;7m')).toBe('\x1b[38;5;7;48;2;228;228;231;38;2;39;39;42m');
   });
 });
 
 function lastWsUrl(): string {
   return FakeWS.instances[FakeWS.instances.length - 1]!.url;
 }
+
+/** Opens the hub on the worktree with `extra` fields over its row, on a shell unless told otherwise. */
+const openHub = (extra: Partial<Worktree> = {}, props: Partial<ComponentProps<typeof TerminalView>> = {}) =>
+  render(<TerminalView worktree={{ ...baseWorktree, ...extra } as Worktree} mode="shell" onClose={vi.fn()} {...props} />);
 
 function pushSse(data: Record<string, unknown> & { path: string }) {
   act(() => { sseHandler?.({ type: 'worktree.updated', data }); });
@@ -193,21 +187,17 @@ beforeEach(() => {
   reposList.mockReset().mockResolvedValue([]);
   worktreesList.mockReset().mockResolvedValue([]);
   gitChanges.mockReset().mockResolvedValue({ files: [] });
-  mergeRequests.mockReset().mockResolvedValue({ kind: 'absent' });
   procStart.mockReset().mockResolvedValue({});
   closeRunTab.mockReset().mockResolvedValue({ ok: true });
   procStop.mockReset().mockResolvedValue(undefined);
   setRunCommands.mockClear();
-  procLogs.mockReset().mockResolvedValue({ lines: ['boot line'] });
   wtPatch.mockReset().mockResolvedValue({});
   envCheck.mockReset().mockResolvedValue([]);
   kbFiles.mockReset().mockResolvedValue({ files: [], truncated: false });
   kbFile.mockReset().mockResolvedValue({ content: '', size: 0, mtimeMs: 0 });
-  intercomStub.peers = [];
   sseHandler = null;
   (globalThis as any).WebSocket = FakeWS;
   (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
-  (Element.prototype as any).scrollTo = vi.fn(); // jsdom lacks scrollTo (LogPanel autoscroll)
 });
 afterEach(() => { vi.clearAllMocks(); });
 
@@ -229,74 +219,14 @@ describe('TerminalView', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
   });
 
-  // A session on a runner rendered in THIS window, beside the local tabs, with
-  // its bytes going straight to the relay. These tabs are no longer created
-  // from the "+" menu (a runner's worktrees appear in the sidebar, so a shell
-  // opened there is already remote) — they come back from storage.
-  describe('remote shells', () => {
-    const stored = {
-      runnerId: 'runner-dev-wq3p',
-      wsBase: 'wss://runner-dev-wq3p.r.strado.io',
-      wsId: 'remote-ws',
-      path: '/home/strado/repos/Hello-World',
-      id: '1',
-    };
-
-    function seedRemoteShell() {
-      localStorage.setItem('strado.remoteShells', JSON.stringify({ [worktree.path]: [stored] }));
-    }
-
-    async function attachRemoteShell() {
-      seedRemoteShell();
-      const view = render(<TerminalView worktree={worktree} onClose={() => {}} />);
-      // Like any inactive tab it holds no socket until clicked.
-      await act(async () => {
-        fireEvent.click(await screen.findByText('runner-dev'));
-      });
-      return view;
-    }
-
-    it('connects straight to the relay, with the RUNNER’s workspace and path', async () => {
-      await attachRemoteShell();
-      const url = await vi.waitFor(() => {
-        const u = lastWsUrl();
-        expect(u).toContain('runner-dev-wq3p');
-        return u;
-      });
-      // Not localhost: routing terminal bytes through the local server is the
-      // thing this design exists to avoid.
-      expect(url.startsWith('wss://runner-dev-wq3p.r.strado.io/ws/terminal?')).toBe(true);
-      expect(url).toContain(`ws=${encodeURIComponent('remote-ws')}`);
-      expect(url).toContain(`path=${encodeURIComponent('/home/strado/repos/Hello-World')}`);
-      expect(url).toContain(`ticket=${'t'.repeat(48)}`);
-    });
-
-    it('keeps a remote shell and a local shell as separate panes', async () => {
-      await attachRemoteShell();
-      await vi.waitFor(() => expect(lastWsUrl()).toContain('runner-dev-wq3p'));
-      // Both are "shell 1"; only the runner distinguishes them, so a shared
-      // pane key would silently merge two sessions on two machines.
-      fireEvent.click(screen.getByLabelText('New session'));
-      await act(async () => {
-        fireEvent.click(await screen.findByRole('menuitem', { name: 'Shell' }));
-      });
-      expect(lastWsUrl()).toContain('ws=default');
-      expect(lastWsUrl()).not.toContain('runner-dev-wq3p');
-      expect(FakeWS.instances.filter((w) => w.url.includes('runner-dev-wq3p')).length).toBe(1);
-    });
-
-    it('never offers a per-runner shell row in the new-session menu', async () => {
-      runnersList.mockResolvedValue({
-        runners: [{ runnerId: 'runner-dev-wq3p', name: 'runner-dev', online: true }],
-      });
-      render(<TerminalView worktree={worktree} onClose={() => {}} />);
-      fireEvent.click(screen.getByLabelText('New session'));
-      // The row guessed a repo on the runner (first worktree it found), which
-      // is never what the user meant. Its replacement is the sidebar.
-      expect(await screen.findByRole('menuitem', { name: 'Shell' })).toBeInTheDocument();
-      expect(screen.queryByRole('menuitem', { name: /Shell on/ })).not.toBeInTheDocument();
-      fireEvent.keyDown(window, { key: 'Escape' });
-    });
+  it('never offers a per-runner shell row in the new-session menu', async () => {
+    render(<TerminalView worktree={worktree} onClose={() => {}} />);
+    fireEvent.click(screen.getByLabelText('New session'));
+    // The row guessed a repo on the runner (first worktree it found), which
+    // is never what the user meant. Its replacement is the sidebar.
+    expect(await screen.findByRole('menuitem', { name: 'Shell' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Shell on/ })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
   });
 
   it('shows OpenCode enabled when installed', async () => {
@@ -381,9 +311,7 @@ describe('TerminalView', () => {
       // animation frame; fake timers must advance that frame explicitly.
       await vi.advanceTimersByTimeAsync(20);
 
-      // The tab strip renders labels as plain text (no role="tab" in this app —
-      // see the existing 'Shell 2' assertions at TerminalView.test.tsx:262), and
-      // clicking the item closes the menu, so this text can only be the tab.
+      // The strip renders labels as plain text: there is no role="tab".
       expect(strip().getByText('Knowledge Base')).toBeInTheDocument();
       // KB is not a pty mode: no terminal WebSocket may be opened for it.
       expect(FakeWS.instances.every((ws) => !ws.url.includes('mode=kb'))).toBe(true);
@@ -437,23 +365,6 @@ describe('TerminalView', () => {
     expect(ws.sent.some((m) => m.includes('"type":"data"') && m.includes('"x"'))).toBe(true);
   });
 
-
-  it('renders no cross-worktree super-tab picker (single-worktree hub)', () => {
-    render(<TerminalView worktree={worktree} onClose={vi.fn()} />);
-    expect(screen.queryByLabelText('Open another worktree')).not.toBeInTheDocument();
-  });
-
-  it('toggles the Changes rail', async () => {
-    render(<TerminalView worktree={worktree} onClose={vi.fn()} />);
-    expect(screen.queryByRole('button', { name: 'Diff & commit' })).not.toBeInTheDocument();
-    const changes = screen.getByRole('button', { name: 'Changes' });
-    expect(changes).toHaveTextContent('+0−0');
-    expect(changes).toHaveAttribute('aria-pressed', 'false');
-    fireEvent.click(changes);
-    expect(changes).toHaveAttribute('aria-pressed', 'true');
-    expect(await screen.findByText(/no changes|couldn.t load changes|loading/i)).toBeInTheDocument();
-  });
-
   it('⌘L opens the Changes tab; again goes back to the tab you came from (the Changes tab stays)', () => {
     render(<TerminalView worktree={worktree} onClose={vi.fn()} />);
     const changes = screen.getByRole('button', { name: 'Changes' });
@@ -492,11 +403,6 @@ describe('TerminalView', () => {
     } finally {
       delete (window as any).strado;
     }
-  });
-
-  it('does not render the removed Sessions rail toggle', () => {
-    render(<TerminalView worktree={worktree} onClose={vi.fn()} />);
-    expect(screen.queryByRole('button', { name: 'Toggle sessions' })).toBeNull();
   });
 
   it('auto-reconnects on an unexpected close (server drop), with backoff', () => {
@@ -557,37 +463,19 @@ describe('TerminalView', () => {
   });
 
   it('dims a parked Claude tab and explains it on hover', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, claudeSessions: ['1'], parkedClaudeSessions: ['1'] } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ hasClaudeSession: true, claudeSessions: ['1'], parkedClaudeSessions: ['1'] }, { mode: 'claude' });
     expect(strip().getByText('Claude').closest('[title]')?.getAttribute('title')).toContain('Parked');
   });
 
   it('renders one tab per shell session plus claude', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, shellSessions: ['1', '2'] } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ hasClaudeSession: true, shellSessions: ['1', '2'] }, { mode: 'claude' });
     expect(strip().getByText('Claude')).toBeInTheDocument();
     expect(screen.getByText('Shell')).toBeInTheDocument();
     expect(screen.getByText('Shell 2')).toBeInTheDocument();
   });
 
   it('gives a Shell tab hosting a hand-launched agent that agent\'s status, and no other tab', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, shellSessions: ['1', '2'] } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ hasClaudeSession: true, shellSessions: ['1', '2'] }, { mode: 'claude' });
     // Claude launched by hand inside Shell 2: the worktree aggregate goes
     // 'working', but the dedicated Claude tab is not the one that is busy
     pushSse({
@@ -605,13 +493,7 @@ describe('TerminalView', () => {
   });
 
   it('keeps the hosted-agent icon on a Shell tab until the agent exits', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     pushSse({ path: baseWorktree.path, codexStatus: 'waiting', codexStatusById: { 'shell:1': 'waiting' } });
     expect(screen.getByTitle(/^Codex waiting/)).toHaveTextContent('Shell');
     // idle between turns is not an exit — the agent still owns the tab
@@ -624,12 +506,7 @@ describe('TerminalView', () => {
 
   it('with no explicit mode, restores the worktree\'s last-active tab', () => {
     localStorage.setItem('strado.activeTab', JSON.stringify({ [baseWorktree.path]: 'shell:2' }));
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, shellSessions: ['1', '2'] } as Worktree}
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ hasClaudeSession: true, shellSessions: ['1', '2'] }, { mode: undefined });
     expect(lastWsUrl()).toContain('mode=shell');
     expect(lastWsUrl()).toContain('session=2');
   });
@@ -641,12 +518,7 @@ describe('TerminalView', () => {
     localStorage.setItem('strado.activeTab', JSON.stringify({ [baseWorktree.path]: 'claude:1' }));
     localStorage.setItem('strado:closed-agents', JSON.stringify({ claude: [baseWorktree.path], codex: [], opencode: [] }));
     const onClose = vi.fn();
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: false } as Worktree}
-        onClose={onClose}
-      />,
-    );
+    openHub({ hasClaudeSession: false }, { mode: undefined, onClose });
     expect(lastWsUrl()).toContain('mode=shell');
     expect(onClose).not.toHaveBeenCalled();
     expect(strip().getByText('Shell')).toBeInTheDocument();
@@ -658,13 +530,7 @@ describe('TerminalView', () => {
   });
 
   it('keeps visited terminal panes mounted and connected across tab switches', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1', '2'] } as Worktree}
-        mode="shell"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1', '2'] });
 
     expect(FakeWS.instances).toHaveLength(1);
     const shell1Socket = FakeWS.instances[0]!;
@@ -684,79 +550,43 @@ describe('TerminalView', () => {
 
   it('an explicit mode overrides the saved tab', () => {
     localStorage.setItem('strado.activeTab', JSON.stringify({ [baseWorktree.path]: 'shell:2' }));
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, shellSessions: ['1', '2'] } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ hasClaudeSession: true, shellSessions: ['1', '2'] }, { mode: 'claude' });
     expect(lastWsUrl()).toContain('mode=claude');
   });
 
   it('remembers the active tab as the user switches, for the next mount', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, shellSessions: ['1', '2'] } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ hasClaudeSession: true, shellSessions: ['1', '2'] }, { mode: 'claude' });
     fireEvent.click(screen.getByText('Shell 2'));
     expect(JSON.parse(localStorage.getItem('strado.activeTab') ?? '{}')[baseWorktree.path]).toBe('shell:2');
   });
 
-  it('renders one Claude tab per live claude session', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, claudeSessions: ['1', '2'] } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
-    expect(strip().getByText('Claude')).toBeInTheDocument();
-    expect(screen.getByText('Claude 2')).toBeInTheDocument();
-  });
-
-  it('new-session menu Claude opens the next claude session when one is already open', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, claudeSessions: ['1'] } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
+  it.each<[AgentMode, string, Partial<Worktree>]>([
+    ['claude', 'Claude', { hasClaudeSession: true, claudeSessions: ['1'] }],
+    ['codex', 'Codex', { hasCodexSession: true, codexSessions: ['1'] }],
+  ])('new-session menu opens the next %s session when one is already open', (mode, label, sessions) => {
+    openHub(sessions, { mode });
     fireEvent.click(screen.getByLabelText('New session'));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Claude' }));
-    expect(strip().getByText('Claude 2')).toBeInTheDocument();
-    expect(lastWsUrl()).toContain('mode=claude');
+    fireEvent.click(screen.getByRole('menuitem', { name: label }));
+    expect(strip().getByText(`${label} 2`)).toBeInTheDocument();
+    expect(lastWsUrl()).toContain(`mode=${mode}`);
     expect(lastWsUrl()).toContain('session=2');
   });
 
-  it('tab ✕ on a second Claude session kills that session id', async () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, claudeSessions: ['1', '2'] } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
-    fireEvent.click(screen.getByLabelText('Close Claude 2 session'));
+  it.each<[AgentMode, string, Partial<Worktree>]>([
+    ['claude', 'Claude', { hasClaudeSession: true, claudeSessions: ['1', '2'] }],
+    ['codex', 'Codex', { hasCodexSession: true, codexSessions: ['1', '2'] }],
+  ])('tab ✕ on a second %s session kills that session id', async (mode, label, sessions) => {
+    openHub(sessions, { mode });
+    fireEvent.click(screen.getByLabelText(`Close ${label} 2 session`));
     await vi.waitFor(() =>
-      expect(killSession).toHaveBeenCalledWith(expect.anything(), baseWorktree.path, 'claude', '2'),
+      expect(killSession).toHaveBeenCalledWith(expect.anything(), baseWorktree.path, mode, '2'),
     );
-    expect(screen.queryByText('Claude 2')).not.toBeInTheDocument();
-    expect(strip().getByText('Claude')).toBeInTheDocument(); // session 1 untouched
+    expect(screen.queryByText(`${label} 2`)).not.toBeInTheDocument();
+    expect(strip().getByText(label)).toBeInTheDocument(); // session 1 untouched
   });
 
   it('an SSE claudeSessions update adds and removes Claude tabs', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, claudeSessions: ['1'] } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ hasClaudeSession: true, claudeSessions: ['1'] }, { mode: 'claude' });
     expect(screen.queryByText('Claude 2')).not.toBeInTheDocument();
     pushSse({ path: baseWorktree.path, hasClaudeSession: true, claudeSessions: ['1', '2'] });
     expect(screen.getByText('Claude 2')).toBeInTheDocument();
@@ -765,62 +595,18 @@ describe('TerminalView', () => {
   });
 
   it('renders one tab per codex and opencode session', () => {
-    render(
-      <TerminalView
-        worktree={{
-          ...baseWorktree,
-          hasCodexSession: true, codexSessions: ['1', '2'],
-          hasOpencodeSession: true, opencodeSessions: ['1', '2'],
-        } as Worktree}
-        mode="codex"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({
+      hasCodexSession: true, codexSessions: ['1', '2'],
+      hasOpencodeSession: true, opencodeSessions: ['1', '2'],
+    }, { mode: 'codex' });
     expect(strip().getByText('Codex')).toBeInTheDocument();
     expect(screen.getByText('Codex 2')).toBeInTheDocument();
     expect(screen.getByText('OpenCode')).toBeInTheDocument();
     expect(screen.getByText('OpenCode 2')).toBeInTheDocument();
   });
 
-  it('new-session menu Codex opens the next codex session when one is already open', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasCodexSession: true, codexSessions: ['1'] } as Worktree}
-        mode="codex"
-        onClose={vi.fn()}
-      />,
-    );
-    fireEvent.click(screen.getByLabelText('New session'));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Codex' }));
-    expect(strip().getByText('Codex 2')).toBeInTheDocument();
-    expect(lastWsUrl()).toContain('mode=codex');
-    expect(lastWsUrl()).toContain('session=2');
-  });
-
-  it('tab ✕ on a second Codex session kills that session id', async () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasCodexSession: true, codexSessions: ['1', '2'] } as Worktree}
-        mode="codex"
-        onClose={vi.fn()}
-      />,
-    );
-    fireEvent.click(screen.getByLabelText('Close Codex 2 session'));
-    await vi.waitFor(() =>
-      expect(killSession).toHaveBeenCalledWith(expect.anything(), baseWorktree.path, 'codex', '2'),
-    );
-    expect(screen.queryByText('Codex 2')).not.toBeInTheDocument();
-    expect(strip().getByText('Codex')).toBeInTheDocument();
-  });
-
   it('agent tabs rename on double-click, and the name persists', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, claudeSessions: ['1', '2'] } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ hasClaudeSession: true, claudeSessions: ['1', '2'] }, { mode: 'claude' });
     fireEvent.doubleClick(screen.getByText('Claude 2'));
     const input = screen.getByLabelText('Rename tab') as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'reviewer' } });
@@ -831,13 +617,7 @@ describe('TerminalView', () => {
   });
 
   it('Cmd+D splits the focused pane side-by-side with a new session of the same mode', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, claudeSessions: ['1'] } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ hasClaudeSession: true, claudeSessions: ['1'] }, { mode: 'claude' });
     expect(screen.getAllByTestId('pane-host')).toHaveLength(1);
     fireEvent.keyDown(window, { key: 'd', metaKey: true });
     expect(screen.getAllByTestId('pane-host')).toHaveLength(2);
@@ -851,14 +631,16 @@ describe('TerminalView', () => {
     expect(localStorage.getItem('strado.paneLayout')).toContain('claude:2');
   });
 
+  it('Cmd+D beside Claude 2 brings back a closed Claude 1', () => {
+    localStorage.setItem('strado:closed-agents', JSON.stringify({ claude: [baseWorktree.path] }));
+    openHub({ claudeSessions: ['2'] }, { mode: 'claude', sessionId: '2' });
+    fireEvent.keyDown(window, { key: 'd', metaKey: true });
+    expect(screen.getAllByTestId('pane-host').map((el) => el.getAttribute('data-pane-key'))).toEqual(['claude:2', 'claude:1']);
+    expect(JSON.parse(localStorage.getItem('strado:closed-agents')!).claude).toEqual([]);
+  });
+
   it('each pane is a card whose header splits, returns to a full tab, and closes', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     // A lone tab is a card too: no full-tab action, the tab's tile in its header.
     const lone = screen.getByTestId('pane-host');
     expect(lone.className).toMatch(/\bpane-card\b/);
@@ -877,9 +659,7 @@ describe('TerminalView', () => {
   });
 
   describe('a card\'s Split right / Split down opens an empty pane: "Open a surface"', () => {
-    const shellOnly = () => render(
-      <TerminalView worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree} mode="shell" onClose={vi.fn()} />,
-    );
+    const shellOnly = () => openHub({ shellSessions: ['1'] });
     const keys = () => screen.getAllByTestId('pane-host').map((el) => el.getAttribute('data-pane-key'));
     const surface = () => screen.getByRole('menu', { name: 'Open a surface' });
 
@@ -972,9 +752,7 @@ describe('TerminalView', () => {
   describe('tab groups: a split layout is one tab in the strip', () => {
     // Shell 1 + Shell 3 split (⌘D from Shell 1); Shell 2 stays a lone tab.
     const grouped = () => {
-      render(
-        <TerminalView worktree={{ ...baseWorktree, shellSessions: ['1', '2'] } as Worktree} mode="shell" onClose={vi.fn()} />,
-      );
+      openHub({ shellSessions: ['1', '2'] });
       fireEvent.keyDown(window, { key: 'd', metaKey: true });
       return screen.getByTestId('tab-group');
     };
@@ -1028,13 +806,7 @@ describe('TerminalView', () => {
   });
 
   it('Cmd+Shift+D splits the focused pane top/bottom', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     fireEvent.keyDown(window, { key: 'd', metaKey: true, shiftKey: true });
     expect(screen.getAllByTestId('pane-host')).toHaveLength(2);
     expect(screen.getByTestId('pane-split')).toHaveAttribute('data-split-dir', 'col');
@@ -1043,13 +815,7 @@ describe('TerminalView', () => {
   });
 
   it('closing a split pane collapses back to a single pane', async () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     fireEvent.keyDown(window, { key: 'd', metaKey: true });
     expect(screen.getAllByTestId('pane-host')).toHaveLength(2);
     // Cmd+W closes the focused (new) pane's session
@@ -1062,29 +828,13 @@ describe('TerminalView', () => {
   });
 
   it('drags an existing tab to a pane edge, then returns it to a full tab', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1', '2'] } as Worktree}
-        mode="shell"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1', '2'] });
 
     const shell1 = strip().getByText('Shell').closest<HTMLElement>('[data-tab-key]')!;
     const shell2 = screen.getByText('Shell 2').closest<HTMLElement>('[data-tab-key]')!;
-    const pane = screen.getByTestId('pane-host');
-    vi.spyOn(shell1, 'getBoundingClientRect').mockReturnValue({
-      x: 10, y: 0, left: 10, top: 0, right: 70, bottom: 30, width: 60, height: 30,
-      toJSON: () => ({}),
-    });
-    vi.spyOn(shell2, 'getBoundingClientRect').mockReturnValue({
-      x: 72, y: 0, left: 72, top: 0, right: 142, bottom: 30, width: 70, height: 30,
-      toJSON: () => ({}),
-    });
-    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue({
-      x: 0, y: 40, left: 0, top: 40, right: 800, bottom: 640, width: 800, height: 600,
-      toJSON: () => ({}),
-    });
+    mockTabRect(shell1, 10);
+    mockTabRect(shell2, 82);
+    mockPaneRect(screen.getByTestId('pane-host'));
 
     fireEvent.pointerDown(shell2, { button: 0, pointerId: 1, clientX: 100, clientY: 15 });
     fireEvent.pointerMove(shell2, { pointerId: 1, clientX: 790, clientY: 320 });
@@ -1098,7 +848,6 @@ describe('TerminalView', () => {
     expect(screen.getByTestId('tab-group')).toHaveAttribute('data-active', 'true');
     expect(screen.getByTestId('tab-group')).toHaveTextContent('Shell · Shell 2');
     expect(screen.getAllByTestId('pane-host')[1]).toHaveAttribute('data-focused', 'true');
-    expect(screen.queryByLabelText('Split tab group')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Shell 2 as full tab' }));
     expect(screen.getAllByTestId('pane-host')).toHaveLength(1);
@@ -1107,26 +856,7 @@ describe('TerminalView', () => {
   });
 
   it('creates and switches between multiple split groups in one worktree', async () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1', '2', '3', '4'] } as Worktree}
-        mode="shell"
-        onClose={vi.fn()}
-      />,
-    );
-
-    const mockTabRect = (el: Element, left: number) => {
-      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
-        x: left, y: 0, left, top: 0, right: left + 70, bottom: 30, width: 70, height: 30,
-        toJSON: () => ({}),
-      });
-    };
-    const mockPaneRect = (el: Element) => {
-      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
-        x: 0, y: 40, left: 0, top: 40, right: 800, bottom: 640, width: 800, height: 600,
-        toJSON: () => ({}),
-      });
-    };
+    openHub({ shellSessions: ['1', '2', '3', '4'] });
 
     // First group: Shell + Shell 2.
     let shell1 = strip().getByText('Shell').closest<HTMLElement>('[data-tab-key]')!;
@@ -1167,7 +897,6 @@ describe('TerminalView', () => {
       ['0', expect.stringContaining('Shell · Shell 2')],
       ['1', expect.stringContaining('Shell 3 · Shell 4')],
     ]);
-    expect(screen.queryByLabelText('Split tab group')).not.toBeInTheDocument();
     expect(FakeWS.instances).toHaveLength(4);
     const groupSockets = [...FakeWS.instances];
 
@@ -1184,32 +913,16 @@ describe('TerminalView', () => {
   });
 
   it('docks Knowledge Base beside a shell and marks both tabs as tiled', async () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     fireEvent.click(screen.getByLabelText('New session'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Knowledge Base' }));
     fireEvent.click(screen.getByText('Shell'));
 
     const shell = strip().getByText('Shell').closest<HTMLElement>('[data-tab-key]')!;
     const kb = screen.getByText('Knowledge Base').closest<HTMLElement>('[data-tab-key]')!;
-    const pane = screen.getByTestId('pane-host');
-    vi.spyOn(shell, 'getBoundingClientRect').mockReturnValue({
-      x: 10, y: 0, left: 10, top: 0, right: 70, bottom: 30, width: 60, height: 30,
-      toJSON: () => ({}),
-    });
-    vi.spyOn(kb, 'getBoundingClientRect').mockReturnValue({
-      x: 72, y: 0, left: 72, top: 0, right: 172, bottom: 30, width: 100, height: 30,
-      toJSON: () => ({}),
-    });
-    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue({
-      x: 0, y: 40, left: 0, top: 40, right: 800, bottom: 640, width: 800, height: 600,
-      toJSON: () => ({}),
-    });
+    mockTabRect(shell, 10);
+    mockTabRect(kb, 82);
+    mockPaneRect(screen.getByTestId('pane-host'));
 
     fireEvent.pointerDown(kb, { button: 0, pointerId: 2, clientX: 110, clientY: 15 });
     fireEvent.pointerMove(kb, { pointerId: 2, clientX: 790, clientY: 320 });
@@ -1217,7 +930,6 @@ describe('TerminalView', () => {
 
     expect(screen.getByTestId('pane-split')).toHaveAttribute('data-split-dir', 'row');
     expect(screen.getByTestId('tab-group')).toHaveTextContent('Shell · Knowledge Base');
-    expect(screen.queryByLabelText('Split tab group')).not.toBeInTheDocument();
     await vi.waitFor(() =>
       expect(screen.getByTestId(`kb-pane-${baseWorktree.path}`)).not.toHaveClass('hidden'),
     );
@@ -1266,13 +978,7 @@ describe('TerminalView', () => {
         },
       },
     }));
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1', '2', '3'] } as Worktree}
-        mode="shell"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1', '2', '3'] });
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Shell as full tab' }));
     expect(screen.getAllByTestId('pane-host')).toHaveLength(1);
@@ -1287,26 +993,13 @@ describe('TerminalView', () => {
   });
 
   it('connects with the session id when opened on a shell tab', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['2'] } as Worktree}
-        mode="shell"
-        sessionId="2"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['2'] }, { sessionId: '2' });
     expect(lastWsUrl()).toContain('mode=shell');
     expect(lastWsUrl()).toContain('session=2');
   });
 
   it('+ opens the lowest unused shell id', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1', '3'] } as Worktree}
-        mode="shell"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1', '3'] });
     fireEvent.click(screen.getByLabelText('New session'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Shell' }));
     expect(strip().getByText('Shell 2')).toBeInTheDocument();
@@ -1315,14 +1008,7 @@ describe('TerminalView', () => {
 
   it('tab ✕ kills that session (after the not-busy check)', async () => {
     sessionBusy.mockResolvedValueOnce({ busy: false });
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1', '2'] } as Worktree}
-        mode="shell"
-        sessionId="2"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1', '2'] }, { sessionId: '2' });
     fireEvent.click(screen.getByLabelText('Close Shell 2 session'));
     await vi.waitFor(() =>
       expect(killSession).toHaveBeenCalledWith(expect.anything(), baseWorktree.path, 'shell', '2'),
@@ -1332,14 +1018,7 @@ describe('TerminalView', () => {
   it('warns before closing a busy shell and does not kill when cancelled', async () => {
     sessionBusy.mockResolvedValueOnce({ busy: true });
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1', '2'] } as Worktree}
-        mode="shell"
-        sessionId="2"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1', '2'] }, { sessionId: '2' });
     fireEvent.click(screen.getByLabelText('Close Shell 2 session'));
     await vi.waitFor(() => expect(confirmSpy).toHaveBeenCalled());
     expect(killSession).not.toHaveBeenCalled();
@@ -1348,13 +1027,7 @@ describe('TerminalView', () => {
 
   it('closing the sole tab via its ✕ calls onClose exactly once', () => {
     const onClose = vi.fn();
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true } as Worktree}
-        mode="claude"
-        onClose={onClose}
-      />,
-    );
+    openHub({ hasClaudeSession: true }, { mode: 'claude', onClose });
     fireEvent.click(screen.getByLabelText('Close Claude session'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -1364,13 +1037,7 @@ describe('TerminalView', () => {
     // (e.g. reload, where mode defaults back to 'claude') the tab must stay
     // closed despite a live server session, until the user opens it again.
     localStorage.setItem('strado:closed-agents', JSON.stringify({ claude: [baseWorktree.path] }));
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, shellSessions: ['1'] } as Worktree}
-        mode="claude"
-        onClose={() => {}}
-      />,
-    );
+    openHub({ hasClaudeSession: true, shellSessions: ['1'] }, { mode: 'claude' });
     expect(screen.queryByText('Claude')).not.toBeInTheDocument();
     expect(strip().getByText('Shell')).toBeInTheDocument();
   });
@@ -1393,13 +1060,7 @@ describe('TerminalView', () => {
     // Claude. A snapshot SSE taken before the pty registered must NOT close
     // the only tab (which would close the hub) — the tab is unconfirmed.
     const onClose = vi.fn();
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: false } as Worktree}
-        mode="claude"
-        onClose={onClose}
-      />,
-    );
+    openHub({ hasClaudeSession: false }, { mode: 'claude', onClose });
     expect(strip().getByText('Claude')).toBeInTheDocument();
 
     pushSse({ path: baseWorktree.path, hasClaudeSession: false });
@@ -1416,13 +1077,7 @@ describe('TerminalView', () => {
 
   it('SSE hasClaudeSession:false removes the Claude tab and switches away from it', () => {
     const onClose = vi.fn();
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, shellSessions: ['1'] } as Worktree}
-        mode="claude"
-        onClose={onClose}
-      />,
-    );
+    openHub({ hasClaudeSession: true, shellSessions: ['1'] }, { mode: 'claude', onClose });
     expect(strip().getByText('Claude')).toBeInTheDocument();
 
     pushSse({ path: baseWorktree.path, hasClaudeSession: false });
@@ -1437,14 +1092,7 @@ describe('TerminalView', () => {
     const onClose = vi.fn();
     // Opened directly on a shell session the server hasn't reported yet
     // (freshly spawned pty) — starts out purely local.
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: [] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={onClose}
-      />,
-    );
+    openHub({ shellSessions: [] }, { onClose });
     expect(strip().getByText('Shell')).toBeInTheDocument();
 
     // Server confirms the session: it now owns id '1' (dropped from local).
@@ -1464,14 +1112,7 @@ describe('TerminalView', () => {
     // response lands after the server has already confirmed the session.
     let resolveList!: (rows: unknown[]) => void;
     worktreesList.mockReturnValue(new Promise((r) => { resolveList = r; }));
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: [] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={onClose}
-      />,
-    );
+    openHub({ shellSessions: [] }, { onClose });
     expect(strip().getByText('Shell')).toBeInTheDocument();
 
     // pty spawned -> server confirms id '1' (moves it out of the local set).
@@ -1485,13 +1126,7 @@ describe('TerminalView', () => {
 
   it('SSE shellSessions shrink switches the active tab away from a removed confirmed shell', () => {
     const onClose = vi.fn();
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, shellSessions: ['1'] } as Worktree}
-        mode="claude"
-        onClose={onClose}
-      />,
-    );
+    openHub({ hasClaudeSession: true, shellSessions: ['1'] }, { mode: 'claude', onClose });
     const claudeSocket = FakeWS.instances[0]!;
     // Open a second shell tab locally and switch to it.
     fireEvent.click(screen.getByLabelText('New session'));
@@ -1516,21 +1151,14 @@ describe('TerminalView', () => {
     localStorage.setItem('strado.activeTab', JSON.stringify({ [baseWorktree.path]: 'vscode:1' }));
     const { migrateEditorTabs } = await import('../hooks/filesTabs');
     migrateEditorTabs();
-    render(<TerminalView worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree} onClose={vi.fn()} />);
+    openHub({ shellSessions: ['1'] }, { mode: undefined });
     expect(strip().getByText('Files')).toBeInTheDocument();
     expect(screen.getByTestId('files-tab')).toBeInTheDocument();
     expect(localStorage.getItem('strado:vscode-tabs')).toBeNull();
   });
 
   it('header run button starts the dev server and flips to stop when SSE reports it running', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     fireEvent.click(screen.getByLabelText('Run'));
     expect(procStart).toHaveBeenCalledWith('default', baseWorktree.path);
 
@@ -1543,14 +1171,7 @@ describe('TerminalView', () => {
   });
 
   it('run button says what the server is doing: starting, serving on a port, stopping', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     fireEvent.click(screen.getByLabelText('Run'));
 
     // Spawned, nothing listening yet — and still cancellable.
@@ -1577,14 +1198,7 @@ describe('TerminalView', () => {
 
   it('a start the server refuses is shown, not swallowed', async () => {
     procStart.mockRejectedValue(new Error('empty startCommand'));
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     fireEvent.click(screen.getByLabelText('Run'));
     expect(await screen.findByRole('alert')).toHaveTextContent('empty startCommand');
     // The button itself is still a Run button — nothing started.
@@ -1598,14 +1212,7 @@ describe('TerminalView', () => {
   });
 
   it('a crash is named as one, with the exit code, and Run is offered again', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     pushSse({ path: baseWorktree.path, process: { status: 'running', port: 3000 } });
     pushSse({ path: baseWorktree.path, process: { status: 'crashed', port: 3000, exitCode: 137 } });
 
@@ -1621,13 +1228,9 @@ describe('TerminalView', () => {
     const hubWithRepo = async () => {
       reposList.mockResolvedValue([{ id: 'r', name: 'Reporting', runCommands: RC }]);
       worktreesList.mockResolvedValue([{ ...baseWorktree }]);
-      render(<TerminalView worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree} mode="shell" sessionId="1" onClose={vi.fn()} />);
+      openHub({ shellSessions: ['1'] });
       return screen.findByLabelText('Run dev');
     };
-    it('no ENV dropdown any more', async () => {
-      await hubWithRepo();
-      expect(screen.queryByLabelText('Env profile')).toBeNull();
-    });
     it('the main Run runs the default (first) command, without a runId', async () => {
       fireEvent.click(await hubWithRepo());
       expect(procStart).toHaveBeenCalledWith('default', baseWorktree.path);
@@ -1662,7 +1265,7 @@ describe('TerminalView', () => {
     it('after a reload a live run of another command comes back as its tab', async () => {
       reposList.mockResolvedValue([{ id: 'r', name: 'Reporting', runCommands: RC }]);
       worktreesList.mockResolvedValue([{ ...baseWorktree, runs: [{ runId: 'api', name: 'api', status: 'running', tab: 'run' }] }]);
-      render(<TerminalView worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree} mode="shell" sessionId="1" onClose={vi.fn()} />);
+      openHub({ shellSessions: ['1'] });
       expect(await screen.findByText('run: api')).toBeInTheDocument();
     });
     it('"+ Add run command…" opens the repo\'s run-command editor; saving replaces the list', async () => {
@@ -1687,14 +1290,7 @@ describe('TerminalView', () => {
 
   it('shows the workflow-status dropdown for tracked worktrees and patches via the API', () => {
     localStorage.setItem('strado:hub-show-status', 'true'); // off by default
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     const select = screen.getByLabelText('Workflow status');
     fireEvent.change(select, { target: { value: 'in_progress' } });
     expect(wtPatch).toHaveBeenCalledWith('default', baseWorktree.path, { workflowStatus: 'in_progress' });
@@ -1703,14 +1299,7 @@ describe('TerminalView', () => {
 
   it('hides the workflow-status dropdown when disabled in Appearance settings', () => {
     localStorage.setItem('strado:hub-show-status', 'false');
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     expect(screen.queryByLabelText('Workflow status')).not.toBeInTheDocument();
   });
 
@@ -1726,36 +1315,12 @@ describe('TerminalView', () => {
   });
 
   it('hides the workflow-status dropdown for untracked worktrees', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, meta: undefined, shellSessions: ['1'] } as unknown as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ meta: undefined, shellSessions: ['1'] });
     expect(screen.queryByLabelText('Workflow status')).not.toBeInTheDocument();
   });
 
-  // The "Open another worktree" picker (+ header button, search-and-Enter
-  // flow) no longer exists — the hub is scoped to a single worktree (see
-  // "renders no cross-worktree super-tab picker" above).
-
-  it('no Logs button or drawer: the run output lives in the run tab', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={vi.fn()}
-      />,
-    );
-    expect(screen.queryByLabelText('Logs')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Logs' })).toBeNull();
-  });
-
   describe('after the run ends the run tab is a normal shell', () => {
-    const hub = () => render(<TerminalView worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree} mode="shell" sessionId="1" onClose={vi.fn()} />);
+    const hub = () => openHub({ shellSessions: ['1'] });
     const openRun = async () => {
       hub();
       fireEvent.click(screen.getByLabelText('Run'));
@@ -1803,9 +1368,12 @@ describe('TerminalView', () => {
       closeRunTab.mockRejectedValueOnce(Object.assign(new Error('CONFLICT'), { details: { reason: 'running' } }));
       fireEvent.click(screen.getByLabelText('Run'));
       expect(await strip().findByText('run')).toBeInTheDocument();
+      pushSse({ path: baseWorktree.path, process: { status: 'running', port: 3000 } });
       fireEvent.click(screen.getByLabelText('Close run session'));
       await vi.waitFor(() => expect(screen.queryByText('run')).toBeNull());
       expect(screen.queryByRole('alert')).toBeNull();
+      expect(sessionBusy).not.toHaveBeenCalled();
+      expect(killSession).not.toHaveBeenCalled();
       expect(procStop).not.toHaveBeenCalled();
     });
   });
@@ -1817,7 +1385,7 @@ describe('TerminalView', () => {
       act(() => { r = keyHandlers[keyHandlers.length - 1]!(e); });
       return { r, e };
     };
-    const hub = () => render(<TerminalView worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree} mode="shell" sessionId="1" onClose={vi.fn()} />);
+    const hub = () => openHub({ shellSessions: ['1'] });
     it('opens the find bar on the focused terminal; the key never reaches the pty or another handler', async () => {
       hub();
       await vi.waitFor(() => expect(keyHandlers.length).toBeGreaterThan(0));
@@ -1857,14 +1425,7 @@ describe('TerminalView', () => {
   });
 
   describe('Run runs the start command in a terminal tab named "run"', () => {
-    const hub = () => render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={vi.fn()}
-      />,
-    );
+    const hub = () => openHub({ shellSessions: ['1'] });
     it('Run starts the server, then opens and focuses the run tab, attached to /ws/run (never a shell spawn)', async () => {
       hub();
       fireEvent.click(screen.getByLabelText('Run'));
@@ -1877,17 +1438,6 @@ describe('TerminalView', () => {
       expect(u.searchParams.get('cols')).toBeTruthy();
       expect(u.searchParams.has('mode')).toBe(false);
       expect(u.searchParams.has('session')).toBe(false);
-    });
-    it('closing the run tab detaches: no shell session is killed, the server keeps running', async () => {
-      hub();
-      fireEvent.click(screen.getByLabelText('Run'));
-      expect(await strip().findByText('run')).toBeInTheDocument();
-      pushSse({ path: baseWorktree.path, process: { status: 'running', port: 3000 } });
-      fireEvent.click(screen.getByLabelText('Close run session'));
-      await vi.waitFor(() => expect(screen.queryByText('run')).toBeNull());
-      expect(sessionBusy).not.toHaveBeenCalled();
-      expect(killSession).not.toHaveBeenCalled();
-      expect(procStop).not.toHaveBeenCalled();
     });
     it('Run again reuses the run tab (never a second one)', async () => {
       hub();
@@ -1945,11 +1495,10 @@ describe('TerminalView', () => {
       pushSse({ path: baseWorktree.path, process: { status: 'running', port: 3000, tab: 'run' } });
       expect(screen.queryByText('run')).toBeNull();
     });
-    it('a crash note links to the run tab ("Open run tab"), not a Logs drawer', async () => {
+    it('a crash note links to the run tab ("Open run tab")', async () => {
       hub();
       pushSse({ path: baseWorktree.path, process: { status: 'crashed', port: 3000, exitCode: 1 } });
       expect(screen.getByRole('alert')).toHaveTextContent('exit code 1');
-      expect(within(screen.getByRole('alert')).queryByText('Logs')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Open run tab' }));
       await vi.waitFor(() => expect(lastWsUrl()).toContain('/ws/run?'));
       expect(strip().getByText('run')).toBeInTheDocument();
@@ -1958,14 +1507,7 @@ describe('TerminalView', () => {
   });
 
   it('header quick-launch buttons open Claude/Codex tabs for the active worktree', async () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, shellSessions: ['1'] } as Worktree}
-        mode="shell"
-        sessionId="1"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ shellSessions: ['1'] });
     expect(screen.queryByText('Claude')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('New session'));
@@ -1979,100 +1521,54 @@ describe('TerminalView', () => {
     expect(lastWsUrl()).toContain('mode=codex');
   });
 
-  it('renders a Codex tab when a codex session is live and connects with mode=codex when opened on it', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasCodexSession: true } as Worktree}
-        mode="codex"
-        onClose={vi.fn()}
-      />,
-    );
-    expect(strip().getByText('Codex')).toBeInTheDocument();
-    expect(lastWsUrl()).toContain('mode=codex');
+  it.each<[AgentMode, string, Partial<Worktree>]>([
+    ['codex', 'Codex', { hasCodexSession: true }],
+    ['opencode', 'OpenCode', { hasOpencodeSession: true }],
+  ])('renders a %s tab when its session is live and connects with that mode when opened on it', (mode, label, sessions) => {
+    openHub(sessions, { mode });
+    expect(strip().getByText(label)).toBeInTheDocument();
+    expect(lastWsUrl()).toContain(`mode=${mode}`);
     expect(lastWsUrl()).toContain('session=1');
-  });
-
-  it('renders an OpenCode tab when an opencode session is live and connects with mode=opencode when opened on it', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasOpencodeSession: true } as Worktree}
-        mode="opencode"
-        onClose={vi.fn()}
-      />,
-    );
-    expect(strip().getByText('OpenCode')).toBeInTheDocument();
-    expect(lastWsUrl()).toContain('mode=opencode');
-    expect(lastWsUrl()).toContain('session=1');
-  });
-
-  it('codex tab ✕ kills the codex session', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, hasCodexSession: true } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
-    fireEvent.click(screen.getByLabelText('Close Codex session'));
-    expect(killSession).toHaveBeenCalledWith(expect.anything(), baseWorktree.path, 'codex', '1');
   });
 
   it('SSE hasCodexSession:false removes the Codex tab', () => {
-    render(
-      <TerminalView
-        worktree={{ ...baseWorktree, hasClaudeSession: true, hasCodexSession: true } as Worktree}
-        mode="claude"
-        onClose={vi.fn()}
-      />,
-    );
+    openHub({ hasClaudeSession: true, hasCodexSession: true }, { mode: 'claude' });
     expect(screen.getByText('Codex')).toBeInTheDocument();
     pushSse({ path: baseWorktree.path, hasCodexSession: false });
     expect(screen.queryByText('Codex')).not.toBeInTheDocument();
   });
 
-  it('shows only the opened worktree\'s own label (single-worktree hub)', async () => {
-    // Other worktrees with live sessions used to surface as clickable super
-    // tabs; the hub is now scoped to the one it was opened on, so their
-    // labels must never appear even though `groups` still tracks them (SSE).
-    reposList.mockResolvedValue([{ id: 'r', name: 'React' }, { id: 'be', name: 'BE' }]);
-    worktreesList.mockResolvedValue([
-      { ...baseWorktree },
-      {
-        ...baseWorktree,
-        path: '/Users/me/repo.worktrees/FD-2',
-        meta: { ...(baseWorktree.meta as object), ticketId: 'FD-2' },
-        shellSessions: ['1', '2'],
-      },
-      {
-        ...baseWorktree,
-        path: '/Users/me/be.worktrees/FD-3',
-        repoId: 'be',
-        meta: { ...(baseWorktree.meta as object), ticketId: 'FD-3' },
-        hasClaudeSession: true,
-      },
-    ]);
-    render(<TerminalView worktree={baseWorktree as Worktree} mode="claude" onClose={vi.fn()} />);
+  it('only the opened worktree\'s tabs show, also after an update for another worktree', async () => {
+    const other = '/Users/me/repo.worktrees/FD-2';
+    worktreesList.mockResolvedValue([{ ...baseWorktree }, { ...baseWorktree, path: other, shellSessions: ['1', '2'] }]);
+    render(<TerminalView worktree={{ ...baseWorktree, hasClaudeSession: true } as Worktree} mode="claude" onClose={vi.fn()} />);
     await vi.waitFor(() => expect(worktreesList).toHaveBeenCalled());
-    // the header shows no worktree labels at all — the sidebar owns naming
-    expect(screen.queryByText('React | FD-1')).not.toBeInTheDocument();
-    expect(screen.queryByText('React | FD-2')).not.toBeInTheDocument();
-    expect(screen.queryByText('BE | FD-3')).not.toBeInTheDocument();
+    const titles = () => strip().getAllByTestId('tab-title').map((el) => el.textContent);
+    expect(titles()).toEqual(['Claude']);
+    pushSse({ path: other, hasCodexSession: true, shellSessions: ['1', '2', '3'] });
+    expect(titles()).toEqual(['Claude']);
   });
 
-  it('SSE updates for another worktree never surface its label (single-worktree hub)', async () => {
-    reposList.mockResolvedValue([{ id: 'r', name: 'React' }]);
-    worktreesList.mockResolvedValue([
-      { ...baseWorktree },
-      {
-        ...baseWorktree,
-        path: '/Users/me/repo.worktrees/FD-2',
-        meta: { ...(baseWorktree.meta as object), ticketId: 'FD-2' },
-      },
-    ]);
+  it('opens nothing for the other worktrees\' saved tabs', async () => {
+    const other = '/Users/me/repo.worktrees/FD-2';
+    localStorage.setItem('strado:diff-tabs', JSON.stringify([other]));
+    worktreesList.mockResolvedValue([{ ...baseWorktree }, { ...baseWorktree, path: other }]);
     render(<TerminalView worktree={baseWorktree as Worktree} mode="claude" onClose={vi.fn()} />);
     await vi.waitFor(() => expect(worktreesList).toHaveBeenCalled());
-    pushSse({ path: '/Users/me/repo.worktrees/FD-2', shellSessions: ['1'] });
-    expect(screen.queryByText('React | FD-2')).not.toBeInTheDocument();
+    await act(async () => {});
+    expect(screen.queryByTestId(`diff-pane-${other}`)).not.toBeInTheDocument();
+    expect(gitChanges).not.toHaveBeenCalled();
+  });
+
+  it('a workflow status the server refuses goes back to what it was', async () => {
+    localStorage.setItem('strado:hub-show-status', 'true');
+    wtPatch.mockRejectedValue(new Error('nope'));
+    render(<TerminalView worktree={baseWorktree as Worktree} mode="shell" onClose={vi.fn()} />);
+    const select = screen.getByLabelText('Workflow status') as HTMLSelectElement;
+    const before = select.value;
+    fireEvent.change(select, { target: { value: 'in_progress' } });
+    await vi.waitFor(() => expect(select).toHaveValue(before));
+    expect(screen.getByRole('status')).toHaveTextContent('Couldn’t change the status');
   });
 
   it('the Changes button opens the diff as a tab; Esc leaves it and the hub open', async () => {
@@ -2093,8 +1589,6 @@ describe('TerminalView', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  // A blocked agent is invisible once its terminal scrolls on, so the hub
-  // itself says who is waiting — for the FOCUSED tab only.
   // Clicking a runner's worktree opens THIS hub, not a separate surface — one
   // set of habits regardless of which machine the work is on.
   describe('a worktree that lives on a runner', () => {
@@ -2137,6 +1631,25 @@ describe('TerminalView', () => {
       expect(worktreesList).not.toHaveBeenCalled();
     });
 
+    it('offline, the pane keeps asking for its credential; a refused one says so and stops', async () => {
+      const fail = (code: string) => socketTicket.mockRejectedValueOnce(Object.assign(new Error('no'), { code }));
+      vi.useFakeTimers();
+      try {
+        fail('CLOUD_UNREACHABLE');
+        const view = await openRemoteHub();
+        expect(FakeWS.instances).toHaveLength(0);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(FakeWS.instances).toHaveLength(1);
+        view.unmount();
+        FakeWS.instances = [];
+        fail('VALIDATION');
+        await openRemoteHub();
+        await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+        expect(FakeWS.instances).toHaveLength(0);
+        expect(termWrite).toHaveBeenCalledWith(expect.stringContaining('cannot get access'));
+      } finally { vi.useRealTimers(); }
+    });
+
     it('offers Antigravity only on a runner that knows it: an older one would open Claude', async () => {
       envCheck.mockResolvedValue([{ id: 'antigravity', found: true, hint: null }]);
       const view = await openRemoteHub(); // its rows say nothing about Antigravity
@@ -2162,6 +1675,7 @@ describe('TerminalView', () => {
       const url = FakeWS.instances.find((w) => w.url.includes('runner-dev-wq3p'))!.url;
       expect(url).toContain(`path=${encodeURIComponent('/home/strado/repos/strado-website')}`);
       expect(url).toContain('ws=default');
+      expect(url).toContain(`ticket=${'t'.repeat(48)}`);
     });
 
     it('names the machine, and omits controls that only read local state', async () => {
@@ -2170,16 +1684,7 @@ describe('TerminalView', () => {
       expect(screen.getByTitle(/on runner-dev$/)).toBeInTheDocument();
       // Absent, not disabled — same rule the capability flag applies to the
       // Electron embeds. An inert control implies it might work.
-      expect(screen.queryByLabelText('Diff & commit')).toBeNull();
       expect(screen.queryByLabelText('Changes')).toBeNull();
-      expect(screen.queryByLabelText('Logs')).toBeNull();
     });
-  });
-});
-
-describe('shortCount', () => {
-  it('keeps the changes pill narrow', async () => {
-    const { shortCount } = await import('../components/GitPill');
-    expect([0, 999, 1000, 1234, 9999, 12_345].map(shortCount)).toEqual(['0', '999', '1k', '1.2k', '10k', '12k']);
   });
 });

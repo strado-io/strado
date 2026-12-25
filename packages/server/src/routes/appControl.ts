@@ -24,7 +24,6 @@ const APP_ACTION_REASONS: Record<string, string> = {
   no_runner: 'This Strado window is too old to take app actions — rebuild and reload it',
 };
 export const PROMPT_MAX = 8 * 1024;
-export { SPAWN_COMMAND_TIMEOUT_MS, SHELL_SETTLE_QUIET_MS, SHELL_SETTLE_MAX_MS, PROMPT_DELIVERY_WINDOW_MS, PROMPT_DELIVERY_RETRY_MS, PROMPT_CONFIRM_MS } from '../services/tabOps.js';
 
 const assertEnabled = (): void => {
   if (process.env[APP_CONTROL_ENV] === '0') throw new AppError('UNAVAILABLE', 'app control is disabled');
@@ -51,8 +50,6 @@ const BrowserBody = z.object({
   place: Place.nullable().optional(),
 }).strict();
 
-const StatusQuery = z.object({ request: z.string().min(1).max(64).optional() });
-
 const TabRefSchema = z.object({
   worktreePath: z.string().min(1).max(4096),
   mode: z.enum(TAB_MODES),
@@ -77,13 +74,14 @@ const EventsQuery = z.object({
   client: z.string().min(8).max(100).regex(/^[A-Za-z0-9_-]+$/),
 });
 
-export { refKey, type TabRef } from '../services/tabOps.js';
 import { keyOfRef, refKey, refOf, refOfKey, type TabRef } from '../services/tabOps.js';
 import { HUMAN_AGENT_ID } from '../services/intercomSchema.js';
 import { ACTIONS } from '../services/actions.js';
 
 const LOOPBACK_ADDRS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+/** Every spelling a browser takes to this machine: also `localhost.`, `x.localhost`, IPv4 inside IPv6. */
+const LOOPBACK_NAME = /^(?:(?:.+\.)?localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\]|\[::ffff:(?:7f[\da-f]{2}:[\da-f]{1,4}|0:0)\])\.?$/;
 /** Header the relay client stamps on every request it forwards. Spoofing it
  * only makes a window *less* trusted, so its presence is taken at face value. */
 export const VIA_RELAY_HEADER = 'x-strado-via';
@@ -109,19 +107,20 @@ export function assertHubRequest(headers: Record<string, string | string[] | und
   }
 }
 
-/** Only http(s) URLs; a bare host (`google.com`, `localhost:3000`) is read as
- * http(s). `blockedPorts`: loopback ports an agent may not open — Strado's own
- * server, whose unauthenticated hub routes are the human's. */
+/** Only http(s) URLs. A bare host is read as https (`google.com`), or http for
+ * a local name (`localhost`, `myserver:3000`). `blockedPorts`: loopback ports
+ * an agent may not open — Strado's own server, whose unauthenticated hub
+ * routes are the human's. */
 export function normaliseUrl(raw: string, blockedPorts: ReadonlySet<number> = new Set()): string {
   const s = raw.trim();
-  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(s) && !/^localhost:\d/i.test(s) ? s
-    : `${/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(s) ? 'http' : 'https'}://${s}`;
+  const withScheme = /^[a-z][a-z0-9+.-]*:(?!\d+([/?#]|$))/i.test(s) ? s
+    : `${/^((localhost|127\.0\.0\.1|\[::1\])(:\d+)?|[a-z0-9-]+:\d+)([/?#]|$)/i.test(s) ? 'http' : 'https'}://${s}`;
   let u: URL;
   try { u = new URL(withScheme); } catch { throw new AppError('VALIDATION', 'url is not a valid URL'); }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new AppError('VALIDATION', 'url must be http or https');
   const host = u.hostname.toLowerCase();
   const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
-  if ((LOOPBACK_HOSTS.has(host) || host === '0.0.0.0') && blockedPorts.has(port)) {
+  if (LOOPBACK_NAME.test(host) && blockedPorts.has(port)) {
     throw new AppError('FORBIDDEN', 'agents cannot open the Strado app itself in a Browser tab', { reason: 'strado_origin' });
   }
   return u.toString();
@@ -364,19 +363,13 @@ export async function registerAppControlRoutes(app: FastifyInstance): Promise<vo
 
   app.get<{ Params: { agent: string } }>('/api/intercom/agents/:agent/status', async (req) => {
     const ex = requireAgent(app, req); assertEnabled();
-    const q = StatusQuery.parse(req.query ?? {});
     const a = await app.deps.agents.resolve(ex.scopeId, req.params.agent);
     // The last reply is the same read as the diary: same worktree boundary.
     assertOwnWorktree(ex, a.worktreePath, 'read agents');
     const [last] = app.deps.intercom.listTurns(ex.scopeId, a.agentId, { limit: 1 });
-    let replied: string | null = null;
-    if (q.request !== undefined) {
-      try { replied = app.deps.intercom.receipt(ex.scopeId, ex.agentId, q.request).replyId; } catch { replied = null; }
-    }
     return {
       agentId: a.agentId, alias: a.alias, mode: a.mode, live: a.live, lifecycle: a.lifecycle,
       lastTurn: last ? { turnIndex: last.turnIndex, endedAt: last.endedAt, reply: last.reply, replyTruncated: last.replyTruncated } : null,
-      ...(q.request !== undefined ? { replyId: replied } : {}),
     };
   });
 

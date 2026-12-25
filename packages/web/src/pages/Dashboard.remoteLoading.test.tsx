@@ -8,14 +8,7 @@ const current = {
 vi.mock('../hooks/useWorkspace', () => ({
   useWorkspace: () => ({ workspace: current.workspace, allWorkspaces: [], switchTo: vi.fn() }),
 }));
-// Dashboard now reads intercom state for the escalation badge/notification;
-// these tests don't exercise Intercom, so stub a quiet, "loaded" context.
-vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: [], loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
-}));
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null }) }));
 
 // The remote-worktrees call resolves only by hand, so a test can hold the
 // sidebar in its "first runner fetch still in flight" state.
@@ -40,27 +33,10 @@ vi.mock('../api', () => ({
 vi.mock('./TerminalView', () => ({ TerminalView: () => <div data-testid="inline-hub" /> }));
 
 import { api } from '../api';
-import { Dashboard } from './Dashboard';
-import { openSidebarIfHome, showSidebarOnHome } from './dashboardTestHome';
+import { dashboard } from './dashboardTestHelp';
 
-const noop = vi.fn();
-function dashboard(remoteRefreshKey = 0) {
-  return (
-    <Dashboard
-      remoteRefreshKey={remoteRefreshKey}
-      onNewWorktree={noop} onShowLogs={noop}
-      onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
-      onCloseOverlays={noop} onDeleteWorktree={noop}
-      update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
-    />
-  );
-}
 function renderDashboard(remoteRefreshKey = 0) {
-  const view = render(
-    dashboard(remoteRefreshKey),
-  );
-  showSidebarOnHome();
-  return view;
+  return render(dashboard({ remoteRefreshKey }));
 }
 
 describe('Dashboard runner loading state', () => {
@@ -90,16 +66,8 @@ describe('Dashboard runner loading state', () => {
     expect(screen.queryByText('Checking runners…')).toBeNull();
 
     current.workspace = { ...current.workspace, id: 'ws-b', name: 'B' };
-    view.rerender(
-      <Dashboard
-        onNewWorktree={noop} onShowLogs={noop}
-        onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
-        onCloseOverlays={noop} onDeleteWorktree={noop}
-        update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
-      />,
-    );
+    view.rerender(dashboard());
     await act(async () => {}); // ws-b local load lands; its remote fetch hangs
-    openSidebarIfHome(); // home hides it again in the new workspace
 
     expect(screen.getByText('Checking runners…')).toBeInTheDocument();
   });
@@ -110,7 +78,7 @@ describe('Dashboard runner loading state', () => {
     await act(async () => { resolveRemote!({ runners: [], worktrees: [] }); });
     expect(api.runners.remoteWorktrees).toHaveBeenCalledTimes(1);
 
-    view.rerender(dashboard(1));
+    view.rerender(dashboard({ remoteRefreshKey: 1 }));
     await act(async () => {});
 
     expect(api.runners.remoteWorktrees).toHaveBeenCalledTimes(2);

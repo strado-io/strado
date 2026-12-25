@@ -60,7 +60,10 @@ export function openReplace(view: EditorView): boolean {
   return true;
 }
 
-const pick = (q: SearchQuery): FindSpec => ({ search: q.search, caseSensitive: q.caseSensitive, regexp: q.regexp, wholeWord: q.wholeWord });
+/** A line break from ⌘F on a multi-line selection, as the one-line box shows it. */
+const NEWLINE = '␤';
+
+const pick = (q: SearchQuery): FindSpec => ({ search: q.search.replaceAll('\r\n', '\n'), caseSensitive: q.caseSensitive, regexp: q.regexp, wholeWord: q.wholeWord });
 
 export function createFindPanel(view: EditorView): Panel {
   const dom = document.createElement('div');
@@ -113,6 +116,7 @@ export function createFindPanel(view: EditorView): Panel {
   replaceInput.placeholder = 'Replace';
   replaceInput.setAttribute('aria-label', 'Replace');
   replaceInput.spellcheck = false;
+  replaceInput.value = getSearchQuery(view.state).replace;
   const replaceRow = document.createElement('div');
   replaceRow.className = 'cm-find-replace';
   const replaceOne = button('Replace', 'Replace (Enter)', 'Replace', () => { replaceNext(view); });
@@ -143,8 +147,13 @@ export function createFindPanel(view: EditorView): Panel {
   let ours = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let asked = 0;
+  let gone = false;
+  // CodeMirror builds the panel, and calls its update(), in the middle of an
+  // update of its own, where dispatching throws: there the query waits.
+  let inUpdate = true;
   const apply = (q: FindSpec | null) => {
-    const next = new SearchQuery({ ...(q ?? { ...draft, search: '' }), replace: replaceInput.value, literal: false });
+    if (inUpdate) { queueMicrotask(() => { if (!gone) apply(q); }); return; }
+    const next = new SearchQuery({ ...(q ?? { ...draft, search: '' }), replace: replaceInput.value, literal: !draft.regexp });
     if (next.eq(getSearchQuery(view.state))) return;
     ours++;
     view.dispatch({ effects: setSearchQuery.of(next) });
@@ -168,7 +177,8 @@ export function createFindPanel(view: EditorView): Panel {
   const flip = (k: 'caseSensitive' | 'regexp' | 'wholeWord') => { draft = { ...draft, [k]: !draft[k] }; recount(); show(); };
 
   const show = () => {
-    if (input.value !== draft.search) input.value = draft.search;
+    const text = draft.search.replaceAll('\n', NEWLINE);
+    if (input.value !== text) input.value = text;
     for (const [k, b] of Object.entries(toggles)) {
       const on = draft[k as keyof typeof toggles];
       b.setAttribute('aria-pressed', String(on));
@@ -183,7 +193,7 @@ export function createFindPanel(view: EditorView): Panel {
     count.classList.toggle('cm-find-none', count.textContent === 'No results' || bad);
   };
 
-  input.addEventListener('input', () => { draft = { ...draft, search: input.value }; recount(); });
+  input.addEventListener('input', () => { draft = { ...draft, search: input.value.replaceAll(NEWLINE, '\n') }; recount(); });
   // The replace text joins the query at once, unless the regex isn't safe yet.
   replaceInput.addEventListener('input', () => {
     if (!draft.regexp || (result && result !== 'invalid' && result !== 'timeout')) apply({ ...draft });
@@ -206,6 +216,7 @@ export function createFindPanel(view: EditorView): Panel {
   });
 
   recount();
+  inUpdate = false;
   return {
     dom,
     top: true,
@@ -214,6 +225,7 @@ export function createFindPanel(view: EditorView): Panel {
       else { input.focus(); input.select(); }
     },
     update: (u: ViewUpdate) => {
+      inUpdate = true;
       // ⌘F with a selection sets the query from outside: take it as the box's text.
       for (const tr of u.transactions) for (const ef of tr.effects) {
         if (!ef.is(setSearchQuery)) continue;
@@ -225,7 +237,8 @@ export function createFindPanel(view: EditorView): Panel {
       if (u.docChanged && draft.search) recount();
       // A cursor move only re-reads "n of N" from the matches already counted.
       else if (u.selectionSet) show();
+      inUpdate = false;
     },
-    destroy: () => { if (timer) clearTimeout(timer); asked++; showReplace.delete(view); },
+    destroy: () => { gone = true; if (timer) clearTimeout(timer); asked++; showReplace.delete(view); },
   };
 }

@@ -70,9 +70,6 @@ interface Window {
     // native folder picker for "Add repo" — absent on older shells;
     // resolves to the chosen absolute path or null if cancelled
     pickDirectory?: () => Promise<string | null>;
-    // While on, a Browser preview taking focus without a click in it hands the
-    // keyboard straight back to this page (the command box is holding it);
-    // absent on older shells
     // push-to-talk speech (macOS, on device); absent elsewhere — hide the mic
     voice?: {
       available: boolean | (() => boolean | Promise<boolean>);

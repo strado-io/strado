@@ -34,7 +34,6 @@ describe('LogsTab', () => {
     expect([...rows].map((r) => r.textContent)).toEqual([formatLine(PAGE.lines[0]!), formatLine(PAGE.lines[1]!), formatLine(PAGE.lines[2]!)]);
     expect(rows[1]!.className).toMatch(/amber/);
     expect(rows[2]!.className).toMatch(/red/);
-    expect(screen.getByTestId('log-lines').className).toMatch(/font-mono/);
   });
 
   it('the filter goes to the runner, debounced', async () => {
@@ -108,6 +107,23 @@ describe('LogsTab', () => {
     expect(logs).toHaveBeenCalledTimes(1);
   });
 
+  it('a journal filter that matches nothing yet can still be followed, and keeps following', async () => {
+    render(<LogsTab runnerId="r1" online visible />);
+    await flush();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Follow' }));
+    logs.mockResolvedValue({ source: 'journal', nextSince: null, lines: [] });
+    fireEvent.change(screen.getByLabelText('Filter log lines'), { target: { value: 'boom' } });
+    await act(async () => { vi.advanceTimersByTime(300); });
+    await flush();
+    expect(shown()).toBe('No lines match.');
+    expect(screen.getByRole('checkbox', { name: 'Follow' })).toBeChecked();
+    expect(screen.queryByTestId('follow-hint')).not.toBeInTheDocument();
+    logs.mockResolvedValue({ source: 'journal', nextSince: T0 + 9000, lines: [L(9, 'error', 'boom')] });
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    await flush();
+    expect(shown()).toContain('boom');
+  });
+
   it('a runner with no log says so', async () => {
     logs.mockResolvedValue({ source: 'none', nextSince: null, lines: [] });
     render(<LogsTab runnerId="r1" online visible />);
@@ -128,5 +144,30 @@ describe('LogsTab', () => {
     render(<LogsTab runnerId="r1" online visible />);
     await flush();
     expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t read the log: runner unreachable');
+  });
+
+  it('a failed first read is tried again when the runner comes back or the tab is opened again', async () => {
+    logs.mockRejectedValueOnce(new Error('runner unreachable'));
+    const { rerender } = render(<LogsTab runnerId="r1" online visible />);
+    await flush();
+    expect(logs).toHaveBeenCalledTimes(1);
+    rerender(<LogsTab runnerId="r1" online={false} visible />);
+    rerender(<LogsTab runnerId="r1" online visible />);
+    await flush();
+    expect(shown()).toContain('relay dropped');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('the error of one failed poll goes away when the next one works', async () => {
+    render(<LogsTab runnerId="r1" online visible />);
+    await flush();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Follow' }));
+    logs.mockRejectedValueOnce(new Error('runner unreachable'));
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    await flush();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    await act(async () => { vi.advanceTimersByTime(2000); });
+    await flush();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

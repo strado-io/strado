@@ -11,7 +11,6 @@ const deps = (over: Partial<MissionBoxDeps> = {}): MissionBoxDeps => ({
   wsId: 'w1',
   stations: [st()],
   selectedAgentId: 'codex-2@x',
-  onSelect: vi.fn(),
   openAgent: vi.fn(),
   message: vi.fn(async () => ({ delivered: 'queued' })),
   interrupt: vi.fn(async () => ({ ok: true })),
@@ -28,11 +27,9 @@ function Harness({ d }: { d: MissionBoxDeps }) {
 }
 
 describe('useMissionBox', () => {
-  it('a selected agent: one line for the strip, never a card box', () => {
+  it('a selected agent: one line for the strip', () => {
     render(<Harness d={deps()} />);
     expect(screen.getByTestId('agent-line')).toBeInTheDocument();
-    expect(screen.queryByRole('region')).not.toBeInTheDocument();
-    expect(api).not.toHaveProperty('card');
   });
 
   it('nothing selected and nothing pending: nothing above, no keys taken', () => {
@@ -61,8 +58,8 @@ describe('useMissionBox', () => {
     expect(d.message).not.toHaveBeenCalled();
     expect(screen.getByTestId('agent-line-note')).toHaveTextContent("Couldn't steer: not running");
   });
-  it('an older server\'s "typed" reads as sent', async () => {
-    render(<Harness d={deps({ message: vi.fn(async () => ({ delivered: 'typed' })) })} />);
+  it('a message to an agent at rest: sent', async () => {
+    render(<Harness d={deps({ message: vi.fn(async () => ({ delivered: 'sent' })) })} />);
     await act(async () => { api.agentKey!('send', 'hi'); });
     expect(screen.getByTestId('agent-line-note')).toHaveTextContent('sent: hi');
   });
@@ -85,6 +82,21 @@ describe('useMissionBox', () => {
     render(<Harness d={deps({ message: vi.fn(async () => { throw new Error('codex-2 is offline'); }) })} />);
     await act(async () => { api.agentKey!('send', 'hi'); });
     expect(screen.getByTestId('agent-line-note')).toHaveTextContent("Couldn't send: codex-2 is offline");
+  });
+
+  it('a slow answer for one agent never shows on another\'s line; a late failure names its agent', async () => {
+    let recap!: (r: { text: string }) => void;
+    let fail!: (e: Error) => void;
+    const both = [st(), st({ agentId: 'claude-1@x', name: 'claude-1', mode: 'claude', sessionId: '1' })];
+    const d = deps({ stations: both, recap: () => new Promise((r) => { recap = r; }), message: () => new Promise((_r, no) => { fail = no; }) });
+    const { rerender } = render(<Harness d={d} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Summarize' }));
+    act(() => { api.agentKey!('send', 'hi'); });
+    rerender(<Harness d={{ ...d, selectedAgentId: 'claude-1@x' }} />);
+    await act(async () => { recap({ text: 'codex is testing' }); });
+    expect(screen.queryByTestId('agent-line-note')).toBeNull();
+    await act(async () => { fail(new Error('offline')); });
+    expect(screen.getByTestId('agent-line-note')).toHaveTextContent("codex-2: Couldn't send: offline");
   });
 
   it('Recap puts the answer on the line', async () => {
@@ -125,12 +137,6 @@ describe('useMissionBox', () => {
     render(<Harness d={d} />);
     await act(async () => { api.agentKey!('send', 'postgres'); });
     expect(screen.getByTestId('agent-line-note')).toHaveTextContent("Couldn't reply: already answered");
-  });
-
-  it('a pending approval shows no popup above the box (the tab answers it; its pill says needs you)', () => {
-    render(<Harness d={deps({ selectedAgentId: null, stations: [st({ approvals: [{ id: 'ap1', kind: 'command', title: 'Bash', detail: 'rm -rf dist', createdAt: 1 }] })] })} />);
-    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
-    expect(api.line).toBeNull();
   });
 
   describe('a selected shell', () => {

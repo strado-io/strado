@@ -244,6 +244,27 @@ describe('review conversations', () => {
     expect(posted.position.new_line).toBeUndefined();
   });
 
+  it('sends GitLab both line numbers for an unchanged line, only the new one for an added line', async () => {
+    const diff = '@@ -10,3 +10,4 @@ fn()\n a\n+b\n c\n-d\n+e\n@@ -40,2 +41,2 @@\n x\n y\n';
+    const fetchMock = vi.fn(async (url: string | URL, _init?: RequestInit) => String(url).endsWith('/changes')
+      ? json({ changes: [{ new_path: 'src/a.ts', old_path: 'src/a.ts', diff }] })
+      : new Response('{}', { status: 201 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const position = async (line: number) => {
+      await postMergeRequestLineComment(
+        'gitlab.example.com', 'token', 'acme/context-line', 11,
+        { body: 'nit', path: 'src/a.ts', line, side: 'new' },
+        { headSha: 'head1', baseSha: 'base1', startSha: 'start1' },
+      );
+      const { new_line, old_line } = JSON.parse(String(fetchMock.mock.calls.at(-1)![1]!.body)).position;
+      return { new_line, old_line };
+    };
+    expect(await position(12)).toEqual({ new_line: 12, old_line: 11 });
+    expect(await position(42)).toEqual({ new_line: 42, old_line: 41 });
+    expect(await position(11)).toEqual({ new_line: 11, old_line: undefined });
+    expect(await position(13)).toEqual({ new_line: 13, old_line: undefined });
+  });
+
   it('explains a line the provider will not accept', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(
       JSON.stringify({ message: 'line must be part of the diff' }), { status: 422 },
@@ -261,11 +282,9 @@ describe('review conversations', () => {
       { status: 403, headers: { 'x-accepted-github-permissions': 'pull_requests=write' } },
     )));
 
-    await expect(postPullRequestReview('github.com', 'token', 'acme/forbidden', 7, { body: 'hi', event: 'comment' }))
-      .rejects.toThrow(/needs "pull_requests=write"/);
     // Not an AuthError: a read-only token is working fine, it just cannot write.
     await expect(postPullRequestReview('github.com', 'token', 'acme/forbidden', 7, { body: 'hi', event: 'comment' }))
-      .rejects.toThrow(/Resource not accessible/);
+      .rejects.toThrow(/Resource not accessible.*needs "pull_requests=write"/);
   });
 
   it('calls a GitHub rate limit a rate limit', async () => {
@@ -302,7 +321,6 @@ describe('review conversations', () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain('/approve');
-    expect(calls.some((url) => url.includes('/notes'))).toBe(false);
   });
 
   it('keeps a renamed file\u2019s old path in the GitLab position', async () => {
@@ -315,7 +333,7 @@ describe('review conversations', () => {
       { headSha: 'head1', baseSha: 'base1', startSha: 'start1' },
     );
 
-    const posted = JSON.parse(String((fetchMock.mock.calls[0]![1] as RequestInit).body));
+    const posted = JSON.parse(String((fetchMock.mock.calls.at(-1)![1] as RequestInit).body));
     expect(posted.position).toMatchObject({ new_path: 'src/new.ts', old_path: 'src/old.ts' });
   });
 

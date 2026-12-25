@@ -25,7 +25,6 @@ export type RemoteFacts = {
   musl: boolean;
   machineId: string;
   home: string;
-  user: string;
   uid: number | null;
   hostname: string;
   /** Free KiB in $HOME, null if unknown. */
@@ -41,7 +40,6 @@ export type RemoteFacts = {
     rootless: boolean | null;
     subuid: boolean;
     newuidmap: boolean;
-    cgroup2: boolean;
   };
   docker: boolean;
   /** ID from /etc/os-release, e.g. "ubuntu", "debian", "fedora". */
@@ -57,13 +55,6 @@ export type SshSetupQuestion = {
   message: string;
   command?: string;
 };
-
-/** Carried in a job progress frame's data, alongside stepReporter's {step, detail}. */
-export type SshSetupProgress =
-  | { step: SshSetupStepId; detail?: string }
-  | { question: SshSetupQuestion }
-  /** A pty the dialog should attach to now (interactive step); ends when it exits. */
-  | { terminal: { key: string } };
 
 export type SshSetupResult = { runnerId: string; name: string; sandboxes: boolean; warnings: string[] };
 

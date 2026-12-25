@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { createEventBus, EventBus } from './events/bus.js';
 import { createJobQueue, JobQueue } from './services/jobs.js';
 import { createGitWorktreeService, GitWorktreeService } from './services/gitWorktree.js';
-import { createNodeModulesLinkService, NodeModulesLinkService } from './services/nodeModulesLink.js';
 import { createProcessManager, ProcessManager } from './services/processManager.js';
 import { createDevProxy, type DevProxy } from './services/devProxy.js';
 import { createDebugLog, DebugLog } from './services/debugLog.js';
@@ -27,19 +26,20 @@ import { createWorktreeWatcher, WorktreeWatcher } from './services/activityWatch
 import { createDiffStatsCache, DiffStatsCache } from './services/diffStatsCache.js';
 import { ZodError } from 'zod';
 import { toResponse, AppError } from './errors.js';
-import { runMigration } from './migration.js';
+import { seedConfig } from './seedConfig.js';
 import { createWorkspaceConfigStore, WorkspaceConfigStore } from './workspaceConfig.js';
 import { createWorkspaceStoreRegistry, WorkspaceStoreRegistry } from './workspaceRegistry.js';
 import { detectRuntime, sandboxEnabled, type SandboxRuntime } from './services/sandbox/runtime.js';
 import { createSandboxService, type SandboxService } from './services/sandbox/sandboxes.js';
 import { createSandboxSlugMap, hydrateSandboxSlugs, type SandboxSlugMap } from './services/sandbox/slugMap.js';
-import { sandboxProcessWrapper, sandboxSpecWrapper } from './services/sandbox/spec.js';
+import { sandboxProcess, sandboxSpecWrapper } from './services/sandbox/spec.js';
 import { startHookSocket } from './services/sandbox/hookSocket.js';
 import { createLastActivityTracker, portAccepts, startParkSweep } from './services/sandbox/park.js';
 import { resolveProfile } from './profile.js';
 import { createAgentSessionRegistry, type AgentSessionRegistry } from './services/agentSessionRegistry.js';
 import { createAgentRegistry, type AgentRegistry } from './services/agentRegistry.js';
 import { createDisabledIntercomStore, createIntercomStore, INTERCOM_CHANNEL, type IntercomStore } from './services/intercomStore.js';
+import { createToolCache, type ToolCache } from './services/toolCache.js';
 import { createTurnDiary, type TurnDiary } from './services/turnDiary.js';
 import { createAntigravityReports } from './services/antigravityStatus.js';
 import { createPtyActivity, type PtyActivity } from './services/ptyActivity.js';
@@ -59,7 +59,6 @@ export type Deps = {
   bus: EventBus;
   jobs: JobQueue;
   git: GitWorktreeService;
-  link: NodeModulesLinkService;
   proc: ProcessManager;
   devProxy: DevProxy;
   terminal: TerminalManager;
@@ -103,6 +102,8 @@ export type Deps = {
   // Provider-native conversation stores live under the user's home. Kept
   // separate from homeStateDir (~/.strado) and overridable in tests.
   agentHomeDir: string;
+  /** Which CLIs are installed; one probe for every page that asks. */
+  toolCache: ToolCache;
   gitChanges: GitChangesService;
   /** Language servers for the Files tab; built in buildApp unless a test injects one. */
   lsp?: LspManager;
@@ -184,7 +185,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   const configDir = options.configDir ?? path.join(process.cwd(), 'config');
   const defaultHome = path.join(os.homedir(), '.strado');
   const homeStateDir = options.homeStateDir ?? defaultHome;
-  await runMigration({ configDir, homeStateDir });
+  await seedConfig(configDir);
   const workspaces = createWorkspaceConfigStore(path.join(configDir, 'workspaces.json'));
   const registry = createWorkspaceStoreRegistry(workspaces, configDir);
   const bus = createEventBus();
@@ -217,16 +218,12 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   // session died while the server was down, and the onDropped callback must
   // have a real store to release their task claims into, or those claims
   // never get released (the sweep does not release claims, only expire rows).
-  let intercom: IntercomStore | undefined;
   const intercomFile = path.join(homeStateDir, 'intercom.sqlite');
-  try {
-    intercom = await createIntercomStore({ file: intercomFile, bus });
-  } catch (err) {
+  const intercom = await createIntercomStore({ file: intercomFile, bus }).catch((err: unknown) => {
     const reason = err instanceof Error ? err.message : String(err);
     console.error(`[intercom] disabled: could not open ${intercomFile}: ${reason}`);
-    intercom = createDisabledIntercomStore(reason);
-  }
-  const liveIntercom: IntercomStore = intercom;
+    return createDisabledIntercomStore(reason);
+  });
   // `terminal` is assigned further down; the registry reads it lazily so it
   // can be constructed first and handed to the managers.
   const agents = await createAgentRegistry({
@@ -238,12 +235,10 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     // Declared below (a const); only ever called from list(), long after boot.
     quiet: (key) => ptyActivity.quiet(key),
     onDropped: (dropped) => {
-      const store = intercom;
-      if (!store) return;
       for (const { execution, agentStillLive } of dropped) {
         try {
-          store.releaseClaimsOf(execution.executionId);
-          if (!agentStillLive) store.retargetOpenAsksTo(execution.scopeId, execution.agentId);
+          intercom.releaseClaimsOf(execution.executionId);
+          if (!agentStillLive) intercom.retargetOpenAsksTo(execution.scopeId, execution.agentId);
         } catch (err) {
           debugLog.log('intercom', `release on drop failed: ${err instanceof Error ? err.message : String(err)}`);
         }
@@ -264,8 +259,6 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   // shell filling the screen with output is real use even though it never
   // beats the hands-on-time tracker above.
   const sandboxActivity = createLastActivityTracker();
-  const sandboxLastActivity = (worktreePath: string): number | null => sandboxActivity.get(worktreePath);
-  const forgetSandboxActivity = (worktreePath: string): void => sandboxActivity.forget(worktreePath);
   const ptyActivity = createPtyActivity();
   const parked = createParkStore(path.join(homeStateDir, 'parked-sessions.json'));
   // Antigravity prints what it is doing (OSC 7501); its turns end like the others'.
@@ -273,7 +266,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     store: antigravityStatus,
     onTurn: (key, now) => {
       activity.touch(parseSessionKey(key).path);
-      if (now !== 'ready') intercomPush?.turnStarted(key); // clears its once-per-idle marker (see routes/piStatus.ts)
+      if (now !== 'ready') intercomPush?.turnStarted(key); // clears its once-per-idle marker (see routes/agentStatus.ts)
       const ex = now === 'started' ? null : agents.byKey(key);
       if (ex) void intercomPush?.consider(ex.scopeId, ex.agentId, 'stop');
     },
@@ -303,10 +296,8 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     const { path: p, mode, id } = parseSessionKey(key);
     // Gone, not idle: the next Antigravity in this tab is ready only when it says so.
     if (mode === 'antigravity') antigravityStatus.remove(p, id);
-    // A Shell tab's hand-launched agents die with it. The terminal route clears
-    // them too, but only while a socket is attached; a shell that exits after
-    // its tab closed would otherwise leave e.g. `shell:1` marked as Pi, and the
-    // next Shell 1 would open wearing the Pi icon.
+    // A Shell tab's hand-launched agents die with it: `shell:1` left marked as
+    // Pi would have the next Shell 1 open wearing the Pi icon.
     if (mode === 'shell') {
       for (const store of Object.values(stores)) store.remove(p, `shell:${id}`);
     }
@@ -400,13 +391,13 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   await agents.reconcile();
   const agentHomeDir = options.agentHomeDir ?? os.homedir();
   const turnDiary = createTurnDiary({
-    agents, agentSessions, intercom: liveIntercom, homeDir: agentHomeDir,
+    agents, agentSessions, intercom, homeDir: agentHomeDir,
     log: (message, err) => debugLog.log('intercom', `${message}: ${err instanceof Error ? err.message : String(err)}`),
   });
   const liveTerminal: TerminalManager = terminal;
   intercomPush = createIntercomPush({
     agents,
-    intercom: liveIntercom,
+    intercom,
     terminal: () => liveTerminal,
     activity: ptyActivity,
     bus,
@@ -416,7 +407,6 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   shellRunner = createShellRunner({
     terminal: () => liveTerminal,
     activity: ptyActivity,
-    bus,
     log: (message, err) => debugLog.log('intercom', `${message}: ${err instanceof Error ? err.message : String(err)}`),
   });
   const statusKeeper = createStatusKeeper({
@@ -445,17 +435,15 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     bus,
     jobs: createJobQueue(bus),
     git: createGitWorktreeService(),
-    link: createNodeModulesLinkService(),
     proc: createProcessManager(
       bus,
+      // Read at start time: the routes' terminal is deps.terminal (tests swap it).
+      () => deps.terminal,
       debugLog,
       // Dev servers of sandboxed worktrees run inside their container.
       sandbox && sandboxRuntime
-        ? sandboxProcessWrapper({ rt: sandboxRuntime, isSandboxed: (cwd) => sandboxSlugs.slugOf(cwd) })
+        ? sandboxProcess({ rt: sandboxRuntime, isSandboxed: (cwd) => sandboxSlugs.slugOf(cwd) })
         : undefined,
-      // Run in the worktree's Run terminal (a tab in the hub), not a piped child.
-      // Read at start time: the routes' terminal is deps.terminal (tests swap it).
-      () => deps.terminal,
     ),
     devProxy: createDevProxy(debugLog),
     terminal,
@@ -467,8 +455,9 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     antigravityStatus,
     agentSessions,
     agents,
-    intercom: liveIntercom,
+    intercom,
     turnDiary,
+    toolCache: createToolCache(bus),
     ptyActivity,
     agentControl: createAgentControl({
       // The hub's stations refetch on it (routes/events.ts forwards `station.changed`).
@@ -501,8 +490,8 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     sandboxSlugs,
     sandboxSocketPath,
     closeSandboxSocket,
-    sandboxLastActivity,
-    forgetSandboxActivity,
+    sandboxLastActivity: sandboxActivity.get,
+    forgetSandboxActivity: sandboxActivity.forget,
     parked,
   };
   return deps;
@@ -524,6 +513,11 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
       err instanceof ZodError
         ? new AppError('VALIDATION', 'invalid request body', err.issues)
         : err;
+    // Fastify's own refusals: malformed JSON, a body too large, an unknown content type.
+    const { statusCode = 500 } = mapped as { statusCode?: number };
+    if (!(mapped instanceof AppError) && statusCode >= 400 && statusCode < 500) {
+      return reply.code(statusCode).send(toResponse(new AppError('VALIDATION', mapped.message)));
+    }
     const status = mapped instanceof AppError ? mapped.httpStatus : 500;
     reply.code(status).send(toResponse(mapped));
   });
@@ -757,8 +751,6 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     await registerProcessRoutes(scoped);
     const { registerMiscRoutes } = await import('./routes/misc.js');
     await registerMiscRoutes(scoped);
-    const { registerClaudeSessionsRoutes } = await import('./routes/claudeSessions.js');
-    await registerClaudeSessionsRoutes(scoped);
     const { registerUsageRoutes } = await import('./routes/usage.js');
     await registerUsageRoutes(scoped);
     const { registerAgentScopedRoutes } = await import('./routes/agents.js');
@@ -777,12 +769,8 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   const { registerEventRoutes } = await import('./routes/events.js');
   await registerEventRoutes(app);
 
-  // Token-scoped agent routes stay outside the prefix scope — they resolve
-  // their own scope from the bearer token, not a wsId path param.
-  const { registerAgentRoutes } = await import('./routes/agents.js');
-  await registerAgentRoutes(app);
-
-  // Intercom routes: same token model as /api/agents/me, outside the prefix.
+  // Intercom routes stay outside the prefix scope — they resolve their own
+  // scope from the agent's bearer token, not a wsId path param.
   const { registerIntercomRoutes } = await import('./routes/intercom.js');
   await registerIntercomRoutes(app);
   // App control (agent_spawn, ui_place, preview_open, ui_state) + /events/ui.
@@ -840,14 +828,12 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   await registerAgentPluginsRoutes(app, { runnerFetch });
   const { registerAgentMcpRoutes } = await import('./routes/agentMcp.js');
   await registerAgentMcpRoutes(app, { runnerFetch });
-  const { registerCodexStatusRoutes } = await import('./routes/codexStatus.js');
-  await registerCodexStatusRoutes(app);
-  const { registerOpencodeStatusRoutes } = await import('./routes/opencodeStatus.js');
-  await registerOpencodeStatusRoutes(app);
+  const { registerAgentStatusRoute } = await import('./routes/agentStatus.js');
+  await registerAgentStatusRoute(app, 'codex', deps.codexStatus);
+  await registerAgentStatusRoute(app, 'opencode', deps.opencodeStatus);
+  await registerAgentStatusRoute(app, 'pi', deps.piStatus);
   const { registerAntigravityStatusRoutes } = await import('./routes/antigravityStatus.js');
   await registerAntigravityStatusRoutes(app);
-  const { registerPiStatusRoutes } = await import('./routes/piStatus.js');
-  await registerPiStatusRoutes(app);
   const { registerPreviewTargetRoutes } = await import('./routes/previewTargets.js');
   await registerPreviewTargetRoutes(app);
   const { registerLicenseRoutes } = await import('./routes/license.js');

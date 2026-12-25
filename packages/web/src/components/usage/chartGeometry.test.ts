@@ -44,15 +44,15 @@ describe('stackedSeries', () => {
     const geometry = stackedSeries([day('2026-08-30', 0), day('2026-08-31', 500)], 'cost', box);
 
     expect(geometry.max).toBe(500);
-    expect(geometry.codexLine).toContain('0');
     expect(geometry.claudeLine.startsWith('M 0 400')).toBe(true);
+    expect(geometry.claudeLine.endsWith('600 0')).toBe(true);
   });
 
   it('stacks codex above claude rather than over it', () => {
     const geometry = stackedSeries([day('2026-08-30', 250, 250), day('2026-08-31', 250, 250)], 'cost', box);
 
     // Claude's line sits at half height, the stacked total at the top.
-    expect(geometry.claudeLine).toContain('200');
+    expect(geometry.claudeLine.startsWith('M 0 200')).toBe(true);
     expect(geometry.codexLine.startsWith('M 0 0')).toBe(true);
   });
 

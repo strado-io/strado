@@ -33,6 +33,7 @@ async function build(): Promise<FastifyInstance> {
       onSuccess = d.onSuccess;
       return logins;
     },
+    checkAfterMs: 300,
     log: (l) => logs.push(l),
   });
   return a;
@@ -186,6 +187,13 @@ describe('disconnect', () => {
     expect(res.json()).toEqual({ state: 'not-connected', detail: null });
     expect(disconnect.mock.calls[0]![0]).toBe('codex');
     expect(disconnect.mock.calls[0]![1].oneShot).toMatchObject({ image: 'localhost/strado-sandbox:base-v4' });
+  });
+
+  it('answers before the relay gives up when the check is slow', async () => {
+    disconnect.mockResolvedValue(undefined);
+    check.mockReturnValue(new Promise(() => {}));
+    const res = await post('/api/sandbox/connections/pi/disconnect');
+    expect(res.json()).toEqual({ state: 'unknown', detail: 'disconnected; check again in a moment' });
   });
 
   it('claude with the real store: the token is gone and the check says not connected', async () => {

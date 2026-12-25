@@ -1,5 +1,5 @@
 import { applyEdits, modify, parse, type ParseError } from 'jsonc-parser';
-import type { FormatDriver, Path } from '../types.js';
+import type { Path } from '../types.js';
 
 export class ConfigParseError extends Error {
   detail: string;
@@ -23,7 +23,7 @@ function rootOf(text: string): unknown {
   return root;
 }
 
-export const jsonDriver: FormatDriver = {
+export const jsonDriver = {
   get(text: string, path: Path): unknown {
     let node = rootOf(text);
     for (const key of path) {
@@ -33,15 +33,10 @@ export const jsonDriver: FormatDriver = {
     return node;
   },
 
+  /** `undefined` deletes the key. */
   set(text: string, path: Path, value: unknown): string {
     const base = text.trim() === '' ? '{}' : text;
     rootOf(base); // refuse to patch a file we could not parse
     return applyEdits(base, modify(base, path, value, FORMATTING));
-  },
-
-  remove(text: string, path: Path): string {
-    const base = text.trim() === '' ? '{}' : text;
-    rootOf(base);
-    return applyEdits(base, modify(base, path, undefined, FORMATTING));
   },
 };

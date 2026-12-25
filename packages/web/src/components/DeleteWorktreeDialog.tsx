@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Worktree } from '../types';
-import { useJobSteps } from '../hooks/jobSteps';
+import { useJobDialog } from '../hooks/useJobDialog';
 import { JobSteps } from './JobSteps';
 
 export function DeleteWorktreeDialog({
@@ -11,44 +11,13 @@ export function DeleteWorktreeDialog({
 }: {
   worktree: Worktree;
   onCancel: () => void;
-  /** Returning a `jobId` shows named steps; returning nothing closes as before. */
-  onConfirm: (opts: { force: boolean; deleteBranch: boolean }) => void | Promise<void | { jobId?: string } | undefined>;
+  onConfirm: (opts: { force: boolean; deleteBranch: boolean }) => Promise<{ jobId: string }>;
   /** Called once the job finishes; the caller closes the dialog. */
   onDone?: () => void;
 }) {
   const [force, setForce] = useState(false);
   const [deleteBranch, setDeleteBranch] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const progress = useJobSteps(jobId);
-  useEffect(() => {
-    if (progress.done) onDone?.();
-  }, [progress.done, onDone]);
-  useEffect(() => {
-    if (!progress.error) return;
-    // Starting the HTTP request succeeded, but the background job did not.
-    // JobSteps owns the failure text; restore both Retry and Cancel so a fast
-    // remote failure cannot leave this modal permanently on "Deleting…".
-    setBusy(false);
-  }, [progress.error]);
-
-  const confirm = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const started = await onConfirm({ force, deleteBranch });
-      const id = started && typeof started === 'object' ? started.jobId : undefined;
-      if (!id) {
-        onDone?.();
-        return;
-      }
-      setJobId(id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete');
-      setBusy(false);
-    }
-  };
+  const { busy, jobId, error, progress, confirm } = useJobDialog({ start: () => onConfirm({ force, deleteBranch }), onDone, failed: 'Failed to delete' });
 
   return (
     // z-50 like every other dialog: the hub's toolbar and panes are

@@ -38,11 +38,15 @@ describe('JarvisToast', () => {
   });
   it('a failure says what happened; Undo runs the plan\'s undo against the hub and server, then closes', () => {
     const onDone = vi.fn();
-    render(<JarvisToast wsId="ws1" run={{ ...run, ok: false }} onDone={onDone} />);
+    render(<JarvisToast wsId="ws1" run={{ ...run, ok: false, done: 1 }} onDone={onDone} />);
     expect(screen.getByText('Partly done: Open shell right')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /undo/i }));
     expect(undoMock).toHaveBeenCalledWith(run.undo, { hub: expect.anything(), server: 'SERVER' }, { restoreLayout: true });
     expect(onDone).toHaveBeenCalled();
+  });
+  it('a failure at the first step says it failed, not that it was partly done', () => {
+    render(<JarvisToast wsId="ws1" run={{ ...run, ok: false, done: 0, undo: [], summary: 'Run ls (boom)' }} onDone={vi.fn()} />);
+    expect(screen.getByText('Failed: Run ls (boom)')).toBeInTheDocument();
   });
   it('if the user changed the layout after the run, undo leaves their layout alone', () => {
     render(<JarvisToast wsId="ws1" run={run} onDone={vi.fn()} />);
@@ -66,9 +70,5 @@ describe('JarvisToast', () => {
     expect(screen.queryByRole('button', { name: /undo/i })).not.toBeInTheDocument();
     act(() => { vi.advanceTimersByTime(8_000); });
     expect(onDone).toHaveBeenCalled();
-  });
-  it('a partial failure says so', () => {
-    render(<JarvisToast wsId="ws1" run={{ ...run, ok: false }} onDone={vi.fn()} />);
-    expect(screen.getByText('Partly done: Open shell right')).toBeInTheDocument();
   });
 });

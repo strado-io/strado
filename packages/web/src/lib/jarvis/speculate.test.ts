@@ -114,13 +114,6 @@ describe('createSpeculator', () => {
     expect(ask).toHaveBeenCalledTimes(2);
   });
 
-  it('never runs anything itself: it only holds the model result', () => {
-    const { ask } = fakeAsk();
-    const s = createSpeculator(ask);
-    s.speculate('close shell-1', ctx(), []);
-    expect(Object.keys(s).sort()).toEqual(['cancel', 'speculate', 'take']);
-  });
-
   it('$ lines and secrets are never speculated', () => {
     const { ask } = fakeAsk();
     const s = createSpeculator(ask);

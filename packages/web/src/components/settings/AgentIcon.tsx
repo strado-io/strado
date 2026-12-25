@@ -14,8 +14,3 @@ export function AgentIcon({ id, name }: { id: AgentMode; name?: string }) {
     </span>
   );
 }
-
-/** Several agents' icons in a row. The spaces keep the names apart when read out. */
-export function AgentIcons({ agents, className = '' }: { agents: { id: AgentMode; label: string }[]; className?: string }) {
-  return <span className={`flex flex-wrap gap-1 ${className}`}>{agents.map((a) => <span key={a.id} className="inline-flex"><AgentIcon id={a.id} name={`${a.label} `} /></span>)}</span>;
-}

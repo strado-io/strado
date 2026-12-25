@@ -2,7 +2,7 @@
 // tunnel. Extracted from routes/runners.ts so a second route module (config
 // forwarding) can reach the same ticket cache and error mapping rather than
 // re-implementing it.
-import { AppError, ErrorCode, type ErrorCodeName } from '../errors.js';
+import { AppError, type ErrorCodeName } from '../errors.js';
 import type { CloudApi } from './cloudApi.js';
 
 export type RunnerFetchDeps = {
@@ -20,6 +20,18 @@ export type RunnerFetch = {
   /** The runner's relay ticket + httpBase, minted fresh or served from cache. */
   credential(runnerId: string): Promise<{ ticket: string; httpBase: string }>;
 };
+
+/** The `host` a settings page names: a runner, not this machine. */
+export const isRemote = (host: string | undefined): host is string => !!host && host !== 'local';
+
+/** A request's url without `host`, to hand on to the runner it names: the
+ *  runner answers the same route about its own files, and a `host` left in
+ *  would make it try to forward again. */
+export function stripHost(url: string): string {
+  const parsed = new URL(url, 'http://internal');
+  parsed.searchParams.delete('host');
+  return `${parsed.pathname}${parsed.search}`;
+}
 
 /**
  * Unwrap a runner's error body down to its human sentence.
@@ -45,8 +57,8 @@ export function runnerErrorMessage(body: string, runnerId: string, status: numbe
     : `${runnerId} returned ${status}`;
 }
 
-// The only codes worth forwarding as-is: exactly the ones routes/agentConfig.ts's
-// local code paths actually raise. Deliberately NOT "anything in ErrorCode" —
+// The only codes worth forwarding as-is: the ones the forwarded routes' local
+// code paths actually raise. Deliberately NOT "anything in ErrorCode" —
 // several codes map to an HTTP status this relay could never legitimately
 // produce for a FAILURE (LOCKFILE_MISMATCH is 200 by design, for a caller that
 // treats a mismatch as informational rather than fatal), and blindly
@@ -67,23 +79,12 @@ const FORWARDABLE_ERROR_CODES: ReadonlySet<string> = new Set<ErrorCodeName>([
  * don't recognize, or a real code we deliberately don't propagate) —
  * callers fall back to their existing generic mapping in that case,
  * unchanged.
- *
- * `Object.hasOwn`, not `in`: `in` walks the prototype chain, so a runner
- * replying `{"error":{"code":"toString"}}` (or `"__proto__"`,
- * `"constructor"`, `"hasOwnProperty"`, …) would otherwise read as a "known"
- * code — `ErrorCode.toString` really does exist, it's just
- * `Object.prototype.toString`, not one of our entries — and constructing an
- * `AppError` with it hands `AppError.httpStatus` a FUNCTION instead of a
- * number, which Fastify then rejects outright (`FST_ERR_BAD_STATUS_CODE`),
- * turning a forwarded failure into a 500 that leaks server internals
- * instead of the far side's actual error.
  */
 function runnerErrorCode(body: string): ErrorCodeName | undefined {
   try {
     const parsed = JSON.parse(body) as { error?: { code?: unknown } };
     const code = parsed.error && typeof parsed.error === 'object' ? parsed.error.code : undefined;
-    if (typeof code !== 'string' || !Object.hasOwn(ErrorCode, code)) return undefined;
-    return FORWARDABLE_ERROR_CODES.has(code) ? (code as ErrorCodeName) : undefined;
+    return typeof code === 'string' && FORWARDABLE_ERROR_CODES.has(code) ? (code as ErrorCodeName) : undefined;
   } catch {
     return undefined;
   }
@@ -125,14 +126,12 @@ export function createRunnerFetch({ cloud, token, timeoutMs }: RunnerFetchDeps):
     }
     const { ticket, httpBase } = await runnerCredential(runnerId);
     const sep = path.includes('?') ? '&' : '?';
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), init?.timeoutMs ?? timeoutMs);
     try {
       const res = await fetch(`${httpBase}${path}${sep}ticket=${ticket}`, {
         method: init?.method ?? 'GET',
         headers: init?.body ? { 'content-type': 'application/json' } : undefined,
         body: init?.body ? JSON.stringify(init.body) : undefined,
-        signal: controller.signal,
+        signal: AbortSignal.timeout(init?.timeoutMs ?? timeoutMs),
       });
       if (res.status === 401) {
         // The ticket was rejected (revoked runner, or it aged out while
@@ -157,18 +156,15 @@ export function createRunnerFetch({ cloud, token, timeoutMs }: RunnerFetchDeps):
         // of flattening every non-401/503 failure to VALIDATION — a caller
         // keyed on the code (the whole point of forwarding a request rather
         // than proxying it blindly) would otherwise see the wrong one for
-        // every remote host. Falls back to the prior VALIDATION mapping
-        // for a body with no code, unchanged.
+        // every remote host.
         const code = runnerErrorCode(detail) ?? 'VALIDATION';
-        throw new AppError(code, runnerErrorMessage(detail, runnerId, res.status));
+        throw new AppError(code, runnerErrorMessage(detail, runnerId, res.status), { runnerStatus: res.status });
       }
       return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
     } catch (err) {
       if (err instanceof AppError) throw err;
-      const reason = (err as Error).name === 'AbortError' ? 'timed out' : (err as Error).message;
+      const reason = (err as Error).name === 'TimeoutError' ? 'timed out' : (err as Error).message;
       throw new AppError('CLOUD_UNREACHABLE', `could not reach runner ${runnerId} (${reason})`);
-    } finally {
-      clearTimeout(timer);
     }
   }
 

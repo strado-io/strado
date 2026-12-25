@@ -9,14 +9,7 @@ const reviewList = vi.hoisted(() => vi.fn());
 vi.mock('../hooks/useWorkspace', () => ({
   useWorkspace: () => ({ workspace: current.workspace, allWorkspaces: [], switchTo: vi.fn() }),
 }));
-// Dashboard now reads intercom state for the escalation badge/notification;
-// these tests don't exercise Intercom, so stub a quiet, "loaded" context.
-vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: [], loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
-}));
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null }) }));
 
 // repos answer per workspace; a test can make the NEXT repos.list call hang
 // and resolve it by hand, to model a poll tick caught mid-switch.
@@ -70,22 +63,11 @@ vi.mock('../api', () => ({
 }));
 vi.mock('./TerminalView', () => ({ TerminalView: () => <div data-testid="inline-hub" /> }));
 
-import { Dashboard } from './Dashboard';
+import { dashboard } from './dashboardTestHelp';
 import { __resetFocuses } from '../hooks/useFocuses';
-import { openSidebarIfHome, showSidebarOnHome } from './dashboardTestHome';
 
-const noop = vi.fn();
 function renderDashboard() {
-  const view = render(
-    <Dashboard
-      onNewWorktree={noop} onShowLogs={noop}
-      onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
-      onCloseOverlays={noop} onDeleteWorktree={noop}
-      update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
-    />,
-  );
-  showSidebarOnHome();
-  return view;
+  return render(dashboard());
 }
 
 const workingOn = () => screen.getByRole('region', { name: 'Focus' });
@@ -118,16 +100,8 @@ describe('Dashboard poll vs workspace switch', () => {
 
     // …and the user swipes to ws-b before it comes back.
     current.workspace = { ...current.workspace, id: 'ws-b', name: 'B' };
-    view.rerender(
-      <Dashboard
-        onNewWorktree={noop} onShowLogs={noop}
-        onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
-        onCloseOverlays={noop} onDeleteWorktree={noop}
-        update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
-      />,
-    );
+    view.rerender(dashboard());
     await act(async () => {}); // ws-b's own load lands
-    openSidebarIfHome(); // home hides it again in the new workspace
     expect(within(workingOn()).getByText('B-1')).toBeInTheDocument();
 
     // Old workspace's poll finally answers — it must be dropped, not painted.
@@ -147,14 +121,7 @@ describe('Dashboard poll vs workspace switch', () => {
     await waitFor(() => expect(reviewList).toHaveBeenCalledWith('ws-a', 'open', 1, '', 'ra'));
 
     current.workspace = { ...current.workspace, id: 'ws-b', name: 'B' };
-    view.rerender(
-      <Dashboard
-        onNewWorktree={noop} onShowLogs={noop}
-        onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
-        onCloseOverlays={noop} onDeleteWorktree={noop}
-        update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
-      />,
-    );
+    view.rerender(dashboard());
 
     await waitFor(() => expect(reviewList).toHaveBeenCalledWith('ws-b', 'open', 1, '', 'all'));
     expect(reviewList.mock.calls.some((call) => call[0] === 'ws-b' && call[4] === 'ra')).toBe(false);

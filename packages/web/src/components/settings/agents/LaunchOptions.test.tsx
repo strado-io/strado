@@ -40,6 +40,15 @@ describe('LaunchOptions', () => {
       await waitFor(() => expect(store[id]).toBe('--x y'));
     });
 
+  it('turning the switch off leaves quoted text as it was, the flag’s name in it included', async () => {
+    const quoted = '--append-system-prompt "a  b --dangerously-skip-permissions c"';
+    store = { ...store, claude: `${quoted} --dangerously-skip-permissions --model opus` };
+    render(<Show id="claude" label="Claude" />);
+    fireEvent.click(screen.getByRole('switch'));
+    await waitFor(() => expect(store.claude).toBe(`${quoted} --model opus`));
+    expect(asksText('claude', quoted)).toBe('Asks before acting');
+  });
+
   it('has no switch for Pi, which never asks', () => {
     render(<Show id="pi" label="Pi" />);
     expect(screen.queryByRole('switch')).toBeNull();
@@ -48,7 +57,7 @@ describe('LaunchOptions', () => {
   });
 
   it('a refusal is shown and the text is kept', async () => {
-    vi.mocked(api.agentConfig.setLaunchFlags).mockRejectedValueOnce(new Error("--print can't be used here: the tab would close at once."));
+    vi.mocked(api.agentConfig.setLaunchFlags).mockRejectedValueOnce(Object.assign(new Error("--print can't be used here: the tab would close at once."), { code: 'VALIDATION' }));
     render(<Show id="codex" label="Codex" />);
     const box = screen.getByLabelText('Codex launch flags');
     fireEvent.change(box, { target: { value: '--print' } });

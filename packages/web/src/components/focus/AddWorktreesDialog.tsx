@@ -1,9 +1,10 @@
 // "Add worktrees to <Focus>": the picker, with the current members already checked.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Focus, RemoteWorktree } from '../../api';
 import type { RepoConfig, Worktree } from '../../types';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
+import { useEscape } from '../../hooks/useDismiss';
 import { WorktreePicker } from './WorktreePicker';
 
 export function AddWorktreesDialog({ focus, repos, worktrees, remoteWorktrees, onAdd, onClose }: {
@@ -16,18 +17,14 @@ export function AddWorktreesDialog({ focus, repos, worktrees, remoteWorktrees, o
 }) {
   useRendererOverlay(true);
   const [selected, setSelected] = useState<Set<string>>(() => new Set(focus.members));
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  useEscape(onClose, { capture: true });
   const added = [...selected].filter((id) => !focus.members.includes(id));
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={onClose}>
       <div role="dialog" aria-label={`Add worktrees to ${focus.name}`} onMouseDown={(e) => e.stopPropagation()}
         className="flex w-full max-w-lg flex-col gap-3 rounded-xl border border-zinc-800 bg-zinc-950 p-4 shadow-2xl">
         <h2 className="text-sm font-medium text-zinc-100">Add worktrees to {focus.name}</h2>
-        <WorktreePicker repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees} selected={selected} autoFocus
+        <WorktreePicker repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees} selected={selected}
           onToggle={(pinId, on) => setSelected((prev) => { const next = new Set(prev); on ? next.add(pinId) : next.delete(pinId); return next; })} />
         <div className="flex items-center gap-2">
           <span className="flex-1" />

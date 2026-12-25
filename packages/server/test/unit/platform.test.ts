@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { defaultShell } from '../../src/services/platform';
 
 const setPlatform = (p: NodeJS.Platform) =>
@@ -11,7 +11,6 @@ describe('defaultShell', () => {
     setPlatform(realPlatform);
     if (realShell === undefined) delete process.env.SHELL;
     else process.env.SHELL = realShell;
-    vi.restoreAllMocks();
   });
 
   it('honors $SHELL when set', () => {

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claudeAgentHookCommand, claudeHookCommand, codexNotifyScriptPath } from '../claudeHooks.js';
+import { codexHash } from './codexTrust.js';
 import { listExtras } from './index.js';
 import { MOMENTS } from './moments.js';
 
@@ -128,6 +129,7 @@ describe('Claude Code', () => {
       name: 'tools', description: 'Handy tools', skills: ['./more', '../../outside'], commands: undefined,
       hooks: ['./extra.json', '../../escape.json', { Stop: [run('inline')] }], mcpServers: { a: { command: 'x' } },
     });
+    await put(path.join(home, '.claude', 'settings.json'), { enabledPlugins: { 'tools@market': true } });
     await skill(path.join(root, 'skills', 'one')); await skill(path.join(root, 'more', 'two')); await skill(path.join(root, '..', '..', 'outside', 'no'));
     await fs.mkdir(path.join(root, 'skills', 'not-a-skill'));
     await put(path.join(root, 'commands', 'go.md'), 'x'); await put(path.join(root, 'commands', 'sub', 'deep.md'), 'x');
@@ -152,10 +154,18 @@ describe('Claude Code', () => {
     expect((await list(project)).hooks).toHaveLength(1);
   });
 
-  it('follows defaultEnabled until the person chooses', async () => {
-    await install('quiet@market', { name: 'quiet', defaultEnabled: false });
+  it('has an installed plugin off until the settings name it', async () => {
+    const root = await install('tools@market', { name: 'tools', defaultEnabled: true });
+    await put(path.join(root, 'hooks', 'hooks.json'), { hooks: { Stop: [run('x')] } });
+    expect(await list()).toMatchObject({ hooks: [], plugins: [{ enabled: false }] });
+    await put(path.join(home, '.claude', 'settings.json'), { enabledPlugins: { 'tools@market': true } });
+    expect((await list()).plugins[0]!.enabled).toBe(true);
+  });
+
+  it('follows the defaultEnabled of one in the skills folder until the person chooses', async () => {
+    await put(path.join(home, '.claude', 'skills', 'quiet', '.claude-plugin', 'plugin.json'), { name: 'quiet', defaultEnabled: false });
     expect((await list()).plugins[0]!.enabled).toBe(false);
-    await put(path.join(home, '.claude', 'settings.json'), { enabledPlugins: { 'quiet@market': true } });
+    await put(path.join(home, '.claude', 'settings.json'), { enabledPlugins: { 'quiet@skills-dir': true } });
     expect((await list()).plugins[0]!.enabled).toBe(true);
   });
 
@@ -210,6 +220,14 @@ describe('Codex', () => {
     expect(problems).toEqual(['Codex skips 1 of its hooks until you approve it. Type /hooks in Codex to look at it.']);
   });
 
+  it('an approval holds for a hook in config.toml that has a timeout', async () => {
+    const hash = codexHash({ event: 'Stop', group: 0, index: 0, type: 'command', command: 'a', entry: { type: 'command', command: 'a', timeout: 5 } });
+    await config(`[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "a"\ntimeout = 5\n[hooks.state."${path.join(home, '.codex', 'config.toml')}:stop:0:0"]\ntrusted_hash = "${hash}"\n`);
+    const { hooks, problems } = await list();
+    expect(hooks.map((h) => [h.command, h.waiting])).toEqual([['a', undefined]]);
+    expect(problems).toEqual([]);
+  });
+
   it("reads a project's own only once Codex trusts it, from the main checkout", async () => {
     const wt = await linkedWorktree();
     await put(path.join(project, '.codex', 'hooks.json'), { hooks: { Stop: [run('shared')] } });
@@ -239,6 +257,12 @@ describe('Codex', () => {
     ]);
     expect(hooks.map((h) => [h.command, h.from])).toEqual([['t', 'tools']]);
     expect(problems).toEqual(["The Codex plugin gone@mk is in config.toml, but it isn't installed."]);
+  });
+
+  it('picks the version folder Codex uses when the names are not versions', async () => {
+    await config('[plugins."tools@mk"]\n');
+    await plugin('tools', '9ab1', { description: 'used' }); await plugin('tools', '10ff', { description: 'left over' });
+    expect((await list()).plugins[0]!.description).toBe('used');
   });
 
   it('says that account plugins cannot be told on from off', async () => {
@@ -287,6 +311,12 @@ describe('Pi', () => {
       ...[['folder', true], ['off', false], ['old-gone', false], ['old-kept', true], ['on', true]].map(([n, on]) => [n, undefined, '~/.pi/agent/extensions', on, 0, 0]),
     ]);
     expect(problems).toEqual(["The Pi package npm:missing is in ~/.pi/agent/settings.json, but it isn't installed."]);
+  });
+
+  it('reads **/ in a pattern as folders, not as part of a name', async () => {
+    await put(path.join(root(), 'settings.json'), { extensions: ['!**/x.ts'] });
+    for (const f of ['x.ts', 'foox.ts']) await put(path.join(root(), 'extensions', f), '');
+    expect((await list()).plugins.map((p) => [p.name, p.enabled])).toEqual([['foox', true], ['x', false]]);
   });
 
   it("waits for the project to be trusted, by it or a folder above", async () => {

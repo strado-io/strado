@@ -1,6 +1,6 @@
 // strado-ptyd entrypoint.
 //
-//   node ptyd.cjs --socket=/path/to/ptyd.sock [--buffer-bytes=2097152]
+//   node ptyd.cjs --socket=/path/to/ptyd.sock
 //   node ptyd.cjs --handoff --snapshot=PATH --socket=PATH
 //
 // Flags ride argv, NOT env: esbuild statically inlines process.env.X and
@@ -67,8 +67,6 @@ function rehomeIfNeeded(server: PtydServer, launcher: string | null): void {
 }
 
 async function main(): Promise<void> {
-  // Mode signal via argv, NOT env — esbuild statically inlines process.env.X
-  // and DCEs the unused branch; argv survives every bundler.
   if (process.argv.includes('--handoff')) {
     await runHandoffReceiver();
     return;
@@ -79,14 +77,9 @@ async function main(): Promise<void> {
 async function runFresh(): Promise<void> {
   const socketPath = arg('socket');
   if (!socketPath) throw new Error('--socket=PATH is required');
-  const rawBuf = arg('buffer-bytes');
-  const bufferCap = rawBuf ? Number.parseInt(rawBuf, 10) : undefined;
-  if (bufferCap !== undefined && (!Number.isFinite(bufferCap) || bufferCap <= 0)) {
-    throw new Error(`--buffer-bytes must be a positive integer, got: ${rawBuf}`);
-  }
 
   const launcher = resolveLauncher();
-  const server = new PtydServer({ socketPath, daemonVersion: DAEMON_VERSION, bufferCap, launcher });
+  const server = new PtydServer({ socketPath, daemonVersion: DAEMON_VERSION, launcher });
   await server.listen();
   process.stderr.write(`[ptyd] listening on ${socketPath} (v${DAEMON_VERSION}, pid=${process.pid})\n`);
 

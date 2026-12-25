@@ -16,13 +16,15 @@ export type ReplaceReport = {
   failed: string[];
 };
 
-/** The text with every match of the query replaced, and how many there were. */
+/** The text with every match of the query replaced, and how many there were.
+ * Line by line, as the search looks: a pattern like [^;]* must not run on into
+ * lines the search never showed. */
 export function replaceText(text: string, q: SearchQuery, replacement: string): { text: string; count: number } {
   const re = findPattern({ search: q.q, caseSensitive: !!q.case, regexp: !!q.regex, wholeWord: !!q.word });
   if (!re || !q.q) return { text, count: 0 };
   let count = 0;
   // A regex's replacement may use $1, $&, …; a plain search's is taken as typed.
-  const out = text.replace(re, (...args: unknown[]) => {
+  const put = (...args: unknown[]) => {
     count++;
     if (!q.regex) return replacement;
     // (match, ...groups, offset, input[, namedGroups])
@@ -35,8 +37,15 @@ export function replaceText(text: string, q: SearchQuery, replacement: string): 
       const g = groups[Number(k) - 1];
       return Number(k) >= 1 && Number(k) <= groups.length ? g ?? '' : whole;
     });
+  };
+  const lines = text.split('\n');
+  const out = lines.map((line, i) => {
+    // After the last newline there is no line, only the end of the file.
+    if (i === lines.length - 1 && !line) return line;
+    const end = line.endsWith('\r') ? line.length - 1 : line.length;
+    return line.slice(0, end).replace(re, put) + line.slice(end);
   });
-  return { text: out, count };
+  return { text: out.join('\n'), count };
 }
 
 export async function replaceInFiles(paths: string[], q: SearchQuery, replacement: string, io: {

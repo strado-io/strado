@@ -22,12 +22,13 @@ describe('agentTabStatus', () => {
 describe('shellHostedAgent', () => {
   const key = shellAgentKey('2');
 
-  it('names the agent running inside the Shell tab', () => {
-    expect(shellHostedAgent('2', { codex: { [key]: 'working' } })).toEqual({ mode: 'codex', status: 'working' });
-  });
-
-  it('treats a launcher registration as hosted before the first turn', () => {
-    expect(shellHostedAgent('2', { claude: { [key]: 'waiting' } })).toEqual({ mode: 'claude', status: 'waiting' });
+  it.each([
+    ['codex', 'working'],
+    ['claude', 'waiting'], // a launcher's registration, before the first turn
+    ['pi', 'working'],
+    ['antigravity', 'waiting'],
+  ] as const)('names %s when it runs inside the Shell tab (%s)', (mode, status) => {
+    expect(shellHostedAgent('2', { [mode]: { [key]: status } })).toEqual({ mode, status });
   });
 
   it('keeps an idle agent — it is still open in the tab between turns', () => {
@@ -39,14 +40,6 @@ describe('shellHostedAgent', () => {
     // the launcher's exit report removes the session outright
     expect(shellHostedAgent('2', { claude: {} })).toBeNull();
     expect(shellHostedAgent('2', { claude: { '2': 'working', 'shell:3': 'working' } })).toBeNull();
-  });
-
-  it('names Pi when it is the agent running inside the Shell tab', () => {
-    expect(shellHostedAgent('2', { pi: { [key]: 'working' } })).toEqual({ mode: 'pi', status: 'working' });
-  });
-
-  it('names Antigravity when it is the agent running inside the Shell tab', () => {
-    expect(shellHostedAgent('2', { antigravity: { [key]: 'waiting' } })).toEqual({ mode: 'antigravity', status: 'waiting' });
   });
 
   it('prefers the busiest agent when a tab has hosted several', () => {

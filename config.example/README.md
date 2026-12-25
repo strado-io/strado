@@ -11,7 +11,7 @@ cp -R config.example config
 
 - `workspaces.json` — workspace registry + active workspace
 - `workspaces/<id>/repos.json` — repos managed by that workspace
-- `workspaces/<id>/state.json`, `sprints.json` — runtime data, app-managed
+- `workspaces/<id>/state.json` — runtime data, app-managed
 - `workspaces/<id>/.backups/` — automatic rotating backups (last 10 per file,
   at most one per 5 minutes)
 

@@ -1,4 +1,4 @@
-import { bytes, percent } from './format';
+import { bytes, duration, percent } from './format';
 import { UsageLoading } from './UsageLoading';
 import type { MachineSample } from '../../types';
 
@@ -17,14 +17,6 @@ const Meter = ({ label, used, detail }: { label: string; used: number; detail: s
     <div className="mt-1.5 font-mono text-[11px] tabular-nums text-zinc-600">{detail}</div>
   </div>
 );
-
-/** Uptime as `4d 3h` / `3h 12m`. */
-function uptime(seconds: number): string {
-  const hours = Math.floor(seconds / 3600);
-  const days = Math.floor(hours / 24);
-  if (days > 0) return `${days}d ${hours % 24}h`;
-  return `${hours}h ${Math.floor((seconds % 3600) / 60)}m`;
-}
 
 /** What the box running the agents is doing right now. */
 export function MachineResources({ sample }: { sample: MachineSample | null }) {
@@ -56,7 +48,7 @@ export function MachineResources({ sample }: { sample: MachineSample | null }) {
             : 'Not reported on this platform'}
         />
       </div>
-      <p className="text-[11px] text-zinc-600">Up {uptime(sample.uptimeSec)} · sampled when this tab opened</p>
+      <p className="text-[11px] text-zinc-600">Up {duration(sample.uptimeSec * 1000)} · sampled when this tab opened</p>
     </div>
   );
 }

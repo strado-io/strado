@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 import type { McpAgent, McpAgentId, McpAgentUse, McpServer, McpSettings } from '../../../apiMcp';
 import { AgentPick, AgentSwitches, Chevron } from './AgentBits';
-import { Ask, Note, SECONDARY, RING } from './SkillBits';
-import { andList, useSkillEscape } from './skillUi';
+import { Ask, CloseOnEscape, Note, SECONDARY, RING } from './SkillBits';
+import { andList } from './skillUi';
 
 /** What it runs or connects to, in one line. */
 export function mcpSummary(s: McpSettings | undefined): string {
@@ -40,13 +40,6 @@ function Settings({ use, label }: { use: McpAgentUse; label: string }) {
       {use.extras && <p className="break-words text-[11px] text-zinc-500">Also set here: {use.extras.join(', ')}</p>}
     </div>
   );
-}
-
-/** Closes with Escape instead of Settings, and gives the keyboard back to what opened it. */
-function Inside({ onEscape, children }: { onEscape: () => void; children: React.ReactNode }) {
-  const root = useRef<HTMLDivElement>(null);
-  useSkillEscape(root, onEscape);
-  return <div ref={root}>{children}</div>;
 }
 
 export function McpRow({ server, agents, said, busy, onSwitch, onEdit, onRemove }: {
@@ -90,13 +83,13 @@ export function McpRow({ server, agents, said, busy, onSwitch, onEdit, onRemove 
         </AgentSwitches>
       </div>
       {asking && asking !== 'remove' && (
-        <Inside onEscape={close}>
+        <CloseOnEscape onEscape={close}>
           <div role="group" aria-label={`Settings for ${label(asking.copyTo)}`} className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-zinc-300">
             <span>Agents have different settings for it. Which should {label(asking.copyTo)} get?</span>
             {groups.map((g, n) => <button key={g[0]!.id} type="button" autoFocus={n === 0} onClick={() => { onSwitch(asking.copyTo, true, g[0]!.id); close(); }} className={SECONDARY}>The one in {names(g)}</button>)}
             <button type="button" onClick={close} className={SECONDARY}>Cancel</button>
           </div>
-        </Inside>
+        </CloseOnEscape>
       )}
       {open && (
         <div className="flex min-w-0 flex-col gap-2 pl-6">
@@ -113,12 +106,12 @@ export function McpRow({ server, agents, said, busy, onSwitch, onEdit, onRemove 
             </div>
           ))}
           {!server.locked && changeable.length > 0 && (asking === 'remove' ? (
-            <Inside onEscape={close}>
+            <CloseOnEscape onEscape={close}>
               <Ask title={`Remove ${server.name}?`} no="Keep it" yes="Remove" onNo={close} onYes={() => { if (from.length) { onRemove(from); setAsking(null); } }}>
                 <p>To only pause it, click its icons instead. A backup of each changed file, keys included, stays in a .backups folder beside it.</p>
                 <AgentPick legend="Remove it from" agents={changeable.map((u) => ({ id: u.id, label: label(u.id) }))} picked={from} onChange={setFrom} />
               </Ask>
-            </Inside>
+            </CloseOnEscape>
           ) : <button type="button" onClick={() => { setFrom(changeable.map((u) => u.id)); setAsking('remove'); }} className={`${SECONDARY} self-start`}>Remove…</button>)}
         </div>
       )}

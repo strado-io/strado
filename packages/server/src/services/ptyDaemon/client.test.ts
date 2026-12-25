@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,13 +58,6 @@ describe('DaemonClient', () => {
     await vwait(() => exits.includes('k3'));
   });
 
-  it('onDisconnect fires when the daemon goes away', async () => {
-    let dropped = false;
-    client.onDisconnect(() => { dropped = true; });
-    await server.close();
-    await vwait(() => dropped);
-  });
-
   it('pending list rejects when the connection drops mid-flight', async () => {
     const p = client.list();
     const closing = server.close();
@@ -90,10 +83,4 @@ describe('DaemonClient', () => {
   }, 20000);
 });
 
-async function vwait(cond: () => boolean, ms = 5000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('vwait timeout');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
+const vwait = (cond: () => boolean, timeout = 5000) => vi.waitUntil(cond, { timeout, interval: 25 });

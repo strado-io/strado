@@ -3,10 +3,9 @@ import { api, type ToolStatus } from '../api';
 import { subscribeEnvInstall } from '../eventStream';
 import { FirstRunCard, ghostButtonClass, primaryButtonClass } from './FirstRunCard';
 
-// OpenCode, Pi and Antigravity are intentionally excluded from the onboarding environment
-// gate: they're optional agents that many machines (and every fresh Linux box)
-// won't have, and the "every tool must be present" gate below would otherwise
-// trap the user on the welcome screen. The server still probes them (see
+// OpenCode, Pi and Antigravity are intentionally left out of the first-run
+// list: they're optional agents that many machines (and every fresh Linux box)
+// won't have. The server still probes them (see
 // toolCheck) so their terminal tabs light up whenever they ARE installed.
 const OPTIONAL_AGENTS = new Set(['opencode', 'pi', 'antigravity']);
 const dropOptionalAgents = (tools: ToolStatus[]) => tools.filter((t) => !OPTIONAL_AGENTS.has(t.id));
@@ -18,8 +17,7 @@ const LOG_TAIL = 40;
 type Install = { lines: string[]; running: boolean; error: string | null; expanded: boolean };
 
 // Stage 0 of onboarding: the sign-in card's chrome, carrying a live environment
-// probe that can also *fix* what it finds. A missing prerequisite used to send
-// the user out to a terminal and back; the Install button runs the same command
+// probe that can also *fix* what it finds: the Install button runs the command
 // here and flips the row green when the re-probe confirms it.
 export function OnboardingWelcome({ onContinue }: { onContinue: () => void }) {
   const [tools, setTools] = useState<ToolStatus[] | null>(null);

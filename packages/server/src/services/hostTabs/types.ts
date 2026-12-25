@@ -2,8 +2,6 @@
 // runs for its worktrees, the actions on them, and the runner's own log.
 // Shared by the runner routes, the laptop proxy routes and the page.
 
-export type SandboxAction = 'restart' | 'stop' | 'start' | 'rebuild' | 'remove';
-
 export type SandboxRow = {
   /** Container identity (strado-sbx-<slug>), the key for actions. */
   slug: string;

@@ -1,9 +1,7 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { exec } from '../../src/shell';
-import { buildApp, buildDeps } from '../../src/app';
 import { AppError } from '../../src/errors';
 
 // Wraps the real pullRequestsForBranch so a single test can override its
@@ -14,28 +12,18 @@ vi.mock('../../src/services/github.js', async (importOriginal) => {
   return { ...actual, pullRequestsForBranch: vi.fn(actual.pullRequestsForBranch) };
 });
 import { pullRequestsForBranch } from '../../src/services/github';
+import { appWithRepo, closeApp, tempRepo, type App } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
-let worktreesDir: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
+let app: App;
 
 // Builds a real temp git repo (with a commit, a branch, and an `origin`
 // remote) plus a registered app + workspace so the route's `originUrl` /
 // `currentBranch` helpers see real git state — only `globalThis.fetch`
 // (the GitHub API call) is mocked per-test.
 async function setupRepo(remoteUrl: string, branch = 'feature-x') {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-gh-')));
-  repo = path.join(tmp, 'repo');
-  worktreesDir = path.join(tmp, 'home', 'worktrees', 'react-app');
-  await fs.mkdir(repo);
-  await fs.mkdir(worktreesDir, { recursive: true });
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'pkg.json'), '{}');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
+  ({ tmp, repo } = await tempRepo());
   await exec('git', ['checkout', '-q', '-b', branch], { cwd: repo });
   await exec('git', ['remote', 'add', 'origin', remoteUrl], { cwd: repo });
 
@@ -43,20 +31,7 @@ async function setupRepo(remoteUrl: string, branch = 'feature-x') {
   // workspace's homeStateDir — isolate it per test so config doesn't leak.
   process.env.STRADO_HOME = path.join(tmp, 'strado-home');
 
-  const deps = await buildDeps({
-    configDir: path.join(tmp, 'config'),
-    homeStateDir: path.join(tmp, 'home'),
-  });
-  app = await buildApp(deps);
-
-  await app.inject({
-    method: 'POST',
-    url: '/api/w/default/repos',
-    payload: {
-      id: 'react-app', name: 'React App', path: repo,
-      projectSubdir: null, startCommand: 'true', defaultPort: 9100, editor: 'code',
-    },
-  });
+  ({ app } = await appWithRepo({ tmp, repo }));
 }
 
 function mrUrl() {
@@ -79,21 +54,16 @@ function prJson(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function writeGithubToken(token = 'ghp_abc') {
-  await fs.mkdir(path.dirname(process.env.STRADO_HOME!), { recursive: true });
+async function writeGithubToken(token = 'ghp_abc', key = 'github.com') {
   await fs.mkdir(process.env.STRADO_HOME!, { recursive: true });
-  await fs.writeFile(
-    path.join(process.env.STRADO_HOME!, 'github.json'),
-    JSON.stringify({ 'github.com': { token } }),
-  );
+  await fs.writeFile(path.join(process.env.STRADO_HOME!, 'github.json'), JSON.stringify({ [key]: { token } }));
 }
 
 afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete process.env.STRADO_HOME;
-  if (app) await app.close();
-  if (tmp) await fs.rm(tmp, { recursive: true, force: true });
+  await closeApp(app, tmp);
 });
 
 describe('GET /api/w/:ws/worktrees/:path/merge-requests (GitHub)', () => {
@@ -109,28 +79,13 @@ describe('GET /api/w/:ws/worktrees/:path/merge-requests (GitHub)', () => {
 
     // Write github.json directly under STRADO_HOME — sidesteps needing to
     // mock the /user validation call the /api/github/config write path makes.
-    await fs.mkdir(path.dirname(process.env.STRADO_HOME!), { recursive: true });
-    await fs.mkdir(process.env.STRADO_HOME!, { recursive: true });
-    await fs.writeFile(
-      path.join(process.env.STRADO_HOME!, 'github.json'),
-      JSON.stringify({ 'github.com': { token: 'ghp_abc' } }),
-    );
+    await writeGithubToken();
 
     const fetchMock = vi.fn(async (url: string) => {
       const u = url.toString();
       if (u.includes('/repos/octo/app/pulls?')) {
         return new Response(
-          JSON.stringify([
-            {
-              number: 42,
-              title: 'Add feature',
-              state: 'open',
-              merged_at: null,
-              html_url: 'https://github.com/octo/app/pull/42',
-              head: { ref: 'feature-x', sha: 'abc123' },
-              updated_at: '2026-07-01T00:00:00Z',
-            },
-          ]),
+          JSON.stringify([prJson({ number: 42 })]),
           { status: 200 },
         );
       }
@@ -159,28 +114,13 @@ describe('GET /api/w/:ws/worktrees/:path/merge-requests (GitHub)', () => {
     // Only a composite `host/owner` key exists — no bare `github.com` entry —
     // proving host classification works from the composite key alone AND
     // the owner-scoped token is the one selected.
-    await fs.mkdir(path.dirname(process.env.STRADO_HOME!), { recursive: true });
-    await fs.mkdir(process.env.STRADO_HOME!, { recursive: true });
-    await fs.writeFile(
-      path.join(process.env.STRADO_HOME!, 'github.json'),
-      JSON.stringify({ 'github.com/octo': { token: 'ghp_work' } }),
-    );
+    await writeGithubToken('ghp_work', 'github.com/octo');
 
     const fetchMock = vi.fn(async (url: string) => {
       const u = url.toString();
       if (u.includes('/repos/octo/app/pulls?')) {
         return new Response(
-          JSON.stringify([
-            {
-              number: 7,
-              title: 'Owner-scoped PR',
-              state: 'open',
-              merged_at: null,
-              html_url: 'https://github.com/octo/app/pull/7',
-              head: { ref: 'feature-x', sha: 'def456' },
-              updated_at: '2026-07-02T00:00:00Z',
-            },
-          ]),
+          JSON.stringify([prJson({ number: 7, head: { ref: 'feature-x', sha: 'def456' } })]),
           { status: 200 },
         );
       }
@@ -203,12 +143,7 @@ describe('GET /api/w/:ws/worktrees/:path/merge-requests (GitHub)', () => {
   it('needsAuth when only a different owner has a token', async () => {
     await setupRepo('git@github.com:octo/app.git');
 
-    await fs.mkdir(path.dirname(process.env.STRADO_HOME!), { recursive: true });
-    await fs.mkdir(process.env.STRADO_HOME!, { recursive: true });
-    await fs.writeFile(
-      path.join(process.env.STRADO_HOME!, 'github.json'),
-      JSON.stringify({ 'github.com/someoneelse': { token: 'ghp_other' } }),
-    );
+    await writeGithubToken('ghp_other', 'github.com/someoneelse');
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
@@ -221,12 +156,7 @@ describe('GET /api/w/:ws/worktrees/:path/merge-requests (GitHub)', () => {
   it('a non-auth VALIDATION error (merge conflict) does not surface as needsAuth', async () => {
     await setupRepo('git@github.com:octo/app.git', 'non-auth-validation-branch');
 
-    await fs.mkdir(path.dirname(process.env.STRADO_HOME!), { recursive: true });
-    await fs.mkdir(process.env.STRADO_HOME!, { recursive: true });
-    await fs.writeFile(
-      path.join(process.env.STRADO_HOME!, 'github.json'),
-      JSON.stringify({ 'github.com': { token: 'ghp_abc' } }),
-    );
+    await writeGithubToken();
 
     (pullRequestsForBranch as unknown as Mock).mockRejectedValueOnce(
       new AppError('VALIDATION', 'merge conflict'),
@@ -241,12 +171,7 @@ describe('GET /api/w/:ws/worktrees/:path/merge-requests (GitHub)', () => {
     // Distinct branch name — see the cache note above.
     await setupRepo('git@github.com:octo/app.git', 'four-oh-four-branch');
 
-    await fs.mkdir(path.dirname(process.env.STRADO_HOME!), { recursive: true });
-    await fs.mkdir(process.env.STRADO_HOME!, { recursive: true });
-    await fs.writeFile(
-      path.join(process.env.STRADO_HOME!, 'github.json'),
-      JSON.stringify({ 'github.com': { token: 'ghp_abc' } }),
-    );
+    await writeGithubToken();
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })));
 
     const res = await app.inject({ method: 'GET', url: mrUrl() });

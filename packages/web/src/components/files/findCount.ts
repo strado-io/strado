@@ -18,7 +18,8 @@ export function findPattern(q: FindSpec): RegExp | null {
   try {
     let src = q.regexp ? q.search : escape(q.search);
     if (q.wholeWord) src = `(?<![\\p{L}\\p{N}_])(?:${src})(?![\\p{L}\\p{N}_])`;
-    return new RegExp(src, `gu${q.caseSensitive ? '' : 'i'}`);
+    // m: ^ and $ are each line's, as in the editor's and the project search.
+    return new RegExp(src, `gmu${q.caseSensitive ? '' : 'i'}`);
   } catch {
     return null;
   }
@@ -30,7 +31,11 @@ export function countMatches(doc: string, q: FindSpec, cap = COUNT_CAP): FindCou
   const re = findPattern(q);
   if (!re) return 'invalid';
   for (let m = re.exec(doc); m; m = re.exec(doc)) {
-    if (m[0].length === 0) { re.lastIndex++; continue; } // CodeMirror skips empty matches too
+    if (m[0].length === 0) { // CodeMirror skips empty matches too
+      // Past a whole character: from inside an emoji's pair the u flag steps back, forever.
+      re.lastIndex += (doc.codePointAt(re.lastIndex) ?? 0) > 0xffff ? 2 : 1;
+      continue;
+    }
     if (out.from.length >= cap) { out.capped = true; break; }
     out.from.push(m.index);
     out.to.push(m.index + m[0].length);

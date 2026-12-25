@@ -1,25 +1,21 @@
 import { useEffect, useState } from 'react';
-import { effectiveValue, emptyToUndefined, InheritedBadge, isLocked, useOverride } from './common';
+import { asObject, effectiveValue, emptyToUndefined, InheritedBadge, isLocked, useOverride } from './common';
 import type { SurfaceProps } from './types';
 
 // Flat string-to-string maps (e.g. Claude's `env` settings block). Stages
 // behind the group's Save button.
 type Kv = Record<string, string>;
 
-function normalize(value: unknown): Kv {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Kv) : {};
-}
-
 export function KvTable({ surface, onStage }: SurfaceProps) {
   const [overridden, activate] = useOverride(surface);
   const locked = isLocked(surface, overridden);
   const readOnly = surface.readOnly || locked;
-  const [pairs, setPairs] = useState<Kv>(() => normalize(effectiveValue(surface, overridden)));
+  const [pairs, setPairs] = useState<Kv>(() => asObject<Kv>(effectiveValue(surface, overridden)));
   const [newKey, setNewKey] = useState('');
   const [newValue, setNewValue] = useState('');
 
   useEffect(() => {
-    setPairs(normalize(effectiveValue(surface, overridden)));
+    setPairs(asObject<Kv>(effectiveValue(surface, overridden)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [surface.id, surface.source, surface.value, surface.inheritedValue, overridden]);
 
@@ -32,7 +28,7 @@ export function KvTable({ surface, onStage }: SurfaceProps) {
   }
 
   function reset() {
-    setPairs(normalize(surface.inheritedValue));
+    setPairs(asObject<Kv>(surface.inheritedValue));
     onStage?.(undefined);
   }
 
@@ -91,7 +87,6 @@ export function KvTable({ surface, onStage }: SurfaceProps) {
             type="button"
             disabled={!newKey}
             onClick={() => {
-              if (!newKey) return;
               stage({ ...pairs, [newKey]: newValue });
               setNewKey('');
               setNewValue('');

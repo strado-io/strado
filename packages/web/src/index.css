@@ -72,10 +72,6 @@
   --font-ui: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-:root[data-ui-font='inter'] {
-  --font-ui: "Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif;
-}
-
 :root[data-ui-font='system'] {
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
@@ -150,42 +146,43 @@
 .diff-line-flash { animation: diff-line-flash 1.6s ease-out 1; }
 .diff-expand:hover { color: var(--diff-text); }
 
-/* Settings preview mirrors the palette and font passed to xterm.js. */
+/* Settings preview mirrors the palettes and fonts in XtermPane.tsx: accent is
+   green, muted is brightBlack. */
 :root {
   --terminal-preview-font: "FiraCode Nerd Font", "Symbols Nerd Font", Menlo, Monaco, monospace;
-  --terminal-preview-bg: #0b0c0f; --terminal-preview-fg: #dde0e6;
+  --terminal-preview-fg: #dde0e6;
   --terminal-preview-accent: #34d399; --terminal-preview-path: #f97f1b;
   --terminal-preview-muted: #6b7280;
 }
 
 :root[data-app-theme='github-light'] {
-  --terminal-preview-bg: #fafafa; --terminal-preview-fg: #27272a;
+  --terminal-preview-fg: #27272a;
   --terminal-preview-accent: #059669; --terminal-preview-path: #2563eb;
   --terminal-preview-muted: #71717a;
 }
 
 :root[data-app-theme='true-black'] {
-  --terminal-preview-bg: #000000; --terminal-preview-fg: #e5e5e5;
-  --terminal-preview-accent: #34d399; --terminal-preview-path: #f97f1b;
+  --terminal-preview-fg: #e5e5e5;
+  --terminal-preview-accent: #22c55e;
   --terminal-preview-muted: #737373;
 }
 
 :root[data-app-theme='ayu-dark'] {
-  --terminal-preview-bg: #0f1419; --terminal-preview-fg: #bfbdb6;
+  --terminal-preview-fg: #bfbdb6;
   --terminal-preview-accent: #aad94c; --terminal-preview-path: #e6b450;
-  --terminal-preview-muted: #5c6773;
+  --terminal-preview-muted: #6b7280;
 }
 
 :root[data-app-theme='dracula'] {
-  --terminal-preview-bg: #191a21; --terminal-preview-fg: #f8f8f2;
+  --terminal-preview-fg: #f8f8f2;
   --terminal-preview-accent: #50fa7b; --terminal-preview-path: #bd93f9;
   --terminal-preview-muted: #6272a4;
 }
 
 :root[data-app-theme='nord'] {
-  --terminal-preview-bg: #242933; --terminal-preview-fg: #d8dee9;
+  --terminal-preview-fg: #d8dee9;
   --terminal-preview-accent: #a3be8c; --terminal-preview-path: #88c0d0;
-  --terminal-preview-muted: #7b88a1;
+  --terminal-preview-muted: #4c566a;
 }
 
 :root[data-terminal-font='jetbrains'] {
@@ -197,7 +194,7 @@
 }
 
 .terminal-preview {
-  background: var(--terminal-preview-bg);
+  background: rgb(var(--pane-card));
   color: var(--terminal-preview-fg);
   font-family: var(--terminal-preview-font);
 }
@@ -543,7 +540,6 @@ body {
    app's flat background anyway. Edge, top highlight and shadow stay glass. */
 .pane-card { background-color: rgb(var(--pane-card)); border-radius: 0.75rem; transition: border-color 120ms; }
 :root[data-theme='light'] .pane-card {
-  background-color: rgb(var(--pane-card));
   border-color: rgb(0 0 0 / 0.08);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -575,9 +571,6 @@ body {
 }
 .tab-bar [data-testid='tab-tile'] { --tw-ring-color: transparent; }
 .tab-divider { background-color: rgb(255 255 255 / 0.16); }
-/* An agent's permission request above the box: a card like the panes, amber-edged. */
-.approval-card { background-color: rgb(18 18 20); border: 1px solid rgb(251 191 36 / 0.28); box-shadow: 0 8px 24px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.04); }
-:root[data-theme='light'] .approval-card { background-color: #fff; border-color: rgb(217 119 6 / 0.35); box-shadow: 0 6px 18px rgb(0 0 0 / 0.08); }
 :root[data-theme='light'] .tab-divider { background-color: rgb(0 0 0 / 0.12); }
 :root[data-theme='light'] .tab-bar { background-color: rgb(0 0 0 / 0.03); border-color: rgb(0 0 0 / 0.08); }
 :root[data-theme='light'] .tab-pill { background-color: #fff; border-color: rgb(0 0 0 / 0.1); box-shadow: none; }

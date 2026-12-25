@@ -15,12 +15,7 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/workspaces', async (req, reply) => {
-    let parsed;
-    try { parsed = WorkspaceSchema.parse(req.body); }
-    catch (err) {
-      if (err instanceof z.ZodError) throw new AppError('VALIDATION', err.message, err.issues);
-      throw err;
-    }
+    const parsed = WorkspaceSchema.parse(req.body);
     const dir = app.deps.registry.workspaceDir(parsed.id);
     // refuse if dir already exists from a stale prior workspace
     let exists = false;
@@ -34,24 +29,12 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
     return reply.code(200).send(created);
   });
 
-  app.patch<{ Params: { wsId: string } }>('/api/workspaces/:wsId', async (req) => {
-    const patch = { ...(req.body as Record<string, unknown>) };
-    // The worktree location is no longer a setting — everything goes under
-    // `<home>/worktrees/<repoId>`. Old clients may still send the field;
-    // dropping it here keeps their whole patch from failing.
-    delete patch.worktreeRoot;
-    const updated = await app.deps.workspaces.patch(req.params.wsId, patch);
-    app.deps.bus.emit('workspaces', { type: 'workspace.updated', data: updated });
-    return updated;
-  });
-
   // Order is the array order in workspaces.json — the same order the sidebar
   // dots and the swipe run through. The whole list is sent, not a move, so a
   // stale client can't half-apply a rearrangement.
   app.post('/api/workspaces/order', async (req) => {
-    const parsed = z.object({ ids: z.array(z.string().min(1)).min(1) }).safeParse(req.body);
-    if (!parsed.success) throw new AppError('VALIDATION', parsed.error.message, parsed.error.issues);
-    const workspaces = await app.deps.workspaces.reorder(parsed.data.ids);
+    const { ids } = z.object({ ids: z.array(z.string().min(1)).min(1) }).parse(req.body);
+    const workspaces = await app.deps.workspaces.reorder(ids);
     // No bus event: the `workspaces` channel's types each carry one workspace,
     // and an order change is about all of them. Broadcasting it needs a new
     // event type and a consumer, which is the deferred multi-window work.
@@ -67,7 +50,7 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
       const repos = await stores.repos.list();
       const allWorktrees = await stores.state.list();
       const runningPaths = allWorktrees
-        .filter((wt) => !!findOwningRepo(repos, wt.path, app.deps.homeStateDir))
+        .filter((wt) => !!findOwningRepo(repos, wt.path, app.deps.homeStateDir, { includeRepoRoot: true }))
         .filter((wt) => app.deps.proc.runs(wt.path).some((r) => isLive(r.status)))
         .map((wt) => wt.path);
       if (runningPaths.length > 0) {

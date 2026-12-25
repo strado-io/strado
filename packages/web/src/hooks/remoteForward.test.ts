@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { localizeRemoteUrl } from './remoteForward';
-import type { Forward } from '../api';
+import { renderHook, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { localizeRemoteUrl, useRemoteForward } from './remoteForward';
+import { api, type Forward } from '../api';
 
 const forward: Forward = {
   runnerId: 'runner-dev',
@@ -24,14 +25,6 @@ describe('localizeRemoteUrl', () => {
     );
   });
 
-  it('ignores the port the runner reported', () => {
-    // The whole hazard: 3000 is usually taken on the desktop too, so trusting
-    // the remote port would open a different app entirely.
-    const out = localizeRemoteUrl('http://localhost:3000', forward)!;
-    expect(out).not.toContain(':3000');
-    expect(out).toContain(':54321');
-  });
-
   it('downgrades https on the loopback hop', () => {
     // The forward is plain TCP to 127.0.0.1; the runner's own certificate, if it
     // even has one, is not for this host and would fail to verify.
@@ -53,5 +46,29 @@ describe('localizeRemoteUrl', () => {
 
   it('falls back to the forward origin for an unparseable URL', () => {
     expect(localizeRemoteUrl('not a url', forward)).toBe('http://127.0.0.1:54321');
+  });
+});
+
+describe('useRemoteForward', () => {
+  it('never offers the last port\'s forward for a new port', async () => {
+    let second!: (f: Forward) => void;
+    const open = vi.spyOn(api.runners.forwards, 'open')
+      .mockResolvedValueOnce(forward)
+      .mockImplementationOnce(() => new Promise((r) => { second = r; }));
+    const seen: [number, Forward | null][] = [];
+    const { result, rerender } = renderHook(({ port }) => {
+      const s = useRemoteForward('runner-dev', port);
+      seen.push([port, s.forward]);
+      return s;
+    }, { initialProps: { port: 3000 } });
+    await waitFor(() => expect(result.current.forward).toEqual(forward));
+    rerender({ port: 5173 });
+    expect(result.current).toMatchObject({ forward: null, pending: true });
+    const next = { ...forward, remotePort: 5173, localPort: 60000 };
+    second(next);
+    await waitFor(() => expect(result.current.forward).toEqual(next));
+    // Not even in the render where the port changed: the hub's effects run on it.
+    expect(seen.filter(([port, f]) => f && f.remotePort !== port)).toEqual([]);
+    open.mockRestore();
   });
 });

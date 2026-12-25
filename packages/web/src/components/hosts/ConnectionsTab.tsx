@@ -16,7 +16,7 @@ import {
 } from '../../types';
 import { KeyField, SetupTokenButton } from '../settings/CommandBoxSection';
 
-const LABEL: Record<ConnectionAgent, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' };
+export const RUNNER_AGENT_NAME: Record<ConnectionAgent, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' };
 const PHASE: Record<ConnectPhase, string> = {
   'opening-browser': 'Opening your browser…',
   'waiting-approval': 'Waiting for you to approve in the browser…',
@@ -103,8 +103,8 @@ function openPage(url: string) {
 export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
   runnerId: string;
   online: boolean;
-  /** From the host info: null means this laptop never trusted the runner yet. */
-  pinnedRunnerFingerprint: string | null;
+  /** From the host info: null means this laptop never trusted the runner yet, undefined that it couldn't be read. */
+  pinnedRunnerFingerprint: string | null | undefined;
 }) {
   const [rows, setRows] = useState<AgentConnection[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -115,6 +115,8 @@ export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
   const [trust, setTrust] = useState<TrustProblem | null>(null);
   const opened = useRef(new Set<string>());
   const subs = useRef(new Map<ConnectionAgent, () => void>());
+  // Bumped by Connect and Cancel: a job that starts after its Cancel is stopped.
+  const attempts = useRef<Partial<Record<ConnectionAgent, number>>>({});
 
   useEffect(() => {
     let live = true;
@@ -151,12 +153,17 @@ export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
     }
   };
 
+  const nextAttempt = (agent: ConnectionAgent) => (attempts.current[agent] = (attempts.current[agent] ?? 0) + 1);
+  const cancelJob = (jobId: string) => void api.runners.connections.cancel(jobId).catch(() => {});
+
   const connect = async (agent: ConnectionAgent) => {
+    const attempt = nextAttempt(agent);
     setErrors((e) => ({ ...e, [agent]: undefined }));
     setTrust(null);
     setRun(agent, () => ({ ...idle }));
     try {
       const { jobId } = await api.runners.connections.connect(runnerId, agent);
+      if (attempt !== attempts.current[agent]) { cancelJob(jobId); return; }
       setRun(agent, (r) => ({ ...r, jobId }));
       subs.current.set(agent, subscribeJob(jobId, (evt) => {
         if (evt.type === 'progress') {
@@ -179,6 +186,7 @@ export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
         fail(agent, d.message || d.error || 'Connect stopped', d.details);
       }));
     } catch (err) {
+      if (attempt !== attempts.current[agent]) return;
       // Refused before a job started ('already connecting', 'runner is offline'):
       // the row keeps its state and says why.
       stop(agent);
@@ -188,8 +196,9 @@ export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
 
   const cancel = (agent: ConnectionAgent) => {
     const id = runs[agent]?.jobId;
+    nextAttempt(agent);
     stop(agent);
-    if (id) void api.runners.connections.cancel(id).catch(() => {});
+    if (id) cancelJob(id);
   };
 
   const answer = async (agent: ConnectionAgent, yes: boolean) => {
@@ -215,7 +224,7 @@ export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
   const disconnect = (agent: ConnectionAgent) => {
     const ask = agent === 'claude'
       ? 'Removes Claude from this runner. Your other runners keep it.'
-      : `Disconnect ${LABEL[agent]} on this runner? New sandboxes here stop getting its login.`;
+      : `Disconnect ${RUNNER_AGENT_NAME[agent]} on this runner? New sandboxes here stop getting its login.`;
     if (!confirm(ask)) return;
     void act(agent, () => api.runners.connections.disconnect(runnerId, agent));
   };
@@ -307,7 +316,7 @@ function ConnectionRow({ c, run, online, busy, error, onConnect, onCancel, onChe
     <li className="flex flex-col gap-1.5 px-3 py-2.5" data-testid={`conn-${c.agent}`} data-state={run ? 'connecting' : c.state}>
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
-          <div className="text-sm text-zinc-100">{LABEL[c.agent]}</div>
+          <div className="text-sm text-zinc-100">{RUNNER_AGENT_NAME[c.agent]}</div>
           <div className={`text-[11px] ${tone}`}>
             {status}
             {!run && c.state === 'connected' && c.agent === 'claude' && <span className="text-zinc-500"> · on every runner</span>}

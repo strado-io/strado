@@ -43,7 +43,7 @@ describe('jsonDriver', () => {
 
   it('removes a key entirely rather than leaving an empty object', () => {
     const text = '{"mcpServers":{"a":{"url":"x"},"b":{"url":"y"}}}';
-    const out = jsonDriver.remove(text, ['mcpServers', 'a']);
+    const out = jsonDriver.set(text, ['mcpServers', 'a'], undefined);
     expect(jsonDriver.get(out, ['mcpServers', 'a'])).toBeUndefined();
     expect(jsonDriver.get(out, ['mcpServers', 'b', 'url'])).toBe('y');
   });

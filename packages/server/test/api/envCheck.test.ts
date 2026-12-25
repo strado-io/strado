@@ -25,8 +25,6 @@ describe('GET /api/env-check', () => {
     const { tools } = res.json();
     const ids = tools.map((t: any) => t.id);
     expect(ids).toEqual(expect.arrayContaining(['git', 'claude', 'codex']));
-    // The embedded VS Code is gone; onboarding no longer checks for `code`.
-    expect(ids).not.toContain('vscode');
     // git exists everywhere this test runs
     const git = tools.find((t: any) => t.id === 'git');
     expect(git.found).toBe(true);

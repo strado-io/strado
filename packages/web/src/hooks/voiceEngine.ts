@@ -13,17 +13,11 @@ const FALLBACK_CODES = new Set(['auth', 'token', 'quota']);
 let fellBack = false;
 export function __resetVoiceEngine() { fellBack = false; }
 
-/** The browser pieces ElevenLabs needs; null where there is no microphone API. */
+/** What ElevenLabs needs from us (it takes the rest from the browser); null where there is no microphone API. */
 function browserDeps(): ElevenLabsDeps | null {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return null;
   if (typeof WebSocket === 'undefined' || typeof AudioContext === 'undefined') return null;
-  return {
-    getToken: () => api.voice.elevenlabsToken().then((r) => r.token),
-    WebSocket,
-    getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c),
-    AudioContext,
-    ...(typeof AudioWorkletNode !== 'undefined' ? { AudioWorkletNode } : {}),
-  };
+  return { getToken: () => api.voice.elevenlabsToken().then((r) => r.token) };
 }
 
 export function useVoiceEngine(apple: VoiceBridge | null): VoiceBridge | null {

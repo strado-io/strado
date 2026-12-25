@@ -33,12 +33,7 @@ export async function resolveSandboxGitBrokerToken(token: string): Promise<Broke
   const [encoded, supplied] = token.split('.');
   if (!encoded || !supplied) return null;
   const expected = signature(encoded, identity.runnerToken);
-  let actual: Buffer;
-  try {
-    actual = Buffer.from(supplied, 'base64url');
-  } catch {
-    return null;
-  }
+  const actual = Buffer.from(supplied, 'base64url');
   if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
   try {
     const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Partial<BrokerPayload>;

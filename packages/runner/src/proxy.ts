@@ -19,7 +19,10 @@ export function applyProxyFromEnv(env: NodeJS.ProcessEnv = process.env): string 
   if (!proxy || applied) return proxy;
   // EnvHttpProxyAgent reads HTTP_PROXY / HTTPS_PROXY / NO_PROXY itself and
   // routes each request by scheme and host, like curl does.
-  setGlobalDispatcher(new EnvHttpProxyAgent());
+  // The runner's own server is on loopback, which no proxy can reach: always
+  // direct, whatever NO_PROXY says.
+  const noProxy = [env.no_proxy ?? env.NO_PROXY, '127.0.0.1', 'localhost', '[::1]'].filter(Boolean).join(',');
+  setGlobalDispatcher(new EnvHttpProxyAgent({ noProxy }));
   applied = true;
   return proxy;
 }

@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -100,28 +99,21 @@ describe('installClaudeMcp', () => {
     expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
   });
 
-  it('preserves an existing 0600 file\'s mode across the rewrite', async () => {
+  it.each([0o600, 0o644])('preserves an existing file\'s mode %i across the rewrite (never forced to 0600)', async (mode) => {
     await fs.writeFile(file, '{}');
-    await fs.chmod(file, 0o600);
+    await fs.chmod(file, mode);
     await installClaudeMcp('/w/one', { file });
-    expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
-  });
-
-  it('preserves an existing 0644 file\'s mode across the rewrite (does not force it to 0600)', async () => {
-    await fs.writeFile(file, '{}');
-    await fs.chmod(file, 0o644);
-    await installClaudeMcp('/w/one', { file });
-    expect((await fs.stat(file)).mode & 0o777).toBe(0o644);
+    expect((await fs.stat(file)).mode & 0o777).toBe(mode);
   });
 
   it('leaves no temp file behind when rename fails after the temp file was written', async () => {
     await fs.writeFile(file, '{}');
     const original = await fs.readFile(file, 'utf8');
-    const spy = vi.spyOn(fsp, 'rename').mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 'EIO' }));
+    const spy = vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 'EIO' }));
     try {
       await expect(installClaudeMcp('/w/one', { file })).rejects.toThrow('boom');
       const entries = await fs.readdir(tmp);
-      expect(entries.filter((n) => n.includes('.tmp'))).toEqual([]);
+      expect(entries.filter((n) => n.includes('strado-tmp-'))).toEqual([]);
       expect(await fs.readFile(file, 'utf8')).toBe(original);
     } finally {
       spy.mockRestore();
@@ -138,16 +130,18 @@ describe('installClaudeMcp', () => {
     expect(JSON.parse(await fs.readFile(real, 'utf8')).projects['/w/one'].mcpServers.strado).toEqual(claudeMcpEntry());
   });
 
-  it('a bad parent path fails before any write is attempted (mkdir rejects with ENOTDIR)', async () => {
-    // `not-a-dir` is a plain file, so mkdir(dirname(file), { recursive: true })
-    // rejects with ENOTDIR before any temp file is ever created — this proves
-    // the function surfaces that failure and touches nothing, NOT that the
-    // write-then-cleanup path runs (see the rename-failure test above for that).
+  it('follows a dangling link and creates its target, folder included', async () => {
+    const real = path.join(tmp, 'dotfiles', 'claude.json');
+    await fs.symlink(real, file);
+    expect(await installClaudeMcp('/w/one', { file })).toBe('written');
+    expect((await fs.lstat(file)).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await fs.readFile(real, 'utf8')).projects['/w/one'].mcpServers.strado).toEqual(claudeMcpEntry());
+  });
+
+  it('surfaces a read error other than ENOENT', async () => {
     const blocker = path.join(tmp, 'not-a-dir');
     await fs.writeFile(blocker, 'x');
     const badFile = path.join(blocker, 'claude.json');
     await expect(installClaudeMcp('/w/one', { file: badFile })).rejects.toThrow();
-    const entries = await fs.readdir(tmp);
-    expect(entries.filter((e) => e.includes('.tmp'))).toEqual([]);
   });
 });

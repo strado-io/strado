@@ -32,10 +32,7 @@ export function createGitStatusService(): GitStatusService {
         const parts = counts.stdout.trim().split(/\s+/);
         ahead = Number(parts[0] ?? 0);
         behind = Number(parts[1] ?? 0);
-      } catch {
-        ahead = 0;
-        behind = 0;
-      }
+      } catch { /* no such branch on origin */ }
       return { branch, dirty, ahead, behind };
     },
   };

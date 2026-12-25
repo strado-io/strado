@@ -125,6 +125,31 @@ describe('discardFile', () => {
   });
 });
 
+// Git reads [id].tsx as a pattern that also matches d.tsx and i.tsx.
+describe('a file name with brackets', () => {
+  const states = async () => Object.fromEntries((await svc.listWorktreeChanges(repo)).files.map((f) => [f.path, f.staged]));
+
+  it('discard leaves the files its name would match as a pattern alone', async () => {
+    for (const f of ['[id].tsx', 'd.tsx']) await fs.writeFile(path.join(repo, f), 'old\n');
+    await git('add', '.');
+    await git('commit', '-q', '-m', 'pages');
+    for (const f of ['[id].tsx', 'd.tsx', '[in].tsx', 'i.tsx']) await fs.writeFile(path.join(repo, f), 'edit\n');
+    await svc.discardFile(repo, '[id].tsx');  // tracked
+    await svc.discardFile(repo, '[in].tsx');  // untracked
+    expect(await fs.readFile(path.join(repo, '[id].tsx'), 'utf8')).toBe('old\n');
+    expect(await states()).toEqual({ 'd.tsx': 'none', 'i.tsx': 'none' });
+  });
+
+  it('stage and unstage act on that file only', async () => {
+    for (const f of ['[id].tsx', 'd.tsx']) await fs.writeFile(path.join(repo, f), 'new\n');
+    await svc.stageFile(repo, '[id].tsx');
+    expect(await states()).toEqual({ '[id].tsx': 'full', 'd.tsx': 'none' });
+    await svc.stageFile(repo, 'd.tsx');
+    await svc.unstageFile(repo, '[id].tsx');
+    expect(await states()).toEqual({ '[id].tsx': 'none', 'd.tsx': 'full' });
+  });
+});
+
 describe('discardHunk', () => {
   it('reverse-applies a hunk to the working tree without touching the index', async () => {
     await fs.writeFile(path.join(repo, 'a.txt'), 'ONE\ntwo\nthree\n');
@@ -177,6 +202,15 @@ describe('mergeRequestUrl', () => {
     expect(url).toBe('https://github.com/acme/widgets/compare/main...main?expand=1');
   });
 
+  it.each([
+    ['ssh://git@git.example.com:2222/team/app.git', 'https://git.example.com/team/app/-/merge_requests/new'],
+    ['https://user:TOKEN@bitbucket.org/x/y.git', 'https://bitbucket.org/x/y/pull-requests/new'],
+    ['https://git.example.com:8443/team/app.git', 'https://git.example.com:8443/team/app/-/merge_requests/new'],
+  ])('leaves the ssh port and any token out of the page for %s', async (remote, page) => {
+    await git('remote', 'add', 'origin', remote);
+    expect((await svc.mergeRequestUrl(repo, 'main')).url.split('?')[0]).toBe(page);
+  });
+
   it('rejects bad targets', async () => {
     await git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
     await expect(svc.mergeRequestUrl(repo, '--evil')).rejects.toMatchObject({ code: 'VALIDATION' });
@@ -193,13 +227,18 @@ describe('remotes / push / pull', () => {
     await fs.writeFile(path.join(repo, 'p.txt'), 'push me\n');
     await git('add', '.');
     await git('commit', '-q', '-m', 'to push');
-    const pushed = await svc.push(repo, 'origin');
-    expect(typeof pushed.output).toBe('string');
+    await svc.push(repo, 'origin');
     const remoteLog = await exec('git', ['log', '--oneline', 'main'], { cwd: bare });
     expect(remoteLog.stdout).toContain('to push');
 
-    const pulled = await svc.pull(repo, 'origin/main');
-    expect(typeof pulled.output).toBe('string');
+    const other = path.join(tmp, 'other');
+    await exec('git', ['clone', '-q', '-b', 'main', bare, other]);
+    await fs.writeFile(path.join(other, 'theirs.txt'), 'pull me\n');
+    await exec('git', ['add', '.'], { cwd: other });
+    await exec('git', ['-c', 'user.email=x@y.z', '-c', 'user.name=x', 'commit', '-q', '-m', 'theirs'], { cwd: other });
+    await exec('git', ['push', '-q', 'origin', 'main'], { cwd: other });
+    await svc.pull(repo, 'origin/main');
+    expect(await fs.readFile(path.join(repo, 'theirs.txt'), 'utf8')).toBe('pull me\n');
   });
 
   it('rejects unknown or option-shaped remotes', async () => {
@@ -366,6 +405,13 @@ describe('bulk stage / unstage / discard', () => {
     await expect(fs.access(path.join(repo, 'junkdir'))).rejects.toThrow();
   });
 
+  it('discardAll removes untracked files when nothing is tracked yet', async () => {
+    await git('rm', '-q', 'a.txt');
+    await fs.writeFile(path.join(repo, 'junk.txt'), 'junk\n');
+    await svc.discardAll(repo);
+    await expect(fs.access(path.join(repo, 'junk.txt'))).rejects.toThrow();
+  });
+
   it('discardAll on a clean tree is a no-op', async () => {
     await svc.discardAll(repo);
     expect((await svc.listWorktreeChanges(repo)).files).toEqual([]);
@@ -377,6 +423,12 @@ describe('listBranches / base override', () => {
     await git('checkout', '-q', '-b', 'feature');
     const { branches } = await svc.listBranches(repo);
     expect(branches).toEqual(expect.arrayContaining(['main', 'feature']));
+  });
+
+  it("leaves out the remote's HEAD, which git shortens to its name", async () => {
+    await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    expect((await svc.listBranches(repo)).branches).toEqual(['main', 'origin/main']);
   });
 
   it('reports the currently checked-out branch, live', async () => {

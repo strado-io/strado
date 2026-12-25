@@ -51,24 +51,13 @@ export function claudeKey(path: string, id: string): string {
   return id === '1' ? path : `${path}\0claude:${id}`;
 }
 
-// Codex 1 keeps the historical suffix-only key for the same reason.
-export function codexKey(path: string, id: string): string {
-  return id === '1' ? `${path}\0codex` : `${path}\0codex:${id}`;
-}
-
-// OpenCode 1 keeps the historical suffix-only key for the same reason.
-export function opencodeKey(path: string, id: string): string {
-  return id === '1' ? `${path}\0opencode` : `${path}\0opencode:${id}`;
-}
-
-// Pi 1 keeps the historical suffix-only key for the same reason.
-export function piKey(path: string, id: string): string {
-  return id === '1' ? `${path}\0pi` : `${path}\0pi:${id}`;
-}
-
-export function antigravityKey(path: string, id: string): string {
-  return id === '1' ? `${path}\0antigravity` : `${path}\0antigravity:${id}`;
-}
+// The first tab of every other agent keeps the suffix-only key, like Shell 1.
+const suffixedKey = (mode: AgentMode) => (path: string, id: string): string =>
+  id === '1' ? `${path}\0${mode}` : `${path}\0${mode}:${id}`;
+export const codexKey = suffixedKey('codex');
+export const opencodeKey = suffixedKey('opencode');
+export const piKey = suffixedKey('pi');
+export const antigravityKey = suffixedKey('antigravity');
 
 /** A worktree's Run terminal: one per run command (Run in the header starts
  * the default; `id` names another). Not a tab of the strip and never an
@@ -102,17 +91,10 @@ export function sessionKeyFor(mode: LiveSession['mode'], path: string, id: strin
 export function parseSessionKey(key: string): LiveSession {
   const [path, suffix] = key.split('\0');
   if (!suffix) return { path: path!, mode: 'claude', id: '1' };
-  if (suffix === 'codex') return { path: path!, mode: 'codex', id: '1' };
-  if (suffix === 'opencode') return { path: path!, mode: 'opencode', id: '1' };
-  if (suffix === 'pi') return { path: path!, mode: 'pi', id: '1' };
-  if (suffix === 'antigravity') return { path: path!, mode: 'antigravity', id: '1' };
-  if (suffix.startsWith('claude:')) return { path: path!, mode: 'claude', id: suffix.slice('claude:'.length) };
-  if (suffix.startsWith('codex:')) return { path: path!, mode: 'codex', id: suffix.slice('codex:'.length) };
-  if (suffix.startsWith('opencode:')) return { path: path!, mode: 'opencode', id: suffix.slice('opencode:'.length) };
-  if (suffix.startsWith('pi:')) return { path: path!, mode: 'pi', id: suffix.slice('pi:'.length) };
-  if (suffix.startsWith('antigravity:')) return { path: path!, mode: 'antigravity', id: suffix.slice('antigravity:'.length) };
-  const id = suffix === 'shell' ? '1' : suffix.slice('shell:'.length);
-  return { path: path!, mode: 'shell', id };
+  const colon = suffix.indexOf(':');
+  const name = colon === -1 ? suffix : suffix.slice(0, colon);
+  const id = colon === -1 ? '1' : suffix.slice(colon + 1);
+  return { path: path!, mode: AGENT_MODES.find((m) => m === name) ?? 'shell', id };
 }
 
 // The session-presence payload carried on worktree.updated events and the
@@ -185,7 +167,10 @@ const INSTANCE_IDENTITY_KEYS = [
 export function sessionEnv(key: string, cwd: string): Record<string, string> {
   const env = { ...process.env };
   for (const k of INSTANCE_IDENTITY_KEYS) delete env[k];
-  const session = parseSessionKey(key);
+  // A Run terminal is no tab. Its id is one the status routes refuse, so an
+  // agent typed there once the run ended is not taken for a tab's agent
+  // (without an id it would be tab 1).
+  const session = isRunKey(key) ? { id: 'run', mode: 'run' } : parseSessionKey(key);
   return {
     ...env,
     // STRADO_WORKTREE lets tools inside the session (the per-worktree
@@ -245,11 +230,20 @@ export function spawnEnv(key: string, cwd: string, extraEnv?: ExtraEnv, env?: Re
   return { ...sessionEnv(key, cwd), ...(extraEnv?.(key, cwd) ?? {}), ...(env ?? {}) };
 }
 
-
-const defaultBuildSpec: BuildSpec = () => ({
+export const defaultBuildSpec: BuildSpec = () => ({
   file: defaultShell(),
   args: ['-l', '-c', 'claude'],
 });
+
+/** The one place a spec is settled, for both managers, so the wrapper cannot be
+ * bypassed by the override path. */
+export function settleSpec(
+  buildSpec: BuildSpec, wrapSpec: SpecWrapper | undefined,
+  key: string, cwd: string, override?: SpawnSpec, extraEnvKeys?: string[],
+): SpawnSpec {
+  const spec = override ?? buildSpec(cwd);
+  return wrapSpec && !isSetupKey(key) ? wrapSpec(cwd, spec, extraEnvKeys) : spec;
+}
 
 /** `env` is set on the spawn itself, over the session env (never typed into
  * the terminal, so secrets stay out of scrollback and shell history). */
@@ -286,15 +280,8 @@ export function createTerminalManager(
 ): TerminalManager {
   const sessions = new Map<string, Session>();
 
-  // One place where a spec is settled, so the wrapper cannot be bypassed by
-  // the override path. Mirrored in ptyDaemon/manager.ts.
-  const resolveSpec = (key: string, cwd: string, override?: SpawnSpec, extraEnvKeys?: string[]): SpawnSpec => {
-    const spec = override ?? buildSpec(cwd);
-    return wrapSpec && !isSetupKey(key) ? wrapSpec(cwd, spec, extraEnvKeys) : spec;
-  };
-
   function spawn(key: string, cwd: string, override?: SpawnSpec, size?: { cols: number; rows: number }, opts?: EnsureOptions): Session {
-    const spec = resolveSpec(key, cwd, override, opts?.env ? Object.keys(opts.env) : undefined);
+    const spec = settleSpec(buildSpec, wrapSpec, key, cwd, override, opts?.env ? Object.keys(opts.env) : undefined);
     const term = pty.spawn(spec.file, spec.args, {
       name: 'xterm-256color',
       // spawn at the requesting client's real size when known: resize

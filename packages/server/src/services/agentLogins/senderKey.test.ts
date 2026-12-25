@@ -1,28 +1,15 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadSenderKey, nextIssuedAt, senderKeyPath } from './senderKey.js';
+import { useTempStradoHome } from '../tempStradoHome.fixture.js';
 
-let tmp: string;
-let prevHome: string | undefined;
-
-beforeEach(async () => {
-  tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'sender-key-'));
-  prevHome = process.env.STRADO_HOME;
-  process.env.STRADO_HOME = tmp;
-});
-
-afterEach(async () => {
-  if (prevHome === undefined) delete process.env.STRADO_HOME;
-  else process.env.STRADO_HOME = prevHome;
-  await fsp.rm(tmp, { recursive: true, force: true });
-});
+const home = useTempStradoHome();
 
 describe('laptop sender key', () => {
   it('is created once, 0600, under STRADO_HOME, and reused after', async () => {
     const a = await loadSenderKey();
-    expect(senderKeyPath()).toBe(path.join(tmp, 'agent-login-sender.key'));
+    expect(senderKeyPath()).toBe(path.join(home.path, 'agent-login-sender.key'));
     expect((await fsp.stat(senderKeyPath())).mode & 0o777).toBe(0o600);
     expect(Buffer.from(a.publicKey, 'base64')).toHaveLength(32);
     expect(await loadSenderKey()).toEqual(a);
@@ -31,7 +18,7 @@ describe('laptop sender key', () => {
   it('concurrent first loads agree on one key and leave no temp files', async () => {
     const keys = await Promise.all(Array.from({ length: 8 }, () => loadSenderKey()));
     expect(new Set(keys.map((k) => k.publicKey)).size).toBe(1);
-    expect(await fsp.readdir(tmp)).toEqual(['agent-login-sender.key']);
+    expect(await fsp.readdir(home.path)).toEqual(['agent-login-sender.key']);
   });
 
   it('a corrupt key file is an error, never silently replaced (the runner pinned the old one)', async () => {
@@ -42,9 +29,23 @@ describe('laptop sender key', () => {
 });
 
 describe('nextIssuedAt', () => {
-  it('is strictly increasing even within one millisecond', () => {
-    const xs = Array.from({ length: 50 }, () => nextIssuedAt());
+  it('is strictly increasing even within one millisecond', async () => {
+    const xs = await Promise.all(Array.from({ length: 50 }, () => nextIssuedAt()));
     for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeGreaterThan(xs[i - 1]!);
     expect(Math.abs(xs[0]! - Date.now())).toBeLessThan(1000);
+  });
+
+  it('stays ahead of the last sync when the clock was moved back before a restart', async () => {
+    const now = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now: now + 86_400_000 });
+    try {
+      const before = await nextIssuedAt();
+      vi.setSystemTime(now);
+      vi.resetModules();
+      const restarted = await import('./senderKey.js');
+      expect(await restarted.nextIssuedAt()).toBeGreaterThan(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

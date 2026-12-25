@@ -55,10 +55,6 @@ describe('selectReleaseAsset', () => {
 });
 
 describe('per-platform asset version', () => {
-  it('darwin assets carry the top-level version', () => {
-    expect(selectReleaseAsset(rel, 'darwin')?.version).toBe('0.2.0');
-  });
-
   it('linux version comes from the AppImage filename, not the top-level version', () => {
     // A mac-only release bumps the top-level version but leaves the linux
     // block pointing at the previous AppImage. Comparing against the

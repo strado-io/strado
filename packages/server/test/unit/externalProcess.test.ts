@@ -1,7 +1,12 @@
+import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { describe, expect, it } from 'vitest';
-import { pidsOnPort } from '../../src/services/externalProcess.js';
+import { afterEach, describe, expect, it } from 'vitest';
+import { findExternalProcesses, pidsOnPort } from '../../src/services/externalProcess.js';
+import { freePort } from '../helpers/run';
 
 describe('pidsOnPort', () => {
   it('finds the process listening on a port', async () => {
@@ -18,36 +23,13 @@ describe('pidsOnPort', () => {
   });
 
   it('returns empty for a free port', async () => {
-    // grab a port then release it so we know it is free
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1');
-    await once(srv, 'listening');
-    const port = (srv.address() as net.AddressInfo).port;
-    srv.close();
-    await once(srv, 'close');
-    expect(await pidsOnPort(port)).toEqual([]);
+    expect(await pidsOnPort(await freePort())).toEqual([]);
   });
 });
 
-// ---------------------------------------------------------------------------
-
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { afterEach } from 'vitest';
-import { findExternalProcesses } from '../../src/services/externalProcess.js';
-
 async function reservePorts(n: number): Promise<number[]> {
   const ports: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1');
-    await once(srv, 'listening');
-    ports.push((srv.address() as net.AddressInfo).port);
-    srv.close();
-    await once(srv, 'close');
-  }
+  while (ports.length < n) ports.push(await freePort());
   return ports;
 }
 

@@ -1,7 +1,6 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { AppError } from '../errors.js';
+import { stateFile } from './stateFiles.js';
 
 const TIMEOUT_MS = 10_000;
 
@@ -13,9 +12,8 @@ export type GitCredential = {
 
 export async function readRunnerIdentity(): Promise<{ runnerId: string; runnerToken: string; apiUrl: string } | null> {
   if (process.env.STRADO_RUNNER !== '1') return null;
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
   try {
-    const parsed = JSON.parse(await fsp.readFile(path.join(home, 'runner.json'), 'utf8')) as Record<string, unknown>;
+    const parsed = JSON.parse(await fsp.readFile(stateFile('runner.json'), 'utf8')) as Record<string, unknown>;
     if (
       typeof parsed.runnerId !== 'string' || !parsed.runnerId ||
       typeof parsed.runnerToken !== 'string' || !/^[a-f0-9]{64}$/i.test(parsed.runnerToken) ||
@@ -54,8 +52,6 @@ export async function runnerGitCredential(
   if (!identity) return null;
   const apiUrl = identity.apiUrl.replace(/\/$/, '');
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     const response = await fetch(`${apiUrl}/v1/runners/git-credential`, {
       method: 'POST',
@@ -67,7 +63,7 @@ export async function runnerGitCredential(
         projectPath,
         operation,
       }),
-      signal: controller.signal,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (response.status === 404) return null;
     if (!response.ok) {
@@ -80,9 +76,7 @@ export async function runnerGitCredential(
     return body as GitCredential;
   } catch (error) {
     if (error instanceof AppError) throw error;
-    const reason = (error as Error).name === 'AbortError' ? 'timed out' : (error as Error).message;
+    const reason = (error as Error).name === 'TimeoutError' ? 'timed out' : (error as Error).message;
     throw new AppError('CLOUD_UNREACHABLE', `could not request a GitHub credential (${reason})`);
-  } finally {
-    clearTimeout(timer);
   }
 }

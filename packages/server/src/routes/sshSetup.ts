@@ -3,10 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
 import { createCloudApi } from '../services/cloudApi.js';
-import { refusal, warnings } from '../services/sshSetup/checks.js';
 import { recordSshHost } from '../services/sshSetup/hosts.js';
 import { createSetupRun, runSshSetup, type SetupDeps, type SetupRun } from '../services/sshSetup/job.js';
-import { podmanInstallCommand, podmanNeeded } from '../services/sshSetup/podman.js';
 import { parseProbe, PROBE_SCRIPT } from '../services/sshSetup/probe.js';
 import { openSession, parseDestination } from '../services/sshSetup/session.js';
 import { SSH_SETUP_KEY_PREFIX, SSH_SETUP_ROUTES } from '../services/sshSetup/types.js';
@@ -26,8 +24,7 @@ const JobParams = z.object({ jobId: z.string().min(1).max(64) });
 type RunnerRow = { runnerId: string; online: boolean };
 
 export async function registerSshSetupRoutes(app: FastifyInstance): Promise<void> {
-  const apiUrl = (process.env.STRADO_LICENSE_API ?? 'https://api.strado.io').replace(/\/$/, '');
-  const { token, cloud } = createCloudApi();
+  const { apiUrl, token, cloud } = createCloudApi();
   const runners = async () =>
     (await cloud<{ runners: RunnerRow[] }>(`/v1/runners?token=${encodeURIComponent(await token())}`)).runners;
 
@@ -54,10 +51,6 @@ export async function registerSshSetupRoutes(app: FastifyInstance): Promise<void
     },
     probeScript: PROBE_SCRIPT,
     parseProbe,
-    refusal,
-    warnings,
-    podmanNeeded,
-    podmanInstallCommand,
     recordHost: recordSshHost,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     pollTimeoutMs: 120_000,

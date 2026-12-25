@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
-import { assertPathUnder } from '../paths.js';
-import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
+import { shQuote } from '../shell.js';
+import { owningRepo } from '../services/worktreeRoot.js';
 import { agentSpawnInstallers, agentSpawnSpec, withAgentSpawnLock } from '../services/agentSpawn.js';
 import { prepareAntigravity } from '../services/antigravityLaunch.js';
 import { launchFlagsFor } from '../services/launchFlags.js';
@@ -12,6 +12,7 @@ import { PARK_BANNER } from '../services/claudePark.js';
 import { resolveRunCommand, type ResolvedRun } from '../services/startCommand.js';
 import { procKey } from '../services/processManager.js';
 import { HUMAN_AGENT_ID } from '../services/intercomSchema.js';
+import type { RepoConfig } from '../repoConfig.js';
 
 type ClientMsg =
   | { type: 'data'; data: string }
@@ -23,11 +24,10 @@ function parkedNotice(hasConversation: boolean): string {
   return `\r\n\x1b[2m${PARK_BANNER} Parked after being idle, to free memory. ${next}\x1b[0m\r\n`;
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 const exitLine = (code: number | null) => `\r\n\x1b[2m[process exited with code ${code ?? '?'}]\x1b[0m\r\n`;
+
+/** Columns or rows from a query string; null when it is no sensible size. */
+const dim = (v: string | undefined) => { const n = Number(v); return Number.isInteger(n) && n >= 2 && n <= 500 ? n : null; };
 
 export async function registerTerminalRoutes(app: FastifyInstance) {
   // The open calls to the human from the agent in this tab, closed.
@@ -65,12 +65,11 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       if (!req.query.ws || !target) return fail('missing ws or path');
       if (!(await app.deps.workspaces.get(req.query.ws))) return fail(`workspace ${req.query.ws} not found`);
       const repos = await (await app.deps.registry.get(req.query.ws)).repos.list();
-      const repo = findOwningRepo(repos, target, app.deps.homeStateDir, { includeRepoRoot: true });
-      if (!repo) return fail(`no repo owns ${target}`);
+      let repo: RepoConfig;
       try {
-        assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
-      } catch {
-        return fail('invalid path');
+        repo = owningRepo(repos, target, app.deps.homeStateDir);
+      } catch (err) {
+        return fail((err as Error).message);
       }
       socket.off('message', bufferHandler);
 
@@ -91,7 +90,6 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       const live = term.status(key).status === 'running';
       if (!live && proc.tab !== 'run') return fail('Nothing is running here yet. Press Run to start it.');
 
-      const dim = (v: string | undefined) => { const n = Number(v); return Number.isInteger(n) && n >= 2 && n <= 500 ? n : null; };
       const cols = dim(req.query.cols);
       const rows = dim(req.query.rows);
       if (live && cols && rows) term.resize(key, cols, rows);
@@ -117,7 +115,9 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       };
       socket.on('message', handleMsg);
       for (const raw of pending) handleMsg(raw);
-      socket.on('close', () => { unsub(); unsubExit(); unsubBus(); });
+      const detach = () => { unsub(); unsubExit(); unsubBus(); };
+      socket.on('close', detach);
+      if (socket.readyState === socket.CLOSED) detach(); // it left during the lookups above
     },
   );
 
@@ -131,17 +131,10 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       if (!mode) return { lines: [] };
       const sessionId = /^\d+$/.test(req.query.session ?? '') ? req.query.session! : '1';
       const stores = await app.deps.registry.get(wsId);
-      const wsMeta = await app.deps.workspaces.get(wsId);
       const repos = await stores.repos.list();
-      const repo = findOwningRepo(repos, target, app.deps.homeStateDir, { includeRepoRoot: true });
-      if (!repo) return { lines: [] };
-      try {
-        assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
-      } catch {
-        return { lines: [] };
-      }
       const sessionKey = sessionKeyFor(mode, target, sessionId);
       try {
+        owningRepo(repos, target, app.deps.homeStateDir);
         return { lines: peekLines(app.deps.terminal.snapshotTail(sessionKey, 96), 24) };
       } catch {
         return { lines: [] };
@@ -157,14 +150,9 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       const target = req.query.path;
       const mode = tabModeOf(req.query.mode);
       const sessionId = /^\d+$/.test(req.query.session ?? '') ? req.query.session! : '1';
-      // Spawn-time size: resize messages sent while this handler is still in
-      // async setup are LOST (no listener attached yet at the ws layer), so
-      // a new pty would keep painting at 80x24. The client passes its fitted
-      // dimensions up front instead.
-      const dim = (v: string | undefined) => {
-        const n = Number(v);
-        return Number.isInteger(n) && n >= 2 && n <= 500 ? n : null;
-      };
+      // Spawn-time size: a resize message sent while this handler is still in
+      // async setup is applied only after the spawn, so a new pty would first
+      // paint at 80x24. The client passes its fitted dimensions up front instead.
       const cols = dim(req.query.cols);
       const rows = dim(req.query.rows);
       const size = cols && rows ? { cols, rows } : undefined;
@@ -188,34 +176,17 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
 
       const stores = await app.deps.registry.get(wsId);
       const repos = await stores.repos.list();
-      // Multi-root: a worktree created before the workspace chose a root still
-      // lives beside its repo, and refusing to own it would break its terminal.
-      const repo = findOwningRepo(repos, target, app.deps.homeStateDir, { includeRepoRoot: true });
-      if (!repo) return fail(`no repo owns ${target}`);
-
       try {
-        assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
-      } catch {
-        return fail('invalid path');
+        owningRepo(repos, target, app.deps.homeStateDir);
+      } catch (err) {
+        return fail((err as Error).message);
       }
 
-      // Setup is complete — remove the buffer handler and wire up the real one.
-      socket.off('message', bufferHandler);
-
-      // Claude runs `claude` (default spec) keyed by the worktree path
-      // (`<path>\0claude:id` beyond session 1) with status hooks. Shell runs
-      // a login shell under `<path>\0shell[:id]`. Codex runs the codex CLI
-      // under `<path>\0codex` — resume the most recent conversation for this
-      // directory, or start fresh. OpenCode runs under `<path>\0opencode` —
-      // continue the last session, or start fresh. Pi runs under `<path>\0pi`
-      // and Antigravity under `<path>\0antigravity` on the same rule.
       const sessionKey = sessionKeyFor(mode, target, sessionId);
-      // Only the primary session resumes the directory's last conversation —
-      // a second tab resuming the SAME conversation as the first would have
-      // both sessions fighting over one thread, so extras start fresh. That
-      // rule, the login-shell bootstrap and the per-mode command all live in
-      // services/agentSpawn.ts now, so agent_spawn opening a tab with no
-      // client attached spawns exactly what this route does.
+      // The command comes from services/agentSpawn.ts. Only the primary session
+      // resumes the directory's last conversation: a second tab resuming the SAME
+      // one would have both fighting over one thread, so extras start fresh.
+      //
       // A parked Claude tab (claudePark.ts) has no process. Attaching to it
       // must not quietly respawn it — every cached pane reconnects on app
       // load, which would undo all parking — so a plain attach only gets the
@@ -240,7 +211,7 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
         : undefined;
       const flags = await launchFlagsFor(app.deps.homeStateDir, mode);
       const spec = parkedEntry?.providerSessionId
-        ? { file: defaultShell(), args: ['-l', '-c', `claude${flags} --resume ${shellQuote(parkedEntry.providerSessionId)}`] }
+        ? { file: defaultShell(), args: ['-l', '-c', `claude${flags} --resume ${shQuote(parkedEntry.providerSessionId)}`] }
         : agentSpawnSpec(mode, sessionId, target, flags, agy);
 
       const installed = agentSpawnInstallers(mode, target, (message, err) => {
@@ -261,7 +232,7 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
           if (app.deps.terminal.status(sessionKey).status !== 'running') await installed;
           // A registry failure must not stop an ordinary terminal opening.
           try {
-            if (wsId) await app.deps.agents.register({ key: sessionKey, cwd: target, scopeId: wsId });
+            await app.deps.agents.register({ key: sessionKey, cwd: target, scopeId: wsId });
           } catch (err) {
             app.log.warn({ err }, 'agent register failed');
           }
@@ -288,21 +259,12 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
       });
 
       const unsubExit = app.deps.terminal.onExit(sessionKey, (code) => {
-        void app.deps.agents.release(sessionKey); // idempotent; app-level exit also calls it
+        // app.ts's onTerminalExit does the rest, attached or not.
+        void app.deps.agents.release(sessionKey);
         if (mode === 'claude') app.deps.claudeStatus.clear(target, sessionId);
         if (mode === 'codex') app.deps.codexStatus.clear(target, sessionId);
         if (mode === 'opencode') app.deps.opencodeStatus.clear(target, sessionId);
         if (mode === 'pi') app.deps.piStatus.clear(target, sessionId);
-        if (mode === 'shell') {
-          // the tab is gone, so any agent it hosted is gone with it
-          const shellAgentId = `shell:${sessionId}`;
-          app.deps.claudeStatus.remove(target, shellAgentId);
-          app.deps.codexStatus.remove(target, shellAgentId);
-          app.deps.opencodeStatus.remove(target, shellAgentId);
-          app.deps.piStatus.remove(target, shellAgentId);
-          app.deps.antigravityStatus.remove(target, shellAgentId);
-        }
-        emitSessions();
         if (socket.readyState === socket.OPEN) {
           const parked = mode === 'claude' ? app.deps.parked.get(sessionKey) : null;
           try { socket.send(parked ? parkedNotice(!!parked.providerSessionId) : `\r\n[process exited ${code}]\r\n`); } catch { /* ignore */ }
@@ -341,12 +303,14 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
         } else if (msg.type === 'resize') app.deps.terminal.resize(sessionKey, msg.cols, msg.rows);
       };
 
+      // Setup is complete: the real handler takes over, after what arrived meanwhile.
+      socket.off('message', bufferHandler);
       socket.on('message', handleMsg);
-
-      // Replay any messages that arrived during async setup.
       for (const raw of pending) handleMsg(raw);
 
-      socket.on('close', () => { unsub(); unsubExit(); });
+      const detach = () => { unsub(); unsubExit(); };
+      socket.on('close', detach);
+      if (socket.readyState === socket.CLOSED) detach(); // it left while the agent was starting
     },
   );
 }

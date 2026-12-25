@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { StationDto } from '../../api';
 import type { CardKey } from './AgentCard';
 import { AgentLine } from './AgentLine';
@@ -9,7 +9,6 @@ export type MissionBoxDeps = {
   /** In scope (the strip's). */
   stations: StationDto[];
   selectedAgentId: string | null;
-  onSelect: (agentId: string | null) => void;
   openAgent: (agentId: string) => void;
   message: (agentId: string, text: string) => Promise<unknown>;
   interrupt: (agentId: string) => Promise<unknown>;
@@ -39,8 +38,17 @@ export function useMissionBox(d: MissionBoxDeps): { line: ReactNode; agentKey?: 
 
   const selected = d.selectedAgentId ? d.stations.find((s) => s.agentId === d.selectedAgentId) ?? null : null;
 
-  const act = (what: string, run: () => Promise<string | null>) => {
-    void run().then((n) => { if (n !== null) setNote(n); }, (err) => setNote(`Couldn't ${what}: ${err instanceof Error ? err.message : String(err)}`));
+  // A slow answer must not read as news about whoever is selected by then: only
+  // a failure still shows, with the name of the agent it was for.
+  const selectedId = useRef(d.selectedAgentId);
+  selectedId.current = d.selectedAgentId;
+  const act = (what: string, run: () => Promise<string>) => {
+    const by = selected;
+    const here = () => selectedId.current === by?.agentId;
+    void run().then((n) => { if (here()) setNote(n); }, (err) => {
+      const text = `Couldn't ${what}: ${err instanceof Error ? err.message : String(err)}`;
+      setNote(here() || !by ? text : `${by.alias || by.name}: ${text}`);
+    });
   };
   const agentKey = selected ? (key: CardKey, text: string): boolean => {
     const id = selected.agentId;

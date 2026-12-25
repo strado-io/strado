@@ -38,13 +38,11 @@ contextBridge.exposeInMainWorld('strado', {
   // Open a runner's dashboard in its own window (single-use attach URL).
   openRunner: (url) => ipcRenderer.invoke('strado:open-runner', url),
 
-  // action: 'dock' | 'bounds' | 'hide' | 'show' (payload = {x,y,width,height})
-  //         | 'undock' | 'window' | 'close'
+  // Actions and their payloads: the strado:devtools handler in main.cjs.
   devtools: (action, targetId, payload) =>
     ipcRenderer.invoke('strado:devtools', action, targetId, payload),
-  // Browser previews live in main-process WebContentsViews (see main.cjs).
-  // action: 'open' ({url, bounds}) -> webContents id | 'bounds' | 'hide' |
-  //         'navigate' ({url}) | 'reload' | 'close'
+  // Browser previews live in main-process WebContentsViews; actions and their
+  // payloads: the strado:preview handler in main.cjs.
   preview: (action, key, payload) =>
     ipcRenderer.invoke('strado:preview', action, key, payload),
   // load/error/navigation state for all previews; returns unsubscribe.

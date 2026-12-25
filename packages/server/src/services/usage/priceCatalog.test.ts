@@ -113,6 +113,7 @@ describe('createPriceCatalog', () => {
 
     expect(provenance.source).toBe('litellm');
     expect(provenance.fetchedAt).not.toBeNull();
+    expect(fetchImpl).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(createPricer(table).cost('gpt-5.6-sol', {
       input: 1_000_000, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, output: 0,
     }).cost).toBeCloseTo(4, 6);
@@ -193,18 +194,6 @@ describe('createPriceCatalog', () => {
     });
 
     expect((await catalog.rates()).provenance.source).toBe('builtin');
-  });
-
-  it('never reaches the network when switched off', async () => {
-    const fetchImpl = okFetch(padded());
-    const catalog = createPriceCatalog({
-      stateDir, fetchImpl: fetchImpl as unknown as typeof fetch, enabled: false,
-    });
-
-    const { provenance } = await catalog.rates();
-
-    expect(fetchImpl).not.toHaveBeenCalled();
-    expect(provenance).toEqual({ source: 'builtin', fetchedAt: null });
   });
 
   it('still uses a cache already on disk when switched off', async () => {

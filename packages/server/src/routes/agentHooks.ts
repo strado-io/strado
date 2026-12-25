@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { AppError } from '../errors.js';
 import { addHook, editHook, removeHook } from '../services/extras/hookChange.js';
 import { probeOpencodeStandalone } from '../services/opencodeLaunch.js';
-import type { RunnerFetch } from '../services/runnerFetch.js';
+import { isRemote, stripHost, type RunnerFetch } from '../services/runnerFetch.js';
 
 // What the list shows of a command, so that every one saved here can be changed here.
 const Command = z.string().max(4000, 'That command is too long. Put it in a script and run the script.');
@@ -20,13 +20,6 @@ const NewBody = z.union([
 const EditBody = z.object({ command: Command, tools: Tools }).strict();
 
 type Query = { host?: string };
-const remote = (host: string | undefined): host is string => !!host && host !== 'local';
-/** The runner answers this same route about its own files, so `host` stays behind. */
-function forwarded(url: string): string {
-  const u = new URL(url, 'http://internal');
-  u.searchParams.delete('host');
-  return `${u.pathname}${u.search}`;
-}
 /** Only our own words: zod's can quote what was sent, and that can be a secret. */
 function read<T>(schema: z.ZodType<T>, body: unknown): T {
   const r = schema.safeParse(body);
@@ -40,18 +33,18 @@ export async function registerAgentHooksRoutes(app: FastifyInstance, { runnerFet
 
   app.post<{ Querystring: Query }>('/api/agent-hooks', async (req) => {
     const body = read(NewBody, req.body);
-    if (remote(req.query.host)) return runnerFetch.fetch(req.query.host, forwarded(req.url), { method: 'POST', body });
+    if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url), { method: 'POST', body });
     return addHook(ctx, body);
   });
 
   app.put<{ Params: { id: string }; Querystring: Query }>('/api/agent-hooks/:id', async (req) => {
     const body = read(EditBody, req.body);
-    if (remote(req.query.host)) return runnerFetch.fetch(req.query.host, forwarded(req.url), { method: 'PUT', body });
+    if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url), { method: 'PUT', body });
     return editHook(ctx, req.params.id, body);
   });
 
   app.delete<{ Params: { id: string }; Querystring: Query }>('/api/agent-hooks/:id', async (req) => {
-    if (remote(req.query.host)) return runnerFetch.fetch(req.query.host, forwarded(req.url), { method: 'DELETE' });
+    if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url), { method: 'DELETE' });
     return removeHook(ctx, req.params.id);
   });
 }

@@ -21,6 +21,27 @@ describe('OutlinePanel', () => {
     expect(screen.queryByTitle('method open — line 5')).toBeNull();
     expect(screen.getByRole('button', { name: 'Unfold Viewer' })).toHaveAttribute('aria-expanded', 'false');
   });
+  it('asks again while the answer is provisional, and when the file on disk changed, without blanking the list', async () => {
+    vi.useFakeTimers();
+    try {
+      const quick: OutlineAnswer = { server: 'typescript', symbols: [{ name: 'quick', kind: 'func', line: 1, col: 1 }], provisional: true };
+      const load = vi.fn(async () => ANSWER).mockImplementationOnce(async () => quick);
+      const panel = (diskText: string) => <OutlinePanel path="a.ts" diskText={diskText} load={load} onPick={vi.fn()} onClose={vi.fn()} />;
+      const { rerender } = render(panel('one'));
+      await flush();
+      expect(screen.getByTitle('func quick — line 1')).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(screen.getByTitle('func helper — line 20')).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(load).toHaveBeenCalledTimes(2);
+      rerender(panel('two'));
+      expect(screen.getByTitle('func helper — line 20')).toBeInTheDocument();
+      await flush();
+      expect(load).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('no language server says so; Esc and × close; the request is cancelled on close', async () => {
     let signal!: AbortSignal;
     const onClose = vi.fn();

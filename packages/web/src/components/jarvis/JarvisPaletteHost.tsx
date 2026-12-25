@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ComponentProps, type MutableRefObject } from 'react';
 import { CommandPalette, type JarvisPaletteProps } from '../CommandPalette';
-import { api } from '../../api';
+import { api, type StationDto } from '../../api';
 import { useAppActionHandler, useUiHub } from '../../contexts/UiControlContext';
 import { runAppAction } from '../../lib/jarvis/appAction';
 import { useIntercom } from '../../contexts/IntercomContext';
-import { parse } from '../../lib/jarvis/parse';
+import { parse, runStep, tabStep } from '../../lib/jarvis/parse';
 import { jarvisServerPort } from '../../lib/jarvis/serverPort';
 import { buildParseContext } from './jarvisContext';
 import { buildModelContext, planFromModel } from '../../lib/jarvis/model';
@@ -14,15 +14,14 @@ import { voiceBridge } from '../../hooks/voice';
 import { useVoiceEngine } from '../../hooks/voiceEngine';
 import { readShellNames } from '../../hooks/shellNames';
 import { readWorktreeLru } from '../../lib/worktreeLru';
-import { runUndo, type JarvisAppPort, type JarvisNavPort, type UndoOp } from '../../lib/jarvis/execute';
+import { runPlan, runUndo, type JarvisAppPort, type JarvisNavPort, type UndoOp } from '../../lib/jarvis/execute';
 import type { ParseContext, TabRef } from '../../lib/jarvis/types';
-import type { StationDto } from '../../api';
-import { runPlan } from '../../lib/jarvis/execute';
-import { runStep, tabStep } from '../../lib/jarvis/parse';
 import type { MissionBoxDeps } from '../mission/useMissionBox';
 
 /** `notice`: a success that still has news the screen doesn't show (a message queued for a busy agent). */
 export type JarvisRun = { ok: boolean; summary: string; undo: UndoOp[]; undoable: boolean; notice?: boolean;
+  /** Of a failed run: the steps that completed. */
+  done?: number;
   /** A button beside the summary (an agent's answer: Show brings it up in the box). */
   action?: { label: string; run: () => void } };
 
@@ -77,7 +76,7 @@ export function JarvisPaletteHost({ wsId, nav, app, lastActedOn, onRan, onOpenCo
   // (package.json may have changed); parsing uses whatever is cached meanwhile.
   const refreshScripts = () => {
     const path = hub()?.path;
-    if (path) void jarvisServerPort(wsId).loadScripts(path, { refresh: true }).catch(() => {});
+    if (path) void jarvisServerPort(wsId).loadScripts(path).catch(() => {});
   };
   const onOpen = () => {
     readModelStatus();
@@ -173,7 +172,7 @@ export function JarvisPaletteHost({ wsId, nav, app, lastActedOn, onRan, onOpenCo
   // Push-to-talk: ElevenLabs when its key is saved (and Local only is off; any
   // window with a microphone), else the desktop app's on-device engine (macOS).
   const engine = useVoiceEngine(voiceBridge());
-  return <CommandPalette {...palette} activeWorkspaceId={palette.activeWorkspaceId} jarvis={jarvis} onOpen={onOpen} voice={palette.voice ?? engine} />;
+  return <CommandPalette {...palette} jarvis={jarvis} onOpen={onOpen} voice={palette.voice ?? engine} />;
 }
 
 const TOAST_MS = 8_000;
@@ -218,7 +217,7 @@ export function JarvisToast({ wsId, run, onDone }: { wsId: string; run: JarvisRu
   if (run.ok && !run.notice) return null;
   return (
     <div role="status" className="surface-pop fixed bottom-4 left-1/2 z-[70] flex max-w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-3 rounded-lg px-3 py-2 text-xs text-zinc-200">
-      <span className={`line-clamp-2 min-w-0 ${run.ok ? '' : 'text-amber-300'}`}>{run.ok ? run.summary : `Partly done: ${run.summary}`}</span>
+      <span className={`line-clamp-2 min-w-0 ${run.ok ? '' : 'text-amber-300'}`}>{run.ok ? run.summary : `${run.done === 0 ? 'Failed' : 'Partly done'}: ${run.summary}`}</span>
       {!run.undoable && canUndo && <span className="text-zinc-500">(commands sent can’t be taken back)</span>}
       {canUndo && (
         <button type="button" onClick={undo} className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-100 hover:bg-zinc-800">

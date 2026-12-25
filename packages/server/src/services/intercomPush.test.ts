@@ -21,32 +21,35 @@ let bus: ReturnType<typeof createEventBus>;
 const KEY = claudeKey('/wt', '2');
 const AGENT = 'claude-2@repo';
 
+const make = (over: Partial<Parameters<typeof createIntercomPush>[0]> = {}) => createIntercomPush({
+  agents: {
+    list: async (scopeId) => (scopeId === 'ws' && state.agents
+      ? [{ agentId: AGENT, alias: null, scopeId: 'ws', mode: state.mode, worktreePath: '/wt', sessionId: '2', lifecycle: state.lifecycle, executionId: 'ex', live: true }]
+      : []),
+  },
+  intercom: {
+    peek: () => {
+      if (state.peekThrows) throw new Error('boom');
+      return Array.from({ length: state.queued }, (_, i) => ({ id: `g${state.gen}-m${i}` })) as unknown as ReturnType<IntercomStore['peek']>;
+    },
+  },
+  terminal: () => ({
+    write: (key, data) => { writes.push([key, data]); },
+    status: () => ({ status: state.running ? 'running' : 'exited', pid: state.running ? 1 : null, exitCode: null }),
+  }),
+  activity: { quiet: () => ({ input: state.input, output: state.output }) },
+  bus,
+  enabled: () => state.enabled,
+  schedule: (fn, ms) => { const e = { fn, ms, cancelled: false }; scheduled.push(e); return { cancel: () => { e.cancelled = true; } }; },
+  ...over,
+});
+
 beforeEach(() => {
   state = { enabled: true, mode: 'claude', lifecycle: 'idle', running: true, queued: 2, input: Infinity, output: Infinity, peekThrows: false, agents: true, gen: 0 };
   writes = []; events = []; scheduled = [];
   bus = createEventBus();
   bus.on(INTERCOM_CHANNEL, (e) => events.push(e));
-  push = createIntercomPush({
-    agents: {
-      list: async (scopeId) => (scopeId === 'ws' && state.agents
-        ? [{ agentId: AGENT, alias: null, scopeId: 'ws', mode: state.mode, worktreePath: '/wt', sessionId: '2', lifecycle: state.lifecycle, executionId: 'ex', live: true }]
-        : []),
-    },
-    intercom: {
-      peek: () => {
-        if (state.peekThrows) throw new Error('boom');
-        return Array.from({ length: state.queued }, (_, i) => ({ id: `g${state.gen}-m${i}` })) as unknown as ReturnType<IntercomStore['peek']>;
-      },
-    },
-    terminal: () => ({
-      write: (key, data) => { writes.push([key, data]); },
-      status: () => ({ status: state.running ? 'running' : 'exited', pid: state.running ? 1 : null, exitCode: null }),
-    }),
-    activity: { quiet: () => ({ input: state.input, output: state.output }) },
-    bus,
-    enabled: () => state.enabled,
-    schedule: (fn, ms) => { const e = { fn, ms, cancelled: false }; scheduled.push(e); return { cancel: () => { e.cancelled = true; } }; },
-  });
+  push = make();
 });
 
 const skips = () => events.filter((e) => e.type === 'push.skipped').map((e) => (e.data as { reason: SkipReason }).reason);
@@ -161,14 +164,6 @@ describe('intercomPush nudge loop (one nudge per inbox head)', () => {
     state.queued = 2;                                        // the same inbox again (redelivery): still no nudge
     expect(await push.consider('ws', AGENT, 'arrival')).toBe('skipped');
     expect(writes).toHaveLength(1);
-  });
-
-  it('forget drops the head marker with the tab, so a re-spawned tab is nudged for the same inbox', async () => {
-    state.mode = 'pi';
-    expect(await push.consider('ws', AGENT, 'arrival')).toBe('sent');
-    push.forget(PI_KEY);
-    expect(await push.consider('ws', AGENT, 'arrival')).toBe('sent');
-    expect(writes).toHaveLength(2);
   });
 });
 
@@ -300,28 +295,14 @@ describe('intercomPush idle period', () => {
   it('a turn starting during the agent lookup cancels the push', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const gatedPush = createIntercomPush({
+    const gatedPush = make({
       agents: {
         list: async (scopeId) => {
           await gate;
-          return scopeId === 'ws' && state.agents
-            ? [{ agentId: AGENT, alias: null, scopeId: 'ws', mode: state.mode, worktreePath: '/wt', sessionId: '2', lifecycle: state.lifecycle, executionId: 'ex', live: true }]
-            : [];
+          return [{ agentId: AGENT, alias: null, scopeId, mode: state.mode, worktreePath: '/wt', sessionId: '2', lifecycle: state.lifecycle, executionId: 'ex', live: true }];
         },
       },
-      intercom: {
-        peek: () => Array.from({ length: state.queued }, (_, i) => ({ id: `m${i}` })) as unknown as ReturnType<IntercomStore['peek']>,
-      },
-      terminal: () => ({
-        write: (key, data) => { writes.push([key, data]); },
-        status: () => ({ status: state.running ? 'running' : 'exited', pid: state.running ? 1 : null, exitCode: null }),
-      }),
-      activity: { quiet: () => ({ input: state.input, output: state.output }) },
-      bus,
-      enabled: () => state.enabled,
-      schedule: (fn, ms) => { const e = { fn, ms, cancelled: false }; scheduled.push(e); return { cancel: () => { e.cancelled = true; } }; },
     });
-
     const pending = gatedPush.consider('ws', AGENT, 'stop');
     gatedPush.turnStarted(KEY);   // fires while the agents.list lookup is still awaited above
     release();
@@ -346,7 +327,7 @@ describe('intercomPush emit safety', () => {
 });
 
 describe('intercomPush forget', () => {
-  it('drops the marker so a re-sent tab pushes again', async () => {
+  it('drops the idle and the head marker, so a re-spawned tab is nudged for the same inbox', async () => {
     expect(await push.consider('ws', AGENT, 'stop')).toBe('sent');
     expect(await push.consider('ws', AGENT, 'arrival')).toBe('skipped');
     expect(skips()).toEqual(['already-pushed']);
@@ -448,23 +429,6 @@ describe('intercomPush nudge (force path)', () => {
 
 describe('intercomPush review fixes', () => {
   const OTHER_KEY = claudeKey('/wt', '9');
-  const make = (over: Partial<Parameters<typeof createIntercomPush>[0]> = {}) => createIntercomPush({
-    agents: {
-      list: async (scopeId) => (scopeId === 'ws' && state.agents
-        ? [{ agentId: AGENT, alias: null, scopeId: 'ws', mode: state.mode, worktreePath: '/wt', sessionId: '2', lifecycle: state.lifecycle, executionId: 'ex', live: true }]
-        : []),
-    },
-    intercom: { peek: () => Array.from({ length: state.queued }, (_, i) => ({ id: `g${state.gen}-m${i}` })) as unknown as ReturnType<IntercomStore['peek']> },
-    terminal: () => ({
-      write: (key, data) => { writes.push([key, data]); },
-      status: () => ({ status: state.running ? 'running' : 'exited', pid: state.running ? 1 : null, exitCode: null }),
-    }),
-    activity: { quiet: () => ({ input: state.input, output: state.output }) },
-    bus,
-    enabled: () => state.enabled,
-    schedule: (fn, ms) => { const e = { fn, ms, cancelled: false }; scheduled.push(e); return { cancel: () => { e.cancelled = true; } }; },
-    ...over,
-  });
 
   it('a turn starting in ANOTHER tab during the agent lookup does not cancel this tab\'s push', async () => {
     let release: () => void = () => {};

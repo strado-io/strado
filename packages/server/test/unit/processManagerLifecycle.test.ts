@@ -1,26 +1,8 @@
-import net from 'node:net';
-import { once } from 'node:events';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createProcessManager, type ProcessManager, type ProcInfo } from '../../src/services/processManager.js';
 import { createEventBus } from '../../src/events/bus.js';
-
-// Not the port the system hands out (listen(0)): between closing it here and the
-// child binding it, any other test's connection can be given the same one. These
-// sit below both macOS's and Linux's automatic ranges, so nothing takes them by chance.
-async function freePort(): Promise<number> {
-  for (;;) {
-    const port = 20_000 + Math.floor(Math.random() * 10_000);
-    const srv = net.createServer();
-    const free = await new Promise<boolean>((resolve) => {
-      srv.once('error', () => resolve(false));
-      srv.listen(port, () => resolve(true));
-    });
-    if (!free) continue;
-    srv.close();
-    await once(srv, 'close');
-    return port;
-  }
-}
+import { createTerminalManager } from '../../src/services/terminalManager.js';
+import { freePort, nodeRun } from '../helpers/run';
 
 /** Waits for a status; a timeout says where the process was stuck and what it printed. */
 async function untilStatus(proc: ProcessManager, key: string, status: ProcInfo['status'], ms = 20_000): Promise<void> {
@@ -35,6 +17,8 @@ async function untilStatus(proc: ProcessManager, key: string, status: ProcInfo['
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const term = createTerminalManager();
+
 describe('processManager lifecycle', () => {
   let proc: ProcessManager | null = null;
   const keys: string[] = [];
@@ -42,6 +26,7 @@ describe('processManager lifecycle', () => {
   afterEach(async () => {
     for (const key of keys) await proc?.stop(key).catch(() => undefined);
     keys.length = 0;
+    term.killUnder('/');
   });
 
   it('stays "starting" until the child actually listens, then reports the real port', async () => {
@@ -50,16 +35,13 @@ describe('processManager lifecycle', () => {
     bus.on('worktrees', (evt: { data: { process?: ProcInfo } }) => {
       if (evt.data.process) seen.push(evt.data.process.status);
     });
-    proc = createProcessManager(bus);
+    proc = createProcessManager(bus, () => term);
     const realPort = await freePort();
     // Like webpack-dev-server with SSL: binds a hard-coded port, not $PORT, and
     // only after a boot delay long enough to observe the intermediate state.
     const script = `setTimeout(()=>{require('net').createServer().listen(${realPort},()=>console.log('up'))},700)`;
     keys.push('/wt/slow');
-    await proc.start({
-      key: '/wt/slow', cwd: process.cwd(), command: process.execPath,
-      args: ['-e', script], env: {}, port: realPort + 1,
-    });
+    await proc.start(nodeRun('/wt/slow', script, realPort + 1));
 
     // Spawned, but nothing is serving yet — a green "Stop" here would lie.
     expect(proc.status('/wt/slow').status).toBe('starting');
@@ -73,14 +55,11 @@ describe('processManager lifecycle', () => {
   }, 30_000);
 
   it('keeps the configured port when the child listens on it', async () => {
-    proc = createProcessManager(createEventBus());
+    proc = createProcessManager(createEventBus(), () => term);
     const port = await freePort();
     const script = `require('net').createServer().listen(process.env.PORT,()=>console.log('up'))`;
     keys.push('/wt/env');
-    await proc.start({
-      key: '/wt/env', cwd: process.cwd(), command: process.execPath,
-      args: ['-e', script], env: {}, port,
-    });
+    await proc.start(nodeRun('/wt/env', script, port));
     await untilStatus(proc, '/wt/env', 'running');
     expect(proc.status('/wt/env').port).toBe(port);
   }, 30_000);
@@ -91,16 +70,13 @@ describe('processManager lifecycle', () => {
     bus.on('worktrees', (evt: { data: { process?: ProcInfo } }) => {
       if (evt.data.process) seen.push(evt.data.process.status);
     });
-    proc = createProcessManager(bus);
+    proc = createProcessManager(bus, () => term);
     const port = await freePort();
     // A server that takes its time shutting down on SIGTERM.
     const script = `require('net').createServer().listen(process.env.PORT);`
       + `process.on('SIGTERM',()=>setTimeout(()=>process.exit(0),600))`;
     keys.push('/wt/lazy');
-    await proc.start({
-      key: '/wt/lazy', cwd: process.cwd(), command: process.execPath,
-      args: ['-e', script], env: {}, port,
-    });
+    await proc.start(nodeRun('/wt/lazy', script, port));
     await untilStatus(proc, '/wt/lazy', 'running');
 
     const stopping = proc.stop('/wt/lazy');
@@ -118,14 +94,11 @@ describe('processManager lifecycle', () => {
   }, 30_000);
 
   it('refuses a second start while the first is still stopping', async () => {
-    proc = createProcessManager(createEventBus());
+    proc = createProcessManager(createEventBus(), () => term);
     const port = await freePort();
     const script = `require('net').createServer().listen(process.env.PORT);`
       + `process.on('SIGTERM',()=>setTimeout(()=>process.exit(0),600))`;
-    const opts = {
-      key: '/wt/again', cwd: process.cwd(), command: process.execPath,
-      args: ['-e', script], env: {}, port,
-    };
+    const opts = nodeRun('/wt/again', script, port);
     keys.push('/wt/again');
     await proc.start(opts);
     await untilStatus(proc, '/wt/again', 'running');
@@ -136,13 +109,10 @@ describe('processManager lifecycle', () => {
   }, 30_000);
 
   it('a child that exits on its own while starting is a crash, not a stop', async () => {
-    proc = createProcessManager(createEventBus());
+    proc = createProcessManager(createEventBus(), () => term);
     const port = await freePort();
     keys.push('/wt/boom');
-    await proc.start({
-      key: '/wt/boom', cwd: process.cwd(), command: process.execPath,
-      args: ['-e', 'process.exit(3)'], env: {}, port,
-    });
+    await proc.start(nodeRun('/wt/boom', 'process.exit(3)', port));
     await untilStatus(proc, '/wt/boom', 'crashed');
     expect(proc.status('/wt/boom').exitCode).toBe(3);
   }, 30_000);

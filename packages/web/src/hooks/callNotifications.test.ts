@@ -27,14 +27,6 @@ describe('nextSeenCalls: the desktop notifier over stations', () => {
     expect(fire.map((n) => [n.id, n.title])).toEqual([['E2', 'repo: bob needs a decision — which port?']]);
   });
 
-  it('an orphan call (its asker has no tab) fires too, with nothing to open', () => {
-    const orphan = { id: 'O1', from: 'claude-9@repo', name: 'claude-9', title: 'ship it?', body: '', createdAt: 1 };
-    const { seen, fire } = nextSeenCalls(new Set(), [], label, [orphan]);
-    expect(fire).toEqual([{ id: 'O1', agentId: null, path: null, mode: null, sessionId: null, title: 'claude-9 (tab closed) needs a decision — ship it?', body: '' }]);
-    expect(seen).toEqual(new Set(['O1']));
-    expect(nextSeenCalls(null, [], label, [orphan]).fire).toEqual([]);
-  });
-
   it('an answered call drops out of seen, so seen never grows without bound', () => {
     const { seen } = nextSeenCalls(new Set(['E1', 'gone']), [st({ calls: [call('E1')] })], label);
     expect(seen).toEqual(new Set(['E1']));

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useSkillEscape } from './skillUi';
 
 export const RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500';
 export const PRIMARY = `rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 ${RING}`;
@@ -50,6 +51,13 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
       <span aria-live="polite" className="text-[11px] text-zinc-400">{said}</span>
     </>
   );
+}
+
+/** What is in it closes with Escape instead of Settings. */
+export function CloseOnEscape({ onEscape, children }: { onEscape: () => void; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  useSkillEscape(root, onEscape);
+  return <div ref={root}>{children}</div>;
 }
 
 /** A question asked in place. Focus starts on the safe answer. */

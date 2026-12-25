@@ -118,13 +118,10 @@ export function WorkspaceRows({
               {w.id === activeId && <span className="ml-2 text-[10px] text-emerald-400">active</span>}
             </td>
             <td className="px-2 py-2 font-mono text-[11px] text-zinc-400">{w.id}</td>
-            <td className="px-2 py-2 text-zinc-400">{w.defaultPortBase}</td>
             <td className="px-2 py-2 text-right">
               {workspaces.length > 1 && (
                 <button
                   onClick={() => onDelete(w)}
-                  // A delete while the order is saving is refused upstream;
-                  // showing it as available would make that look like a bug.
                   disabled={disabled}
                   className="rounded border border-zinc-800 px-2 py-1 text-xs text-zinc-300 hover:border-red-700 hover:bg-red-900/30 hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-zinc-800 disabled:hover:bg-transparent disabled:hover:text-zinc-300"
                 >

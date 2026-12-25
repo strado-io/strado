@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { StrictMode } from 'react';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { NewWorktreeDialog, dominantProjectKey } from './NewWorktreeDialog';
+import { NewWorktreeDialog, type CreatePayload } from './NewWorktreeDialog';
 import { publishTickets } from '../hooks/tickets';
 
 type JobHandler = (evt: { type: 'progress' | 'done' | 'error'; data: unknown }) => void;
@@ -46,33 +47,11 @@ const repos = [
   },
 ];
 
-describe('dominantProjectKey', () => {
-  it('ignores Linear tickets when picking the dominant Jira project', () => {
-    const worktrees = [
-      { meta: { ticketId: 'ENG-1', ticketProvider: 'linear' } },
-      { meta: { ticketId: 'ENG-2', ticketProvider: 'linear' } },
-      { meta: { ticketId: 'ENG-3', ticketProvider: 'linear' } },
-      { meta: { ticketId: 'FD-9', ticketProvider: 'jira' } },
-    ] as any;
-    expect(dominantProjectKey(worktrees)).toBe('FD');
-  });
-});
+const started = async (_payload: CreatePayload) => ({ jobId: 'job-1' });
 
 describe('NewWorktreeDialog', () => {
-  it('accepts a free-form (non-Jira) ticket id', () => {
-    const onSubmit = vi.fn();
-    render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={onSubmit} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Add ticket' }));
-    fireEvent.change(screen.getByLabelText(/^ticket \(optional\)$/i), { target: { value: 'spike-thing' } });
-    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: 'Thing' } });
-    fireEvent.click(screen.getByRole('button', { name: /create/i }));
-    expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({ ticketId: 'spike-thing', title: 'Thing' }),
-    );
-  });
-
   it('creates with a blank ticket (title only)', () => {
-    const onSubmit = vi.fn();
+    const onSubmit = vi.fn(started);
     render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={onSubmit} />);
     fireEvent.change(screen.getByLabelText(/title/i), { target: { value: 'Quick fix' } });
     fireEvent.click(screen.getByRole('button', { name: /create/i }));
@@ -83,7 +62,7 @@ describe('NewWorktreeDialog', () => {
 
   it('does not load tickets until the ticket picker is opened', async () => {
     publishTickets({ configured: ['jira'] });
-    render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={vi.fn()} />);
+    render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={started} />);
 
     expect(ticketsMyIssues).not.toHaveBeenCalled();
     expect(screen.queryByRole('listbox', { name: 'My open tickets' })).not.toBeInTheDocument();
@@ -102,7 +81,7 @@ describe('NewWorktreeDialog', () => {
           : [{ key: 'ENG-9', summary: 'Ship linear', status: 'Todo', category: 'new', provider: 'linear' }],
       ),
     );
-    const onSubmit = vi.fn();
+    const onSubmit = vi.fn(started);
     render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={onSubmit} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add ticket' }));
 
@@ -129,28 +108,28 @@ describe('NewWorktreeDialog', () => {
         ? Promise.reject(new Error('jira unreachable'))
         : Promise.resolve([{ key: 'ENG-9', summary: 'Ship linear', status: 'Todo', category: 'new', provider: 'linear' }]),
     );
-    render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={vi.fn()} />);
+    render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={started} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add ticket' }));
     expect(await screen.findByText('Ship linear')).toBeInTheDocument();
   });
 
-  it('submits valid payload', () => {
-    const onSubmit = vi.fn();
+  it('submits valid payload, with any ticket id (not only Jira\'s)', () => {
+    const onSubmit = vi.fn(started);
     render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={onSubmit} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add ticket' }));
-    fireEvent.change(screen.getByLabelText(/^ticket \(optional\)$/i), { target: { value: 'FD-1' } });
+    fireEvent.change(screen.getByLabelText(/^ticket \(optional\)$/i), { target: { value: 'spike-thing' } });
     fireEvent.change(screen.getByLabelText(/title/i), { target: { value: 'Thing' } });
     fireEvent.click(screen.getByRole('button', { name: /create/i }));
     expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({ repoId: 'r', ticketId: 'FD-1', title: 'Thing' }),
+      expect.objectContaining({ repoId: 'r', ticketId: 'spike-thing', title: 'Thing' }),
     );
     // The branch isn't known here, so none is guessed: the server reads the repo's.
-    expect(onSubmit.mock.calls[0][0].sourceBranch).toBeUndefined();
+    expect(onSubmit.mock.calls[0]![0].sourceBranch).toBeUndefined();
   });
 
   it('starts from the branch the repo is on (master here), never a guessed main', async () => {
     gitBranches.mockResolvedValue({ branches: ['master', 'dev'], current: 'master' });
-    const onSubmit = vi.fn();
+    const onSubmit = vi.fn(started);
     render(<NewWorktreeDialog workspaceId="workspace-1" repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={onSubmit} />);
     await waitFor(() => expect(gitBranches).toHaveBeenCalled());
     await act(async () => {});
@@ -161,7 +140,7 @@ describe('NewWorktreeDialog', () => {
 
   it('loads Git branches into a source branch dropdown', async () => {
     gitBranches.mockResolvedValue({ branches: ['main', 'release/next', 'origin/main'], current: 'main' });
-    const onSubmit = vi.fn();
+    const onSubmit = vi.fn(started);
     render(
       <NewWorktreeDialog
         repos={repos}
@@ -185,7 +164,7 @@ describe('NewWorktreeDialog', () => {
   it('keeps manual ticket entry usable when every connected provider is unavailable', async () => {
     publishTickets({ configured: ['linear'] });
     ticketsMyIssues.mockRejectedValue(new Error('tracker unavailable'));
-    render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={vi.fn()} />);
+    render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={started} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Add ticket' }));
     expect(await screen.findByText('No open tickets found. You can still enter an ID above.')).toBeInTheDocument();
@@ -194,7 +173,7 @@ describe('NewWorktreeDialog', () => {
   });
 
   it('hides the node_modules choice and uses the repo main worktree as its default', () => {
-    const onSubmit = vi.fn();
+    const onSubmit = vi.fn(started);
     render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={onSubmit} />);
 
     expect(screen.queryByLabelText(/link node_modules from/i)).not.toBeInTheDocument();
@@ -205,7 +184,7 @@ describe('NewWorktreeDialog', () => {
   });
 
   it('uses the shared picker for the creation machine and keeps offline runners disabled', () => {
-    const onSubmit = vi.fn();
+    const onSubmit = vi.fn(started);
     render(
       <NewWorktreeDialog
         repos={repos}
@@ -235,7 +214,7 @@ describe('NewWorktreeDialog', () => {
         worktrees={[]}
         runners={[{ runnerId: 'runner-dev-id', name: 'runner-dev', online: true }]}
         onCancel={() => {}}
-        onSubmit={vi.fn()}
+        onSubmit={started}
       />,
     );
 
@@ -259,7 +238,7 @@ describe('NewWorktreeDialog', () => {
           worktrees={[]}
           runners={[{ runnerId: 'runner-dev-wq3p', name: 'runner-dev', online: true }]}
           onCancel={() => {}}
-          onSubmit={async () => ({ jobId: 'job-1' })}
+          onSubmit={started}
           onDone={onDone}
         />,
       );
@@ -272,9 +251,9 @@ describe('NewWorktreeDialog', () => {
     }
 
     const onDone = vi.fn();
+    beforeEach(() => { onDone.mockClear(); });
 
     it('draws the whole plan from the first event, and marks progress', async () => {
-      onDone.mockClear();
       await startRemoteCreate();
       jobHandler!({ type: 'progress', data: { message: 'Checking runner-dev', data: { step: 'runner', steps: STEPS } } });
       expect(await screen.findByText('Checking runner-dev')).toBeInTheDocument();
@@ -284,7 +263,6 @@ describe('NewWorktreeDialog', () => {
     });
 
     it('switches from the setup form to the focused runner progress view', async () => {
-      onDone.mockClear();
       await startRemoteCreate();
       jobHandler!({ type: 'progress', data: { message: 'Checking runner-dev', data: { step: 'runner', steps: STEPS } } });
 
@@ -297,7 +275,6 @@ describe('NewWorktreeDialog', () => {
     });
 
     it('shows sub-detail under the step in flight', async () => {
-      onDone.mockClear();
       await startRemoteCreate();
       jobHandler!({ type: 'progress', data: { message: 'Cloning', data: { step: 'clone', steps: STEPS } } });
       jobHandler!({ type: 'progress', data: { message: 'x', data: { step: 'clone', detail: 'already on this runner' } } });
@@ -305,7 +282,6 @@ describe('NewWorktreeDialog', () => {
     });
 
     it('closes only when the job finishes', async () => {
-      onDone.mockClear();
       await startRemoteCreate();
       jobHandler!({ type: 'progress', data: { message: 'Cloning', data: { step: 'clone', steps: STEPS } } });
       expect(onDone).not.toHaveBeenCalled();
@@ -315,7 +291,6 @@ describe('NewWorktreeDialog', () => {
     });
 
     it('keeps the step list on failure and reports the real error', async () => {
-      onDone.mockClear();
       await startRemoteCreate();
       jobHandler!({ type: 'progress', data: { message: 'Cloning', data: { step: 'clone', steps: STEPS } } });
       jobHandler!({ type: 'error', data: { message: 'runner-dev has no credentials for git@github.com:o/r.git' } });
@@ -326,7 +301,6 @@ describe('NewWorktreeDialog', () => {
     });
 
     it('shows a fast failure even when no progress frame was observed', async () => {
-      onDone.mockClear();
       await startRemoteCreate();
       jobHandler!({ type: 'error', data: { message: 'runner failed before declaring steps' } });
 
@@ -337,8 +311,27 @@ describe('NewWorktreeDialog', () => {
     });
   });
 
+  it('Escape closes it, but not while the worktree is being created', async () => {
+    const onCancel = vi.fn();
+    render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={onCancel} onSubmit={started} />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: 'Thing' } });
+    fireEvent.click(screen.getByRole('button', { name: /create/i }));
+    await vi.waitFor(() => expect(jobHandler).not.toBeNull());
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads tickets under StrictMode (the dev build)', async () => {
+    publishTickets({ configured: ['jira'] });
+    render(<StrictMode><NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={started} /></StrictMode>);
+    fireEvent.click(screen.getByRole('button', { name: 'Add ticket' }));
+    expect(await screen.findByText(/No open tickets found/)).toBeInTheDocument();
+  });
+
   it('starts with the ticket it was given', () => {
-    render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={vi.fn()} preselectTicket={{ provider: 'jira', key: 'FD-9' }} />);
+    render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={started} preselectTicket={{ provider: 'jira', key: 'FD-9' }} />);
     expect(screen.getByRole('button', { name: 'Ticket: FD-9' })).toBeInTheDocument();
   });
 });

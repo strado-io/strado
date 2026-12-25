@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useEscape, useOutsideClick } from '../hooks/useDismiss';
 
 export function SearchSelect({
   value,
@@ -26,14 +27,9 @@ export function SearchSelect({
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, [open]);
+  useOutsideClick(rootRef, open, () => setOpen(false));
+  // Captured: the surrounding modal closes on a window-level Escape otherwise.
+  useEscape(() => setOpen(false), { enabled: open, capture: true });
 
   useEffect(() => {
     if (open) {
@@ -73,11 +69,10 @@ export function SearchSelect({
               aria-label={`${ariaLabel} search`}
               className="w-full border-b border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-600"
               onKeyDown={(e) => {
-                // Keep Escape/Enter inside the popover — the surrounding
-                // modal closes on window-level Escape otherwise.
                 e.stopPropagation();
-                if (e.key === 'Escape') setOpen(false);
-                if (e.key === 'Enter' && firstEnabled) pick(firstEnabled);
+                if (e.key !== 'Enter') return;
+                e.preventDefault(); // never submits the form around it, match or not
+                if (firstEnabled) pick(firstEnabled);
               }}
             />
           )}

@@ -20,7 +20,7 @@ test('start spawns the helper once, sends start with cleaned names, forwards eve
   let spawns = 0;
   const v = createVoice({ platform: 'darwin', resolve: () => '/bin/strado-speech', spawn: () => { spawns++; return child; } });
   const a = fakeSender(); const b = fakeSender();
-  assert.deepStrictEqual(v.start(a, { contextual: [' shell-1 ', 'shell-1', 3, 'claude-1'], locale: 'en-US' }), { ok: true });
+  assert.deepStrictEqual(v.start(a, { contextual: [' shell-1 ', 'shell-1', 3, 'claude-1'] }), { ok: true });
   assert.deepStrictEqual(child.written[0], { cmd: 'start', contextual: ['shell-1', 'claude-1'], locale: 'en-US' });
   child.stdout.emit('data', Buffer.from('{"type":"ready"}\n{"type":"partial","text":"open a"}\n{"type":"final","text":"open a shell"}\n'));
   assert.deepStrictEqual(a.sent.map(([, e]) => e.type), ['partial', 'final']);
@@ -52,6 +52,19 @@ test('a second window taking over tells the first; a helper crash reports an err
   assert.strictEqual(a.sent[0][1].code, 'replaced');
   child.emit('exit', 1);
   assert.strictEqual(b.sent.at(-1)[1].code, 'helper_exit');
+});
+
+test('a helper that cannot be spawned reports it, and the next start tries again', () => {
+  const children = [fakeChild(), fakeChild()];
+  let spawns = 0;
+  const v = createVoice({ platform: 'darwin', resolve: () => '/x', spawn: () => children[spawns++] });
+  const a = fakeSender();
+  v.start(a, {});
+  children[0].emit('error', new Error('spawn EACCES')); // no 'exit' follows a failed spawn
+  assert.strictEqual(a.sent.at(-1)[1].code, 'helper_exit');
+  assert.deepStrictEqual(v.start(a, {}), { ok: true });
+  assert.strictEqual(spawns, 2);
+  assert.strictEqual(children[1].written[0].cmd, 'start');
 });
 
 test('unavailable off macOS or without a helper, and never spawns', () => {

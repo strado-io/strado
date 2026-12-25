@@ -47,8 +47,6 @@ export function publishTickets(patch: {
     configured: patch.configured ?? state.configured,
     issues,
     missing,
-    // Replaced, not merged: each poll's errors object is the full, current
-    // picture — a provider absent from it has recovered.
     providerErrors: patch.providerErrors !== undefined ? patch.providerErrors : state.providerErrors,
   };
   window.dispatchEvent(new Event(EVENT));
@@ -66,8 +64,4 @@ export function useTickets(): TicketsState {
     return () => window.removeEventListener(EVENT, update);
   }, []);
   return snap;
-}
-
-export function jiraIssueUrl(baseUrl: string, key: string): string {
-  return `${baseUrl.replace(/\/$/, '')}/browse/${encodeURIComponent(key)}`;
 }

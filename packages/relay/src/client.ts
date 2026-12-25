@@ -26,13 +26,12 @@ export interface TunnelClientOptions {
   /** e.g. wss://r.strado.io or ws://127.0.0.1:8790 */
   relayUrl: string;
   runnerId: string;
-  /** Shared runner registration secret (M1). */
+  /** The runner's credential: its own token, or the shared secret of a static-auth relay. */
   token: string;
   /** Client access key served to browsers via /__strado_connect. */
   accessKey: string;
   /** The local strado server this tunnel fronts. */
   localPort: number;
-  localHost?: string;
   runnerVersion?: string;
   /**
    * Gate for tcp:open — which loopback ports this runner will let anyone reach.
@@ -51,8 +50,18 @@ export interface TunnelClientOptions {
 /** Buffered client→local frames while the local WS is still CONNECTING. */
 const MAX_PENDING_FRAMES = 256;
 
-// TODO: wire outbound proxy env into fetch calls in packages/runner (identity.ts, selfUpdate.ts, index.ts).
-export function resolveProxyUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
+/** The proxy to dial `url` through. NO_PROXY is matched the way undici matches it
+ * for the runner's fetches (runner/src/proxy.ts), and loopback is always direct. */
+export function resolveProxyUrl(url: URL, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const host = url.hostname.toLowerCase();
+  const port = url.port || (url.protocol === 'wss:' ? '443' : '80');
+  const direct = ['127.0.0.1', 'localhost', '[::1]', ...(env.no_proxy ?? env.NO_PROXY ?? '').toLowerCase().split(/[,\s]+/)];
+  for (const entry of direct) {
+    if (!entry) continue;
+    const [, name = entry, onlyPort] = /^(.+):(\d+)$/.exec(entry) ?? [];
+    if (onlyPort && onlyPort !== port) continue;
+    if (/^[.*]/.test(name) ? host.endsWith(name.replace(/^\*/, '')) : host === name) return undefined;
+  }
   return env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || undefined;
 }
 
@@ -106,7 +115,7 @@ export class TunnelClient {
 
   constructor(private readonly opts: TunnelClientOptions) {
     this.log = opts.log ?? ((line) => console.log(`[tunnel] ${redactSecrets(line)}`));
-    this.localBase = `${opts.localHost ?? '127.0.0.1'}:${opts.localPort}`;
+    this.localBase = `127.0.0.1:${opts.localPort}`;
   }
 
   start(): void {
@@ -117,6 +126,7 @@ export class TunnelClient {
   stop(): void {
     this.stopped = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.stopWatchdog();
     this.teardown('client stopped');
     this.ws?.close(1000, 'Client stopped');
     this.ws = null;
@@ -130,7 +140,7 @@ export class TunnelClient {
     // The long-lived runner token rides a header, never the URL: a query
     // string lands in the relay's front-proxy access log and in any
     // TLS-terminating corporate proxy on the way.
-    const proxyUrl = resolveProxyUrl();
+    const proxyUrl = resolveProxyUrl(url);
     const ws = new WebSocket(url.toString(), {
       headers: { authorization: `Bearer ${this.opts.token}` },
       ...(proxyUrl ? { agent: new HttpsProxyAgent(proxyUrl) } : {}),
@@ -198,11 +208,7 @@ export class TunnelClient {
         const channel = this.channels.get(msg.id as string);
         if (channel) {
           this.channels.delete(msg.id as string);
-          try {
-            channel.ws.close(1000);
-          } catch {
-            /* already closed */
-          }
+          channel.ws.close(1000);
         }
       } else if (msg.type === 'tcp:open') {
         void this.handleTcpOpen(msg as unknown as TcpOpenMsg);
@@ -279,13 +285,7 @@ export class TunnelClient {
   }
 
   private teardown(reason: string): void {
-    for (const [, channel] of this.channels) {
-      try {
-        channel.ws.close(1000, reason);
-      } catch {
-        /* already closed */
-      }
-    }
+    for (const [, channel] of this.channels) channel.ws.close(1000, reason);
     this.channels.clear();
     // Forwarded sockets belong to the tunnel: with no control socket there is
     // no way to report their bytes, so leaving them open leaks a connection to
@@ -302,9 +302,6 @@ export class TunnelClient {
   private send(message: RunnerToRelay): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
   }
-
-  /** Bytes queued on the control socket above which producers are paused. */
-  static readonly WS_HIGH_WATER = WS_HIGH_WATER;
 
   private async handleHttp(req: HttpRequestMsg): Promise<void> {
     const controller = new AbortController();

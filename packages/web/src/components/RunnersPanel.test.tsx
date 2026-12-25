@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { api } from '../api';
 
@@ -55,14 +55,6 @@ describe('RunnersPanel runner rows expand in place', () => {
     vi.spyOn(api.runners.connections, 'list').mockResolvedValue({ connections: [], stale: false });
   });
 
-  it('rows no longer sync logins or show the laptop key', async () => {
-    vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: [row()] });
-    render(<RunnersPanel />);
-    await screen.findByTestId('runner-r1');
-    expect(screen.queryByRole('button', { name: 'Sync logins' })).not.toBeInTheDocument();
-    expect(screen.queryByTestId('sender-key-row')).not.toBeInTheDocument();
-  });
-
   it('clicking a row expands its Overview · Connections below it, in the list; clicking again collapses', async () => {
     vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: [row()] });
     render(<RunnersPanel />);
@@ -71,9 +63,7 @@ describe('RunnersPanel runner rows expand in place', () => {
     expect(details('r1')).toBeNull();
     fireEvent.click(screen.getByTestId('runner-row-r1'));
     expect(name).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTestId('runner-chevron').className).toMatch(/\brotate-90\b/);
     expect(screen.getByTestId('runners-panel')).toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
     const d = details('r1')!;
     expect(screen.getByTestId('runner-r1')).toContainElement(d);
     expect(d).toBeVisible();
@@ -81,7 +71,6 @@ describe('RunnersPanel runner rows expand in place', () => {
     fireEvent.click(name);
     expect(name).toHaveAttribute('aria-expanded', 'false');
     expect(details('r1')).not.toBeVisible();
-    expect(screen.getByTestId('runner-chevron').className).not.toMatch(/rotate-90/);
   });
 
   it('one runner open at a time: opening another closes the current one', async () => {
@@ -112,7 +101,9 @@ describe('RunnersPanel runner rows expand in place', () => {
 
   it('a collapsed row keeps its Connections mounted, so a connect in flight carries on', async () => {
     vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: [row()] });
-    render(<RunnersPanel initialHost={{ runnerId: 'r1', tab: 'connections' }} />);
+    render(<RunnersPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'runner-dev' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Connections' }));
     const tab = await screen.findByTestId('connections-tab');
     fireEvent.click(toggleOf('runner-dev'));
     expect(screen.getByTestId('connections-tab')).toBe(tab);
@@ -121,20 +112,36 @@ describe('RunnersPanel runner rows expand in place', () => {
     expect(tab).toBeVisible();
   });
 
-  it('a deep link expands that runner on its tab and scrolls it into view', async () => {
+  it('a failed poll keeps the rows and an open runner mounted', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.spyOn(api.runners, 'list').mockResolvedValueOnce({ runners: [row()] }).mockRejectedValue(new Error('network blip'));
+    render(<RunnersPanel />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.click(toggleOf('runner-dev'));
+    fireEvent.click(screen.getByRole('tab', { name: 'Connections' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const tab = screen.getByTestId('connections-tab');
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.getByText('network blip')).toBeInTheDocument();
+    expect(screen.getByTestId('connections-tab')).toBe(tab);
+  });
+
+  it('a link the clipboard refused is shown, not called Copied', async () => {
+    vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: [row()] });
+    vi.spyOn(api.runners, 'attach').mockResolvedValue({ code: 'c', expiresAt: '', url: 'https://x.example/once' });
+    Object.assign(navigator, { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+    render(<RunnersPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Link' }));
+    expect(await screen.findByText('https://x.example/once')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument();
+  });
+
+  it('the SSH dialog\'s "Open host" closes it, expands that runner on Connections and scrolls it into view', async () => {
     const scrolled: Element[] = [];
     // jsdom has no scrollIntoView; give it one for this test only.
     Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
     onTestFinished(() => { delete (Element.prototype as Partial<Element>).scrollIntoView; });
-    vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: two });
-    render(<RunnersPanel initialHost={{ runnerId: 'r2', tab: 'connections' }} />);
-    await screen.findByTestId('runner-r2');
-    expect(toggleOf('homebox')).toHaveAttribute('aria-expanded', 'true');
-    expect(within(details('r2')!).getByRole('tab', { name: 'Connections' })).toHaveAttribute('aria-selected', 'true');
-    await waitFor(() => expect(scrolled).toEqual([screen.getByTestId('runner-r2')]));
-  });
-
-  it('the SSH dialog\'s "Open host" closes it and expands that runner on Connections', async () => {
     vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: two });
     render(<RunnersPanel />);
     fireEvent.click(await screen.findByRole('button', { name: 'Add over SSH' }));
@@ -142,12 +149,6 @@ describe('RunnersPanel runner rows expand in place', () => {
     expect(screen.queryByRole('button', { name: 'fake Open host' })).not.toBeInTheDocument();
     expect(toggleOf('homebox')).toHaveAttribute('aria-expanded', 'true');
     expect(within(details('r2')!).getByRole('tab', { name: 'Connections' })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('a runner that is gone leaves the list as it is', async () => {
-    vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: [row()] });
-    render(<RunnersPanel initialHost={{ runnerId: 'gone' }} />);
-    expect(await screen.findByTestId('runner-r1')).toBeInTheDocument();
-    expect(toggleOf('runner-dev')).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(scrolled).toEqual([screen.getByTestId('runner-r2')]));
   });
 });

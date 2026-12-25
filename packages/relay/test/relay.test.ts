@@ -6,6 +6,7 @@ import { WebSocket } from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TunnelClient } from '../src/client.js';
 import { buildRelayApp, staticAuth, type TunnelManager } from '../src/server.js';
+import { closed, request, waitFor } from './helpers.js';
 
 const RUNNER_TOKEN = 'test-runner-token';
 const ACCESS_KEY = 'k'.repeat(32);
@@ -29,46 +30,13 @@ let echoServer: net.Server;
 let echoPort = 0;
 const allowedPorts = new Set<number>();
 
-function waitFor(cond: () => boolean, ms = 5000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const start = Date.now();
-    const tick = () => {
-      if (cond()) return resolve();
-      if (Date.now() - start > ms) return reject(new Error('waitFor timeout'));
-      setTimeout(tick, 25);
-    };
-    tick();
-  });
-}
+const req = (path: string, opts: Parameters<typeof request>[2] = {}) =>
+  request(relayPort, path, { ...opts, headers: { host: HOST_HEADER, ...opts.headers } });
 
-interface Res {
-  status: number;
-  headers: http.IncomingHttpHeaders;
-  body: string;
-}
-
-function req(path: string, opts: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Res> {
-  return new Promise((resolve, reject) => {
-    const r = http.request(
-      { host: '127.0.0.1', port: relayPort, path, method: opts.method ?? 'GET', headers: { host: HOST_HEADER, ...opts.headers } },
-      (res) => {
-        let body = '';
-        res.on('data', (c) => {
-          body += String(c);
-        });
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
-      },
-    );
-    r.on('error', reject);
-    if (opts.body) r.write(opts.body);
-    r.end();
-  });
-}
-
-async function startClient(): Promise<TunnelClient> {
+async function startClient(port = relayPort): Promise<TunnelClient> {
   let connected = false;
   const c = new TunnelClient({
-    relayUrl: `ws://127.0.0.1:${relayPort}`,
+    relayUrl: `ws://127.0.0.1:${port}`,
     runnerId: 'r1',
     token: RUNNER_TOKEN,
     accessKey: ACCESS_KEY,
@@ -276,11 +244,7 @@ describe('WebSocket proxying', () => {
     const ws = new WebSocket(`ws://127.0.0.1:${relayPort}/ws/terminal`, {
       headers: { host: HOST_HEADER },
     });
-    const code = await new Promise<number>((resolve) => {
-      ws.on('close', (c) => resolve(c));
-      ws.on('error', () => {});
-    });
-    expect(code).toBe(1008);
+    expect((await closed(ws)).code).toBe(1008);
   });
 });
 
@@ -318,11 +282,7 @@ describe('socket tickets (cross-origin clients)', () => {
     const ws = new WebSocket(`ws://127.0.0.1:${relayPort}/ws/terminal?ticket=not-the-key`, {
       headers: { host: HOST_HEADER },
     });
-    const code = await new Promise<number>((resolve) => {
-      ws.on('close', (c) => resolve(c));
-      ws.on('error', () => {});
-    });
-    expect(code).toBe(1008);
+    expect((await closed(ws)).code).toBe(1008);
   });
 
   it('strips the ticket before the query reaches the runner', async () => {
@@ -330,7 +290,6 @@ describe('socket tickets (cross-origin clients)', () => {
     expect(res.status).toBe(200);
     const { url } = JSON.parse(res.body) as { url: string };
     expect(url).toBe('/api/seen?a=1&b=2');
-    expect(url).not.toContain('ticket');
   });
 
   it('authorizes HTTP with a ticket, so the control plane needs no cookie jar', async () => {
@@ -356,15 +315,12 @@ describe('TCP port forwarding', () => {
     });
     const chunks: Buffer[] = [];
     ws.on('message', (data) => chunks.push(data as Buffer));
-    ws.on('error', () => {});
-    const closed = new Promise<{ code: number; reason: string }>((resolve) => {
-      ws.on('close', (code, reason) => resolve({ code, reason: String(reason) }));
-    });
+    const ended = closed(ws);
     await new Promise<void>((resolve, reject) => {
       ws.on('open', () => resolve());
       ws.on('close', () => reject(new Error('closed before open')));
     }).catch(() => {});
-    return { ws, chunks, body: () => Buffer.concat(chunks).toString('utf8'), closed };
+    return { ws, chunks, body: () => Buffer.concat(chunks).toString('utf8'), closed: ended };
   }
 
   it('carries a real HTTP exchange to a loopback port on the runner', async () => {
@@ -378,7 +334,7 @@ describe('TCP port forwarding', () => {
   });
 
   it('reuses one channel for a second request (keep-alive survives the tunnel)', async () => {
-    // The doc's first latency mitigation: one TCP channel per connection, not
+    // One TCP channel per connection, not
     // per request. If the channel were torn down per request this would hang.
     const chan = await openChannel(`port=${devPort}&ticket=${ACCESS_KEY}`);
     chan.ws.send(Buffer.from('GET /one HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n'));
@@ -485,12 +441,9 @@ describe('lifecycle', () => {
     const ws = new WebSocket(`ws://127.0.0.1:${relayPort}/ws/terminal?session=1&ticket=${ACCESS_KEY}`, {
       headers: { host: HOST_HEADER },
     });
-    ws.on('error', () => {});
-    const closed = await new Promise<{ code: number; reason: string }>((resolve) =>
-      ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() })),
-    );
-    expect(closed.code).toBe(1011);
-    expect(closed.reason).toContain('not connected');
+    const end = await closed(ws);
+    expect(end.code).toBe(1011);
+    expect(end.reason).toContain('not connected');
 
     client = await startClient();
     // Cookie stays valid across restarts because the access key is stable.
@@ -575,12 +528,65 @@ describe('tunnel credential lifecycle', () => {
 
   it('a socket that never completes hello is closed at the auth deadline', async () => {
     const ws = new WebSocket(`ws://127.0.0.1:${port2}/tunnel?runner=r3&token=${RUNNER_TOKEN}`);
-    ws.on('error', () => {});
-    const closed = await new Promise<{ code: number; reason: string }>((resolve) =>
-      ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() })),
-    );
-    expect(closed).toEqual({ code: 1011, reason: 'Auth timeout' });
+    expect(await closed(ws)).toEqual({ code: 1011, reason: 'Auth timeout' });
     expect(tunnels2.list()).not.toContain('r3');
+  });
+});
+
+describe('bytes sent while the ticket is still being verified', () => {
+  // Its own relay whose ticket check waits until the test lets it through.
+  let app3: ReturnType<typeof buildRelayApp>['app'];
+  let port3 = 0;
+  let c3: TunnelClient;
+  let release: () => void = () => {};
+
+  beforeAll(async () => {
+    const built = buildRelayApp({
+      domain: DOMAIN,
+      auth: {
+        ...staticAuth(RUNNER_TOKEN),
+        authorizeSocket: () => new Promise<boolean>((resolve) => { release = () => resolve(true); }),
+      },
+      cookieSecret: 'cookie-secret',
+      log: () => {},
+    });
+    app3 = built.app;
+    await app3.listen({ host: '127.0.0.1', port: 0 });
+    port3 = (app3.server.address() as { port: number }).port;
+    c3 = await startClient(port3);
+  });
+  afterAll(async () => {
+    c3.stop();
+    await app3.close();
+  });
+
+  async function open(): Promise<WebSocket> {
+    const ws = new WebSocket(`ws://127.0.0.1:${port3}/__strado_tcp?port=${echoPort}&ticket=t`, {
+      headers: { host: HOST_HEADER },
+    });
+    ws.on('error', () => {});
+    await new Promise<void>((resolve) => ws.on('open', () => resolve()));
+    return ws;
+  }
+
+  it('forwards every early chunk of a TCP stream, in order', async () => {
+    const ws = await open();
+    const got: Buffer[] = [];
+    ws.on('message', (d) => got.push(d as Buffer));
+    const sent = Buffer.from(Array.from({ length: 200 }, (_, i) => i));
+    for (const byte of sent) ws.send(Buffer.from([byte]));
+    await new Promise((r) => setTimeout(r, 100));
+    release();
+    await waitFor(() => Buffer.concat(got).length >= sent.length);
+    expect(Buffer.concat(got).equals(sent)).toBe(true);
+    ws.close();
+  });
+
+  it('closes instead of leaving a gap when there is too much to hold', async () => {
+    const ws = await open();
+    const ended = closed(ws);
+    for (let i = 0; i < 6; i++) ws.send(Buffer.alloc(1024 * 1024));
+    expect((await ended).code).toBe(1011);
   });
 });
 

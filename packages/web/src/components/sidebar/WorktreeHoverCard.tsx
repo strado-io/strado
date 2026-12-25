@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { MergeRequest, Worktree } from '../../types';
 import { chipStatus, displayLabel, type SessionChip } from '../../hooks/sessions';
+import { useEscape } from '../../hooks/useDismiss';
+import { thisMachine } from '../../lib/platform';
 import { WORKFLOW_STATUSES } from '../WorkflowStatusSelect';
 import { SESSION_COLOR, SessionAvatarIcon } from './sessionAvatars';
 import { MR_STATE_COLOR, PIPELINE_DETAIL, PrStateIcon, prKind } from './prVisuals';
@@ -36,11 +38,7 @@ const URGENCY: Record<string, number> = { working: 0, waiting: 1, idle: 2 };
 
 export function sortSessions(chips: SessionChip[]): SessionChip[] {
   const rank = (c: SessionChip) => URGENCY[chipStatus(c) ?? ''] ?? 3;
-  // decorate/sort/undecorate keeps ties in their original order on every engine
-  return chips
-    .map((chip, index) => ({ chip, index }))
-    .sort((a, b) => rank(a.chip) - rank(b.chip) || a.index - b.index)
-    .map((entry) => entry.chip);
+  return [...chips].sort((a, b) => rank(a) - rank(b));
 }
 
 const STATUS_TEXT: Record<string, string> = {
@@ -90,11 +88,7 @@ export function WorktreeHoverCard({
   onOpenSession, onOpenMr, onOpenDiff, onOpenFiles, onOpenInEditor, editorLabel = 'editor', onOpenShell, onOpenSettings, onClose,
   onPointerEnter, onPointerLeave, onFocus, onBlur,
 }: WorktreeHoverCardProps) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   const sessions = sortSessions(chips);
   const height = Math.min(420, 200 + sessions.length * 30);
@@ -162,7 +156,7 @@ export function WorktreeHoverCard({
 
       <div className="flex flex-col gap-0.5">
         {sub && <Line glyph={<span className="text-[11px] font-semibold">#</span>}>{sub}</Line>}
-        <Line glyph={<LaptopIcon />}>{runnerName ?? 'This Mac'}</Line>
+        <Line glyph={<LaptopIcon />}>{runnerName ?? thisMachine()}</Line>
         {branch && <Line glyph={<BranchIcon />} className="text-zinc-400"><span className="truncate font-mono text-[11px]" title={branch}>{branch}</span></Line>}
         {dirty && (
           <Line glyph={<DiffIcon />} testId="hover-card-diff" className="text-zinc-400">

@@ -24,13 +24,6 @@ describe('readSurfaces', () => {
     expect(model.file).toBe(path.join(h, '.claude/settings.json'));
   });
 
-  it('reads a set value and reports the resolved file', async () => {
-    const h = await home();
-    await writeFile(path.join(h, '.claude/settings.json'), '{"effortLevel":"high"}');
-    const out = await readSurfaces(claudeDescriptor, 'global', { home: h });
-    expect(find(out, 'effortLevel')).toMatchObject({ value: 'high', source: 'set', exists: true });
-  });
-
   it('marks a project surface inherited when only global sets it', async () => {
     const h = await home();
     const wt = await mkdtemp(path.join(tmpdir(), 'wt-'));
@@ -107,36 +100,6 @@ describe('readSurfaces', () => {
     expect(JSON.stringify(out)).not.toContain('someone-elses-secret');
   });
 
-  // Final review fix #1: the path used to stop at `<worktree>`, resolving to
-  // the WHOLE project entry — `mcpServers` sitting alongside `allowedTools`,
-  // `lastCost`, `lastSessionId` and whatever else Claude stores there — so
-  // this surface rendered a telemetry blob as if it were a list of MCP
-  // servers. This fixture deliberately includes those sibling keys so a
-  // regression back to the whole-entry path would fail this assertion.
-  it('surfaces only mcpServers from the project entry, never sibling telemetry keys', async () => {
-    const h = await home();
-    const wt = await mkdtemp(path.join(tmpdir(), 'wt-'));
-    await writeFile(
-      path.join(h, '.claude.json'),
-      JSON.stringify({
-        projects: {
-          [wt]: {
-            mcpServers: { mine: { command: 'mcp__mine' } },
-            allowedTools: ['Bash'],
-            lastCost: 1.23,
-            lastSessionId: 'sess-abc',
-          },
-        },
-      }),
-    );
-    const out = await readSurfaces(claudeDescriptor, 'project', { home: h, worktree: wt });
-    const approved = find(out, 'mcp-approved');
-    expect(approved.value).toEqual({ mine: { command: 'mcp__mine' } });
-    expect(JSON.stringify(approved.value)).not.toContain('lastCost');
-    expect(JSON.stringify(approved.value)).not.toContain('lastSessionId');
-    expect(JSON.stringify(approved.value)).not.toContain('allowedTools');
-  });
-
   it('surfaces a parse error on the global file as inheritedError, not silently unset', async () => {
     const h = await home();
     const wt = await mkdtemp(path.join(tmpdir(), 'wt-'));
@@ -178,7 +141,7 @@ describe('readSurfaces', () => {
     const wt = await mkdtemp(path.join(tmpdir(), 'wt-'));
     await writeFile(
       path.join(h, '.claude.json'),
-      JSON.stringify({ projects: { [wt]: { mcpServers: { mine: { command: 'mcp__mine' } }, allowedTools: ['Bash'] } } }),
+      JSON.stringify({ projects: { [wt]: { mcpServers: { mine: { command: 'mcp__mine' } }, allowedTools: ['Bash'], lastCost: 1.23 } } }),
     );
     const out = await readSurfaces(claudeDescriptor, 'project', { home: h, worktree: wt });
     expect(find(out, 'mcp-approved')).toEqual({
@@ -208,6 +171,23 @@ describe('readSurfaces', () => {
     expect(skills.value).toBeUndefined();
     expect(skills.error).toMatch(/not a directory/);
   });
+
+  it.skipIf(typeof process.getuid === 'function' && process.getuid() === 0)(
+    'reports an error, not "unset", when a config file exists but cannot be read',
+    async () => {
+      const h = await home();
+      const file = path.join(h, '.claude/settings.json');
+      await writeFile(file, '{"theme":"dark"}');
+      await chmod(file, 0o000);
+      try {
+        const theme = find(await readSurfaces(claudeDescriptor, 'global', { home: h }), 'theme');
+        expect(theme.exists).toBe(true);
+        expect(theme.error).toMatch(/could not read/);
+      } finally {
+        await chmod(file, 0o600);
+      }
+    },
+  );
 
   // Root bypasses directory permission bits entirely, so this test cannot
   // discriminate anything when run as root (some CI containers do). Skip

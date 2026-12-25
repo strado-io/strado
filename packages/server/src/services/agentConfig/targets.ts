@@ -5,18 +5,6 @@ import type { AgentDescriptor, Path, ScopeTarget } from './types.js';
 
 export type ResolveCtx = { home: string; worktree?: string };
 
-// Strado writes its own status hooks into this file (see
-// services/claudeHooks.ts). Even though it lives right next to a descriptor's
-// declared settings.json, it must never become reachable through this
-// allowlist — a descriptor declaring settings.json is not a declaration of
-// its .local sibling.
-function isStradoOwnedFile(resolved: string): boolean {
-  return (
-    path.basename(resolved) === 'settings.local.json' &&
-    path.basename(path.dirname(resolved)) === '.claude'
-  );
-}
-
 // `ctx.worktree` stands in for an untrusted <worktree> token in a descriptor's
 // declared path. It must already be a clean, fully-resolved absolute path —
 // if resolving it changes it (a `..` segment, a trailing slash, `.`
@@ -41,7 +29,8 @@ export function resolveTarget(target: ScopeTarget, ctx: ResolveCtx): string {
   let file = target.file;
   if (file.startsWith('~/')) file = path.join(ctx.home, file.slice(2));
   if (file.includes('<worktree>')) {
-    file = file.replace('<worktree>', resolveWorktree(ctx));
+    // A function: in a replacement string, a `$&` or `$$` in the path is special.
+    file = file.replace('<worktree>', () => resolveWorktree(ctx));
   }
   return path.resolve(file);
 }
@@ -56,9 +45,7 @@ export function allowedFiles(descriptor: AgentDescriptor, ctx: ResolveCtx): stri
     for (const target of [surface.global, surface.project]) {
       if (!target) continue;
       if (target.file.includes('<worktree>') && !ctx.worktree) continue;
-      const resolved = resolveTarget(target, ctx);
-      if (isStradoOwnedFile(resolved)) continue;
-      out.add(resolved);
+      out.add(resolveTarget(target, ctx));
     }
   }
   return [...out];
@@ -80,9 +67,8 @@ async function realpathOrSelf(p: string): Promise<string> {
 // declared paths (or something that resolves to the same real file), nothing
 // else.
 /**
- * Same check as `assertAllowedFile`, but returns the path it validated
- * against instead of discarding it — specifically, the DESCRIPTOR's own
- * declared spelling for the matching surface (one of `allowedFiles`'
+ * Refuses a file the descriptor doesn't declare, and returns the path it
+ * validated against — specifically, the DESCRIPTOR's own declared spelling for the matching surface (one of `allowedFiles`'
  * entries), never the caller's own string and never a realpath of either.
  *
  * That distinction matters for a caller that goes on to WRITE the file
@@ -119,12 +105,4 @@ export async function resolveAllowedFile(
     target: file,
     allowedRoots: allowed,
   });
-}
-
-export async function assertAllowedFile(
-  descriptor: AgentDescriptor,
-  file: string,
-  ctx: ResolveCtx,
-): Promise<void> {
-  await resolveAllowedFile(descriptor, file, ctx);
 }

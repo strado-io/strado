@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { exec } from '../shell.js';
 import { AppError, AuthError } from '../errors.js';
 import { assertPathUnder } from '../paths.js';
-import { parseRemoteUrl, isGitlabHost, isGithubHost, resolveSshAlias } from '../services/gitProviders.js';
+import { classifyHost, parseRemoteUrl, resolveSshAlias, type Provider } from '../services/gitProviders.js';
 import {
   readGitlabConfig, writeGitlabHost, removeGitlabHost, testGitlabConfig, gitlabHostToken, mergeRequestsForBranch,
   mergeRequestsForProject, mergeRequestCountsForProject, mergeRequestChanges, mergeRequestDiscussion,
@@ -22,18 +22,13 @@ import { createCloudApi } from '../services/cloudApi.js';
 import { runnerGitCredential } from '../services/runnerGitCredential.js';
 import { resolveSandboxGitBrokerToken } from '../services/sandboxGitBroker.js';
 import { warmHost } from '../services/providerHealth.js';
+import { currentBranch } from '../services/gitWorktree.js';
+import { mapConcurrent } from '../services/providerHttp.js';
 
 async function originUrl(repoPath: string): Promise<string | null> {
   try {
     const { stdout } = await exec('git', ['-C', repoPath, 'remote', 'get-url', 'origin']);
     return stdout.trim() || null;
-  } catch { return null; }
-}
-async function currentBranch(worktreePath: string): Promise<string | null> {
-  try {
-    const { stdout } = await exec('git', ['-C', worktreePath, 'rev-parse', '--abbrev-ref', 'HEAD']);
-    const b = stdout.trim();
-    return b && b !== 'HEAD' ? b : null;
   } catch { return null; }
 }
 
@@ -58,37 +53,9 @@ export async function warmProviderHosts(deps: {
   for (const host of hosts) warmHost(host);
 }
 
-export type Provider = 'gitlab' | 'github';
-
-// Explicit configuration beats heuristics (a user who saved github.corp.io
-// under the GitLab config chose that), and gitlab config is checked first.
-function classifyHost(
-  host: string,
-  gitlabHosts: Set<string>,
-  githubHosts: Set<string>,
-): Provider | null {
-  if (gitlabHosts.has(host)) return 'gitlab';
-  if (githubHosts.has(host)) return 'github';
-  if (isGitlabHost(host, gitlabHosts)) return 'gitlab';
-  if (isGithubHost(host, githubHosts)) return 'github';
-  return null;
-}
-
-// Pure classification: origin url + each provider's configured hosts →
-// provider + parsed project, or null when neither claims the host.
-export function resolveProvider(
-  url: string | null,
-  gitlabHosts: Set<string>,
-  githubHosts: Set<string>,
-): { provider: Provider; host: string; projectPath: string } | null {
-  const parsed = url ? parseRemoteUrl(url) : null;
-  if (!parsed) return null;
-  const provider = classifyHost(parsed.host, gitlabHosts, githubHosts);
-  return provider ? { provider, host: parsed.host, projectPath: parsed.projectPath } : null;
-}
-
-// Like resolveProvider, but when an SSH remote's host is unrecognized, ask
-// OpenSSH whether it's a ~/.ssh/config alias (git@github-strado:… →
+// Origin url + each provider's configured hosts → provider + parsed project,
+// or null when neither claims the host. When an SSH remote's host is
+// unrecognized, ask OpenSSH whether it's a ~/.ssh/config alias (git@github-strado:… →
 // github.com) and classify the REAL hostname. Multi-account setups live on
 // exactly these aliases. HTTPS remotes never carry aliases — no probe.
 export async function resolveProviderAliased(
@@ -147,13 +114,7 @@ export async function registerGitProviderConfigRoutes(app: FastifyInstance) {
   app.delete<{ Params: { host: string } }>('/api/github/config/:host', async (req) => {
     const Params = z.object({ host: z.string().min(1).max(354) });
     const { host } = Params.parse(req.params);
-    let key: string;
-    try {
-      key = decodeURIComponent(host);
-    } catch {
-      throw new AppError('VALIDATION', 'malformed host key');
-    }
-    await removeGithubHost(key);
+    await removeGithubHost(host);
     return { ok: true };
   });
 
@@ -251,22 +212,6 @@ const AGGREGATE_MAX_ITEMS = 100;
 const BATCH_MAX_PATHS = 200;
 const BATCH_CONCURRENCY = 6;
 
-async function mapConcurrent<T, R>(
-  items: T[], limit: number, worker: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const output = new Array<R>(items.length);
-  let cursor = 0;
-  const run = async () => {
-    for (;;) {
-      const index = cursor++;
-      if (index >= items.length) return;
-      output[index] = await worker(items[index]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
-  return output;
-}
-
 type BranchMergeRequests =
   | { kind: 'absent' }
   | { kind: 'needsAuth'; provider: Provider }
@@ -284,7 +229,6 @@ async function branchMergeRequests(
   try {
     t = await resolveProviderTarget(req, target);
   } catch (err) {
-    // Unknown/out-of-tree path: absent for the caller, never fatal for a batch.
     return { kind: 'error', error: err, message: err instanceof Error ? err.message : String(err) };
   }
   if (t.kind === 'absent') return { kind: 'absent' };
@@ -307,6 +251,23 @@ async function branchMergeRequests(
   }
 }
 
+/** Runs a provider call for a worktree: 204 when no provider owns its repo, `needsAuth` when the token is missing or rejected. */
+async function withProvider<T>(
+  req: import('fastify').FastifyRequest<{ Params: { encodedPath: string } }>,
+  reply: import('fastify').FastifyReply,
+  call: (t: Extract<ProviderTarget, { kind: 'ok' }>) => Promise<T>,
+) {
+  const t = await resolveProviderTarget(req, req.params.encodedPath);
+  if (t.kind === 'absent') return reply.code(204).send();
+  if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
+  try {
+    return await call(t);
+  } catch (err) {
+    if (err instanceof AuthError) return { needsAuth: true, provider: t.provider };
+    throw err;
+  }
+}
+
 export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   // Workspace-wide review inbox. Unlike the branch endpoint below, this starts
   // from every registered repository, so it includes fork PRs and branches
@@ -319,11 +280,11 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
     const repos = await req.workspace!.stores.repos.list();
     // One repository, or one picked: that repository's own paging is exact, so
     // ask it for the page directly. A merged inbox asks every provider for one
-    // growing page-1 window through the requested row. Asking each repository
-    // for only page N loses rows discarded by the earlier global merge forever.
+    // growing page-1 window through the requested row, plus one row to know
+    // whether a next page exists. Asking each repository for only page N loses rows discarded by the earlier global merge forever.
     const scoped = !!repoId || repos.length === 1;
     const windowEnd = page * REVIEW_PAGE_SIZE;
-    const limit = scoped ? REVIEW_PAGE_SIZE : Math.min(windowEnd, AGGREGATE_MAX_ITEMS);
+    const limit = scoped ? REVIEW_PAGE_SIZE : Math.min(windowEnd + 1, AGGREGATE_MAX_ITEMS);
     const listPage = scoped ? page : 1;
     const results = await Promise.all(repos.map(async (repo) => {
       // Every repository still reports its counts — they fill the state tabs
@@ -431,7 +392,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string } }>(
     '/worktrees/:encodedPath/merge-requests',
     async (req, reply) => {
-      const entry = await branchMergeRequests(req, decodeURIComponent(req.params.encodedPath));
+      const entry = await branchMergeRequests(req, req.params.encodedPath);
       if (entry.kind === 'absent') return reply.code(204).send();
       if (entry.kind === 'needsAuth') return { needsAuth: true, provider: entry.provider };
       if (entry.kind === 'error') throw entry.error;
@@ -469,22 +430,12 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/changes',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
-        const changes = t.provider === 'gitlab'
-          ? await mergeRequestChanges(t.host, t.token, t.projectPath, iid)
-          : await pullRequestChanges(t.host, t.token, t.projectPath, iid);
-        return changes;
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      return withProvider(req, reply, async (t) => {
+        return t.provider === 'gitlab'
+          ? mergeRequestChanges(t.host, t.token, t.projectPath, iid)
+          : pullRequestChanges(t.host, t.token, t.projectPath, iid);
+      });
     },
   );
 
@@ -493,44 +444,26 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/discussion',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         const discussion = t.provider === 'gitlab'
           ? await mergeRequestDiscussion(t.host, t.token, t.projectPath, iid)
           : await pullRequestDiscussion(t.host, t.token, t.projectPath, iid);
         return { discussion };
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      });
     },
   );
 
   app.get<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/commits',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         const commits = t.provider === 'gitlab'
           ? await mergeRequestCommits(t.host, t.token, t.projectPath, iid)
           : await pullRequestCommits(t.host, t.token, t.projectPath, iid);
         return { commits };
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      });
     },
   );
 
@@ -539,22 +472,13 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string; sha: string } }>(
     '/worktrees/:encodedPath/commits/:sha/changes',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
       const sha = z.string().regex(/^[0-9a-f]{7,64}$/i, 'invalid commit sha').parse(req.params.sha);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         const files = t.provider === 'gitlab'
           ? await gitlabCommitChanges(t.host, t.token, t.projectPath, sha)
           : await githubCommitChanges(t.host, t.token, t.projectPath, sha);
         return { files };
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      });
     },
   );
 
@@ -567,22 +491,13 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/review',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
       const input = ReviewBody.parse(req.body);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         if (t.provider === 'gitlab') await postMergeRequestReview(t.host, t.token, t.projectPath, iid, input);
         else await postPullRequestReview(t.host, t.token, t.projectPath, iid, input);
         return { posted: true };
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      });
     },
   );
 
@@ -596,13 +511,9 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/line-comment',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
       const input = LineCommentBody.parse(req.body);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         // The position shas come from the provider, never the client — the
         // discussion fetch is cached, so this is usually free.
         const { anchor } = t.provider === 'gitlab'
@@ -612,12 +523,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
         if (t.provider === 'gitlab') await postMergeRequestLineComment(t.host, t.token, t.projectPath, iid, input, anchor);
         else await postPullRequestLineComment(t.host, t.token, t.projectPath, iid, input, anchor);
         return { posted: true };
-      } catch (err) {
-        if (err instanceof AuthError) {
-          return { needsAuth: true, provider: t.provider };
-        }
-        throw err;
-      }
+      });
     },
   );
 
@@ -629,35 +535,24 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string } }>(
     '/worktrees/:encodedPath/merge-requests',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
       const body = CreateBody.parse(req.body);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      const branch = await currentBranch(target);
-      if (!branch) throw new AppError('VALIDATION', 'cannot create an MR from a detached HEAD');
-      const input = { sourceBranch: branch, targetBranch: body.target, title: body.title, description: body.description };
-      try {
+      return withProvider(req, reply, async (t) => {
+        const branch = await currentBranch(req.params.encodedPath);
+        if (!branch) throw new AppError('VALIDATION', 'cannot create an MR from a detached HEAD');
+        const input = { sourceBranch: branch, targetBranch: body.target, title: body.title, description: body.description };
         const mr = t.provider === 'gitlab'
           ? await createMergeRequest(t.host, t.token, t.projectPath, input)
           : await createPullRequest(t.host, t.token, t.projectPath, input);
         return { mergeRequest: { ...mr, provider: t.provider } };
-      } catch (err) {
-        if (err instanceof AuthError) return { needsAuth: true, provider: t.provider };
-        throw err;
-      }
+      });
     },
   );
 
   app.post<{ Params: { encodedPath: string; iid: string } }>(
     '/worktrees/:encodedPath/merge-requests/:iid/merge',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
       const iid = z.coerce.number().int().positive().parse(req.params.iid);
-      const t = await resolveProviderTarget(req, target);
-      if (t.kind === 'absent') return reply.code(204).send();
-      if (t.kind === 'needsAuth') return { needsAuth: true, provider: t.provider };
-      try {
+      return withProvider(req, reply, async (t) => {
         if (t.provider === 'gitlab') {
           const mr = await mergeMergeRequest(t.host, t.token, t.projectPath, iid);
           return { mergeRequest: { ...mr, provider: t.provider } };
@@ -669,7 +564,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
         // re-read throws (flaky AuthError, 500, etc.) or the PR isn't found,
         // fall back to a synthesized merged MR rather than mislabeling a
         // successful merge as an error or an auth failure.
-        const branch = await currentBranch(target);
+        const branch = await currentBranch(req.params.encodedPath);
         let listed;
         try {
           listed = branch
@@ -688,10 +583,7 @@ export async function registerGitProviderWorktreeRoutes(app: FastifyInstance) {
                 provider: t.provider,
               },
         };
-      } catch (err) {
-        if (err instanceof AuthError) return { needsAuth: true, provider: t.provider };
-        throw err;
-      }
+      });
     },
   );
 }

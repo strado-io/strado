@@ -3,7 +3,7 @@
 // Identity is the TAB's execution token; the server is reached over the
 // sandbox socket when present, else loopback — the same transport the
 // status hook and the `strado` CLI use, so this works inside a sandbox.
-import { requestJson, serverFromEnv } from '../lib/transport.mjs';
+import { callApi, serverFromEnv } from '../lib/transport.mjs';
 import { text } from './rpc.mjs';
 
 const NOT_A_TAB = 'this is not a Strado tab; open it from Strado to talk to peers';
@@ -11,24 +11,19 @@ const TIMEOUT_MS = 5000;
 const RUN_DEFAULT_TIMEOUT_MS = 15000;
 const PULL_LIMIT = 50;
 
-// Mirrors of the server's ask-timeout constants (src/services/intercomSchema.ts):
-// hooks are plain .mjs and cannot import TS, so these are kept in sync by hand.
 export const ASK_POLL_MS = 2000;
+// Mirrors the server's constant (src/services/intercomSchema.ts): hooks are
+// plain .mjs and cannot import TS, so this is kept in sync by hand.
 export const ASK_DEFAULT_TIMEOUT_MS = 120000;
 
 export class NoTab extends Error {}
 
 export function makeCall(env) {
-  return async function call(method, urlPath, body, timeoutMs = TIMEOUT_MS) {
+  return async function call(method, urlPath, body, timeoutMs) {
     const token = env.STRADO_AGENT_TOKEN;
     const server = serverFromEnv(env);
     if (!token || !server) throw new NoTab();
-    const res = await requestJson({ ...server, method, urlPath, token, timeoutMs, body: body === undefined ? undefined : JSON.stringify(body) });
-    if (res.status < 200 || res.status >= 300) {
-      const msg = res.json && res.json.error && typeof res.json.error.message === 'string' ? res.json.error.message : `HTTP ${res.status}`;
-      throw new Error(msg);
-    }
-    return res.json;
+    return callApi({ server, token, method, urlPath, body, timeoutMs });
   };
 }
 
@@ -75,7 +70,7 @@ export async function renderInbox(messages, ack) {
   return out.join('\n');
 }
 
-export function intercomTools(env = process.env) {
+export function intercomTools(env = process.env, wroteAt = new Map()) {
   const call = makeCall(env);
   return [
     {
@@ -98,7 +93,9 @@ export function intercomTools(env = process.env) {
         const kind = a.kind ?? 'message';
         if (kind === 'reply' && !a.replyTo) throw new Error('replyTo is required for kind=reply');
         if (kind !== 'reply' && a.replyTo) throw new Error('replyTo is only allowed with kind=reply');
+        const at = Date.now();
         const receipt = await call('POST', '/api/intercom/messages', { to: a.to, body: a.body, kind, ...(a.replyTo ? { replyTo: a.replyTo } : {}), ...(a.context ? { context: a.context } : {}) });
+        wroteAt.set(a.to.trim().toLowerCase(), at);
         return text(`sent ${receipt.id} to ${a.to} (${kind})`);
       }),
     },
@@ -243,7 +240,6 @@ export function intercomTools(env = process.env) {
         const timeoutMs = Math.min(600000, Math.max(5000, a.timeoutMs ?? ASK_DEFAULT_TIMEOUT_MS));
         const title = String(a.body).split('\n')[0].slice(0, 200) || 'question';
         const { escalation } = await call('POST', '/api/intercom/escalations', { title, body: a.body, to: a.to, timeoutMs });
-        if (/[\s/%?#]/.test(escalation.id)) throw new Error('bad escalation id');
         const deadline = Date.now() + timeoutMs + ASK_POLL_MS;
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, ASK_POLL_MS));

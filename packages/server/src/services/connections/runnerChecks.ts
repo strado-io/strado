@@ -5,7 +5,7 @@
 // Output from the CLIs is parsed, never returned: every detail is a fixed
 // sentence or a list of sanitized provider names.
 import { runOneShot, stripAnsi, type OneShotDeps } from './oneShot.js';
-import type { ConnectionAgent, RunnerCheckResult } from './types.js';
+import { CLAUDE_TOKEN_REJECTED, type ConnectionAgent, type RunnerCheckResult } from './types.js';
 
 export type CheckDeps = OneShotDeps & { readClaudeToken(): Promise<string | null> };
 
@@ -31,7 +31,7 @@ async function checkClaude(deps: CheckDeps): Promise<RunnerCheckResult> {
   });
   if (r.code === 0) return { state: 'connected', detail: 'Logged in with a Claude subscription' };
   if (/\b401\b|Invalid bearer token|Failed to authenticate/i.test(r.stdout + r.stderr)) {
-    return { state: 'failed', detail: 'Claude rejected the stored token' };
+    return { state: 'failed', detail: CLAUDE_TOKEN_REJECTED };
   }
   return CANNOT_RUN;
 }

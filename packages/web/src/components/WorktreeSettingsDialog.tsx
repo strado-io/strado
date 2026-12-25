@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { RepoConfig, Worktree } from '../types';
+import { useEscape } from '../hooks/useDismiss';
+import { worktreeLabel } from './sidebar/labels';
 
 export type WorktreeSettingsPatch = Partial<{
   ticketId: string;
@@ -15,8 +17,8 @@ const inputCls =
 const labelCls = 'text-xs font-medium text-zinc-300';
 const ghostBtn = 'rounded-md px-2.5 py-1.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200';
 
-// Everything configurable about one worktree, plus its maintenance actions —
-// this replaces the old row "⋯" menu (link/adopt/reset/delete live here now).
+// Everything configurable about one worktree, plus its maintenance actions
+// (link/adopt/reset/delete).
 export function WorktreeSettingsDialog({
   worktree,
   repo,
@@ -34,12 +36,12 @@ export function WorktreeSettingsDialog({
   repo: RepoConfig | null;
   worktrees: Worktree[];
   onSave: (patch: WorktreeSettingsPatch) => Promise<void> | void;
-  onLink: (source: string) => void;
-  onUnlink: () => void;
-  onRelink: (source: string) => void;
-  onAdopt: (ticketId: string, title: string) => void;
+  onLink: (source: string) => Promise<void> | void;
+  onUnlink: () => Promise<void> | void;
+  onRelink: (source: string) => Promise<void> | void;
+  onAdopt: (ticketId: string, title: string) => Promise<void> | void;
   onDelete: () => void;
-  onResetTime: () => void;
+  onResetTime: () => Promise<void> | void;
   onClose: () => void;
 }) {
   const meta = worktree.meta;
@@ -74,22 +76,16 @@ export function WorktreeSettingsDialog({
       seen.add(sibling.path);
       candidates.push({
         path: sibling.path,
-        label: sibling.meta?.ticketId || sibling.branch || sibling.path.split('/').pop() || sibling.path,
+        label: worktreeLabel(sibling),
       });
     }
     return candidates;
   })();
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, onClose]);
+  useEscape(onClose, { enabled: !busy });
 
   const nodeModulesStatus = worktree.nodeModules?.status;
-  const label = meta?.ticketId || worktree.branch || worktree.path.split('/').pop();
+  const label = worktreeLabel(worktree);
   // A missing node_modules directory in a Rust, Go, or Java repository is not
   // an action item. Only show these controls for an actual Node-style repo.
   const nodeProject = nodeModulesStatus === 'directory' || nodeModulesStatus === 'symlink'
@@ -128,6 +124,20 @@ export function WorktreeSettingsDialog({
       onClose();
     } catch (saveError) {
       setError((saveError as Error).message);
+      setBusy(false);
+    }
+  };
+
+  /** A maintenance action: the caller closes the dialog when it worked. */
+  const run = async (action: () => Promise<void> | void) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (actionError) {
+      setError((actionError as Error).message);
+    } finally {
       setBusy(false);
     }
   };
@@ -205,7 +215,7 @@ export function WorktreeSettingsDialog({
               <div className="mt-4 flex justify-end">
                 <button
                   type="button"
-                  onClick={() => onAdopt(adoptTicket.trim(), adoptTitle.trim())}
+                  onClick={() => void run(() => onAdopt(adoptTicket.trim(), adoptTitle.trim()))}
                   disabled={!adoptTicket.trim()}
                   className="rounded-md bg-zinc-100 px-3.5 py-2 text-xs font-medium text-zinc-950 hover:bg-white disabled:opacity-40"
                 >
@@ -333,7 +343,7 @@ export function WorktreeSettingsDialog({
                             )))}
                             placeholder="KEY"
                             aria-label={`Env key ${index + 1}`}
-                            className={`${inputCls} w-2/5 font-mono uppercase`}
+                            className={`${inputCls} w-2/5 font-mono`}
                           />
                           <input
                             value={row.value}
@@ -379,7 +389,7 @@ export function WorktreeSettingsDialog({
                     <div className="flex shrink-0 flex-wrap justify-end gap-1">
                       {nodeProject && nodeModulesStatus === 'symlink' && (
                         <>
-                          <button type="button" className={ghostBtn} onClick={onUnlink}>Unlink node_modules</button>
+                          <button type="button" className={ghostBtn} onClick={() => void run(onUnlink)}>Unlink node_modules</button>
                           <button type="button" className={ghostBtn} onClick={() => setLinkMode('relink')}>Relink…</button>
                         </>
                       )}
@@ -390,7 +400,7 @@ export function WorktreeSettingsDialog({
                         <button type="button" className={ghostBtn} onClick={() => setLinkMode('link')}>Link node_modules…</button>
                       )}
                       {(worktree.activitySeconds ?? 0) > 0 && (
-                        <button type="button" className={ghostBtn} onClick={onResetTime}>Reset tracked time</button>
+                        <button type="button" className={ghostBtn} onClick={() => void run(onResetTime)}>Reset tracked time</button>
                       )}
                     </div>
                   </div>
@@ -410,10 +420,7 @@ export function WorktreeSettingsDialog({
                       </select>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (linkMode === 'relink') onRelink(linkSource);
-                          else onLink(linkSource);
-                        }}
+                        onClick={() => void run(() => (linkMode === 'relink' ? onRelink : onLink)(linkSource))}
                         disabled={!linkSource}
                         className="shrink-0 rounded-md bg-zinc-100 px-3 py-2 text-xs font-medium text-zinc-950 hover:bg-white disabled:opacity-40"
                       >

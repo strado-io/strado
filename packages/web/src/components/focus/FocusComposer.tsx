@@ -7,10 +7,9 @@
 // - beside the agent, the projects it touches (any number) and a worktree in
 //   each: a new one (its branch named from the first line), an existing one, or
 //   the main checkout. No project: a Focus with just what's chipped (or nothing).
-// A seed worktree (the hub gate's pending open) arrives as a chip and names it.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { FocusTicket, RemoteWorktree, TicketIssueDto, TicketProviderId } from '../../api';
+import type { AgentMode, FocusTicket, RemoteWorktree, TicketIssueDto, TicketProviderId } from '../../api';
 import type { RepoConfig, Worktree } from '../../types';
 import { useTickets } from '../../hooks/tickets';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
@@ -23,9 +22,9 @@ import { mainBranchOf } from '../NewWorktreeDialog';
 import { JobSteps } from '../JobSteps';
 import { useJobSteps } from '../../hooks/jobSteps';
 import { startWorktreeJob } from '../../lib/worktreeJob';
-import { AntigravityIcon, ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon } from '../hub/icons';
+import { AntigravityIcon, ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon, BranchIcon, ChevronIcon, strokeIcon } from '../hub/icons';
+import { errMessage } from '../../lib/errMessage';
 
-export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity';
 const AGENTS: { mode: AgentMode; label: string; icon: ReactNode }[] = [
   { mode: 'claude', label: 'Claude', icon: <ClaudeIcon size={13} /> },
   { mode: 'codex', label: 'Codex', icon: <CodexIcon size={13} /> },
@@ -48,14 +47,12 @@ function distinctNames(list: Worktree[]): Map<string, string> {
   return new Map(list.map((w) => [w.path, count.get(worktreeLabel(w))! > 1 ? `${worktreeLabel(w)} (${w.path.split('/').slice(-2).join('/')})` : worktreeLabel(w)]));
 }
 
-export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, seedPinId, seedName, seedPinIds, onCreate, onStartAgent, onClose }: {
+export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, seedName, seedPinIds, onCreate, onStartAgent, onClose }: {
   /** Where a new worktree is made; without it, projects can't make one. */
   workspaceId?: string;
   repos: RepoConfig[];
   worktrees: Worktree[];
   remoteWorktrees: RemoteWorktree[];
-  /** A worktree to start from: a chip, and the name when nothing else gives one. */
-  seedPinId?: string | null;
   /** Opened by the app for the person ("create a Focus called …"): the text and chips to start with. */
   seedName?: string | null;
   seedPinIds?: string[];
@@ -66,18 +63,10 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
 }) {
   useRendererOverlay(true);
   const { configured } = useTickets();
-  const seed = useMemo(() => {
-    if (!seedPinId) return null;
-    const local = worktrees.find((w) => localPinId(w) === seedPinId);
-    if (local) return { pinId: seedPinId, label: worktreeLabel(local), ticket: local.meta?.ticketId?.trim() || null, provider: local.meta?.ticketProvider as TicketProviderId | undefined };
-    const remote = remoteWorktrees.find((w) => remotePinId(w) === seedPinId);
-    if (remote) return { pinId: seedPinId, label: remote.branch ?? remote.name, ticket: null, provider: undefined };
-    return null;
-  }, [seedPinId, worktrees, remoteWorktrees]);
 
-  const [text, setText] = useState(seedName || seed?.label || '');
-  const [chips, setChips] = useState<Set<string>>(() => new Set([...(seed ? [seed.pinId] : []), ...(seedPinIds ?? [])]));
-  const [ticket, setTicket] = useState<FocusTicket | null>(seed?.ticket ? { provider: seed.provider ?? 'jira', key: seed.ticket } : null);
+  const [text, setText] = useState(seedName || '');
+  const [chips, setChips] = useState<Set<string>>(() => new Set(seedPinIds));
+  const [ticket, setTicket] = useState<FocusTicket | null>(null);
   const [agent, setAgent] = useState<AgentMode | null>(null);
   // The projects picked, in order, and where in each. The agent starts in the first.
   const [picks, setPicks] = useState<RepoPick[]>([]);
@@ -149,7 +138,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
     if (started?.jobId) setJobId(started.jobId);
     else throw new Error('Couldn’t start the worktree.');
   };
-  const failed = (e: unknown) => { setError(e instanceof Error ? e.message : String(e)); setCreating(false); };
+  const failed = (e: unknown) => { setError(errMessage(e)); setCreating(false); };
   useEffect(() => {
     if (!progress.done || !making) return;
     const pinId = createdPinId(progress.result);
@@ -200,7 +189,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
       { name: 'Task', value: text, set: setText },
       { name: 'Agent', value: agentInfo?.label ?? NO_AGENT, options: [NO_AGENT, ...AGENTS.map((a) => a.label)], set: (v) => setAgent(AGENTS.find((a) => a.label === v)?.mode ?? null) },
       { name: 'Project', value: picked.map((p) => p.repo.name).join(', '), options: repos.map((r) => r.name), many: true,
-        set: (v) => { const said = v.split(', '); setProjects(said.flatMap((n) => repos.find((r) => r.name === n)?.id ?? [])); } },
+        set: (_v, said) => { setProjects(said.flatMap((n) => repos.find((r) => r.name === n)?.id ?? [])); } },
       ...picked.map((p) => {
         const own = distinctNames(p.others);
         return { name: picked.length > 1 ? `Worktree in ${p.repo.name}` : 'Worktree', value: (p.at && own.get(p.at.path)) ?? p.label, options: [NEW, ...(p.main ? [MAIN] : []), ...own.values()],
@@ -211,8 +200,8 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
       }),
       { name: 'Add worktrees', value: worktrees.filter((w) => chips.has(localPinId(w))).map((w) => names.get(w.path)!).join(', '), options: [...names.values()], many: true,
         // Worktrees on runners are not among the choices, so they stay.
-        set: (v) => {
-          const said = new Set(v.split(', '));
+        set: (_v, picks) => {
+          const said = new Set(picks);
           const local = new Set(worktrees.map(localPinId));
           setChips((prev) => new Set([...[...prev].filter((id) => !local.has(id)), ...worktrees.filter((w) => said.has(names.get(w.path)!)).map(localPinId)]));
         } },
@@ -335,7 +324,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
           {menu === 'ticket' && <TicketMenu configured={configured} selected={ticket} worktrees={worktrees} onPick={pickTicket} onClose={() => setMenu(null)} />}
           {menu === 'worktrees' && (
             <Popover onClose={() => setMenu(null)} className="right-12 top-full mt-1 w-96 p-2" scroll={false}>
-              <WorktreePicker repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees} selected={chips} onToggle={toggleChip} autoFocus />
+              <WorktreePicker repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees} selected={chips} onToggle={toggleChip} />
             </Popover>
           )}
         </div>
@@ -408,14 +397,9 @@ function TicketMenu({ configured, selected, worktrees, onPick, onClose }: {
   );
 }
 
-const svg = (size: number, children: ReactNode) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
-);
 // A task, as Jira and Linear draw one: a checked square.
-const TicketIcon = ({ size = 12 }: { size?: number }) => svg(size, <><rect x="3" y="3" width="18" height="18" rx="4" /><path d="m8 12 3 3 5-6" /></>);
-const BranchIcon = ({ size = 12 }: { size?: number }) => svg(size, <><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="6" r="3" /><path d="M6 9v6M18 9a9 9 0 0 1-9 9" /></>);
-const BoxIcon = () => svg(14, <><path d="M21 8 12 3 3 8v8l9 5 9-5Z" /><path d="m3 8 9 5 9-5M12 13v8" /></>);
-const CheckIcon = () => svg(10, <path d="m5 12 5 5 9-10" />);
-const UpDownIcon = () => svg(12, <path d="m7 15 5 5 5-5M7 9l5-5 5 5" />);
-const ChevronIcon = () => svg(12, <path d="m6 9 6 6 6-6" />);
-const ArrowUpIcon = () => svg(15, <path d="M12 19V5M5 12l7-7 7 7" />);
+const TicketIcon = ({ size = 12 }: { size?: number }) => strokeIcon(size, <><rect x="3" y="3" width="18" height="18" rx="4" /><path d="m8 12 3 3 5-6" /></>);
+const BoxIcon = () => strokeIcon(14, <><path d="M21 8 12 3 3 8v8l9 5 9-5Z" /><path d="m3 8 9 5 9-5M12 13v8" /></>);
+const CheckIcon = () => strokeIcon(10, <path d="m5 12 5 5 9-10" />);
+const UpDownIcon = () => strokeIcon(12, <path d="m7 15 5 5 5-5M7 9l5-5 5 5" />);
+const ArrowUpIcon = () => strokeIcon(15, <path d="M12 19V5M5 12l7-7 7 7" />);

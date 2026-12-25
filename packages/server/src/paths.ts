@@ -17,11 +17,3 @@ export function assertPathUnder(target: string, allowedRoots: string[]): void {
     allowedRoots,
   });
 }
-
-export function encodePath(p: string): string {
-  return encodeURIComponent(p);
-}
-
-export function decodePath(p: string): string {
-  return decodeURIComponent(p);
-}

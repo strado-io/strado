@@ -1,5 +1,5 @@
 import type { ClaudeStatusStore } from './claudeStatusStore.js';
-import { parseSessionKey } from './terminalManager.js';
+import { isRunKey, parseSessionKey } from './terminalManager.js';
 
 // Antigravity says what it is doing in its own output: OSC 7501 (program
 // status), `ESC ] 7501 ; state=…:kind=…:app=antigravity ST`. It is printed by
@@ -41,7 +41,6 @@ export function createAntigravityReports(deps: {
   store: ClaudeStatusStore;
   /** A turn began or ended in this tab, or it is at its prompt for the first time. */
   onTurn: (key: string, now: 'started' | 'ended' | 'ready') => void;
-  settleMs?: number;
 }): AntigravityReports {
   const rests = new Map<string, string>();
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
@@ -67,13 +66,15 @@ export function createAntigravityReports(deps: {
 
   return {
     output(key, text) {
+      // agy typed into a Run terminal has no tab to report for.
+      if (isRunKey(key)) return;
       const had = rests.get(key);
       if (had === undefined && !text.includes('\x1b')) return;
       const { state, rest } = readReport((had ?? '') + text);
       if (rest) rests.set(key, rest); else rests.delete(key);
       if (!state) return;
       clearTimeout(pending.get(key));
-      const timer = setTimeout(() => apply(key, state), deps.settleMs ?? REPORT_SETTLE_MS);
+      const timer = setTimeout(() => apply(key, state), REPORT_SETTLE_MS);
       timer.unref?.();
       pending.set(key, timer);
     },

@@ -52,6 +52,7 @@ beforeEach(async () => {
     toolStatus({ id: 'codex', label: 'Codex CLI', found: true, version: 'v1', installable: true, installCommand: 'npm i -g @openai/codex' }),
     // Neither installed nor supported.
     toolStatus({ id: 'opencode', label: 'OpenCode', found: false, installable: true, installCommand: 'npm install -g opencode-ai', hint: 'OpenCode needs to be installed to use' }),
+    toolStatus({ id: 'antigravity', found: true }),
     toolStatus({ id: 'pi', label: 'Pi', found: false, installable: true, installCommand: 'npm install -g --ignore-scripts @earendil-works/pi-coding-agent', hint: 'Pi needs to be installed to use' }),
   ]);
 
@@ -70,27 +71,6 @@ afterEach(async () => {
 });
 
 describe('GET /api/agent-config/agents', () => {
-  it('lists agents with installed state', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/agent-config/agents' });
-    expect(res.statusCode).toBe(200);
-    const { agents } = res.json();
-    expect(agents.map((a: { id: string }) => a.id)).toContain('claude');
-    const claude = agents.find((a: { id: string }) => a.id === 'claude');
-    expect(typeof claude.installed).toBe('boolean');
-    expect(Array.isArray(claude.files)).toBe(true);
-  });
-
-  // The gap this task closes: only claude had a descriptor, so codex,
-  // opencode and pi never appeared at all — the panel looked claude-only
-  // even on a machine with other agents installed. All four known agents
-  // must come back regardless of whether Strado can manage their config yet.
-  it('lists all four known agents, not only the ones with a descriptor', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/agent-config/agents' });
-    expect(res.statusCode).toBe(200);
-    const ids = res.json().agents.map((a: { id: string }) => a.id);
-    expect(ids).toEqual(expect.arrayContaining(['claude', 'codex', 'opencode', 'pi']));
-  });
-
   // `installed` (the CLI is on PATH) and `supported` (Strado has a
   // descriptor for it) are independent facts. The fixture above deliberately
   // makes them disagree for codex — installed=true but supported=false — so
@@ -108,6 +88,7 @@ describe('GET /api/agent-config/agents', () => {
     expect(byId.codex).toMatchObject({ installed: true, supported: false });
     expect(byId.opencode).toMatchObject({ installed: false, supported: false });
     expect(byId.pi).toMatchObject({ installed: false, supported: false });
+    expect(byId.antigravity).toMatchObject({ installed: true, supported: false });
 
     // An unsupported agent has no descriptor to declare files from — reporting
     // any would imply Strado can manage config it actually can't touch.
@@ -117,6 +98,22 @@ describe('GET /api/agent-config/agents', () => {
     // The supported agent's files come from its descriptor, same as before.
     expect(byId.claude.files.length).toBeGreaterThan(0);
   });
+});
+
+it('Re-check in onboarding also updates what the settings pages call installed', async () => {
+  const installed = async (url: string) => (await app.inject({ method: 'GET', url })).json().agents.find((a: { id: string }) => a.id === 'pi').installed;
+  const pages = ['/api/agent-config/agents', '/api/agent-skills', '/api/agent-mcp'];
+  for (const page of pages) expect(await installed(page), page).toBe(false);
+  mockCheckTools.mockResolvedValue([toolStatus({ id: 'pi', found: true })]);
+  await app.inject({ method: 'GET', url: '/api/env-check?fresh=1' });
+  for (const page of pages) expect(await installed(page), page).toBe(true);
+  expect(mockCheckTools).toHaveBeenCalledTimes(2);
+});
+
+it('a probe that failed is not kept', async () => {
+  mockCheckTools.mockRejectedValueOnce(new Error('no shell'));
+  expect((await app.inject({ method: 'GET', url: '/api/agent-config/agents' })).statusCode).toBe(500);
+  expect((await app.inject({ method: 'GET', url: '/api/agent-config/agents' })).statusCode).toBe(200);
 });
 
 describe('GET /api/agent-config/:agent', () => {
@@ -220,12 +217,7 @@ describe('PATCH /api/agent-config/:agent', () => {
   });
 });
 
-// Final review fix #2: the Skills panel's "Remove" button PATCHed
-// `surfaceId: 'skills'`, but `writeSurface` rejects every `dir`-format
-// surface with "use the skills route" — and no such route existed, so the
-// button always 400ed. `dirDriver.remove` (with its own traversal guards and
-// tests in formats/dir.test.ts) was reachable only from its own test file.
-// This route wires it up end to end: it must actually remove the skill on
+// It must actually remove the skill on
 // disk, re-read the surfaces afterward (mirroring PATCH's contract), and
 // reject a traversal attempt through the ROUTE — not just prove the driver
 // alone rejects it, which formats/dir.test.ts already does.
@@ -351,6 +343,18 @@ describe('raw file routes — allowlist enforcement', () => {
     expect(res.json()).toMatchObject({ file, text: '{"theme":"dark"}' });
   });
 
+  it.skipIf(process.getuid?.() === 0)('refuses to show or replace a file it cannot read', async () => {
+    const file = path.join(home, '.claude/settings.json');
+    await fs.writeFile(file, '{"custom":true}');
+    await fs.chmod(file, 0o000);
+    const read = await app.inject({ method: 'GET', url: `/api/agent-config/claude/raw?file=${encodeURIComponent(file)}` });
+    const write = await app.inject({ method: 'PUT', url: '/api/agent-config/claude/raw', payload: { file, text: '{}' } });
+    await fs.chmod(file, 0o600);
+    expect(read.statusCode).toBe(400);
+    expect(write.statusCode).not.toBe(200);
+    expect(await fs.readFile(file, 'utf8')).toBe('{"custom":true}');
+  });
+
   it('refuses a raw write outside the allowlist with PATH_FORBIDDEN and does not touch the filesystem', async () => {
     const outside = path.join(tmp, 'not-managed.json');
     const res = await app.inject({
@@ -415,13 +419,7 @@ describe('raw file routes — allowlist enforcement', () => {
     expect(res.json().error.code).toBe('NOT_FOUND');
   });
 
-  // Final review fix #7: `writeSurface` git-excludes its `.backups` directory
-  // for a project-scope write (engine.write.test.ts covers that path
-  // directly), but `writeFileGuarded` — the raw-file route's write path —
-  // did not, so repairing a broken `<worktree>/.mcp.json` through the raw
-  // editor left an untracked `.claude/.backups` in `git status`. Exercised
-  // through the raw PUT route itself, not the engine helper, since that's
-  // the path that was actually missing the exclude.
+  // engine.write.test.ts covers writeSurface; the raw route has a write path of its own.
   it('git-excludes the project-scope backups directory for a raw PUT, same as a surface patch', async () => {
     execFileSync('git', ['init', '-q'], { cwd: worktree });
     await fs.writeFile(path.join(worktree, '.claude/settings.json'), '{}');
@@ -464,17 +462,22 @@ describe('raw file routes — symlink policy shared with the engine', () => {
     expect((await fs.lstat(linkPath)).isSymbolicLink()).toBe(true);
   });
 
-  it('shares one write-target (and so one lock key) with writeSurface under a symlinked ANCESTOR directory', async () => {
+  it.each([
+    ["the descriptor's own spelling", 'home-ancestor-link'],
+    // A client need not send back the spelling GET /agents reported: anything
+    // that resolves to the same real file passes the allowlist.
+    ['the canonical (realpath) spelling', 'real-home'],
+  ])('a raw PUT naming the file by %s shares one lock key with writeSurface under a symlinked ANCESTOR directory', async (_name, putHome) => {
     // Not the file itself — the directory ABOVE it. `home` here is a
     // symlink to the real directory (an automounted/NFS-style home, or a
     // chezmoi-managed `~/.claude` link), while settings.json underneath it
     // is a perfectly plain regular file. `fsp.realpath` resolves ancestor
     // symlinks; `resolveWriteTarget` deliberately does not (see its own
     // doc comment) — so a raw-write path that resolved the write target
-    // via `realpath` (round 1) would compute a DIFFERENT string here than
+    // via `realpath` would compute a DIFFERENT string here than
     // `writeSurface`'s own resolution, meaning two different
     // `withFileLock` keys for the physically identical file.
-    const realHome = await fs.mkdtemp(path.join(os.tmpdir(), 'api-agentconfig-realhome-'));
+    const realHome = path.join(tmp, 'real-home');
     await fs.mkdir(path.join(realHome, '.claude'), { recursive: true });
     await fs.writeFile(path.join(realHome, '.claude/settings.json'), '{}');
     const linkedHome = path.join(tmp, 'home-ancestor-link');
@@ -504,7 +507,7 @@ describe('raw file routes — symlink policy shared with the engine', () => {
         linkedApp.inject({
           method: 'PUT',
           url: '/api/agent-config/claude/raw',
-          payload: { file: path.join(linkedHome, '.claude/settings.json'), text: '{"custom":"fromRawPut"}' },
+          payload: { file: path.join(tmp, putHome, '.claude/settings.json'), text: '{"custom":"fromRawPut"}' },
         }),
       ]);
       expect(patchRes.statusCode).toBe(200);
@@ -525,7 +528,7 @@ describe('raw file routes — symlink policy shared with the engine', () => {
     // through a race's outcome (a race can pass by luck on one scheduling
     // and hide the bug on another — see the timing-sensitive version of
     // this test above). `home` is again a symlinked ancestor directory.
-    const realHome = await fs.mkdtemp(path.join(os.tmpdir(), 'api-agentconfig-realhome-det-'));
+    const realHome = path.join(tmp, 'real-home');
     await fs.mkdir(path.join(realHome, '.claude'), { recursive: true });
     await fs.writeFile(path.join(realHome, '.claude/settings.json'), '{}');
     const linkedHome = path.join(tmp, 'home-ancestor-link-det');
@@ -547,50 +550,6 @@ describe('raw file routes — symlink policy shared with the engine', () => {
     const rawRouteTarget = await resolveWriteTarget(declared);
 
     expect(rawRouteTarget).toBe(writeSurfaceTarget);
-  });
-
-  it('does not discard a raw PUT that names the file via the canonical (realpath) spelling instead of the descriptor\'s own', async () => {
-    // The residual NB-4 scenario: a client is not required to send back the
-    // exact spelling `GET /agents` reported — anything that resolves to the
-    // same real file passes the allowlist. This fires a PATCH (which always
-    // uses the descriptor's own linkedHome-based spelling internally) and a
-    // raw PUT naming the file via realHome's canonical path — concurrently,
-    // proving the raw PUT's write is never silently discarded regardless of
-    // which accepted spelling the caller used.
-    const realHome = await fs.mkdtemp(path.join(os.tmpdir(), 'api-agentconfig-realhome-alt-'));
-    await fs.mkdir(path.join(realHome, '.claude'), { recursive: true });
-    await fs.writeFile(path.join(realHome, '.claude/settings.json'), '{}');
-    const linkedHome = path.join(tmp, 'home-ancestor-link-alt');
-    await fs.symlink(realHome, linkedHome);
-
-    const deps = await buildDeps({
-      configDir: path.join(tmp, 'config3'),
-      homeStateDir: path.join(tmp, 'state3'),
-      agentHomeDir: linkedHome,
-    });
-    const linkedApp = await buildApp(deps);
-    try {
-      const [patchRes, rawRes] = await Promise.all([
-        linkedApp.inject({
-          method: 'PATCH',
-          url: '/api/agent-config/claude',
-          payload: { surfaceId: 'effortLevel', scope: 'global', value: 'high' },
-        }),
-        linkedApp.inject({
-          method: 'PUT',
-          url: '/api/agent-config/claude/raw',
-          // The alternate, canonical spelling — NOT `linkedHome`-based.
-          payload: { file: path.join(realHome, '.claude/settings.json'), text: '{"custom":"fromRawPut"}' },
-        }),
-      ]);
-      expect(patchRes.statusCode).toBe(200);
-      expect(rawRes.statusCode).toBe(200);
-
-      const doc = JSON.parse(await fs.readFile(path.join(realHome, '.claude/settings.json'), 'utf8'));
-      expect(doc.custom).toBe('fromRawPut');
-    } finally {
-      await linkedApp.close();
-    }
   });
 });
 
@@ -657,32 +616,21 @@ describe('remote forwarding (host=)', () => {
     expect(u.searchParams.get('host')).toBeNull();
   });
 
-  it('strips host from a forwarded GET /:agent while keeping scope and worktree', async () => {
-    const calls = stubRunner(
-      () => new Response(JSON.stringify({ agent: 'claude', scope: 'project', surfaces: [] }), { status: 200 }),
-    );
+  it('strips host from a forwarded GET /:agent while keeping scope and worktree, and returns its answer unchanged', async () => {
+    const answer = { agent: 'claude', scope: 'project', surfaces: [{ id: 'theme', value: 'dark' }] };
+    const calls = stubRunner(() => new Response(JSON.stringify(answer), { status: 200 }));
     const res = await app.inject({
       method: 'GET',
       url: `/api/agent-config/claude?scope=project&worktree=${encodeURIComponent(worktree)}&host=runner-1`,
     });
     expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(answer);
     const runnerCall = calls.find((c) => c.url.startsWith(RUNNER_HTTP_BASE));
     const u = new URL(runnerCall!.url);
     expect(u.pathname).toBe('/api/agent-config/claude');
     expect(u.searchParams.get('host')).toBeNull();
     expect(u.searchParams.get('scope')).toBe('project');
     expect(u.searchParams.get('worktree')).toBe(worktree);
-  });
-
-  it('returns the far side response body to the caller unchanged', async () => {
-    stubRunner(
-      () => new Response(JSON.stringify({ agent: 'claude', scope: 'global', surfaces: [{ id: 'theme', value: 'dark' }] }), {
-        status: 200,
-      }),
-    );
-    const res = await app.inject({ method: 'GET', url: '/api/agent-config/claude?scope=global&host=runner-1' });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ agent: 'claude', scope: 'global', surfaces: [{ id: 'theme', value: 'dark' }] });
   });
 
   it('forwards a DELETE skill request and strips host from the query', async () => {
@@ -750,20 +698,11 @@ describe('remote forwarding (host=)', () => {
     expect(new URL(runnerCall!.url).searchParams.get('host')).toBeNull();
   });
 
-  it('never calls out to the network when host is "local"', async () => {
+  it.each(['&host=local', ''])('never calls out to the network when host is "local" or absent (%s)', async (host) => {
     const calls = stubRunner(() => {
       throw new Error('must not reach the runner');
     });
-    const res = await app.inject({ method: 'GET', url: '/api/agent-config/claude?scope=global&host=local' });
-    expect(res.statusCode).toBe(200);
-    expect(calls).toHaveLength(0);
-  });
-
-  it('never calls out to the network when host is absent', async () => {
-    const calls = stubRunner(() => {
-      throw new Error('must not reach the runner');
-    });
-    const res = await app.inject({ method: 'GET', url: '/api/agent-config/claude?scope=global' });
+    const res = await app.inject({ method: 'GET', url: `/api/agent-config/claude?scope=global${host}` });
     expect(res.statusCode).toBe(200);
     expect(calls).toHaveLength(0);
   });

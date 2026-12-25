@@ -4,7 +4,7 @@ export type SurfaceKind =
   | 'mcp-list' | 'skill-list' | 'plugin-list' | 'hook-list'
   | 'permissions' | 'kv' | 'enum' | 'toggle' | 'markdown' | 'raw';
 
-export type Format = 'json' | 'jsonc' | 'text' | 'dir';
+export type Format = 'json' | 'text' | 'dir';
 
 export type ScopeTarget = { file: string; path: Path; format: Format };
 
@@ -22,7 +22,6 @@ export type Surface = {
 export type AgentDescriptor = {
   id: string;
   label: string;
-  toolCheckId: string;
   surfaces: Surface[];
 };
 
@@ -50,17 +49,5 @@ export type SurfaceValue = {
   error?: string;
 };
 
-export interface FormatDriver {
-  get(text: string, path: Path): unknown;
-  set(text: string, path: Path, value: unknown): string;
-  remove(text: string, path: Path): string;
-}
-
-// The wire shape of one entry in `GET /api/agent-config/agents` (see
-// routes/agentConfig.ts). Named and exported — rather than left as an
-// object literal inline in the route — specifically so the web package's
-// hand-mirrored copy in packages/web/src/api.ts can be checked against this
-// one by a compile-time structural-equality test
-// (packages/web/src/agentConfigTypesParity.test.ts), instead of the two
-// silently drifting apart the next time a field is added here.
+// One entry of `GET /api/agent-config/agents`; the web package imports it.
 export type AgentSummary = { id: string; label: string; installed: boolean; supported: boolean; files: string[] };

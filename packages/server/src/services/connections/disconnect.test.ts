@@ -76,6 +76,17 @@ describe('disconnect', () => {
     expect(store.get().managed).toEqual({ opencode: ['openai'] });
   });
 
+  it('codex leaves a login made by hand after a key was synced', async () => {
+    for (const byHand of [{ auth_mode: 'chatgpt', OPENAI_API_KEY: 'k', tokens: { refresh_token: 'r' } }, { auth_mode: 'apikey', OPENAI_API_KEY: 'own' }]) {
+      put('.codex/auth.json', byHand);
+      const { exec } = localRunner();
+      const store = memStore({ volume: { codex: { apiKey: 'k' } } });
+      await disconnectAgent('codex', { oneShot: { rt, exec, image: 'img', userArgs: [] }, ...store });
+      expect(read('.codex/auth.json')).toEqual(byHand);
+      expect(store.get().volume).toEqual({});
+    }
+  });
+
   it('codex leaves a login made by hand: no container runs', async () => {
     put('.codex/auth.json', { tokens: { refresh_token: 'r' } });
     const { calls, exec } = localRunner();
@@ -94,6 +105,25 @@ describe('disconnect', () => {
     await disconnectAgent('opencode', { oneShot: { rt, exec, image: 'img', userArgs: [] }, ...store });
     expect(read('.local/share/opencode/auth.json')).toEqual({ anthropic: { type: 'api', key: 'by-hand' } });
     expect(store.get().managed).toEqual({});
+  });
+
+  it('pi removes what an earlier sync left behind when its write failed', async () => {
+    const key = (k: string) => ({ type: 'api' as const, key: k });
+    put('.pi/agent/auth.json', { a: key('a1'), b: key('b1'), mine: key('m') });
+    const { exec } = localRunner();
+    const store = memStore({ volume: { pi: { providers: { a: key('a2') } } }, unwritten: { pi: { a: key('a1'), b: key('b1') } } });
+    await disconnectAgent('pi', { oneShot: { rt, exec, image: 'img', userArgs: [] }, ...store });
+    expect(read('.pi/agent/auth.json')).toEqual({ mine: key('m') });
+  });
+
+  it('codex removes a key left behind by a failed write, and keeps one put there by hand', async () => {
+    const { exec } = localRunner();
+    for (const [there, gone] of [['k1', true], ['by-hand', false]] as const) {
+      put('.codex/auth.json', { OPENAI_API_KEY: there });
+      const store = memStore({ volume: { codex: { apiKey: 'k2' } }, unwritten: { codex: ['k1'] } });
+      await disconnectAgent('codex', { oneShot: { rt, exec, image: 'img', userArgs: [] }, ...store });
+      expect(fs.existsSync(path.join(home, '.codex/auth.json'))).toBe(!gone);
+    }
   });
 
   it('opencode removes only the synced entries that still match, secrets on stdin only', async () => {

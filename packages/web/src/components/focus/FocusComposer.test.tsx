@@ -176,14 +176,6 @@ describe('FocusComposer', () => {
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith('Both sides', [expect.stringMatching(/^local:/)], undefined));
   });
 
-  it('a seed worktree arrives as a chip and names the Focus', async () => {
-    const { onCreate } = mount({ seedPinId: 'local:/r2/c' });
-    expect(box()).toHaveValue('feat/other');
-    expect(screen.getByRole('button', { name: 'Remove feat/other' })).toBeInTheDocument();
-    enter();
-    await waitFor(() => expect(onCreate).toHaveBeenCalledWith('feat/other', ['local:/r2/c'], undefined));
-  });
-
   it('Esc closes (a menu first)', () => {
     const { onClose } = mount();
     fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
@@ -200,6 +192,16 @@ describe('FocusComposer', () => {
     expect(onCreate).not.toHaveBeenCalled();
     enter();
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith('Dashcam', ['local:/r1/a', 'local:/r2/c'], undefined));
+  });
+
+  it('tickets that failed to load say so, and are asked for again next time', async () => {
+    vi.mocked(api.tickets.myIssues).mockRejectedValueOnce(new Error('offline'));
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Link a ticket' }));
+    expect(await screen.findByText('Could not load tickets.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Link a ticket' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Link a ticket' }));
+    expect(await screen.findByText('Fix login redirect')).toBeInTheDocument();
   });
 
   describe('filled in by an agent', () => {
@@ -225,6 +227,15 @@ describe('FocusComposer', () => {
       expect((await run('form.submit', { behalf: 'pass-1' }, true)).ok).toBe(true);
       expect(onCreate).toHaveBeenCalledWith('Fix login', ['local:/r1/a'], undefined);
       expect(onStartAgent).toHaveBeenCalledWith('/r1/a', 'codex', 'Fix login', 'pass-1');
+    });
+
+    it('a worktree whose branch holds a comma can be picked, in a list or alone', async () => {
+      const { onCreate } = mount({ worktrees: [wt('/r1/x', 'r1', 'fix,parser'), wt('/r1/y', 'r1', 'fix-a'), wt('/r1/z', 'r1', 'parser')] });
+      const r = await run('form.fill', { fields: { Task: 'T', 'Add worktrees': ['fix,parser', 'fix-a'] } });
+      expect(r.ok, r.text).toBe(true);
+      expect((await run('form.fill', { fields: { 'Add worktrees': 'fix,parser' } })).ok).toBe(true);
+      await run('form.submit', {}, true);
+      expect(onCreate).toHaveBeenCalledWith('T', ['local:/r1/x'], undefined);
     });
 
     it('two worktrees with one label are told apart; the bare label is refused, not guessed', async () => {

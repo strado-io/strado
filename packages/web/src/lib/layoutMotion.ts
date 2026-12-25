@@ -12,6 +12,8 @@ const startListeners = new Set<() => void>();
 
 const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
+export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 /** A layout animation starts now and lasts `ms`; overlapping ones extend it. */
 export function beginLayoutMotion(ms: number): void {
   const starting = !isLayoutMoving();

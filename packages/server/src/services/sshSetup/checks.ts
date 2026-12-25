@@ -1,17 +1,13 @@
 // What a probed box must have before setup touches it (refusal), and what is
 // worth telling the person without stopping (warnings). Every message is one
 // sentence the dialog can show as is.
+import { isNewer } from '../version.js';
 import type { RemoteFacts } from './types.js';
 
 /** The bundled Node is an official linux-x64 build, which needs glibc 2.28. */
-const MIN_GLIBC: [number, number] = [2, 28];
+const MIN_GLIBC = '2.28';
 /** About what the sandbox image takes on a first build. */
 const MIN_FREE_KIB = 3 * 1024 * 1024;
-
-const versionAtLeast = (v: string, min: [number, number]) => {
-  const [a = 0, b = 0] = v.split('.').map((n) => Number.parseInt(n, 10));
-  return a > min[0] || (a === min[0] && b >= min[1]);
-};
 
 export function refusal(f: RemoteFacts): string | null {
   if (f.system !== 'Linux') return `The runner supports Linux only; this box is ${f.system || 'not Linux'}.`;
@@ -19,8 +15,8 @@ export function refusal(f: RemoteFacts): string | null {
     return `The runner supports x86_64 only; this box is ${f.machine || 'an unknown architecture'}.`;
   }
   if (f.musl) return 'This box uses musl (e.g. Alpine); the runner needs a glibc distro.';
-  if (f.glibc && !versionAtLeast(f.glibc, MIN_GLIBC)) {
-    return `This box has glibc ${f.glibc}; the runner needs ${MIN_GLIBC.join('.')} or newer.`;
+  if (f.glibc && isNewer(f.glibc, MIN_GLIBC)) {
+    return `This box has glibc ${f.glibc}; the runner needs ${MIN_GLIBC} or newer.`;
   }
   if (!f.machineId) return 'This box has no /etc/machine-id, so it cannot be told apart from others.';
   const missing = (['curl', 'tar', 'sha256sum'] as const).filter((t) => !f.tools[t]);

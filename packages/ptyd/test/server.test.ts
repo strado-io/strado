@@ -58,34 +58,26 @@ describe('PtydServer', () => {
       const m = f.message as { type: string; id?: string };
       return m.type === 'output' && f.payload !== null && f.payload.toString().includes('ready');
     });
-    c.send({ type: 'input', id: 'k1' }, Buffer.from('echo-me\n'));
-    await c.waitFor((f) => (f.message as { type: string }).type === 'output' && !!f.payload?.toString().includes('echo-me'));
+    // Not valid UTF-8: a decode on the way in or out would replace these bytes.
+    const raw = Buffer.from('echo-me\xff\x80\xfe', 'latin1');
+    c.send({ type: 'input', id: 'k1' }, Buffer.concat([raw, Buffer.from('\n')]));
+    await c.waitFor((f) => (f.message as { type: string }).type === 'output' && !!f.payload?.includes(raw));
     c.send({ type: 'close', id: 'k1' });
     await c.waitFor((f) => (f.message as { type: string }).type === 'exit');
-    c.close();
-  });
-
-  it('duplicate open on a live id fails; open on an exited id respawns', async () => {
-    const c = await connect(sock);
-    await hello(c);
-    c.send({ type: 'open', id: 'dup', meta: meta() });
-    await c.waitFor((f) => (f.message as { type: string }).type === 'open-ack');
-    c.send({ type: 'open', id: 'dup', meta: meta() });
-    await c.waitFor((f) => (f.message as { type: string }).type === 'open-err');
     c.close();
   });
 
   it('replay delivers buffered output to a late subscriber, then exit still arrives', async () => {
     const a = await connect(sock);
     await hello(a);
-    a.send({ type: 'open', id: 'k2', meta: meta({ argv: ['-c', 'printf early; sleep 30'] }) });
+    a.send({ type: 'open', id: 'k2', meta: meta({ argv: ['-c', "printf 'early\\377\\200\\376'; sleep 30"] }) });
     await a.waitFor((f) => (f.message as { type: string }).type === 'open-ack');
     // No subscriber yet — bytes land only in the ring buffer.
     await new Promise((r) => setTimeout(r, 300));
     const b = await connect(sock);
     await hello(b);
     b.send({ type: 'subscribe', id: 'k2', replay: true });
-    await b.waitFor((f) => (f.message as { type: string }).type === 'output' && !!f.payload?.toString().includes('early'));
+    await b.waitFor((f) => (f.message as { type: string }).type === 'output' && !!f.payload?.includes(Buffer.from('early\xff\x80\xfe', 'latin1')));
     b.send({ type: 'close', id: 'k2' });
     await b.waitFor((f) => (f.message as { type: string }).type === 'exit');
     a.close(); b.close();
@@ -244,7 +236,7 @@ describe('PtydServer', () => {
 });
 
 // A server restart resubscribes to EVERY session with replay at once. With
-// dozens of full 256 KB ring buffers that burst exceeds any fixed cutoff, and
+// dozens of full 2 MB ring buffers that burst exceeds any fixed cutoff, and
 // the reader (busy digesting the first replays) looks "slow" for a moment.
 // Cutting that conn turns a restart into a reconnect→replay→cut loop.
 describe('PtydServer backpressure', () => {
@@ -288,7 +280,7 @@ describe('PtydServer backpressure', () => {
     await new Promise((r) => setTimeout(r, 500));
     expect(b.closed()).toBe(false);
 
-    // Once it reads, every replay arrives: a full ring (256 KB cap, so the
+    // Once it reads, every replay arrives: a full ring (2 MB cap, so the
     // oldest bytes of the fill are gone) ending in the sentinel.
     b.resume();
     const bytes = new Map<string, number>();

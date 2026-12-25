@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { FALLTHROUGH_MAX, HISTORY_MAX, clearHistory, frecencyScore, logFallthrough, looksSecret, readFallthrough, readHistory, readHistoryEntries, recordUse, rememberCommand } from './history';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { HISTORY_MAX, looksSecret, readHistory, readHistoryEntries, rememberCommand } from './history';
 
-beforeEach(() => { localStorage.clear(); vi.useRealTimers(); });
+beforeEach(() => localStorage.clear());
 
 describe('jarvis history', () => {
   it('is per workspace, newest first, de-duplicated and capped', () => {
@@ -49,22 +49,9 @@ describe('jarvis history', () => {
     ]) {
       expect(looksSecret(t)).toBe(true);
       rememberCommand('ws1', t);
-      logFallthrough(t);
     }
     expect(readHistory('ws1')).toEqual([]);
-    expect(readFallthrough()).toEqual([]);
     for (const t of ['$ git status', 'shell right npm run dev', 'open localhost:5173', '$ npm run test -- --token-count']) expect(looksSecret(t)).toBe(false);
-  });
-  it('clearHistory forgets this workspace\'s commands, its frecency, and the fall-through log', () => {
-    rememberCommand('ws1', 'split down');
-    rememberCommand('ws2', 'split down');
-    recordUse('ws1', 'k');
-    logFallthrough('make it pop');
-    clearHistory('ws1');
-    expect(readHistory('ws1')).toEqual([]);
-    expect(readHistory('ws2')).toEqual(['split down']);
-    expect(frecencyScore('ws1', 'k')).toBe(0);
-    expect(readFallthrough()).toEqual([]);
   });
   it('ignores blank input and survives corrupt storage', () => {
     rememberCommand('ws1', '   ');
@@ -73,29 +60,6 @@ describe('jarvis history', () => {
     expect(readHistory('ws1')).toEqual([]);
     rememberCommand('ws1', 'split down');
     expect(readHistory('ws1')).toEqual(['split down']);
-  });
-  it('frecency: more uses rank higher, and old uses decay', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-10-17T10:00:00Z'));
-    recordUse('ws1', 'shell.run:npm run dev');
-    recordUse('ws1', 'shell.run:npm run dev');
-    recordUse('ws1', 'browser.open:google.com');
-    expect(frecencyScore('ws1', 'shell.run:npm run dev')).toBeGreaterThan(frecencyScore('ws1', 'browser.open:google.com'));
-    expect(frecencyScore('ws1', 'never')).toBe(0);
-    expect(frecencyScore('ws2', 'shell.run:npm run dev')).toBe(0);
-    const fresh = frecencyScore('ws1', 'browser.open:google.com');
-    vi.setSystemTime(new Date('2026-11-17T10:00:00Z'));
-    expect(frecencyScore('ws1', 'browser.open:google.com')).toBeLessThan(fresh);
-  });
-  it('fall-through log keeps text locally only, capped, newest last', () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    logFallthrough('make it pop');
-    for (let i = 0; i < FALLTHROUGH_MAX + 3; i++) logFallthrough(`x${i}`);
-    const log = readFallthrough();
-    expect(log).toHaveLength(FALLTHROUGH_MAX);
-    expect(log[log.length - 1]!.text).toBe(`x${FALLTHROUGH_MAX + 2}`);
-    expect(typeof log[0]!.at).toBe('number');
-    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
 

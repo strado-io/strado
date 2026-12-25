@@ -38,8 +38,6 @@ export type ForwardListenerOptions = {
   idleMs?: number;
   onIdle?: () => void;
   log?: (line: string) => void;
-  /** Test seam: swap in a fake socket implementation. */
-  wsFactory?: (url: string) => WebSocket;
 };
 
 export type ForwardListener = {
@@ -50,6 +48,9 @@ export type ForwardListener = {
   active: () => number;
   close: () => Promise<void>;
 };
+
+/** How long a client that ended its side waits on a silent reply. */
+const HALF_CLOSED_IDLE_MS = 30_000;
 
 /** Silence long enough to drop a forward, unless the caller says otherwise. */
 export const DEFAULT_IDLE_MS = 10 * 60_000;
@@ -74,19 +75,14 @@ export async function startForwardListener(opts: ForwardListenerOptions): Promis
     idleTimer = null;
     if (!idleMs || closing || sockets.size > 0) return;
     idleTimer = setTimeout(() => {
-      if (!closing && sockets.size === 0) {
-        log(`idle for ${Math.round(idleMs / 1000)}s — closing forward`);
-        opts.onIdle?.();
-      }
+      log(`idle for ${Math.round(idleMs / 1000)}s — closing forward`);
+      opts.onIdle?.();
     }, idleMs);
   };
 
-  const server = net.createServer((socket) => {
+  const server = net.createServer({ allowHalfOpen: true }, (socket) => {
     sockets.add(socket);
-    if (idleTimer) {
-      clearTimeout(idleTimer);
-      idleTimer = null;
-    }
+    armIdle();
     socket.setNoDelay(true);
     void pipe(socket);
   });
@@ -98,13 +94,14 @@ export async function startForwardListener(opts: ForwardListenerOptions): Promis
     const pending: Buffer[] = [];
     let ws: WebSocket | null = null;
     let done = false;
+    // The client sent something and nothing has come back since.
+    let owed = false;
 
     const finish = (why?: string) => {
       if (done) return;
       done = true;
-      sockets.delete(socket);
       if (why) log(why);
-      socket.destroy();
+      socket.destroySoon(); // once what the runner sent is written
       // Closing with 1000 tells the relay this was orderly; the runner then
       // sends a plain FIN to the dev server rather than a reset.
       try {
@@ -112,16 +109,26 @@ export async function startForwardListener(opts: ForwardListenerOptions): Promis
       } catch {
         /* already closed */
       }
-      armIdle();
     };
 
     socket.on('data', (chunk: Buffer) => {
+      owed = true;
       if (ws && ws.readyState === WebSocket.OPEN) ws.send(chunk, { binary: true });
       else pending.push(chunk);
     });
-    socket.on('end', () => finish());
+    socket.on('end', () => {
+      // A client may end its side right after the request (`nc -N`) and still
+      // read the reply. A browser closing an idle connection looks the same,
+      // but is owed nothing.
+      if (owed) socket.setTimeout(HALF_CLOSED_IDLE_MS, () => finish());
+      else finish();
+    });
     socket.on('error', () => finish());
-    socket.on('close', () => finish());
+    socket.on('close', () => {
+      finish();
+      sockets.delete(socket);
+      armIdle();
+    });
 
     let credential: ForwardCredential;
     try {
@@ -133,13 +140,14 @@ export async function startForwardListener(opts: ForwardListenerOptions): Promis
     if (done) return;
 
     const url = forwardChannelUrl(credential.runnerOrigin, opts.remotePort, credential.ticket);
-    ws = opts.wsFactory ? opts.wsFactory(url) : new WebSocket(url);
+    ws = new WebSocket(url);
 
     ws.on('open', () => {
       for (const chunk of pending) ws!.send(chunk, { binary: true });
       pending.length = 0;
     });
     ws.on('message', (data) => {
+      owed = false;
       if (!socket.destroyed) socket.write(data as Buffer);
     });
     ws.on('close', (code, reason) => {

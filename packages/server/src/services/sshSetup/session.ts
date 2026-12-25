@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
+import { shQuote } from '../../shell.js';
 import type { SpawnSpec } from '../terminalManager.js';
 
 // One ssh connection for a setup run: the user's own `ssh` (their config,
@@ -34,11 +35,6 @@ export function parseDestination(raw: string): Destination {
   if (!target || target.length > 255 || target.startsWith('-') || !TARGET.test(target)) throw new Error(BAD);
   if (target.includes('@-')) throw new Error(BAD); // a host that reads as an option
   return { target, port };
-}
-
-/** One word for a POSIX shell: single-quoted, embedded quotes escaped. */
-export function shQuote(s: string): string {
-  return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
 export type ExecResult = { code: number; stdout: string; stderr: string };

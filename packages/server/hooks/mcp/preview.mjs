@@ -1,4 +1,4 @@
-// preview_* tools: per-worktree browser context for agents (moved from packages/desktop/preview-mcp.cjs).
+// preview_* tools: per-worktree browser context for agents.
 //
 // A stdio MCP server that exposes ONLY the Browser-preview page belonging to
 // the worktree it runs in — the agent cannot see or touch other worktrees'
@@ -75,15 +75,15 @@ export class Cdp {
     this.listeners.set(method, list);
   }
   close() {
-    try {
-      this.ws?.close();
-    } catch {
-      /* ignore */
-    }
+    this.ws?.close();
   }
 }
 
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '0.0.0.0']);
+/** Why a tab can't be reached: reopening one never helps a Node that is too old. */
+const whyNot = (err, stale) => (globalThis.WebSocket ? stale : err.message);
+
+// The same names as LOOPBACK_NAME in src/routes/appControl.ts.
+const LOOPBACK = /^(?:(?:.+\.)?localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1?\]|\[::ffff:(?:7f[\da-f]{2}:[\da-f]{1,4}|0:0)\])\.?$/;
 
 /** True when `url` points at the Strado server itself. Its hub routes are the
  * human's and unauthenticated; a preview driven by an agent must never load them. */
@@ -91,7 +91,7 @@ export function isStradoOrigin(url, server) {
   let u; let s;
   try { u = new URL(url); s = new URL(server); } catch { return false; }
   const port = (x) => Number(x.port || (x.protocol === 'https:' ? 443 : 80));
-  const local = (h) => LOOPBACK.has(h.toLowerCase());
+  const local = (h) => LOOPBACK.test(h.toLowerCase());
   return port(u) === port(s) && (u.hostname.toLowerCase() === s.hostname.toLowerCase() || (local(u.hostname) && local(s.hostname)));
 }
 
@@ -145,10 +145,9 @@ export function previewTools(env = process.env) {
     const cdp = new Cdp(`ws://127.0.0.1:${t.cdpPort}/devtools/page/${t.targetId}`);
     try {
       await cdp.connect();
-    } catch {
-      throw new Error(
-        'Preview target is stale (page was closed or the shell restarted). Reopen the Browser tab and retry.',
-      );
+    } catch (err) {
+      throw new Error(whyNot(err,
+        'Preview target is stale (page was closed or the shell restarted). Reopen the Browser tab and retry.'));
     }
     try {
       return await fn(cdp, t);
@@ -209,8 +208,8 @@ export function previewTools(env = process.env) {
             await cdp.connect();
             const r = await evalIn(cdp, '({ url: location.href, title: document.title })');
             lines.push(`tab ${t.tabId}: ${r.value.url} — ${r.value.title || '(untitled)'}`);
-          } catch {
-            lines.push(`tab ${t.tabId}: (stale — reopen this Browser tab)`);
+          } catch (err) {
+            lines.push(`tab ${t.tabId}: (${whyNot(err, 'stale — reopen this Browser tab')})`);
           } finally {
             cdp.close();
           }

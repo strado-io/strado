@@ -2,6 +2,7 @@
 // shell's Electron process list and the language servers into
 // repo → worktree → session rows, plus a by-kind breakdown for the memory map.
 import type { LanguageServerMetric, LspServerId, RepoConfig, SessionMetric, SessionMetrics, Worktree } from '../../types';
+import { SESSION_COLOR } from '../sidebar/sessionAvatars';
 
 export const MB = 1024 * 1024;
 
@@ -12,10 +13,8 @@ export const KIND_LABEL: Record<Kind, string> = {
   claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity', shell: 'Shell',
   lsp: 'Language servers', browser: 'Browser', server: 'Dev servers', app: 'Strado app',
 };
-// Same hues as the tab strip and sidebar avatars (sessionAvatars.tsx).
 export const KIND_TEXT: Record<Kind, string> = {
-  claude: 'text-amber-300', codex: 'text-sky-300', opencode: 'text-violet-300', pi: 'text-rose-300', antigravity: 'text-fuchsia-300',
-  shell: 'text-zinc-300', lsp: 'text-indigo-300', browser: 'text-emerald-400', server: 'text-teal-300', app: 'text-zinc-400',
+  ...SESSION_COLOR, lsp: 'text-indigo-300', server: 'text-teal-300', app: 'text-zinc-400',
 };
 export const KIND_BG: Record<Kind, string> = {
   claude: 'bg-amber-300', codex: 'bg-sky-300', opencode: 'bg-violet-300', pi: 'bg-rose-300', antigravity: 'bg-fuchsia-300',
@@ -64,6 +63,11 @@ function parsePreviewKey(key: string): { path: string; id: string } {
 
 const addKind = (acc: Partial<Record<Kind, number>>, kind: Kind, bytes: number) => {
   acc[kind] = (acc[kind] ?? 0) + bytes;
+};
+const kindsOf = (sessions: SessionRow[]) => {
+  const acc: Partial<Record<Kind, number>> = {};
+  for (const s of sessions) addKind(acc, s.mode, s.usage.rssBytes);
+  return acc;
 };
 
 function compare(sort: SortKey) {
@@ -138,13 +142,11 @@ export function groupSessions(input: {
       };
       groups.set(gid, g);
     }
-    const byKind: Partial<Record<Kind, number>> = {};
-    for (const r of rows) addKind(byKind, r.mode, r.usage.rssBytes);
     g.worktrees.push({
       path,
       label: wt ? (wt.meta?.ticketId?.trim() || wt.branch || basename(path)) : basename(path),
       usage: sum(rows.map((r) => r.usage)),
-      byKind,
+      byKind: kindsOf(rows),
       sessions: [...rows].sort(compare(input.sort)),
     });
   }
@@ -152,7 +154,7 @@ export function groupSessions(input: {
   for (const g of out) {
     g.worktrees.sort(compare(input.sort));
     g.usage = sum(g.worktrees.map((w) => w.usage));
-    for (const w of g.worktrees) for (const [k, v] of Object.entries(w.byKind)) addKind(g.byKind, k as Kind, v);
+    g.byKind = kindsOf(g.worktrees.flatMap((w) => w.sessions));
   }
   // Leftovers last whatever the sort: they are a different question.
   const cmp = compare(input.sort);
@@ -219,9 +221,11 @@ export function filterGroups(groups: Group[], kind: Kind | null, query: string):
       if (q && !gMatch && !w.label.toLowerCase().includes(q) && !w.path.toLowerCase().includes(q)) continue;
       const sessions = kind ? w.sessions.filter((s) => s.mode === kind) : w.sessions;
       if (sessions.length === 0) continue;
-      worktrees.push(kind ? { ...w, sessions, usage: sum(sessions.map((s) => s.usage)) } : w);
+      worktrees.push(kind ? { ...w, sessions, usage: sum(sessions.map((s) => s.usage)), byKind: kindsOf(sessions) } : w);
     }
-    if (worktrees.length) out.push({ ...g, worktrees, usage: kind || q ? sum(worktrees.map((w) => w.usage)) : g.usage });
+    if (worktrees.length) {
+      out.push({ ...g, worktrees, usage: sum(worktrees.map((w) => w.usage)), byKind: kindsOf(worktrees.flatMap((w) => w.sessions)) });
+    }
   }
   return out;
 }

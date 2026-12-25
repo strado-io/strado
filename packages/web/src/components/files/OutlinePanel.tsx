@@ -4,8 +4,14 @@ import { useEffect, useState } from 'react';
 import type { OutlineAnswer, OutlineSymbol } from '../../types';
 import { filesError } from './errors';
 
-export function OutlinePanel({ path, load, onPick, onClose }: {
+/** How often a provisional outline is asked for again, and for how long. */
+const AGAIN_MS = 2_000;
+const AGAIN_MAX = 30;
+
+export function OutlinePanel({ path, diskText, load, onPick, onClose }: {
   path: string;
+  /** The file as saved: a change asks again. */
+  diskText?: string;
   load: (path: string, signal: AbortSignal) => Promise<OutlineAnswer>;
   onPick: (s: OutlineSymbol) => void;
   onClose: () => void;
@@ -14,14 +20,23 @@ export function OutlinePanel({ path, load, onPick, onClose }: {
   const [error, setError] = useState<string | null>(null);
   const [folded, setFolded] = useState<Set<string>>(new Set());
 
+  useEffect(() => { setAnswer(null); }, [path, load]);
   useEffect(() => {
     const ac = new AbortController();
-    setAnswer(null); setError(null);
-    Promise.resolve().then(() => load(path, ac.signal))
-      .then((a) => { if (!ac.signal.aborted) setAnswer(a); })
-      .catch((err: unknown) => { if (!ac.signal.aborted) setError(filesError(err, 'file')); });
-    return () => ac.abort();
-  }, [path, load]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = (left: number) => {
+      Promise.resolve().then(() => load(path, ac.signal))
+        .then((a) => {
+          if (ac.signal.aborted) return;
+          setAnswer(a);
+          if (a.server !== null && a.provisional && left > 0) timer = setTimeout(() => ask(left - 1), AGAIN_MS);
+        })
+        .catch((err: unknown) => { if (!ac.signal.aborted) setError(filesError(err, 'file')); });
+    };
+    setError(null);
+    ask(AGAIN_MAX);
+    return () => { ac.abort(); clearTimeout(timer); };
+  }, [path, load, diskText]);
 
   const toggle = (key: string) => setFolded((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; });
   const rows = (symbols: OutlineSymbol[], depth: number, parent: string): React.ReactNode[] => symbols.flatMap((s, i) => {

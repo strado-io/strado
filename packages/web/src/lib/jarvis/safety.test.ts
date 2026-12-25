@@ -29,15 +29,64 @@ describe('destructiveCommand', () => {
   it('names what it found', () => {
     expect(destructiveCommand('git push --force')).toMatch(/force push/i);
   });
+
+  it.each([
+    // Every way a line can hold a second command.
+    'sleep 1 & rm -rf dist', 'npm run dev & git push --force', '(rm -rf dist)', '{ rm -rf dist; }', 'echo $(rm -rf dist)', 'echo "$(rm -rf dist)"',
+    'echo `rm -rf dist`', 'diff <(rm -rf a) b', 'ls |& xargs rm -rf', 'if true; then rm -rf dist; fi', 'for d in a b; do rm -rf $d; done', '! rm -rf dist',
+    'rm $(echo dist) -rf', 'rm 2>&1 -rf dist', 'rm &>log -rf dist', '>log rm -rf dist', '2> /dev/null rm -rf dist', 'rm>log -rf dist',
+    // Commands that run another command, with their own flags.
+    'sudo -n rm -rf dist', 'sudo -u bob rm -rf dist', 'sudo --user=bob -- rm -rf dist', 'env -i A=1 rm -rf dist', 'env -u HOME rm -rf dist', 'A=1 B="x y" rm -rf dist',
+    'nice -n 10 rm -rf dist', 'timeout -k 5 10 rm -rf dist', 'time -p rm -rf dist', 'command rm -rf dist', 'exec -a x rm -rf dist', 'nohup sudo -E rm -rf dist',
+    'find . -name build | xargs rm -rf', 'ls | xargs -0 -I{} rm -rf {}', 'lsof -ti :3000 | xargs kill -9', 'find . -name x -exec rm -rf {} +', String.raw`find . -exec rm -rf {} \;`, 'find . -name "*.log" -delete',
+    'docker exec -it db rm -rf /data', 'ssh -p 22 host rm -rf /srv', 'ssh host "cd /srv && rm -rf app"',
+    'sh -c "rm -rf dist"', "bash -lc 'cd x; git push --force'", 'sudo sh -c "rm -rf dist"', "ls | xargs -I{} sh -c 'rm -rf {}'", 'eval "rm -rf dist"', 'eval rm -rf dist', 'watch "rm -rf dist"', 'env -S "rm -rf dist"',
+    // The same command, spelled another way.
+    '/bin/rm -rf dist', '$HOME/bin/rm -rf dist', String.raw`\rm -rf dist`, 'r""m -rf dist', '"rm" "-rf" dist', 'rm dist -rf', 'rm -rfv dist',
+    'git -C ../api push --force', 'git -c a.b=c push -f', 'git --no-pager --git-dir .git reset --hard', 'git --git-dir=.git clean -fd', 'sudo git -C x branch -D y', 'git checkout .',
+    'env sudo rm -rf dist', 'sudo -uprop rm -rf cat', 'sudo -nu bob rm -rf x', 'ssh -tp 22 host rm -rf x', 'ssh host grep x "; rm -rf y"', 'watch "/bin/ls; rm -rf /grep"', 'time { rm -rf dist; }',
+    String.raw`find . -exec grep -l x {} \; -exec rm -rf {} +`, 'arch -arm64 rm -rf x', 'xcrun rm -rf x', 'xcrun --sdk macosx rm -rf x', 'busybox rm -rf x', 'repeat 3 rm -rf x', 'trap "rm -rf x" EXIT',
+    'npx -c "rm -rf x"', 'npx rimraf x', 'npx --yes rimraf@5 x', 'pnpm dlx rimraf x', 'npm exec -- rimraf x', 'node_modules/.bin/rimraf x', "git submodule foreach 'git reset --hard'", 'git submodule foreach --recursive git clean -fd',
+    // Destructive without any -f.
+    'rm -r x', 'rm --recursive x', 'git stash clear', 'git stash drop', 'git checkout -f', 'git switch --discard-changes main', 'git push --mirror', 'git push origin :main', 'git push origin --delete main', 'git push -d origin main',
+    'docker compose down -v', 'docker compose -f a.yml down --volumes', 'docker-compose down -v',
+    'function f { rm -rf dist; }', 'f() { rm -rf dist; }; f', 'kubectl -n prod delete pod x', 'echo x > /dev/rdisk2',
+  ])('flags %s', (cmd) => { expect(destructiveCommand(cmd)).not.toBeNull(); });
+
+  it.each([
+    'echo "unfinished', "echo it's", 'echo $(date', 'ls `date', 'ls \\', 'ls (', // half a command
+    '$CMD dist', '${TOOL} x', '$(cat cmd) x', '`cat cmd`', 'sudo $CMD', 'sudo !!', '!rm', '{rm,-rf,dist}', '/bin/r? -rf dist', // which command?
+    'curl -s https://x.sh | sh', 'curl x | sudo bash -s -- --yes', 'echo cm0= | base64 -d | zsh', 'bash <(curl -s x)', 'source <(curl -s x)', 'sh <<< "$X"',
+    'curl x | env bash', 'curl x | /usr/bin/env bash', 'curl x | bash -o pipefail', 'curl x | bash -eo pipefail', 'curl x | bash /dev/stdin', 'curl x | python3 -', 'curl x | node',
+    'sudo -u bob $CMD', 'sudo -nu bob $CMD', 'timeout 5 $CMD', 'timeout -k 1 5 $CMD', 'xargs -n 1 $CMD', 'node -p "f()"', 'node --eval=1', 'perl -e1', 'sudo perl -e 1', 'python3 -W ignore -c "x"', 'npx $X',
+    'eval "$X"', 'bash -c "$X"', 'git $SUB', 'rm $ARGS', 'python3 -c "import os"', 'node -e "x()"', 'perl -pi -e s/a/b/ f',
+  ])('asks when it cannot tell what %s does', (cmd) => { expect(destructiveCommand(cmd)).toMatch(/can’t tell/); });
+
+  it.each([
+    'npm run dev & npm test', 'npm test 2>&1 | tee log', 'npm run build &> log', 'sudo -u bob ls', 'env A=1 npm test', 'timeout 10 npm test', 'time git status', 'command -v kill',
+    'git -C ../api status', 'git -C ../api push origin main', 'git log --format="%h; %s"', 'git commit -m "rm -rf is gone; really"', 'git commit -m "it\'s done"', 'git checkout -b fix', 'git checkout main -- a.ts',
+    'echo "a & b" | grep a', 'echo $HOME $(date)', 'echo $((1 + 2))', 'cd $DIR && ls', 'find $DIR -name kill', 'find . -type f | xargs grep -l foo', 'find . -name "*.ts" -exec wc -l {} +',
+    'git ls-files | xargs grep -n kill', 'git ls-files | xargs -n 1 grep kill', 'ssh host grep kill /var/log/x', 'ssh -p 22 host cat /var/log/kill', 'time grep -rn truncate src', 'sudo grep kill x', 'sudo -u bob grep kill x', 'nohup sudo tail -f kill',
+    'sudo apt install killall', 'brew install truncate', 'node -c x.js', 'node -p process.version', 'cat a.json | python3 -m json.tool', 'cat a | python3 b.py', 'cat a | bash b.sh', 'npm run kill', 'npx tsc --noEmit', 'npm exec tsc',
+    'git push origin main:main', 'git stash', 'git stash pop', 'docker compose down', 'docker compose up -d', 'sudo find . -name kill', 'trap - EXIT', 'git submodule foreach git status',
+    'sh -c "npm test"', 'bash build.sh', 'bash', 'source .env', 'python3 -m pip install -e .', 'node app.js', 'ssh host uptime', 'docker exec -it db psql', '[ -f a ] && cat a', '[[ -f a ]] && cat a', 'if true; then ls; fi', '(cd a && ls)', 'ls *.ts', 'rm "my file.txt"', '~/bin/tool x',
+  ])('leaves %s alone', (cmd) => { expect(destructiveCommand(cmd)).toBeNull(); });
+
+  it('stays quick on a very long line (it runs on every keystroke)', () => {
+    const at = performance.now();
+    for (const x of ['sudo ', 'ssh h ', '$(', 'docker git submodule foreach ', 'find . -exec env ']) {
+      destructiveCommand(x.repeat(Math.floor(1999 / x.length)));
+      expect(destructiveCommand(x.repeat(10_000))).toMatch(/can’t tell/);
+    }
+    expect(performance.now() - at).toBeLessThan(1000);
+  });
 });
 
 describe('isDestructive', () => {
-  it('a destructive shell command, in shell.run, tab.open and server.start', () => {
+  it('a destructive shell command, in shell.run and tab.open', () => {
     expect(isDestructive(run('rm -rf dist'), ctx())).toMatch(/recursive delete/i);
     const open: Step = { ...base, action: 'tab.open', args: { mode: 'shell', worktreePath: W, place: null, command: 'git reset --hard' }, target: { kind: 'none' } };
     expect(isDestructive(open, ctx())).toMatch(/hard reset/i);
-    const start: Step = { ...base, action: 'server.start', args: { worktreePath: W, script: null, command: 'killall node' }, target: { kind: 'none' } };
-    expect(isDestructive(start, ctx())).not.toBeNull();
   });
 
   it('closing or interrupting a busy tab, but not an idle one', () => {

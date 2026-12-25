@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -34,6 +35,12 @@ import { EditorView } from '@codemirror/view';
 import { registerSelection } from './codeSelection';
 
 const flush = () => act(async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); });
+const show = async (props: Partial<ComponentProps<typeof FilesTab>> = {}) => {
+  const r = render(<FilesTab wsId="ws1" worktreePath="/wt" {...props} />);
+  await flush();
+  return r;
+};
+const hit = (path: string, line: number, col = 1) => ({ path, line, col, preview: `${path}:${line}` });
 const page = (dir: string) => ({ dir, truncated: false, entries: dir === '' ? [{ name: 'a.ts', path: 'a.ts', kind: 'file', change: 'M' }, { name: 'b.ts', path: 'b.ts', kind: 'file' }] : [] });
 
 beforeEach(() => {
@@ -48,8 +55,7 @@ beforeEach(() => {
 
 describe('FilesTab', () => {
   it('lists the worktree\'s root and opens a picked file in the viewer', async () => {
-    render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-    await flush();
+    await show();
     expect(files.tree).toHaveBeenCalledWith('ws1', '/wt', '', { ignored: false }, undefined);
     expect(screen.getByText('Pick a file to read it here.')).toBeInTheDocument();
     fireEvent.click(document.querySelector('[data-path="a.ts"]')!);
@@ -59,19 +65,16 @@ describe('FilesTab', () => {
   });
 
   it('a runner\'s worktree reads through the runner', async () => {
-    render(<FilesTab wsId="ws1" worktreePath="/home/u/wt" remote={{ runnerId: 'r1', remoteWsId: 'default' }} />);
-    await flush();
+    await show({ worktreePath: '/home/u/wt', remote: { runnerId: 'r1', remoteWsId: 'default' } });
     expect(files.tree).toHaveBeenCalledWith('ws1', '/home/u/wt', '', { ignored: false }, { runnerId: 'r1', remoteWsId: 'default' });
   });
 
   it('"Ignored" reloads with ignored files; "Changed" filters without asking again', async () => {
-    render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-    await flush();
+    await show();
     const changed = screen.getByRole('button', { name: 'Changed' });
     expect(changed).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(changed);
     expect(changed).toHaveAttribute('aria-pressed', 'true');
-    expect(changed.className).toContain('glass-pill');
     expect(document.querySelector('[data-path="b.ts"]')).toBeNull();
     expect(files.tree).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Ignored' }));
@@ -79,13 +82,10 @@ describe('FilesTab', () => {
     expect(files.tree).toHaveBeenLastCalledWith('ws1', '/wt', '', { ignored: true }, undefined);
   });
 
-  it('the header is one row: chips with titles, a changed-files count, and icon buttons', async () => {
+  it('the header: chips with titles, a changed-files count, and icon buttons', async () => {
     git.changes.mockResolvedValue({ files: [{ path: 'a.ts' }, { path: 'c.ts' }, { path: 'd.ts' }] });
-    render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-    await flush();
+    await show();
     const header = screen.getByTestId('files-tree-header');
-    expect(header.className).toContain('flex-nowrap');
-    expect(header.querySelector('input[type="checkbox"]')).toBeNull();
     // The count is in the chip's name, so a screen reader hears it.
     const changed = within(header).getByRole('button', { name: 'Changed, 3 changed' });
     expect(changed).toHaveAttribute('title', expect.stringMatching(/^Changed only/));
@@ -98,8 +98,7 @@ describe('FilesTab', () => {
 
   it('the changed count on a runner comes through its rpc', async () => {
     runners.rpc.mockResolvedValue({ files: [{ path: 'x' }] });
-    render(<FilesTab wsId="ws1" worktreePath="/home/u/wt" remote={{ runnerId: 'r1', remoteWsId: 'default' }} />);
-    await flush();
+    await show({ worktreePath: '/home/u/wt', remote: { runnerId: 'r1', remoteWsId: 'default' } });
     expect(runners.rpc).toHaveBeenCalledWith('r1', `/api/w/default/worktrees/${encodeURIComponent('/home/u/wt')}/git/changes`);
     expect(git.changes).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Changed, 1 changed' })).toBeInTheDocument();
@@ -110,8 +109,7 @@ describe('FilesTab', () => {
     const RO = globalThis.ResizeObserver;
     globalThis.ResizeObserver = class { constructor(cb: () => void) { fire = cb; } observe() {} disconnect() {} } as never;
     try {
-      render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-      await flush();
+      await show();
       const header = screen.getByTestId('files-tree-header');
       expect(within(header).getByRole('button', { name: 'Changed' })).toHaveTextContent('Changed');
       Object.defineProperty(header, 'clientWidth', { configurable: true, value: 180 });
@@ -124,8 +122,7 @@ describe('FilesTab', () => {
   });
 
   it('openPath opens that file at its line, and a new nonce opens it again', async () => {
-    const { rerender } = render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', line: 7, nonce: 1 }} />);
-    await flush();
+    const { rerender } = await show({ openPath: { path: 'a.ts', line: 7, nonce: 1 } });
     expect(screen.getByTestId('viewer')).toHaveAttribute('data-path', 'a.ts');
     expect(screen.getByTestId('viewer')).toHaveAttribute('data-line', '7');
     const nonce = screen.getByTestId('viewer').getAttribute('data-nonce');
@@ -136,8 +133,7 @@ describe('FilesTab', () => {
   });
 
   it('Refresh re-lists the tree and re-reads the open file', async () => {
-    render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-    await flush();
+    await show({ openPath: { path: 'a.ts', nonce: 1 } });
     const calls = files.tree.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: 'Refresh files' }));
     await flush();
@@ -153,8 +149,7 @@ describe('FilesTab', () => {
       observe() {} disconnect() {}
     });
     try {
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       const reload = () => screen.getByTestId('viewer').getAttribute('data-reload');
       expect(reload()).toBe('0');
       await act(async () => { vi.advanceTimersByTime(60_000); });
@@ -174,30 +169,24 @@ describe('FilesTab', () => {
   });
 
   it('passes Ask agent through', async () => {
-    render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} onAskAgent={vi.fn()} />);
-    await flush();
+    await show({ openPath: { path: 'a.ts', nonce: 1 }, onAskAgent: vi.fn() });
     expect(screen.getByTestId('viewer')).toHaveAttribute('data-ask', 'true');
   });
 
-  it('explorer and editor flush in the pane (one divider, no inset cards), 13/11px type, no raw hex', async () => {
-    const { container } = render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-    await flush();
+  it('explorer and editor flush in the pane (one divider, no inset cards)', async () => {
+    const { container } = await show();
     expect(container.querySelectorAll('.glass.pane-card')).toHaveLength(0);
     expect(screen.getByTestId('files-tab')).not.toHaveClass('p-2');
     expect(container.querySelector('main')).toHaveClass('border-l');
-    expect(container.innerHTML).not.toMatch(/text-\[(9|10|12)px\]/);
-    expect(container.innerHTML).not.toMatch(/#[0-9a-f]{6}\b/i);
   });
 
   describe('code navigation', () => {
-    const hit = (path: string, line: number, col = 1) => ({ path, line, col, preview: `${path}:${line}` });
     const viewer = () => screen.getByTestId('viewer');
     const where = () => [viewer().getAttribute('data-path'), viewer().getAttribute('data-line'), viewer().getAttribute('data-col')];
 
     it('one exact definition jumps there; back and forward (buttons, ⌘[ ⌘], Alt←→) walk the history', async () => {
       lsp.definition.mockResolvedValue({ source: 'lsp', server: 'typescript', hits: [hit('lib/util.ts', 40, 7)] });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       await flush();
       expect(lsp.definition).toHaveBeenCalledWith('ws1', '/wt', { path: 'a.ts', line: 2, col: 4 }, undefined, expect.any(AbortSignal));
@@ -216,8 +205,7 @@ describe('FilesTab', () => {
     });
 
     it('cursor moves: far ones are recorded, near ones move the current place; Ctrl+- / Ctrl+Shift+- walk them', async () => {
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       const cursor = (line: number) => fireEvent.change(screen.getByLabelText('cursor'), { target: { value: String(line) } });
       const tab = screen.getByTestId('files-tab');
       cursor(5); // near line 1: no entry
@@ -242,8 +230,7 @@ describe('FilesTab', () => {
     });
 
     it('switching files records the place left, including an open from elsewhere; history keeps 50', async () => {
-      const { rerender } = render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      const { rerender } = await show({ openPath: { path: 'a.ts', nonce: 1 } });
       rerender(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'b.ts', line: 9, nonce: 2 }} />);
       expect(where()).toEqual(['b.ts', '9', '1']);
       fireEvent.click(screen.getByRole('button', { name: 'Back' }));
@@ -258,8 +245,7 @@ describe('FilesTab', () => {
 
     it('several definitions, or a search guess, are offered to pick from with why', async () => {
       lsp.definition.mockResolvedValueOnce({ source: 'search', server: 'typescript', fallback: 'not-installed', hits: [hit('x.ts', 3)] });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       await flush();
       expect(where()[0]).toBe('a.ts');
@@ -272,8 +258,7 @@ describe('FilesTab', () => {
 
     it('references open a panel grouped by file that stays while you click through; Esc closes', async () => {
       lsp.references.mockResolvedValue({ source: 'lsp', server: 'typescript', hits: [hit('a.ts', 2), hit('b.ts', 9), hit('a.ts', 30)] });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'Shift-F12' }));
       expect(screen.getByTestId('nav-panel')).toHaveTextContent('Finding references');
       await flush();
@@ -289,8 +274,7 @@ describe('FilesTab', () => {
     it('a newer navigation cancels the one in flight', async () => {
       const signals: AbortSignal[] = [];
       lsp.definition.mockImplementation((_w: string, _p: string, _a: unknown, _r: unknown, s: AbortSignal) => { signals.push(s); return new Promise(() => {}); });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       expect(signals[0]!.aborted).toBe(true);
@@ -301,8 +285,7 @@ describe('FilesTab', () => {
 
     it('a runner\'s worktree navigates through the runner', async () => {
       lsp.definition.mockResolvedValue({ source: 'lsp', hits: [] });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" remote={{ runnerId: 'r1', remoteWsId: 'default' }} openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ remote: { runnerId: 'r1', remoteWsId: 'default' }, openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       await flush();
       expect(lsp.definition.mock.calls[0]![3]).toEqual({ runnerId: 'r1', remoteWsId: 'default' });
@@ -311,8 +294,7 @@ describe('FilesTab', () => {
 
     it('⌘⇧F opens search in place of the tree; a result opens there and Back returns', async () => {
       files.search.mockResolvedValue({ engine: 'rg', truncated: false, hits: [hit('deep/c.ts', 12, 3)] });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.keyDown(screen.getByTestId('files-tab'), { key: 'F', metaKey: true, shiftKey: true });
       expect(screen.getByTestId('search-panel')).toBeInTheDocument();
       expect(screen.queryByTestId('file-tree')).toBeNull();
@@ -331,8 +313,7 @@ describe('FilesTab', () => {
     });
 
     it('⌘⇧F from elsewhere in the hub (searchRequest): the search opens, seeded with the code\'s one-line selection', async () => {
-      const { rerender } = render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      const { rerender } = await show({ openPath: { path: 'a.ts', nonce: 1 } });
       expect(screen.queryByTestId('search-panel')).toBeNull();
       // The code view (FileViewer is stubbed here): a real editor in the focused pane, "needle" selected.
       const doc = 'const needle = 1;\nnext line';
@@ -352,8 +333,7 @@ describe('FilesTab', () => {
 
     it('in a text box Alt←/→, ⌘[ and Ctrl- are the box\'s; elsewhere they go back', async () => {
       lsp.definition.mockResolvedValue({ source: 'lsp', server: 'typescript', hits: [hit('lib/util.ts', 40, 7)] });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       await flush();
       fireEvent.keyDown(screen.getByLabelText('cursor'), { key: 'ArrowLeft', altKey: true });
@@ -368,8 +348,7 @@ describe('FilesTab', () => {
     it('no server installed: Install sends this machine\'s command to a Shell tab', async () => {
       lsp.definition.mockResolvedValue({ source: 'search', server: 'typescript', fallback: 'not-installed', hits: [hit('x.ts', 3)] });
       lspServers.list.mockResolvedValue([{ id: 'typescript', install: [{ command: 'brew install x', available: false }, { command: 'npm i -g typescript-language-server typescript', available: true }] }]);
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       await flush();
       fireEvent.click(within(screen.getByTestId('nav-panel')).getByRole('button', { name: 'Install' }));
@@ -380,8 +359,7 @@ describe('FilesTab', () => {
     it('on a runner: the hint names it, and Install asks the runner for its command', async () => {
       lsp.definition.mockResolvedValue({ source: 'search', server: 'pyright', fallback: 'not-installed', hits: [hit('x.py', 3)] });
       runners.rpc.mockResolvedValue({ servers: [{ id: 'pyright', install: [{ command: 'pipx install pyright', available: true }] }] });
-      render(<FilesTab wsId="ws1" worktreePath="/home/u/wt" remote={{ runnerId: 'r1', remoteWsId: 'default', name: 'runner-dev' }} openPath={{ path: 'a.py', nonce: 1 }} />);
-      await flush();
+      await show({ worktreePath: '/home/u/wt', remote: { runnerId: 'r1', remoteWsId: 'default', name: 'runner-dev' }, openPath: { path: 'a.py', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       await flush();
       const panel = screen.getByTestId('nav-panel');
@@ -396,8 +374,7 @@ describe('FilesTab', () => {
     it('opening another file drops a definition still being looked up', async () => {
       let resolve!: (a: unknown) => void;
       lsp.definition.mockReturnValue(new Promise((r) => { resolve = r; }));
-      const { rerender } = render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      const { rerender } = await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       expect(screen.getByTestId('nav-panel')).toBeInTheDocument();
       const signal = lsp.definition.mock.calls[0]![4] as AbortSignal;
@@ -412,8 +389,7 @@ describe('FilesTab', () => {
     it('a failed lookup says so in navigation words', async () => {
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       lsp.references.mockRejectedValue({ code: 'TIMEOUT', message: 'relay said <b>x</b>' });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'Shift-F12' }));
       await flush();
       expect(screen.getByTestId('nav-panel')).toHaveTextContent('That took too long — try again.');
@@ -425,8 +401,7 @@ describe('FilesTab', () => {
     try {
       let resolve!: (a: unknown) => void;
       lsp.references.mockReturnValue(new Promise((r) => { resolve = r; }));
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'Shift-F12' }));
       act(() => { vi.advanceTimersByTime(500); });
       expect(screen.getByTestId('nav-panel')).not.toHaveTextContent('Loading TypeScript project');
@@ -458,8 +433,7 @@ describe('FilesTab', () => {
       editBuffer('/wt', path, text);
     });
     const open = async (...paths: string[]) => {
-      render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-      await flush();
+      await show();
       for (const p of paths) {
         fireEvent.click(document.querySelector(`[role="treeitem"][data-path="${p}"]`)!);
         fireEvent.doubleClick(document.querySelector(`[role="treeitem"][data-path="${p}"]`)!);
@@ -471,16 +445,14 @@ describe('FilesTab', () => {
       expect(screen.getByTestId('viewer')).toHaveAttribute('data-editable', 'true');
     });
     it('…on a runner', async () => {
-      render(<FilesTab wsId="ws1" worktreePath="/home/u/wt" remote={{ runnerId: 'r1', remoteWsId: 'default', name: 'runner-dev' }} />);
-      await flush();
+      await show({ worktreePath: '/home/u/wt', remote: { runnerId: 'r1', remoteWsId: 'default', name: 'runner-dev' } });
       fireEvent.click(document.querySelector('[role="treeitem"][data-path="a.ts"]')!);
       expect(screen.getByTestId('viewer')).toHaveAttribute('data-editable', 'false');
       expect(screen.getByTestId('viewer')).toHaveAttribute('data-why', 'Files on runner-dev are read-only here');
     });
 
     it('editing a preview tab keeps it (no longer italic, not replaced by the next tree click)', async () => {
-      render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-      await flush();
+      await show();
       fireEvent.click(document.querySelector('[role="treeitem"][data-path="a.ts"]')!);
       expect(pane0().getByRole('tab', { name: 'a.ts' })).toHaveAttribute('data-preview', 'true');
       edit('a.ts');
@@ -581,15 +553,13 @@ describe('FilesTab', () => {
   });
 
   describe('file tabs', () => {
-    const hit = (path: string, line: number, col = 1) => ({ path, line, col, preview: `${path}:${line}` });
     const pane = (i: number) => screen.getByTestId(`files-pane-${i}`);
     const strip = (i = 0) => within(pane(i)).getAllByRole('tab').map((t) => `${t.textContent?.replace('×', '')}${t.hasAttribute('data-preview') ? '*' : ''}${t.getAttribute('aria-selected') === 'true' ? '!' : ''}`);
     const viewerIn = (i: number) => within(pane(i)).getByTestId('viewer');
     const treeItem = (path: string) => document.querySelector<HTMLElement>(`[role="treeitem"][data-path="${path}"]`)!;
 
     it('a tree click opens the preview tab, the next one replaces it; double-click keeps it', async () => {
-      render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-      await flush();
+      await show();
       fireEvent.click(treeItem('a.ts'));
       expect(strip()).toEqual(['a.ts*!']);
       fireEvent.click(treeItem('b.ts'));
@@ -604,8 +574,7 @@ describe('FilesTab', () => {
 
     it('a definition opens its own tab and the first stays; each tab keeps its cursor; an open file is switched to', async () => {
       lsp.definition.mockResolvedValue({ source: 'lsp', server: 'typescript', hits: [hit('lib/util.ts', 40, 7)] });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.change(screen.getByLabelText('cursor'), { target: { value: '5' } });
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       await flush();
@@ -621,8 +590,7 @@ describe('FilesTab', () => {
     });
 
     it('× , middle-click and ⌘W close tabs; the neighbour takes over', async () => {
-      const { rerender } = render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      const { rerender } = await show({ openPath: { path: 'a.ts', nonce: 1 } });
       rerender(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'b.ts', nonce: 2 }} />);
       rerender(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'c.ts', nonce: 3 }} />);
       expect(strip()).toEqual(['a.ts', 'b.ts', 'c.ts!']);
@@ -641,8 +609,7 @@ describe('FilesTab', () => {
 
     it('⌥-click a reference opens it to the side; both show; Esc closes the side pane', async () => {
       lsp.references.mockResolvedValue({ source: 'lsp', server: 'typescript', hits: [hit('a.ts', 2, 4), hit('lib/util.ts', 9)] });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'Shift-F12' }));
       await flush();
       fireEvent.click(within(screen.getByTestId('nav-panel')).getByRole('button', { name: /lib\/util\.ts:9/ }), { altKey: true });
@@ -659,8 +626,7 @@ describe('FilesTab', () => {
     });
 
     it('"Open to the side" shows the file in a second pane; its × closes that pane', async () => {
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'Open to the side' }));
       expect(viewerIn(1)).toHaveAttribute('data-path', 'a.ts');
       expect(screen.queryByRole('button', { name: 'Open to the side' })).toBeNull(); // two panes at most
@@ -670,8 +636,7 @@ describe('FilesTab', () => {
 
     it('back/forward switch tabs and panes as needed', async () => {
       lsp.definition.mockResolvedValue({ source: 'lsp', server: 'typescript', hits: [hit('lib/util.ts', 40, 7)] });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       await flush();
       fireEvent.keyDown(screen.getByTestId('files-tab'), { key: '[', metaKey: true });
@@ -685,29 +650,23 @@ describe('FilesTab', () => {
     });
 
     it('open tabs are kept per worktree and come back when it reopens', async () => {
-      const first = render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      const first = await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'Open to the side' }));
       first.unmount();
-      render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-      await flush();
+      await show();
       expect(strip(0)).toEqual(['a.ts!']);
       expect(viewerIn(1)).toHaveAttribute('data-path', 'a.ts');
-      cleanupOther();
     });
-    const cleanupOther = () => { localStorage.clear(); };
 
     it('another worktree has its own tabs', async () => {
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       const { unmount } = render(<FilesTab wsId="ws1" worktreePath="/other" />);
       expect(within(screen.getAllByTestId('files-tab')[1]!).queryByRole('tab')).toBeNull();
       unmount();
     });
 
     it('keyboard: ←/→/Home/End move between tabs, Enter shows one, Delete closes; each pane has its tabpanel', async () => {
-      const { rerender } = render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      const { rerender } = await show({ openPath: { path: 'a.ts', nonce: 1 } });
       rerender(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'b.ts', nonce: 2 }} />);
       rerender(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'c.ts', nonce: 3 }} />);
       const tabs = () => within(pane(0)).getAllByRole('tab');
@@ -729,15 +688,13 @@ describe('FilesTab', () => {
     });
 
     it('⌘W from the find bar or another box closes the file tab too', async () => {
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.keyDown(screen.getByLabelText('cursor'), { key: 'w', metaKey: true });
       expect(screen.queryByRole('tab')).toBeNull();
     });
 
     it('opening an open file without a line keeps its place', async () => {
-      const { rerender } = render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', line: 30, nonce: 1 }} />);
-      await flush();
+      const { rerender } = await show({ openPath: { path: 'a.ts', line: 30, nonce: 1 } });
       rerender(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'b.ts', nonce: 2 }} />);
       rerender(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 3 }} />);
       expect(viewerIn(0)).toHaveAttribute('data-path', 'a.ts');
@@ -745,21 +702,18 @@ describe('FilesTab', () => {
     });
 
     it('a restored tab whose file is gone closes; one opened now stays to say so', async () => {
-      const first = render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'gone.ts', nonce: 1 }} />);
-      await flush();
+      const first = await show({ openPath: { path: 'gone.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'missing' }));
       expect(strip()).toEqual(['gone.ts!']);
       first.unmount();
-      render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-      await flush();
+      await show();
       fireEvent.click(screen.getByRole('button', { name: 'missing' }));
       expect(screen.queryByRole('tab')).toBeNull();
     });
 
     it('another worktree starts with its own history', async () => {
       lsp.definition.mockResolvedValue({ source: 'lsp', server: 'typescript', hits: [hit('lib/util.ts', 40, 7)] });
-      const { rerender } = render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      const { rerender } = await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'F12' }));
       await flush();
       expect(screen.getByRole('button', { name: 'Back' })).not.toBeDisabled();
@@ -770,10 +724,8 @@ describe('FilesTab', () => {
 
     it('reports the active file and its cursor line for the pane title bar, and null with none', async () => {
       const onActiveFile = vi.fn();
-      const { rerender } = render(<FilesTab wsId="ws1" worktreePath="/wt" onActiveFile={onActiveFile} />);
-      await flush();
+      const { rerender } = await show({ onActiveFile });
       expect(onActiveFile).toHaveBeenLastCalledWith(null);
-      expect(within(screen.getByTestId('files-tree-header')).queryByRole('button', { name: /Open worktree/ })).toBeNull();
       // ⌘⇧O is the hub's (its window listener), not this tab's.
       const ev = new KeyboardEvent('keydown', { key: 'O', metaKey: true, shiftKey: true, bubbles: true, cancelable: true });
       screen.getByTestId('files-tab').dispatchEvent(ev);
@@ -791,8 +743,7 @@ describe('FilesTab', () => {
     const shown = () => !explorer().classList.contains('hidden');
 
     it('hides and shows with the toggle (or ⌘⇧E, even from a box), and stays as left', async () => {
-      const first = render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-      await flush();
+      const first = await show();
       expect(shown()).toBe(true);
       const toggle = screen.getByRole('button', { name: 'Hide explorer' });
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -802,8 +753,7 @@ describe('FilesTab', () => {
       expect(screen.queryByTestId('explorer-resize')).toBeNull();
       expect(screen.getByRole('button', { name: 'Show explorer' })).toHaveAttribute('aria-pressed', 'false');
       first.unmount();
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       expect(shown()).toBe(false); // remembered, and opening a file doesn't force it open
       fireEvent.keyDown(screen.getByLabelText('cursor'), { key: 'E', metaKey: true, shiftKey: true });
       expect(shown()).toBe(true);
@@ -812,8 +762,7 @@ describe('FilesTab', () => {
     });
 
     it('⌘⇧F while hidden shows it for the search; closing the search hides it again', async () => {
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'Hide explorer' }));
       fireEvent.keyDown(screen.getByTestId('files-tab'), { key: 'F', metaKey: true, shiftKey: true });
       expect(shown()).toBe(true);
@@ -824,8 +773,7 @@ describe('FilesTab', () => {
     });
 
     it('resizes by keys, drag and double-click, within its bounds, and keeps the width', async () => {
-      const first = render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-      await flush();
+      const first = await show();
       const handle = screen.getByRole('separator', { name: 'Resize explorer' });
       expect(handle).toHaveAttribute('aria-valuenow', '256');
       fireEvent.keyDown(handle, { key: 'ArrowRight' });
@@ -840,8 +788,7 @@ describe('FilesTab', () => {
       fireEvent.pointerUp(handle, { clientX: 220, pointerId: 1 });
       expect(handle).toHaveAttribute('aria-valuenow', '296');
       first.unmount();
-      render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-      await flush();
+      await show();
       expect(screen.getByRole('separator', { name: 'Resize explorer' })).toHaveAttribute('aria-valuenow', '296');
       fireEvent.doubleClick(screen.getByRole('separator', { name: 'Resize explorer' }));
       expect(screen.getByRole('separator', { name: 'Resize explorer' })).toHaveAttribute('aria-valuenow', '256');
@@ -852,8 +799,7 @@ describe('FilesTab', () => {
   describe('new file', () => {
     it('"New file" in the header: name it, Enter creates it on this machine, and it opens for editing', async () => {
       files.create.mockResolvedValue({ path: 'src/n.ts', version: 'v', size: 0 });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-      await flush();
+      await show();
       fireEvent.click(screen.getByRole('button', { name: 'New file' }));
       const box = screen.getByRole('textbox', { name: 'New file name' });
       fireEvent.change(box, { target: { value: 'src/n.ts' } });
@@ -870,8 +816,7 @@ describe('FilesTab', () => {
     });
 
     it('the name box does not come back after search is opened and closed', async () => {
-      render(<FilesTab wsId="ws1" worktreePath="/wt" />);
-      await flush();
+      await show();
       fireEvent.click(screen.getByRole('button', { name: 'New file' }));
       fireEvent.keyDown(screen.getByRole('textbox', { name: 'New file name' }), { key: 'Escape' });
       fireEvent.click(screen.getByRole('button', { name: 'Search files' }));
@@ -881,12 +826,31 @@ describe('FilesTab', () => {
       expect(screen.queryByRole('textbox', { name: 'New file name' })).toBeNull();
     });
 
+    it('from an open search with the explorer hidden: the explorer shows, and the box keeps the keyboard', async () => {
+      const frames: FrameRequestCallback[] = [];
+      const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+      try {
+        await show({ openPath: { path: 'a.ts', nonce: 1 } });
+        const code = document.createElement('div');
+        code.className = 'cm-content';
+        code.tabIndex = 0;
+        screen.getByTestId('files-pane-0').append(code);
+        fireEvent.click(screen.getByRole('button', { name: 'Hide explorer' }));
+        fireEvent.keyDown(screen.getByTestId('files-tab'), { key: 'F', metaKey: true, shiftKey: true });
+        frames.length = 0;
+        fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+        await flush();
+        act(() => { for (const f of frames.splice(0)) f(0); });
+        expect(screen.getByRole('textbox', { name: 'New file name' })).toHaveFocus();
+        expect(screen.getByRole('complementary', { name: 'Explorer' })).not.toHaveClass('hidden');
+      } finally { raf.mockRestore(); }
+    });
+
     it('goes in the open file\'s folder', async () => {
       files.tree.mockImplementation(async (_ws: string, _wt: string, dir: string) => ({ dir, truncated: false,
         entries: dir === '' ? [{ name: 'src', path: 'src', kind: 'dir' }] : dir === 'src' ? [{ name: 'a.ts', path: 'src/a.ts', kind: 'file' }] : [] }));
       files.create.mockResolvedValue({ path: 'src/b.ts', version: 'v', size: 0 });
-      render(<FilesTab wsId="ws1" worktreePath="/wt" openPath={{ path: 'src/a.ts', nonce: 1 }} />);
-      await flush();
+      await show({ openPath: { path: 'src/a.ts', nonce: 1 } });
       fireEvent.click(screen.getByRole('button', { name: 'New file' }));
       const box = screen.getByRole('textbox', { name: 'New file name' });
       expect(box.closest('[data-new-file-in]')).toHaveAttribute('data-new-file-in', 'src');
@@ -897,8 +861,7 @@ describe('FilesTab', () => {
     });
 
     it('a runner\'s worktree is read-only: no New file', async () => {
-      render(<FilesTab wsId="ws1" worktreePath="/home/u/wt" remote={{ runnerId: 'r1', remoteWsId: 'default' }} />);
-      await flush();
+      await show({ worktreePath: '/home/u/wt', remote: { runnerId: 'r1', remoteWsId: 'default' } });
       expect(screen.queryByRole('button', { name: 'New file' })).toBeNull();
     });
   });

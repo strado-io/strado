@@ -51,11 +51,6 @@ describe('syncAgentLogins', () => {
     expect(openBundle(body, box.privateKey, box.publicKey)).toEqual({ ...bundle, issuedAt: 1_700_000_000_123 });
   });
 
-  it("accepts the runner's 'pending' outcome (a fresh runner with no image yet)", async () => {
-    const { d } = deps();
-    expect((await syncAgentLogins('r1', d)).agents.codex).toBe('pending');
-  });
-
   it('pins the fingerprint it computes itself, not the one the runner reports', async () => {
     const checkPin = vi.fn(async () => 'match' as const);
     const { d, fetch } = deps({ checkPin });
@@ -224,7 +219,7 @@ describe('syncAgentLogins, connect marker', () => {
     expect(opened(sent).connect).toBe('pi');
   });
 
-  it('a plain explicit sync (the Sync button) carries no connect', async () => {
+  it('an explicit sync for no agent in particular carries no connect', async () => {
     const { d, sent } = deps();
     await syncAgentLogins('r1', d);
     expect('connect' in opened(sent)).toBe(false);

@@ -31,9 +31,7 @@ export async function registerLicenseRoutes(app: FastifyInstance) {
   });
 
   // The hook (requireLicense.ts) only ever reads lastVerifiedAt; this is what
-  // writes it. The renderer used to call the cloud's heartbeat directly, so
-  // the local server never learned the outcome and the timestamp would have
-  // stayed stale forever.
+  // writes it.
   app.post('/api/license/verify', async () => {
     const license = await readLicense();
     if (!license) return { ok: false, reason: 'none' };

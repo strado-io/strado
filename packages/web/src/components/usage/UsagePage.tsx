@@ -6,6 +6,7 @@ import type { MachineSample } from '../../types';
 import { AccountCard, AGENT_NAME } from './AccountCard';
 import { ModelTable, WorktreeTable } from './BreakdownTables';
 import { MachineResources } from './MachineResources';
+import { AGENT_DOT } from './QuotaBar';
 import { SessionsSection } from './SessionsSection';
 import { StatStrip } from './StatStrip';
 import { UsageLoading } from './UsageLoading';
@@ -51,32 +52,30 @@ const SectionLabel = ({ children }: { children: ReactNode }) => (
  * Costs are estimates at full API rate — subscription plans do not bill per
  * token — so every figure here is labelled rather than presented as an invoice.
  */
-export function UsagePage({ wsId, onExpandSidebar }: {
-  wsId: string;
-  onExpandSidebar?: () => void;
-}) {
+export function UsagePage({ wsId }: { wsId: string }) {
   const [tab, setTab] = useState<Tab>('tokens');
   const [days, setDays] = useState<UsageRange>(30);
   const [metric, setMetric] = useState<ChartMetric>('cost');
   const [hideEmails, setHideEmails] = useState(false);
   const [machine, setMachine] = useState<MachineSample | null>(null);
+  const [machineFailed, setMachineFailed] = useState(false);
   const { summary, accounts, loading, refreshing, error, refresh } = useUsage(wsId, days);
 
   useEffect(() => {
     if (tab !== 'machine') return;
     let alive = true;
+    setMachineFailed(false);
+    // A failed refresh keeps the last sample.
     api.usage?.machine(wsId).then((sample) => { if (alive) setMachine(sample); }).catch(() => {
-      if (alive) setMachine(null);
+      if (alive) setMachineFailed(true);
     });
     return () => { alive = false; };
   }, [tab, wsId, refreshing]);
 
-  const totals = summary?.totals;
-
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="app-drag sticky top-0 z-10 flex items-center gap-2 border-b border-zinc-900 bg-zinc-950 px-3 py-2">
-        <OpenSidebarButton onClick={onExpandSidebar} />
+        <OpenSidebarButton />
         <Segmented
           label="Usage view"
           value={tab}
@@ -105,7 +104,12 @@ export function UsagePage({ wsId, onExpandSidebar }: {
 
       {tab === 'machine' ? (
         <div className="flex flex-col gap-5 px-3 py-3">
-          <MachineResources sample={machine} />
+          {machineFailed && (
+            <p role="alert" className="rounded-md border border-red-900/60 bg-red-950/30 px-3 py-2 text-[11px] text-red-300">
+              Couldn’t read this machine’s resources.
+            </p>
+          )}
+          {(machine || !machineFailed) && <MachineResources sample={machine} />}
           <SessionsSection />
         </div>
       ) : loading && !summary ? (
@@ -178,17 +182,14 @@ export function UsagePage({ wsId, onExpandSidebar }: {
                   <ul className="mt-3 flex flex-col gap-1">
                     {(['claude', 'codex'] as const).map((agent) => (
                       <li key={agent} className="flex items-center gap-2 text-[11px]">
-                        <span
-                          aria-hidden
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${agent === 'claude' ? 'bg-sky-500' : 'bg-blue-400'}`}
-                        />
+                        <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${AGENT_DOT[agent]}`} />
                         <span className="min-w-0 flex-1 truncate text-zinc-400">{AGENT_NAME[agent]}</span>
                         <span className="font-mono tabular-nums text-zinc-300">
                           {metric === 'cost' ? money(summary.byAgent[agent].cost) : tokens(summary.byAgent[agent].tokens)}
                         </span>
                         <span className="w-9 text-right font-mono tabular-nums text-zinc-600">
-                          {percent(summary.totals.cost > 0
-                            ? (summary.byAgent[agent].cost / summary.totals.cost) * 100
+                          {percent(summary.totals[metric] > 0
+                            ? (summary.byAgent[agent][metric] / summary.totals[metric]) * 100
                             : 0)}
                         </span>
                       </li>
@@ -199,7 +200,7 @@ export function UsagePage({ wsId, onExpandSidebar }: {
               </div>
             )}
 
-            {totals && totals.tokens > 0 && <StatStrip totals={totals} />}
+            {summary && summary.totals.tokens > 0 && <StatStrip totals={summary.totals} />}
           </section>
 
           {summary && summary.models.length > 0 && (

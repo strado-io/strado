@@ -33,6 +33,9 @@ const DeviceParams = z.object({ agent: z.enum(['codex', 'opencode']) });
 const LoginParams = z.object({ loginId: z.string().regex(/^[0-9a-f]{32}$/) });
 
 const NO_IMAGE: RunnerCheckResult = { state: 'unknown', detail: 'no sandbox image on this runner yet' };
+/** How long a Disconnect waits for its check. The relay gives up on an answer
+ *  after 30 s, and the login is already removed by then. */
+const CHECK_AFTER_MS = 15_000;
 
 export async function registerConnectionsRunnerRoutes(
   app: FastifyInstance,
@@ -45,6 +48,7 @@ export async function registerConnectionsRunnerRoutes(
     check?: typeof checkAgent;
     disconnect?: typeof disconnectAgent;
     deviceLogins?: (d: Parameters<typeof createDeviceLogins>[0]) => DeviceLogins;
+    checkAfterMs?: number;
     log?: (line: string) => void;
   },
 ): Promise<void> {
@@ -109,7 +113,7 @@ export async function registerConnectionsRunnerRoutes(
       throw new AppError('SHELL_FAILED', 'device login did not start');
     }
     if (!d) throw new AppError('CONFLICT', 'no sandbox image on this runner yet');
-    logins ??= (deps.deviceLogins ?? createDeviceLogins)({ ...d, onSuccess: markManaged });
+    logins ??= (deps.deviceLogins ?? createDeviceLogins)({ onSuccess: markManaged });
     try {
       // The image is resolved per start: the registry outlives the image it
       // was made with (a first sandbox builds one; a rebuild replaces it).
@@ -139,13 +143,8 @@ export async function registerConnectionsRunnerRoutes(
     const p = AgentParams.safeParse(req.params);
     if (!p.success) throw new AppError('VALIDATION', 'unknown agent');
     const agent = p.data.agent as (typeof CONNECTION_AGENTS)[number];
-    let d: OneShotDeps | null;
     try {
-      d = await oneShot();
-    } catch {
-      throw new AppError('SHELL_FAILED', 'disconnect failed');
-    }
-    try {
+      const d = await oneShot(); // before the lock: a first HOME volume takes a while
       await withRunnerStoreLock(() =>
         disconnect(agent, { oneShot: d, readStore: readRunnerAgentLogins, writeStore: writeRunnerAgentLogins }),
       );
@@ -154,10 +153,16 @@ export async function registerConnectionsRunnerRoutes(
       throw new AppError('SHELL_FAILED', 'disconnect failed');
     }
     log(`connections: disconnected ${agent}`);
+    let timer: NodeJS.Timeout | undefined;
+    const slow = new Promise<RunnerCheckResult>((resolve) => {
+      timer = setTimeout(() => resolve({ state: 'unknown', detail: 'disconnected; check again in a moment' }), deps.checkAfterMs ?? CHECK_AFTER_MS);
+    });
     try {
-      return await runCheck(agent);
+      return await Promise.race([runCheck(agent), slow]);
     } catch {
       return { state: 'unknown', detail: 'could not run the check on this runner' };
+    } finally {
+      clearTimeout(timer);
     }
   });
 }

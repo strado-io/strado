@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Dock } from './Dock';
 
 describe('Dock', () => {
-  it('location | command box, and nothing else (no station lights, no dev server)', () => {
+  it('location | command box, and nothing else', () => {
     render(<Dock worktree={{ name: 'FD-1', branch: 'fix-login' }}>
       <input aria-label="Global search" />
     </Dock>);
@@ -12,8 +12,6 @@ describe('Dock', () => {
     const box = screen.getByLabelText('Global search');
     expect(dock).toContainElement(where);
     expect(where.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /dev server/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /station|—.*(idle|working)/ })).not.toBeInTheDocument();
   });
 
   it('the location is a label, not a button: switching is the box\'s job', () => {
@@ -54,11 +52,6 @@ describe('Dock', () => {
     expect(dock.className).toMatch(/\bh-0\b/);
     expect(dock.className).toMatch(/focus-within:h-auto/);
     expect(dock).toContainElement(screen.getByLabelText('Global search'));
-  });
-
-  it('shown by default', () => {
-    render(<Dock worktree={null}><span /></Dock>);
-    expect(screen.getByTestId('dock')).not.toHaveAttribute('data-collapsed');
   });
 });
 

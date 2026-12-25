@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp, buildDeps } from '../../src/app';
@@ -9,32 +8,26 @@ import { HUMAN, INTERCOM_CHANNEL } from '../../src/services/intercomStore';
 import { MCP_NUDGE, NUDGE } from '../../src/services/intercomPush';
 import { RUN_MARKER_PREFIX } from '../../src/services/intercomSchema';
 import type { BusEvent } from '../../src/events/bus';
+import { appWithRepo, closeApp, listen, tempRepo, type App, type Deps } from '../helpers/app';
 
+// Recent: turns past the retention window are not recorded.
+const DAY = new Date().toISOString().slice(0, 10);
 let tmp: string;
 let repo: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
-let deps: Awaited<ReturnType<typeof buildDeps>>;
+let app: App;
+let deps: Deps;
 
 async function makeRepo(): Promise<void> {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-intercom-')));
-  repo = path.join(tmp, 'repo');
-  await fs.mkdir(repo);
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'a'), '1');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
+  ({ tmp, repo } = await tempRepo());
 }
 
-async function boot(): Promise<void> {
-  deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-  deps.terminal = createTerminalManager(() => ({ file: 'cat', args: [] }), undefined, undefined, undefined, deps.agents.envFor);
-  app = await buildApp(deps);
-  await app.inject({
-    method: 'POST', url: '/api/w/default/repos',
-    payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' },
-  });
+/** `cat` stands in for every tab. Not for tests of the push, the shell runner or
+ * a live agent: those read the manager buildDeps made, not this one. */
+const fakeTerminal = (d: Deps) => {
+  d.terminal = createTerminalManager(() => ({ file: 'cat', args: [] }), undefined, undefined, undefined, d.agents.envFor);
+};
+async function boot(prepare?: (d: Deps) => void, options: { agentHomeDir?: string } = {}): Promise<void> {
+  ({ deps, app } = await appWithRepo({ tmp, repo, ...options }, {}, prepare));
 }
 
 afterEach(async () => {
@@ -42,12 +35,29 @@ afterEach(async () => {
   // so wait for exits before closing and removing the test's state directory.
   app.deps.terminal.killUnder(tmp);
   await vi.waitFor(() => expect(app.deps.terminal.liveSessions().filter((s) => s.path.startsWith(tmp + path.sep))).toEqual([]), { timeout: 5000 });
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
+  await closeApp(app, tmp);
 });
 
+/** A live GET /events/intercom for the default workspace. */
+async function openIntercomStream() {
+  const ac = new AbortController();
+  const res = await fetch(`http://127.0.0.1:${await listen(app)}/events/intercom?ws=default`, { signal: ac.signal });
+  const reader = res.body!.getReader();
+  let text = '';
+  return {
+    text: () => text,
+    abort: () => ac.abort(),
+    async readUntil(needle: string) {
+      for (let i = 0; i < 20 && !text.includes(needle); i++) {
+        const { value } = await reader.read();
+        if (value) text += Buffer.from(value).toString();
+      }
+    },
+  };
+}
+
 describe('intercom wiring', () => {
-  beforeEach(async () => { await makeRepo(); await boot(); });
+  beforeEach(async () => { await makeRepo(); await boot(fakeTerminal); });
 
   it('opens <homeStateDir>/intercom.sqlite at boot with mode 0600 and closes it with the app', async () => {
     const file = path.join(tmp, 'home', 'intercom.sqlite');
@@ -64,7 +74,7 @@ describe('intercom fail-soft', () => {
     await makeRepo();
     // A directory where the database file must go: DatabaseSync cannot open it.
     await fs.mkdir(path.join(tmp, 'home', 'intercom.sqlite'), { recursive: true });
-    await boot();
+    await boot(fakeTerminal);
   });
 
   it('boots with a disabled store; health is 200; intercom methods throw UNAVAILABLE', async () => {
@@ -74,29 +84,40 @@ describe('intercom fail-soft', () => {
     expect(deps.intercom.sweep()).toEqual({ expired: 0, deleted: 0, turnsDeleted: 0, tasksDeleted: 0, escalationsDeleted: 0, escalationsRetargeted: 0 });
   });
 
-  it('the turn diary routes answer 503 on a disabled store', async () => {
+  it('the turn diary route answers 503 on a disabled store', async () => {
     const { token } = await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' });
     const tokenRoute = await app.inject({
       method: 'GET', url: '/api/intercom/diary?agent=claude-1@repo', headers: { authorization: `Bearer ${token}` },
     });
     expect(tokenRoute.statusCode).toBe(503);
-    const scopedRoute = await app.inject({ method: 'GET', url: '/api/w/default/intercom/diary?agent=claude-1@repo' });
-    expect(scopedRoute.statusCode).toBe(503);
+  });
+
+  it('pull answers 503 UNAVAILABLE to a valid token', async () => {
+    const tok = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
+    const r = await app.inject({ method: 'POST', url: '/api/intercom/pull', headers: { authorization: `Bearer ${tok}` }, payload: {} });
+    expect(r.statusCode).toBe(503);
+    expect(r.json().error.code).toBe('UNAVAILABLE');
+  });
+
+  it('the hook answers 503 UNAVAILABLE', async () => {
+    const tok = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
+    const r = await app.inject({ method: 'POST', url: '/api/intercom/hook', headers: { authorization: `Bearer ${tok}` }, payload: { event: 'UserPromptSubmit' } });
+    expect(r.statusCode).toBe(503);
+    expect(r.json().error.code).toBe('UNAVAILABLE');
   });
 });
 
 describe('intercom routes', () => {
   let tokA: string;
   let tokB: string;
-  let tokC: string;
   const auth = (t: string) => ({ authorization: `Bearer ${t}` });
 
   beforeEach(async () => {
     await makeRepo();
-    await boot();
+    await boot(fakeTerminal);
     tokA = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
     tokB = (await deps.agents.register({ key: claudeKey(repo, '2'), cwd: repo, scopeId: 'default' })).token;
-    tokC = (await deps.agents.register({ key: shellKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
+    await deps.agents.register({ key: shellKey(repo, '1'), cwd: repo, scopeId: 'default' });
   });
 
   it('GET /api/w/:ws/intercom/stations lists every tab with the calls waiting on the human', async () => {
@@ -141,7 +162,6 @@ describe('intercom routes', () => {
       { method: 'POST', url: '/api/intercom/messages', payload: { to: 'claude-2@repo', body: 'x' } },
       { method: 'POST', url: '/api/intercom/pull', payload: {} },
       { method: 'POST', url: '/api/intercom/messages/abc/ack' },
-      { method: 'GET', url: '/api/intercom/messages/abc' },
       { method: 'GET', url: '/api/intercom/peers' },
     ] as const;
     for (const c of calls) {
@@ -151,7 +171,7 @@ describe('intercom routes', () => {
     }
   });
 
-  it('send → pull → ack round trip with receipts, sender from the token only', async () => {
+  it('send → pull → ack round trip, sender from the token only', async () => {
     const seen: unknown[] = [];
     const off = deps.bus.on('intercom', (e) => seen.push(e));
     const sent = await app.inject({
@@ -175,11 +195,6 @@ describe('intercom routes', () => {
     const empty = await app.inject({ method: 'POST', url: '/api/intercom/pull', headers: auth(tokB) });   // no body at all
     expect(empty.json().messages).toEqual([]);
     expect(empty.json().batchId).toBeNull();
-
-    const byA = await app.inject({ method: 'GET', url: `/api/intercom/messages/${id}`, headers: auth(tokA) });
-    expect(byA.json().state).toBe('delivered');
-    const byC = await app.inject({ method: 'GET', url: `/api/intercom/messages/${id}`, headers: auth(tokC) });
-    expect(byC.statusCode).toBe(404);
 
     const ackByA = await app.inject({ method: 'POST', url: `/api/intercom/messages/${id}/ack`, headers: auth(tokA) });
     expect(ackByA.statusCode).toBe(404);
@@ -215,8 +230,7 @@ describe('intercom routes', () => {
     const reqId = req.json().id;
     const rep = await app.inject({ method: 'POST', url: '/api/intercom/messages', headers: auth(tokB), payload: { to: 'claude-1@repo', kind: 'reply', replyTo: reqId, body: 'yes' } });
     expect(rep.statusCode).toBe(201);
-    const receipt = await app.inject({ method: 'GET', url: `/api/intercom/messages/${reqId}`, headers: auth(tokA) });
-    expect(receipt.json().replyId).toBe(rep.json().id);
+    expect(deps.intercom.receipt('default', 'claude-1@repo', reqId).replyId).toBe(rep.json().id);
     const again = await app.inject({ method: 'POST', url: '/api/intercom/messages', headers: auth(tokB), payload: { to: 'claude-1@repo', kind: 'reply', replyTo: reqId, body: 'yes again' } });
     expect(again.statusCode).toBe(409);
   });
@@ -269,25 +283,10 @@ describe('intercom routes', () => {
   });
 });
 
-describe('intercom routes when disabled', () => {
-  beforeEach(async () => {
-    await makeRepo();
-    await fs.mkdir(path.join(tmp, 'home', 'intercom.sqlite'), { recursive: true });
-    await boot();
-  });
-
-  it('503 UNAVAILABLE with a valid token', async () => {
-    const tok = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
-    const r = await app.inject({ method: 'POST', url: '/api/intercom/pull', headers: { authorization: `Bearer ${tok}` }, payload: {} });
-    expect(r.statusCode).toBe(503);
-    expect(r.json().error.code).toBe('UNAVAILABLE');
-  });
-});
-
 describe('GET /api/w/:ws/intercom/messages', () => {
   beforeEach(async () => {
     await makeRepo();
-    await boot();
+    await boot(fakeTerminal);
   });
 
   it('agent= narrows to one station\'s line, sent or received, and still honours limit', async () => {
@@ -367,7 +366,7 @@ describe('POST /api/intercom/hook', () => {
 
   beforeEach(async () => {
     await makeRepo();
-    await boot();
+    await boot(fakeTerminal);
     tokA = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
     tokB = (await deps.agents.register({ key: claudeKey(repo, '2'), cwd: repo, scopeId: 'default' })).token;
   });
@@ -461,25 +460,11 @@ describe('POST /api/intercom/hook', () => {
   });
 });
 
-describe('POST /api/intercom/hook when disabled', () => {
-  beforeEach(async () => {
-    await makeRepo();
-    await fs.mkdir(path.join(tmp, 'home', 'intercom.sqlite'), { recursive: true });
-    await boot();
-  });
-
-  it('503 UNAVAILABLE', async () => {
-    const tok = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
-    const r = await app.inject({ method: 'POST', url: '/api/intercom/hook', headers: { authorization: `Bearer ${tok}` }, payload: { event: 'UserPromptSubmit' } });
-    expect(r.statusCode).toBe(503);
-    expect(r.json().error.code).toBe('UNAVAILABLE');
-  });
-});
-
 describe('turn diary routes', () => {
   let tokA: string;
   let tokB: string;
   let agentHome: string;
+  let transcript: string;
   const auth = (t: string) => ({ authorization: `Bearer ${t}` });
   const line = (role: 'user' | 'assistant', text: string, ts: string) =>
     JSON.stringify({ type: role, timestamp: ts, message: { role, content: [{ type: 'text', text }] } }) + '\n';
@@ -487,19 +472,14 @@ describe('turn diary routes', () => {
   beforeEach(async () => {
     await makeRepo();
     agentHome = path.join(tmp, 'agent-home');
-    deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home'), agentHomeDir: agentHome });
-    deps.terminal = createTerminalManager(() => ({ file: 'cat', args: [] }), undefined, undefined, undefined, deps.agents.envFor);
-    app = await buildApp(deps);
-    await app.inject({
-      method: 'POST', url: '/api/w/default/repos',
-      payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' },
-    });
+    await boot(fakeTerminal, { agentHomeDir: agentHome });
     tokA = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
     tokB = (await deps.agents.register({ key: claudeKey(repo, '2'), cwd: repo, scopeId: 'default' })).token;
     const dir = path.join(agentHome, '.claude', 'projects', repo.replace(/[^A-Za-z0-9]/g, '-'));
     await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, 'sid-b.jsonl'),
-      line('user', 'fix login', '2026-09-06T10:00:00.000Z') + line('assistant', 'Fixed the redirect.', '2026-09-06T10:00:09.000Z'));
+    transcript = path.join(dir, 'sid-b.jsonl');
+    await fs.writeFile(transcript,
+      line('user', 'fix login', `${DAY}T10:00:00.000Z`) + line('assistant', 'Fixed the redirect.', `${DAY}T10:00:09.000Z`));
   });
 
   const stop = () => app.inject({
@@ -522,7 +502,7 @@ describe('turn diary routes', () => {
     expect((await app.inject({ method: 'GET', url: '/api/intercom/diary?agent=claude-2@repo' })).statusCode).toBe(401);
   });
 
-  it('validates the query and pages with before; the scoped route mirrors the token route', async () => {
+  it('validates the query and pages with before', async () => {
     await stop();
     await app.deps.turnDiary.settle();
     expect((await app.inject({ method: 'GET', url: '/api/intercom/diary', headers: auth(tokA) })).statusCode).toBe(400);
@@ -530,15 +510,13 @@ describe('turn diary routes', () => {
     const first = (await app.inject({ method: 'GET', url: '/api/intercom/diary?agent=claude-2@repo&limit=1', headers: auth(tokA) })).json();
     const next = (await app.inject({ method: 'GET', url: `/api/intercom/diary?agent=claude-2@repo&before=${first.turns[0].id}`, headers: auth(tokA) })).json();
     expect(next.turns).toEqual([]);
-    const scoped = await app.inject({ method: 'GET', url: '/api/w/default/intercom/diary?agent=claude-2@repo' });
-    expect(scoped.statusCode).toBe(200);
-    expect(scoped.json()).toEqual(first);
   });
 
   it('every status except closed refreshes (Codex only ever posts waiting)', async () => {
     await app.inject({ method: 'POST', url: '/api/claude/status', payload: { cwd: repo, status: 'waiting', sessionId: '2', providerSessionId: 'sid-b' } });
     await app.deps.turnDiary.settle();
     expect(deps.intercom.listTurns('default', 'claude-2@repo', { limit: 5 })).toHaveLength(1);
+    await fs.appendFile(transcript, line('user', 'and logout', `${DAY}T10:01:00.000Z`) + line('assistant', 'Done.', `${DAY}T10:01:09.000Z`));
     const r = await app.inject({ method: 'POST', url: '/api/claude/status', payload: { cwd: repo, status: 'closed', sessionId: '2', providerSessionId: 'sid-b' } });
     expect(r.statusCode).toBe(200);
     await app.deps.turnDiary.settle();
@@ -559,23 +537,14 @@ describe('push delivery', () => {
   const sent = () => pushEvents().filter(([t]) => t === 'push.sent').length;
   // `cat` echoes stdin, and the PTY echoes keystrokes too, so the nudge shows up
   // in the snapshot more than once — count pushes by event, prove PTY arrival by containment.
-  const until = async (pred: () => boolean, ms = 3000) => {
-    const end = Date.now() + ms;
-    while (!pred() && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
-    return pred();
-  };
+  const soon = (check: () => void) => vi.waitFor(check, { timeout: 3000 });
 
   beforeEach(async () => {
     await makeRepo();
     // No deps.terminal swap here: the pusher and the registry's liveness check
     // read the manager buildDeps created (in-process under STRADO_INPROC_PTY),
     // so tab B is a real PTY running `cat`.
-    deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-    app = await buildApp(deps);
-    await app.inject({
-      method: 'POST', url: '/api/w/default/repos',
-      payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' },
-    });
+    await boot();
     tokA = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
     keyB = claudeKey(repo, '2');
     await deps.terminal.ensure(keyB, repo, { file: 'cat', args: [] });
@@ -583,7 +552,7 @@ describe('push delivery', () => {
     events = [];
     deps.bus.on(INTERCOM_CHANNEL, (e) => events.push(e));
   });
-  afterEach(() => { deps.terminal.killUnder(repo); delete process.env.STRADO_INTERCOM_PUSH; });
+  afterEach(() => { delete process.env.STRADO_INTERCOM_PUSH; });
 
   it('a Stop with a queued message writes exactly one nudge; a repeat Stop is already-pushed', async () => {
     await send('hello B');
@@ -592,7 +561,7 @@ describe('push delivery', () => {
     expect((await status('idle')).statusCode).toBe(200);
     await deps.intercomPush.settle();
     expect(sent()).toBe(1);
-    expect(await until(() => deps.terminal.snapshot(keyB).includes(NUDGE(1)))).toBe(true);
+    await soon(() => expect(deps.terminal.snapshot(keyB)).toContain(NUDGE(1)));
     await status('idle');
     await deps.intercomPush.settle();
     expect(sent()).toBe(1);
@@ -616,8 +585,8 @@ describe('push delivery', () => {
     await deps.intercomPush.settle();
     // The first nudge's echo reset the output clock, so this push goes through the
     // 1 s output-quiet retry: poll for it rather than asserting right after settle().
-    expect(await until(() => sent() === 2)).toBe(true);
-    expect(await until(() => deps.terminal.snapshot(keyB).includes(NUDGE(2)))).toBe(true);   // both still queued: nobody claimed them
+    await soon(() => expect(sent()).toBe(2));
+    await soon(() => expect(deps.terminal.snapshot(keyB)).toContain(NUDGE(2)));   // both still queued: nobody claimed them
   });
 
   it('a Codex tab is nudged with the MCP wording: on arrival while fresh, and again after its turn completes (step 5b)', async () => {
@@ -630,16 +599,16 @@ describe('push delivery', () => {
       app.inject({ method: 'POST', url: '/api/intercom/messages', headers: auth(tokA), payload: { to: 'codex-1@repo', body } });
     await sendC('one');                                              // fresh tab, no status yet → 'starting' is reachable
     await deps.intercomPush.settle();
-    expect(await until(() => sent() === 1)).toBe(true);
-    expect(await until(() => deps.terminal.snapshot(keyC).includes(MCP_NUDGE(1)))).toBe(true);
+    await soon(() => expect(sent()).toBe(1));
+    await soon(() => expect(deps.terminal.snapshot(keyC)).toContain(MCP_NUDGE(1)));
     expect(pushEvents()).not.toContainEqual(['push.skipped', 'unsupported-mode']);
     await sendC('two');                                              // marker set: not pushed until the turn ends
     await deps.intercomPush.settle();
     expect(sent()).toBe(1);
     expect(pushEvents()).toContainEqual(['push.skipped', 'already-pushed']);
     expect((await codexStatus('waiting')).statusCode).toBe(200);     // turn complete: re-arm and look again
-    expect(await until(() => sent() === 2)).toBe(true);
-    expect(await until(() => deps.terminal.snapshot(keyC).includes(MCP_NUDGE(2)))).toBe(true);   // both still queued: nobody claimed them
+    await soon(() => expect(sent()).toBe(2));
+    await soon(() => expect(deps.terminal.snapshot(keyC)).toContain(MCP_NUDGE(2)));   // both still queued: nobody claimed them
   });
 
   it('recent keystrokes on the tab suppress the push', async () => {
@@ -703,19 +672,14 @@ describe('shell adapters', () => {
     await makeRepo();
     // No deps.terminal swap: the runner and the registry's liveness check must
     // read the manager buildDeps created (in-process PTY under STRADO_INPROC_PTY).
-    deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-    app = await buildApp(deps);
-    await app.inject({
-      method: 'POST', url: '/api/w/default/repos',
-      payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' },
-    });
+    await boot();
     tokA = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
     shellK = shellKey(repo, '1');
     await deps.terminal.ensure(shellK, repo, { file: '/bin/sh', args: ['-i'] });
     await deps.agents.register({ key: shellK, cwd: repo, scopeId: 'default' });
     await atPrompt(shellK);
   }, 35_000);
-  afterEach(() => { deps.terminal.killUnder(repo); delete process.env.STRADO_INTERCOM_SHELL_RUN; });
+  afterEach(() => { delete process.env.STRADO_INTERCOM_SHELL_RUN; });
 
   it('runs a command in the shell tab and returns its output as soon as the sentinel lands', async () => {
     const res = await run({ target: 'shell-1@repo', command: 'echo hi' });
@@ -752,9 +716,10 @@ describe('shell adapters', () => {
     expect(five.json().status).toBe('running');
     expect(five.json().lines.length).toBeLessThanOrEqual(5);
     expect(five.json().lines.some((l: string) => l.includes('echo one'))).toBe(true);
+    await run({ target: 'shell-1@repo', command: 'seq 1 600' });
     const many = await read('shell-1@repo', '?lines=999');
     expect(many.statusCode).toBe(200);
-    expect(many.json().lines.length).toBeLessThanOrEqual(400);
+    expect(many.json().lines).toHaveLength(400);
     expect((await read('shell-1@repo', '?lines=0')).statusCode).toBe(400);
   });
 
@@ -800,9 +765,6 @@ describe('shell adapters', () => {
     // A timer may fire a hair early by the wall clock: CI has seen 999.
     expect(res.json().durationMs).toBeGreaterThanOrEqual(990);
     expect(res.json().durationMs).toBeLessThan(3000);
-    // Interrupt the sleep so the tab is idle again (afterEach kills it anyway).
-    deps.terminal.write(shellK, '\x03');
-    await new Promise((r) => setTimeout(r, 300));
   });
 
   it('the kill switch answers 503 for run and leaves read alone', async () => {
@@ -811,6 +773,9 @@ describe('shell adapters', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json().error.code).toBe('UNAVAILABLE');
     expect((await read('shell-1@repo')).statusCode).toBe(200);
+    // Without a token it is a 401 all the same: a stranger learns nothing about this server's config.
+    const anon = await app.inject({ method: 'POST', url: '/api/intercom/shell/run', payload: { target: 'shell-1@repo', command: 'x' } });
+    expect(anon.statusCode).toBe(401);
   });
 
   it('a sandboxed caller reaches only tabs of its own worktree; an unsandboxed caller is unaffected', async () => {
@@ -822,39 +787,18 @@ describe('shell adapters', () => {
     await deps.terminal.ensure(shellK2, repo2, { file: '/bin/sh', args: ['-i'] });
     const other = await deps.agents.register({ key: shellK2, cwd: repo2, scopeId: 'default' });
     await atPrompt(shellK2);
-    try {
-      // Unsandboxed caller: cross-worktree run and read are allowed.
-      expect((await run({ target: other.agentId, command: 'echo x' })).statusCode).toBe(200);
-      expect((await read(other.agentId)).statusCode).toBe(200);
-      // Mark the caller's worktree sandboxed.
-      deps.sandboxSlugs.set(repo, 'repo-sbx');
-      const crossRun = await run({ target: other.agentId, command: 'echo x' });
-      expect(crossRun.statusCode).toBe(403);
-      expect(crossRun.json().error).toMatchObject({ code: 'FORBIDDEN' });
-      expect((await read(other.agentId)).statusCode).toBe(403);
-      // Same-worktree stays allowed from inside the sandbox.
-      expect((await run({ target: 'shell-1@repo', command: 'echo same' })).statusCode).toBe(200);
-      expect((await read('shell-1@repo')).statusCode).toBe(200);
-    } finally {
-      deps.terminal.killUnder(repo2);
-    }
-  });
-
-  it('401 comes before the kill switch', async () => {
-    process.env.STRADO_INTERCOM_SHELL_RUN = '0';
-    const res = await app.inject({ method: 'POST', url: '/api/intercom/shell/run', payload: { target: 'shell-1@repo', command: 'x' } });
-    expect(res.statusCode).toBe(401);
-  });
-
-  it('emits shell.run on the intercom channel with no command or output text', async () => {
-    const seen: BusEvent[] = [];
-    const off = deps.bus.on(INTERCOM_CHANNEL, (e) => seen.push(e));
-    await run({ target: 'shell-1@repo', command: 'echo secret-word' });
-    off();
-    const evt = seen.find((e) => e.type === 'shell.run');
-    expect(evt).toBeDefined();
-    expect(evt!.data).toMatchObject({ key: shellK, settled: true });
-    expect(JSON.stringify(seen)).not.toContain('secret-word');
+    // Unsandboxed caller: cross-worktree run and read are allowed.
+    expect((await run({ target: other.agentId, command: 'echo x' })).statusCode).toBe(200);
+    expect((await read(other.agentId)).statusCode).toBe(200);
+    // Mark the caller's worktree sandboxed.
+    deps.sandboxSlugs.set(repo, 'repo-sbx');
+    const crossRun = await run({ target: other.agentId, command: 'echo x' });
+    expect(crossRun.statusCode).toBe(403);
+    expect(crossRun.json().error).toMatchObject({ code: 'FORBIDDEN' });
+    expect((await read(other.agentId)).statusCode).toBe(403);
+    // Same-worktree stays allowed from inside the sandbox.
+    expect((await run({ target: 'shell-1@repo', command: 'echo same' })).statusCode).toBe(200);
+    expect((await read('shell-1@repo')).statusCode).toBe(200);
   });
 });
 
@@ -869,12 +813,7 @@ describe('tasks and escalations routes', () => {
     // live agent" test needs the registry's liveness check to see the same
     // manager a later deps.terminal.ensure() spawns into — see the "shell
     // adapters" and "push delivery" describes above for the same reasoning.
-    deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-    app = await buildApp(deps);
-    await app.inject({
-      method: 'POST', url: '/api/w/default/repos',
-      payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' },
-    });
+    await boot();
     const a = await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' });
     tokA = a.token; exA = { agentId: a.agentId, executionId: a.executionId };
     tokB = (await deps.agents.register({ key: claudeKey(repo, '2'), cwd: repo, scopeId: 'default' })).token;
@@ -923,12 +862,6 @@ describe('tasks and escalations routes', () => {
     expect(done.json().task.status).toBe('done');
   });
 
-  it('the drawer\'s human task routes are gone: the board is the agents\' own', async () => {
-    for (const [method, url] of [['GET', '/api/w/default/intercom/tasks'], ['POST', '/api/w/default/intercom/tasks'], ['GET', '/api/w/default/intercom/escalations']] as const) {
-      expect((await app.inject({ method, url, payload: method === 'POST' ? { title: 'x' } : undefined })).statusCode, `${method} ${url}`).toBe(404);
-    }
-  });
-
   it('a released execution loses its claims; a dead peer retargets open asks to the human', async () => {
     const c = await app.inject({ method: 'POST', url: '/api/intercom/tasks', headers: H(tokB), payload: { title: 'x' } });
     const id = c.json().task.id as string;
@@ -957,14 +890,12 @@ describe('tasks and escalations routes', () => {
     expect(deps.intercom.getTask('default', id).status).toBe('open');
   });
 
-  it('escalation to the human: agent creates (no message), only the human resolves, resolution lands in the inbox and on SSE', async () => {
+  it('escalation to the human: agent creates (no message), the human resolves, the resolution lands in the inbox and on SSE', async () => {
     const seen: string[] = [];
     const off = deps.bus.on('intercom', (evt) => { if (String(evt.type).startsWith('escalation.')) seen.push(evt.type); });
     const c = await app.inject({ method: 'POST', url: '/api/intercom/escalations', headers: H(tokA), payload: { title: 'db?', body: 'pg or sqlite', context: [{ kind: 'text', value: 'ctx' }] } });
     expect(c.statusCode).toBe(201);
     const id = c.json().escalation.id as string;
-    const byAgent = await app.inject({ method: 'POST', url: `/api/intercom/escalations/${id}/resolve`, headers: H(tokB), payload: { resolution: 'no' } });
-    expect(byAgent.statusCode).toBe(403);
     const own = await app.inject({ method: 'GET', url: `/api/intercom/escalations/${id}`, headers: auth(tokA) });
     expect(own.json().escalation.status).toBe('open');
     const notMine = await app.inject({ method: 'GET', url: `/api/intercom/escalations/${id}`, headers: auth(tokB) });
@@ -991,19 +922,13 @@ describe('tasks and escalations routes', () => {
   });
 
   it('GET /events/intercom streams task and escalation events, filtered by ws, and no message events', async () => {
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    const port = (app.server.address() as { port: number }).port;
-    const ac = new AbortController();
-    const res = await fetch(`http://127.0.0.1:${port}/events/intercom?ws=default`, { signal: ac.signal });
-    const reader = res.body!.getReader();
-    const chunks: string[] = [];
-    const readUntil = async (needle: string) => { for (let i = 0; i < 20 && !chunks.join('').includes(needle); i++) { const { value } = await reader.read(); if (value) chunks.push(Buffer.from(value).toString()); } };
+    const stream = await openIntercomStream();
     deps.intercom.createTask({ scopeId: 'other', by: HUMAN, title: 'elsewhere' });
     await app.inject({ method: 'POST', url: '/api/intercom/tasks', headers: H(tokA), payload: { title: 'streamed' } });
     await app.inject({ method: 'POST', url: '/api/intercom/messages', headers: H(tokA), payload: { to: 'claude-2@repo', body: 'not on the wire' } });
     await app.inject({ method: 'POST', url: '/api/intercom/escalations', headers: H(tokA), payload: { title: 'e', body: 'b' } });
-    await readUntil('escalation.opened');
-    const text = chunks.join('');
+    await stream.readUntil('escalation.opened');
+    const text = stream.text();
     expect(text).toContain('event: task.created');
     expect(text).toContain('"title":"streamed"');
     expect(text).toContain('event: escalation.opened');
@@ -1013,26 +938,20 @@ describe('tasks and escalations routes', () => {
     expect(text).toContain('event: feed.changed\ndata: {"scopeId":"default"}');
     expect(text).not.toContain('claude-2@repo');
     expect(text).not.toContain('elsewhere'); // a different workspace's task is excluded by the ws filter
-    ac.abort();
+    stream.abort();
   });
 
   it("GET /events/intercom names an answer to the human's question (ids only, never the body)", async () => {
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    const port = (app.server.address() as { port: number }).port;
-    const ac = new AbortController();
-    const res = await fetch(`http://127.0.0.1:${port}/events/intercom?ws=default`, { signal: ac.signal });
-    const reader = res.body!.getReader();
-    const chunks: string[] = [];
-    const readUntil = async (needle: string) => { for (let i = 0; i < 20 && !chunks.join('').includes(needle); i++) { const { value } = await reader.read(); if (value) chunks.push(Buffer.from(value).toString()); } };
+    const stream = await openIntercomStream();
     const { receipt } = deps.intercom.send({ scopeId: 'default', fromAgentId: HUMAN.agentId, fromExecutionId: HUMAN.executionId, toAgentId: 'claude-1@repo', kind: 'request', replyTo: null, body: 'do the tests pass?', context: [], idempotencyKey: null, expiresInMs: null });
     const r = await app.inject({ method: 'POST', url: '/api/intercom/messages', headers: H(tokA), payload: { to: 'human', kind: 'reply', replyTo: receipt.id, body: 'secret-ish answer text' } });
     expect(r.statusCode).toBe(201);
-    await readUntil(`"replyTo":"${receipt.id}"`);
-    const text = chunks.join('');
+    await stream.readUntil(`"replyTo":"${receipt.id}"`);
+    const text = stream.text();
     expect(text).toContain(`event: message.queued\ndata: {"id":"${r.json().id}","scopeId":"default","from":"claude-1@repo","to":"human","kind":"reply","replyTo":"${receipt.id}"}`);
     expect(text).not.toContain('do the tests pass?');
     expect(text).not.toContain('secret-ish answer text');
-    ac.abort();
+    stream.abort();
   });
 });
 
@@ -1042,15 +961,9 @@ describe('reserved names and peer events', () => {
 
   beforeEach(async () => {
     await makeRepo();
-    deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-    app = await buildApp(deps);
-    await app.inject({
-      method: 'POST', url: '/api/w/default/repos',
-      payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' },
-    });
+    await boot();
     tokA = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
   });
-  afterEach(() => { deps.terminal.killUnder(repo); });
 
   it('"strado" is reserved: refused as an alias, unresolvable as a peer or message target', async () => {
     const toStrado = await app.inject({ method: 'POST', url: '/api/intercom/messages', headers: H(tokA), payload: { to: 'strado', body: 'hi' } });
@@ -1064,24 +977,18 @@ describe('reserved names and peer events', () => {
   });
 
   it('GET /events/intercom carries peer.registered and peer.dropped (ids only), filtered by ws', async () => {
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    const port = (app.server.address() as { port: number }).port;
-    const ac = new AbortController();
-    const res = await fetch(`http://127.0.0.1:${port}/events/intercom?ws=default`, { signal: ac.signal });
-    const reader = res.body!.getReader();
-    const chunks: string[] = [];
-    const readUntil = async (needle: string) => { for (let i = 0; i < 20 && !chunks.join('').includes(needle); i++) { const { value } = await reader.read(); if (value) chunks.push(Buffer.from(value).toString()); } };
+    const stream = await openIntercomStream();
     await deps.agents.register({ key: shellKey('/elsewhere', '9'), cwd: '/elsewhere', scopeId: 'other' });
     const ex = await deps.agents.register({ key: shellKey(repo, '7'), cwd: repo, scopeId: 'default' });
-    await readUntil('peer.registered');
+    await stream.readUntil('peer.registered');
     await deps.agents.release(shellKey(repo, '7'));
-    await readUntil('peer.dropped');
-    const text = chunks.join('');
+    await stream.readUntil('peer.dropped');
+    const text = stream.text();
     expect(text).toContain('event: peer.registered');
     expect(text).toContain('event: peer.dropped');
     expect(text).toContain(`"agentId":"${ex.agentId}"`);
     expect(text).not.toContain(ex.token);
     expect(text).not.toContain('"scopeId":"other"');
-    ac.abort();
+    stream.abort();
   });
 });

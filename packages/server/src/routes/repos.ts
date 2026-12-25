@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { mintRunId, RepoConfigSchema } from '../repoConfig.js';
+import { mintRunId, RepoConfigSchema, type RepoConfigStore } from '../repoConfig.js';
 import { backfillCloneUrls } from '../services/repoBackfill.js';
 import { detectRepo, uniqueRepoId } from '../services/repoDetect.js';
 import { AppError } from '../errors.js';
@@ -33,6 +33,16 @@ const CreateBody = z.object({
   name: z.string().trim().min(1).max(120),
   parent: z.string().trim().min(1).max(4096).optional(),
 });
+
+/** Registers the repo at `dir` under a free id, unless it is there already. */
+async function registerDetected(store: RepoConfigStore, dir: string) {
+  const { warnings, ...detected } = await detectRepo(dir);
+  const known = await store.list();
+  const existing = known.find((r) => r.path === detected.path);
+  if (existing) return { repo: existing, warnings, alreadyRegistered: true };
+  const id = uniqueRepoId(detected.id, detected.path, new Set(known.map((r) => r.id)));
+  return { repo: await store.add({ ...detected, id }), warnings, alreadyRegistered: false };
+}
 
 export async function registerReposRoutes(app: FastifyInstance) {
   app.get('/repos', async (req) => {
@@ -137,53 +147,23 @@ export async function registerReposRoutes(app: FastifyInstance) {
       parent: body.parent,
       credential: credential ?? undefined,
     }).catch((err) => {
-      throw explainCloneFailure(err, cloneUrl) ?? err;
+      // The hint is about a runner; on this machine cloneRepo's own message is the right one.
+      throw (process.env.STRADO_RUNNER === '1' ? explainCloneFailure(err, cloneUrl) : null) ?? err;
     });
-    const detected = await detectRepo(cloned.path);
-    const known = await req.workspace!.stores.repos.list();
-    if (!known.some((r) => r.path === detected.path)) {
-      detected.id = uniqueRepoId(detected.id, detected.path, new Set(known.map((r) => r.id)));
-    }
-    const { warnings, ...config } = detected;
-
-    // Registering an already-known repo must not create a duplicate row.
-    const existing = (await req.workspace!.stores.repos.list()).find(
-      (r) => r.path === config.path || r.id === config.id,
-    );
-    if (existing) {
-      return reply.code(200).send({ repo: existing, warnings, alreadyRegistered: true, path: cloned.path });
-    }
-    const created = await req.workspace!.stores.repos.add(config);
-    return reply.code(200).send({ repo: created, warnings, alreadyRegistered: false, path: cloned.path });
+    const { repo, warnings, alreadyRegistered } = await registerDetected(req.workspace!.stores.repos, cloned.path);
+    return reply.code(200).send({ repo, warnings, alreadyRegistered, path: cloned.path });
   });
 
   app.post('/repos/create', async (req, reply) => {
     const body = CreateBody.parse(req.body);
     const { createLocalRepo } = await import('../services/repoCreate.js');
     const createdProject = await createLocalRepo(body);
-    const detected = await detectRepo(createdProject.path);
-    const known = await req.workspace!.stores.repos.list();
-    const existing = known.find((repo) => repo.path === detected.path);
-    if (existing) {
-      return reply.code(200).send({ repo: existing, path: detected.path, alreadyRegistered: true });
-    }
-    detected.id = uniqueRepoId(detected.id, detected.path, new Set(known.map((repo) => repo.id)));
-    const { warnings: _warnings, ...config } = detected;
-    const created = await req.workspace!.stores.repos.add(config);
-    return reply.code(200).send({ repo: created, path: detected.path, alreadyRegistered: createdProject.alreadyPresent });
+    const { repo, alreadyRegistered } = await registerDetected(req.workspace!.stores.repos, createdProject.path);
+    return reply.code(200).send({ repo, path: repo.path, alreadyRegistered: alreadyRegistered || createdProject.alreadyPresent });
   });
 
   app.post('/repos', async (req, reply) => {
-    let parsed;
-    try {
-      parsed = RepoConfigSchema.parse(req.body);
-    } catch (err) {
-      if (err instanceof z.ZodError) {
-        throw new AppError('VALIDATION', err.message, err.issues);
-      }
-      throw err;
-    }
-    const created = await req.workspace!.stores.repos.add(parsed);
+    const created = await req.workspace!.stores.repos.add(RepoConfigSchema.parse(req.body));
     return reply.code(200).send(created);
   });
 

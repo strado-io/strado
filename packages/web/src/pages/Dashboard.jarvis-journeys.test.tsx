@@ -2,21 +2,8 @@ import * as React from 'react';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 
-// The workspace a test sees.
-const wsMock = vi.hoisted(() => ({
-  id: 'default',
-  all: [] as { id: string; name: string }[],
-  switchTo: (() => {}) as (id: string) => void,
-}));
-vi.mock('../hooks/useWorkspace', () => ({
-  useWorkspace: () => ({
-    workspace: { id: wsMock.id, name: wsMock.id === 'default' ? 'Default' : 'Other', color: 'zinc', icon: 'DF', defaultPortBase: 3000, logDir: null },
-    allWorkspaces: wsMock.all,
-    switchTo: (id: string) => wsMock.switchTo(id),
-  }),
-}));
-// Dashboard now reads intercom state for the escalation badge/notification;
-// these tests don't exercise Intercom, so stub a quiet, "loaded" context.
+const { fakeFocuses, home, noActiveFocus, seedFocus, workspaceModule, wsMock } = await vi.hoisted(() => import('./dashboardTestFakes'));
+vi.mock('../hooks/useWorkspace', () => workspaceModule);
 const intercomPeers = vi.hoisted(() => ({ list: [] as unknown[] }));
 vi.mock('../contexts/IntercomContext', () => ({
   useIntercom: () => ({
@@ -24,33 +11,6 @@ vi.mock('../contexts/IntercomContext', () => ({
     refresh: vi.fn(),
   }),
 }));
-// An in-memory Focus store standing in for the server's, so opens can be
-// seen landing in the active Focus.
-const fakeFocuses = vi.hoisted(() => {
-  type F = { id: string; name: string; members: string[]; createdAt: string; lastActiveAt: string };
-  const state = { focuses: [] as F[] };
-  return {
-    state,
-    reset(focuses: F[] = []) { state.focuses = focuses; for (const fn of Object.values(this.api)) fn.mockClear(); },
-    api: {
-      list: vi.fn(async () => state.focuses),
-      create: vi.fn(async (_ws: string, body: { name: string; members?: string[] }) => {
-        const f: F = { id: `f${state.focuses.length + 1}`, name: body.name, members: [...new Set(body.members ?? [])], createdAt: 't', lastActiveAt: 't' };
-        state.focuses = [...state.focuses, f];
-        return f;
-      }),
-      update: vi.fn(async (_ws: string, id: string, patch: { name?: string; addMembers?: string[]; removeMembers?: string[]; touch?: boolean }) => {
-        const f = state.focuses.find((x) => x.id === id);
-        if (!f) throw new Error(`focus ${id} not found`);
-        const drop = new Set(patch.removeMembers ?? []);
-        const next = { ...f, name: patch.name ?? f.name, members: [...new Set([...f.members, ...(patch.addMembers ?? [])])].filter((m) => !drop.has(m)) };
-        state.focuses = state.focuses.map((x) => (x.id === id ? next : x));
-        return next;
-      }),
-      remove: vi.fn(async (_ws: string, id: string) => { state.focuses = state.focuses.filter((x) => x.id !== id); }),
-    },
-  };
-});
 vi.mock('../api', () => ({
   api: {
     focuses: fakeFocuses.api,
@@ -141,10 +101,10 @@ function HubBridge({ path }: { path: string }) {
 }
 // Stand in for the hub so the test asserts selection, not terminal internals.
 vi.mock('./TerminalView', () => ({
-  TerminalView: ({ worktree, onClose, modalOpen, mode, sessionId, mission }: any) => (
+  TerminalView: ({ worktree, onClose, modalOpen, mode, sessionId, stations }: any) => (
     <div data-testid="inline-hub" data-modal-open={modalOpen ? 'true' : 'false'}
       data-mode={mode ?? ''} data-session={sessionId ?? ''}
-      data-stations={(mission?.stations ?? []).map((s: any) => s.agentId).join(',')}>
+      data-stations={(stations ?? []).map((s: any) => s.agentId).join(',')}>
       hub:{worktree.path}
       <button onClick={onClose}>‹ Back</button>
       <HubBridge path={worktree.path} />
@@ -152,63 +112,26 @@ vi.mock('./TerminalView', () => ({
   ),
 }));
 
-import { Dashboard } from './Dashboard';
+import { dashboard } from './dashboardTestHelp';
 import { useUiHubBridge } from '../contexts/UiControlContext';
 import { __resetFocuses } from '../hooks/useFocuses';
 import { releaseKeyboard } from '../components/CommandPalette';
 
 afterEach(() => releaseKeyboard());
 
-const noop = vi.fn();
-const dashboard = () => (
-  <Dashboard
-    onNewWorktree={noop} onShowLogs={noop}
-    onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
-    onCloseOverlays={noop} onDeleteWorktree={noop}
-    update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
-  />
-);
 function renderDashboard() {
   return render(dashboard());
 }
 
-// The Worktrees page (the landing view) heads a section with the repo's
-// name, so waiting on it means the tree has loaded.
-// The Focus pill lives in the sidebar, which home hides: show it first.
+/** The open Focus in the sidebar's list, shown first if hidden ("none": nothing open, the list still there). */
 const focusPill = (name: string) => {
   if (!screen.queryByRole('region', { name: 'Focuses' })) fireEvent.keyDown(window, { key: 'b', metaKey: true });
-  // The open Focus in the sidebar's list ("none": nothing open, the list still there).
   if (name === 'none') {
     expect(screen.queryByTestId('focus-open')).toBeNull();
     return screen.getByRole('region', { name: 'Focuses' });
   }
   return within(screen.getByTestId('focus-open')).getByRole('heading', { name });
 };
-/** A collapsed Focus row in the sidebar's list. */
-const focusRow = (name: string) => screen.getByRole('button', { name: `Switch to ${name}` });
-// Home hides the sidebar; these tests drive it, so show it (idempotent).
-const repoRow = () => {
-  const open = screen.queryByLabelText('Open sidebar');
-  if (open) fireEvent.click(open);
-  return screen.getAllByText('Repo One')[0]!;
-};
-// Home with nothing open: the start screen's question means the tree has loaded.
-// The start view: home, with or without an active Focus.
-const home = () => screen.findByRole('heading', { name: 'What do you want to do?' });
-const globalHome = () => screen.findByRole('heading', { name: 'What do you want to do?' });
-/** No Focus active on this device: the global home. */
-const noActiveFocus = () => localStorage.removeItem('strado:active-focus-by-ws');
-// The ticket id on the sidebar's Focus card (it lands once the Focus list has loaded).
-// Home hides the sidebar, so open it (⌘B) when it is not there.
-const sidebarRow = async () => {
-  if (!screen.queryByRole('region', { name: 'Focuses' })) fireEvent.keyDown(window, { key: 'b', metaKey: true });
-  return within(await screen.findByRole('region', { name: 'Focus' })).findByText('FD-9');
-};
-// A Focus holding the one worktree, active on this device.
-function seedFocus() {
-  fakeFocuses.reset([{ id: 'f1', name: 'Working on', members: ['local:/wt/FD-9'], createdAt: 't', lastActiveAt: 't' }]);
-  localStorage.setItem('strado:active-focus-by-ws', JSON.stringify({ default: 'f1' }));
-}
 
 // The Usage page fetches a lot; for these journeys it only has to show up.
 vi.mock('../components/usage/UsagePage', () => ({ UsagePage: () => <div data-testid="usage-page">usage</div> }));
@@ -228,6 +151,17 @@ async function openFd9FromHome() {
   await home();
   fireEvent.click(within(await screen.findByRole('list', { name: 'Recent' })).getByRole('button', { name: /FD-9/ }));
   await screen.findByTestId('inline-hub');
+}
+
+/** The shell's voice bridge; `listener` sends an event to every subscriber, as the real one does (ipcRenderer.on). */
+function installVoice() {
+  const listeners = new Set<(e: StradoVoiceEvent) => void>();
+  const voice = {
+    available: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn(),
+    onEvent: (cb: (e: StradoVoiceEvent) => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
+  };
+  (window as unknown as { strado?: unknown }).strado = { voice };
+  return { voice, listener: (e: StradoVoiceEvent) => listeners.forEach((l) => l(e)) };
 }
 
 describe('Jarvis journeys (the box, end to end against fake ports)', () => {
@@ -319,14 +253,7 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
   });
 
   it('voice: hold ⌥Space on home, speak, release → the words wait in the box; ⏎ runs them as if typed', async () => {
-    // Every subscriber hears each event, as with the real bridge (ipcRenderer.on).
-    const listeners = new Set<(e: StradoVoiceEvent) => void>();
-    const listener = (e: StradoVoiceEvent) => listeners.forEach((l) => l(e));
-    const voice = {
-      available: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn(),
-      onEvent: (cb: (e: StradoVoiceEvent) => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
-    };
-    (window as unknown as { strado?: unknown }).strado = { voice };
+    const { voice, listener } = installVoice();
     try {
       askModel.mockResolvedValueOnce(plan({ action: 'nav.worktree', args: { name: 'FD-9' } }));
       renderDashboard();
@@ -453,14 +380,6 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
   });
 
   describe('home has one command area (no Dock strip)', () => {
-    it('home (no Focus active): no Dock, one box', async () => {
-      noActiveFocus();
-      renderDashboard();
-      await globalHome();
-      expect(screen.queryByTestId('dock')).toBeNull();
-      expect(screen.getAllByLabelText('Global search')).toHaveLength(1);
-    });
-
     it('home with a Focus active: no Dock, one box; a worktree has the Dock and its bar; Back lands home again', async () => {
       renderDashboard();
       await home();
@@ -471,22 +390,13 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
       fireEvent.click(screen.getByRole('button', { name: '‹ Back' }));
       await home();
     });
-
-    it('home: "⚑ 1 waiting" selects the agent that needs you (no Dock strip comes with it)', async () => {
-      noActiveFocus();
-      renderDashboard();
-      await globalHome();
-      fireEvent.click(await screen.findByRole('button', { name: '⚑ 1 waiting' }));
-      expect(await screen.findByTestId('agent-line')).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /No worktree open/ })).toBeNull();
-    });
   });
 
   it('home "⚑ 1 waiting" selects the agent that needs you; typing answers its call (no drawer)', async () => {
     const { api } = await import('../api');
     noActiveFocus();
     renderDashboard();
-    await globalHome();
+    await home();
     fireEvent.click(await screen.findByRole('button', { name: '⚑ 1 waiting' }));
     expect(await screen.findByTestId('agent-line-note')).toHaveTextContent('asks: Which database? — type to reply');
     await waitFor(() => expect(document.activeElement).toBe(box()));
@@ -497,19 +407,12 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
     expect(screen.queryByRole('dialog', { name: /intercom/i })).not.toBeInTheDocument();
   });
 
-  it('one strip: the hub\'s tab bar gets the stations; no agent strip under the box', async () => {
+  it('one strip: the hub\'s tab bar gets the stations; no agent line until one is selected', async () => {
     renderDashboard();
     await openFd9FromHome();
     const hub = screen.getByTestId('inline-hub');
     await waitFor(() => expect(hub).toHaveAttribute('data-stations', 'claude-1@app'));
-    expect(screen.queryByTestId('agent-strip')).not.toBeInTheDocument();
     expect(screen.queryByTestId('selected-agent-line')).not.toBeInTheDocument();
-  });
-
-  it('the Dock has no station lights: just the worktree chip and the box', async () => {
-    renderDashboard();
-    await openFd9FromHome();
-    expect(within(screen.getByTestId('dock')).queryByRole('button', { name: /^claude-1 — / })).not.toBeInTheDocument();
   });
 
   it('"settings for Repo One" opens Settings › Projects at it; a change saves through the repos API', async () => {
@@ -521,6 +424,29 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
     const { api } = await import('../api');
     fireEvent.click(screen.getByRole('button', { name: 'patch first project' }));
     await waitFor(() => expect(api.repos.patch).toHaveBeenCalledWith(expect.any(String), 'r1', { defaultPort: 4100 }));
+  });
+
+  it('a worktree that changes while a project setting is being saved keeps its new state', async () => {
+    const on: Record<string, (e: { data: string }) => void> = {};
+    vi.stubGlobal('EventSource', class {
+      addEventListener(type: string, cb: (e: { data: string }) => void) { on[type] = cb; }
+      removeEventListener() {}
+      close() {}
+    });
+    try {
+      const { api } = await import('../api');
+      let saved = () => {};
+      vi.mocked(api.repos.patch).mockImplementationOnce(() => new Promise((r) => { saved = () => r({} as never); }));
+      askModel.mockResolvedValueOnce(plan({ action: 'settings.open', args: { section: 'projects', project: 'Repo One' } }));
+      renderDashboard();
+      await home();
+      await say('settings for repo one');
+      fireEvent.click(await screen.findByRole('button', { name: 'patch first project' }));
+      act(() => on['worktree.updated']!({ data: JSON.stringify({ path: '/wt/master', branch: 'trunk' }) }));
+      await act(async () => saved());
+      const { worktrees } = JSON.parse(localStorage.getItem('strado:tree-by-ws')!).default as { worktrees: { path: string; branch: string }[] };
+      expect(worktrees.find((w) => w.path === '/wt/master')!.branch).toBe('trunk');
+    } finally { vi.unstubAllGlobals(); }
   });
 
   describe('home (there is no Worktrees page)', () => {
@@ -551,13 +477,6 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
       renderDashboard();
       expect(await home()).toBeInTheDocument();
       expect(within(await screen.findByRole('list', { name: 'Recent' })).getByRole('button', { name: /FD-9/ })).toBeInTheDocument();
-      expect(screen.getByTestId('focus-header')).not.toHaveAttribute('data-selected');
-    });
-
-    it('app start with no Focus active: the global home', async () => {
-      noActiveFocus();
-      renderDashboard();
-      expect(await globalHome()).toBeInTheDocument();
     });
 
     it('"go home" from another page shows home', async () => {
@@ -569,14 +488,6 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
       await say('go home');
       await home();
     });
-
-    it('Back from a hub goes where you came from: home → home', async () => {
-      renderDashboard();
-      await openFd9FromHome();
-      fireEvent.click(screen.getByRole('button', { name: '‹ Back' }));
-      await home();
-    });
-
   });
 
   describe('the sidebar from the box (as ⌘B does)', () => {
@@ -628,14 +539,7 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
     });
 
     it('spoken (hold ⌥Space): the answer shows below the big box', async () => {
-      // Every subscriber hears each event, as with the real bridge (ipcRenderer.on).
-      const listeners = new Set<(e: StradoVoiceEvent) => void>();
-      const listener = (e: StradoVoiceEvent) => listeners.forEach((l) => l(e));
-      const voice = {
-        available: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn(),
-        onEvent: (cb: (e: StradoVoiceEvent) => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
-      };
-      (window as unknown as { strado?: unknown }).strado = { voice };
+      const { listener } = installVoice();
       try {
         askModel.mockResolvedValueOnce({ kind: 'answer', text: 'The sidebar is the list on the left.', model: 'm', ms: 300 });
         renderDashboard();

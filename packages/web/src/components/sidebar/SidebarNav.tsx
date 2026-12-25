@@ -8,7 +8,7 @@ import type { SidebarView } from '../Sidebar';
 import { refreshQuotaAccounts, useQuotaAccountsState } from '../../hooks/usage';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
 import { UsagePopoverBody } from '../usage/UsagePopover';
-import { ringTone } from '../usage/QuotaCircle';
+import { ringTone } from '../usage/format';
 import type { UsageAccount } from '../../types';
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
@@ -33,13 +33,13 @@ const settingsIcon = (
   </svg>
 );
 
-function NavButton({ label, icon, active = false, onClick, round = false }: {
-  label: string; icon: React.ReactNode; active?: boolean; onClick: () => void; round?: boolean;
+function NavButton({ label, icon, active = false, onClick }: {
+  label: string; icon: React.ReactNode; active?: boolean; onClick: () => void;
 }) {
   return (
     <button type="button" aria-label={label} title={label} aria-current={active ? 'page' : undefined} onClick={onClick}
       // Quiet 36px buttons (a size up so the usage ring reads); the current page is a tab pill.
-      className={`flex h-9 w-9 items-center justify-center ${round ? 'rounded-full' : 'rounded-md'} border transition-colors ${
+      className={`flex h-9 w-9 items-center justify-center rounded-md border transition-colors ${
         active ? 'tab-pill text-zinc-100' : 'border-transparent text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200'}`}>
       {icon}
     </button>
@@ -105,7 +105,7 @@ const CLOSE_GRACE_MS = 150;
 /**
  * The Usage button with every agent's limits on hover (or focus): a pause before
  * it opens so a pass over the bar doesn't flash it, and a grace on leaving so
- * the pointer can cross into the popover. A click still opens the Usage page.
+ * the pointer can cross into the popover.
  */
 function UsageButton({ wsId, active, onOpen }: { wsId: string; active: boolean; onOpen: () => void }) {
   const { accounts, loaded } = useQuotaAccountsState(wsId);
@@ -206,18 +206,15 @@ export function SidebarNav({ selected, onSelect, onOpenSettings, running, wsId }
   onOpenSettings: () => void;
   /** The running-dev-servers chip, after Usage; it renders nothing at zero. */
   running?: React.ReactNode;
-  /** The workspace whose agent limits the Usage button shows on hover; none, no popover. */
-  wsId?: string;
+  /** The workspace whose agent limits the Usage button shows on hover. */
+  wsId: string;
 }) {
   return (
-    // A glass bar like a pane card: 40px, the 28px buttons inside, settings at the right.
+    // A glass bar like a pane card: 48px, the 36px buttons inside, settings at the right.
     <nav aria-label="Pages" data-testid="sidebar-nav" className="glass pane-card relative flex h-12 items-center gap-1 px-1.5">
       <NavButton label="Code reviews" icon={reviewsIcon} active={selected?.kind === 'reviews'}
         onClick={() => onSelect({ kind: 'reviews' })} />
-      {wsId
-        ? <UsageButton wsId={wsId} active={selected?.kind === 'usage'} onOpen={() => onSelect({ kind: 'usage' })} />
-        : <NavButton label="Usage" icon={usageIcon} round active={selected?.kind === 'usage'}
-            onClick={() => onSelect({ kind: 'usage' })} />}
+      <UsageButton wsId={wsId} active={selected?.kind === 'usage'} onOpen={() => onSelect({ kind: 'usage' })} />
       {running}
       <span className="flex-1" />
       <NavButton label="Open settings" icon={settingsIcon} onClick={onOpenSettings} />

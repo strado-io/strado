@@ -26,6 +26,8 @@ function ports(over: { hubPath?: string | null } = {}) {
     interrupt: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined),
     message: vi.fn().mockResolvedValue(undefined),
+    recap: vi.fn(),
+    interruptAgent: vi.fn(),
     startServer: vi.fn().mockResolvedValue(undefined),
     stopServer: vi.fn().mockResolvedValue(undefined),
     answerCall: vi.fn().mockResolvedValue(undefined),
@@ -243,8 +245,8 @@ describe('runPlan', () => {
     expect(hub.closeLocal).toHaveBeenCalledWith(ref('browser', '2'));
   });
 
-  it('answering or dismissing a call goes to the server by call id; "the line" is navigation', async () => {
-    const { p, server, nav } = ports();
+  it('answering or dismissing a call goes to the server by call id', async () => {
+    const { p, server } = ports();
     const r = await runPlan(plan(
       step('call.answer', { callId: 'e1', agentId: 'claude-1@a', text: 'use postgres' }, { where: 'server', risk: 'exec', undoable: false }),
       step('call.dismiss', { callId: 'e2', agentId: 'claude-2@a' }, { where: 'server', risk: 'exec', undoable: false }),
@@ -289,10 +291,10 @@ describe('runPlan', () => {
     expect(r.messages).toEqual([{ delivered: 'sent', to: { agentId: 'claude-1@a', alias: null }, answered: { callId: 'e1', title: 'Which DB?' } }]);
   });
 
-  it('an older server\'s "typed" reads as "sent"; an unknown delivery is dropped', async () => {
+  it('an unknown delivery is dropped', async () => {
     const { p, server } = ports();
     server.message
-      .mockResolvedValueOnce({ delivered: 'typed', to: { agentId: 'claude-1@a', alias: null } })
+      .mockResolvedValueOnce({ delivered: 'sent', to: { agentId: 'claude-1@a', alias: null } })
       .mockResolvedValueOnce({ delivered: 'teleported', to: { agentId: 'claude-2@a', alias: null } });
     const r = await runPlan(plan(
       step('agent.message', { agentId: 'claude-1@a', text: 'a' }, { where: 'server', risk: 'exec', undoable: false }),
@@ -301,20 +303,12 @@ describe('runPlan', () => {
     expect(r.messages).toEqual([{ delivered: 'sent', to: { agentId: 'claude-1@a', alias: null } }]);
   });
 
-  it('agent.message to a shell: the server\'s 400 reason reaches the user in plain words', async () => {
-    const { p, server } = ports();
-    server.message.mockRejectedValueOnce(new Error('shell-1 is a shell: run a command in it instead'));
-    const r = await runPlan(plan(step('agent.message', { agentId: 'shell-1@a', text: 'ls' }, { where: 'server', risk: 'exec', undoable: false })), p);
-    expect(r.ok).toBe(false);
-    expect(r.failed?.reason).toBe('shell-1 is a shell: run a command in it instead');
-  });
-
   it('agent.message / interrupt / server start-stop go to the server; navigation to the nav port', async () => {
     const { p, server, nav } = ports();
     const r = await runPlan(plan(
       step('agent.message', { agentId: 'claude-1@a', text: 'fix it' }, { where: 'server', risk: 'exec', undoable: false }),
       step('tab.interrupt', {}, { where: 'server', risk: 'destructive', undoable: false, target: { kind: 'tab', ref: ref('shell', '1') } }),
-      step('server.start', { worktreePath: P, script: 'dev', command: 'npm run dev' }, { where: 'server', risk: 'exec', undoable: false }),
+      step('server.start', { worktreePath: P }, { where: 'server', risk: 'exec', undoable: false }),
       step('server.stop', { worktreePath: P }, { where: 'server', risk: 'destructive', undoable: false }),
       step('nav.worktree', { path: '/w/b' }, { risk: 'read' }),
     ), p);
@@ -322,7 +316,7 @@ describe('runPlan', () => {
     expect(server.message).toHaveBeenCalledWith('claude-1@a', 'fix it');
     expect(r.messages).toEqual([]); // the server said nothing about delivery (an older server)
     expect(server.interrupt).toHaveBeenCalledWith(ref('shell', '1'));
-    expect(server.startServer).toHaveBeenCalledWith(P, 'npm run dev', 'dev', null);
+    expect(server.startServer).toHaveBeenCalledWith(P, null);
     expect(server.stopServer).toHaveBeenCalledWith(P, null);
     expect(nav.worktree).toHaveBeenCalledWith('/w/b');
   });
@@ -347,10 +341,10 @@ describe('runPlan', () => {
     expect(r).toMatchObject({ ok: false, failed: { index: 0, reason: 'the layout changed, check the preview again' } });
   });
 
-  it('registry-only actions (agent.wait, ui.state) fail instead of pretending to run', async () => {
+  it('an action it does not know fails instead of pretending to run', async () => {
     const { p } = ports();
-    const r = await runPlan(plan(step('agent.wait', { agentId: 'claude-1@a' }, { where: 'server', risk: 'read' })), p);
-    expect(r).toMatchObject({ ok: false, failed: { index: 0, reason: 'Not available from the command box' } });
+    const r = await runPlan(plan(step('agent.wait' as never, {} as never, { where: 'server', risk: 'read' })), p);
+    expect(r).toMatchObject({ ok: false, failed: { index: 0, reason: 'Unknown action agent.wait' } });
   });
 
   it('pages, Settings and settings go to the app port; without one they fail clearly', async () => {
@@ -370,11 +364,98 @@ describe('runPlan', () => {
     const bare = ports().p;
     expect((await runPlan(plan(step('nav.page', { page: 'usage' })), bare)).failed?.reason).toMatch(/not available/);
   });
+});
 
-  it('reports progress per step', async () => {
-    const { p } = ports();
+const open = (over: Partial<StepOf<'tab.open'>['args']> = {}) =>
+  step('tab.open', { mode: 'shell', worktreePath: P, place: { split: 'right', anchor: { kind: 'none' }, focus: false }, ...over } as never, { where: 'server', risk: 'spawn', undoable: true });
+const placeTab = (index: number) => step('tab.place', { place: { split: 'down', anchor: { kind: 'none' }, focus: false } }, { target: { kind: 'step', index } });
+
+describe('runPlan: a failure midway, then undo', () => {
+  it('stops at the failing step, reports it, and runs nothing after it', async () => {
+    const { p, hub, server } = ports();
+    hub.place.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false, reason: 'no room' });
     const onStep = vi.fn();
-    await runPlan(plan(step('tab.focus', {}, { target: { kind: 'tab', ref: ref('shell', '1') } })), { ...p, onStep });
-    expect(onStep.mock.calls).toEqual([[0, 'running'], [0, 'done']]);
+    const r = await runPlan(plan(open(), placeTab(0), step('agent.message', { agentId: 'claude-1@a', text: 'hi' }, { where: 'server' })), { ...p, onStep });
+    expect(r).toMatchObject({ ok: false, done: 1, failed: { index: 1, reason: 'no room' } });
+    expect(server.message).not.toHaveBeenCalled();
+    expect(onStep.mock.calls).toEqual([[0, 'running'], [0, 'done'], [1, 'running'], [1, 'failed']]);
+  });
+
+  it('undo after a midway failure closes the tab the plan opened and restores the layout', async () => {
+    const { p, hub, server } = ports();
+    hub.place.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false, reason: 'no room' });
+    const r = await runPlan(plan(open(), placeTab(0)), p);
+    expect(r.undo).toEqual(expect.arrayContaining([{ kind: 'close', tab: ref('shell', '4') }, { kind: 'restore', path: P, snapshot: 'SNAP' }]));
+    await runUndo(r.undo, p);
+    expect(server.close).toHaveBeenCalledWith(ref('shell', '4'));
+    expect(hub.closeLocal).toHaveBeenCalledWith(ref('shell', '4'));
+    expect(hub.restore).toHaveBeenCalledWith('SNAP');
+  });
+
+  it('a tab spawned in the failing step itself is still undoable (place failed after spawn)', async () => {
+    const { p, hub, server } = ports();
+    hub.place.mockResolvedValue({ ok: false, reason: 'anchor gone' });
+    const r = await runPlan(plan(open()), p);
+    expect(r).toMatchObject({ ok: false, done: 0, failed: { index: 0 } });
+    await runUndo(r.undo, p);
+    expect(server.close).toHaveBeenCalledWith(ref('shell', '4'));
+  });
+
+  it('the command failing after the spawn leaves the new tab undoable too', async () => {
+    const { p, server } = ports();
+    server.run.mockRejectedValue(new Error('pty died'));
+    const r = await runPlan(plan(open({ command: 'npm test' })), p);
+    expect(r).toMatchObject({ ok: false, failed: { index: 0, reason: 'pty died' } });
+    expect(r.undo).toContainEqual({ kind: 'close', tab: ref('shell', '4') });
+  });
+
+  it('a server step failing after a layout step still restores the layout on undo', async () => {
+    const { p, hub, server } = ports();
+    server.message.mockRejectedValue(new Error('offline'));
+    const r = await runPlan(plan(step('tab.focus', {}, { target: { kind: 'tab', ref: ref('claude', '1') } }), step('agent.message', { agentId: 'x@a', text: 'hi' }, { where: 'server' })), p);
+    expect(r).toMatchObject({ ok: false, done: 1, failed: { index: 1, reason: 'offline' } });
+    await runUndo(r.undo, p);
+    expect(hub.restore).toHaveBeenCalledWith('SNAP');
+  });
+
+  it('a failure at the first step leaves nothing to undo', async () => {
+    const { p, server } = ports();
+    server.spawn.mockRejectedValue(new Error('no pty'));
+    const r = await runPlan(plan(open(), open()), p);
+    expect(r).toMatchObject({ ok: false, done: 0, undo: [] });
+  });
+
+  it('undo keeps going when a close fails (the tab is already gone)', async () => {
+    const { p, hub, server } = ports();
+    server.spawn.mockResolvedValueOnce({ tab: ref('shell', '4') }).mockResolvedValueOnce({ tab: ref('shell', '5') });
+    hub.place.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false, reason: 'x' });
+    const r = await runPlan(plan(open(), open(), placeTab(0)), p);
+    server.close.mockRejectedValueOnce(new Error('gone'));
+    await runUndo(r.undo, p);
+    expect(server.close).toHaveBeenCalledTimes(2);
+    expect(hub.closeLocal).toHaveBeenCalledWith(ref('shell', '4'));
+    expect(hub.closeLocal).toHaveBeenCalledWith(ref('shell', '5'));
+    expect(hub.restore).toHaveBeenCalledWith('SNAP');
+  });
+
+  it('undo never closes the user\'s own Shell 1 that a plan reused', async () => {
+    const { p, server } = ports({ hubPath: null });
+    const b = { path: '/w/b', snapshot: vi.fn(() => 'SNAP-B'), restore: vi.fn(), place: vi.fn().mockResolvedValue({ ok: true }), focus: vi.fn(() => true), openBrowser: vi.fn(), closeLocal: vi.fn() };
+    p.ensureWorktree = vi.fn().mockResolvedValue(b);
+    p.shellIdle = vi.fn().mockResolvedValue(true);
+    const r = await runPlan(plan(open({ worktreePath: '/w/b', command: 'git status' }), step('tab.focus', {}, { target: { kind: 'tab', ref: ref('claude', '9', '/w/b') } })), p);
+    expect(r.ok).toBe(true);
+    expect(server.spawn).not.toHaveBeenCalled();
+    await runUndo(r.undo, { ...p, hub: b });
+    expect(server.close).not.toHaveBeenCalled();
+    expect(b.closeLocal).not.toHaveBeenCalled();
+  });
+
+  it('a step whose verify fails (target replaced) stops the plan there', async () => {
+    const { p, server } = ports();
+    const verify = vi.fn((i: number) => (i === 1 ? { ok: false as const, reason: 'target_replaced' } : { ok: true as const }));
+    const r = await runPlan(plan(open(), step('shell.run', { command: 'ls' }, { target: { kind: 'tab', ref: ref('shell', '2') }, where: 'server' })), { ...p, verify });
+    expect(r).toMatchObject({ ok: false, failed: { index: 1, reason: 'target_replaced' } });
+    expect(server.run).not.toHaveBeenCalled();
   });
 });

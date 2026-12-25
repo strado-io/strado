@@ -1,6 +1,4 @@
-// Parses a git remote URL into { host, projectPath } and classifies GitLab
-// hosts. Provider-agnostic on purpose: a GitHub provider can reuse the parser
-// and add its own host check later.
+// Parses a git remote URL into { host, projectPath } and classifies its host.
 import { execFile } from 'node:child_process';
 
 export function parseRemoteUrl(url: string): { host: string; projectPath: string; ssh: boolean } | null {
@@ -10,7 +8,9 @@ export function parseRemoteUrl(url: string): { host: string; projectPath: string
   let rawPath: string | undefined;
   let isSsh = false;
 
-  const scp = /^[^@\s]+@([^:/\s]+):(.+)$/.exec(s); // git@host:group/proj.git
+  // git@host:group/proj.git, or host:group/proj.git (an ssh config alias with
+  // its own User). Not C:/x, a scheme:// or a helper:: remote, nor an ssh option.
+  const scp = /^(?:[^@\s]+@|(?=[^:/]{2}))((?!-)[^@:/\s]+):(?!\/\/|:)(.+)$/.exec(s);
   const ssh = /^ssh:\/\/(?:[^@/]+@)?([^:/\s]+)(?::\d+)?\/(.+)$/.exec(s);
   const https = /^https?:\/\/(?:[^@/]+@)?([^:/\s]+)(?::\d+)?\/(.+)$/.exec(s);
 
@@ -32,6 +32,18 @@ export function isGitlabHost(host: string, configuredHosts: Set<string>): boolea
 export function isGithubHost(host: string, configuredHosts: Set<string>): boolean {
   if (configuredHosts.has(host)) return true;
   return host === 'github.com' || /^github\./i.test(host) || /\.github\./i.test(host);
+}
+
+export type Provider = 'gitlab' | 'github';
+
+// Explicit configuration beats heuristics (a user who saved github.corp.io
+// under the GitLab config chose that), and gitlab config is checked first.
+export function classifyHost(host: string, gitlabHosts: Set<string>, githubHosts: Set<string>): Provider | null {
+  if (gitlabHosts.has(host)) return 'gitlab';
+  if (githubHosts.has(host)) return 'github';
+  if (isGitlabHost(host, gitlabHosts)) return 'gitlab';
+  if (isGithubHost(host, githubHosts)) return 'github';
+  return null;
 }
 
 // ── SSH alias resolution ─────────────────────────────────────────────────────
@@ -67,7 +79,8 @@ export async function resolveSshAlias(
   const hit = aliasCache.get(host);
   if (hit !== undefined) return hit;
   const resolved = await resolver(host);
-  const value = resolved && resolved !== host ? resolved : null;
+  if (!resolved) return null; // ssh did not answer: ask again next time
+  const value = resolved !== host ? resolved : null;
   aliasCache.set(host, value);
   return value;
 }

@@ -70,20 +70,14 @@ export async function pidsOnPort(port: number): Promise<number[]> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Process group of a pid (listeners are usually grandchildren of a managed
-// shell; the shell is its group leader thanks to detached spawn).
-export async function pgidOf(pid: number): Promise<number | null> {
+/** What `ps` prints; '' when it cannot run. */
+function psOutput(args: string[]): Promise<string> {
   return new Promise((resolve) => {
-    const child = spawn('ps', ['-o', 'pgid=', '-p', String(pid)], {
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    const child = spawn('ps', args, { stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
     child.stdout.on('data', (b) => (out += b.toString()));
-    child.on('error', () => resolve(null));
-    child.on('close', () => {
-      const pgid = Number(out.trim());
-      resolve(Number.isInteger(pgid) && pgid > 0 ? pgid : null);
-    });
+    child.on('error', () => resolve(''));
+    child.on('close', () => resolve(out));
   });
 }
 
@@ -134,26 +128,11 @@ function parseListeners(output: string): ExternalProcInfo[] {
   return listeners;
 }
 
-// Ports a process GROUP is listening on. A managed dev server is spawned
-// detached, so the shell is the group leader and whatever it launches (node,
-// vite, a Rails server) inherits the pgid — this is how the manager learns
-// that a start has actually come up, and on which port.
-export async function listeningPortsOfGroup(pgid: number): Promise<number[]> {
-  const out = await runLsofTolerant(['-a', '-g', String(pgid), '-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn']);
-  return [...new Set(parseListeners(out).map((l) => l.port))].sort((a, b) => a - b);
-}
-
 /** `root` and every process under it. A terminal's shell runs jobs in their
  * own process groups (job control is on with a tty), so a group lookup misses
  * a dev server started there; the parent chain does not. */
 export async function processTree(root: number): Promise<number[]> {
-  const out = await new Promise<string>((resolve) => {
-    const child = spawn('ps', ['-A', '-o', 'pid=,ppid='], { stdio: ['ignore', 'pipe', 'ignore'] });
-    let buf = '';
-    child.stdout.on('data', (b) => (buf += b.toString()));
-    child.on('error', () => resolve(''));
-    child.on('close', () => resolve(buf));
-  });
+  const out = await psOutput(['-A', '-o', 'pid=,ppid=']);
   const children = new Map<number, number[]>();
   for (const line of out.split('\n')) {
     const [pid, ppid] = line.trim().split(/\s+/).map(Number);
@@ -171,13 +150,7 @@ export async function processTree(root: number): Promise<number[]> {
  * process group is not the shell's own (a job holds the terminal). Background
  * helpers a prompt keeps (a git-status daemon) do not count. */
 export async function shellForegroundBusy(shellPid: number): Promise<boolean> {
-  const out = await new Promise<string>((resolve) => {
-    const child = spawn('ps', ['-o', 'tpgid=,pgid=', '-p', String(shellPid)], { stdio: ['ignore', 'pipe', 'ignore'] });
-    let buf = '';
-    child.stdout.on('data', (b) => (buf += b.toString()));
-    child.on('error', () => resolve(''));
-    child.on('close', () => resolve(buf));
-  });
+  const out = await psOutput(['-o', 'tpgid=,pgid=', '-p', String(shellPid)]);
   const [tpgid, pgid] = out.trim().split(/\s+/).map(Number);
   return !!tpgid && tpgid > 0 && !!pgid && tpgid !== pgid;
 }
@@ -227,7 +200,6 @@ export async function findExternalProcesses(
   const result = new Map<string, ExternalProcInfo>();
   if (targets.length === 0) return result;
   const listenerOutput = await runLsofTolerant(['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn']);
-  if (!listenerOutput) return result;
 
   const ignore = opts.ignorePorts ?? new Set<number>();
   const listeners = parseListeners(listenerOutput).filter((l) => !ignore.has(l.port));
@@ -247,7 +219,6 @@ export async function findExternalProcesses(
   // takes a comma-separated list; `-a -d cwd` restricts the output to the cwd
   // entry, so this stays cheap however many files those processes hold open).
   const detail = await runLsofTolerant(['-a', '-p', candidatePids.join(','), '-d', 'cwd', '-nP', '-Fpn']);
-  if (!detail) return result;
 
   const cwdByPid = new Map<number, string>();
   let cursorPid: number | null = null;

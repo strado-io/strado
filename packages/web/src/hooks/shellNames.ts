@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { saveStored, useStored } from '../lib/stored';
 
 // Custom display names for pty session tabs. Shells keep the legacy
 // `path::sessionId` key (saved names survive); agent tabs (claude/codex/
@@ -38,25 +38,8 @@ export function renameSession(path: string, mode: NamedSessionMode, id: string, 
   const trimmed = name.trim();
   if (trimmed) names[key] = trimmed;
   else delete names[key];
-  localStorage.setItem(KEY, JSON.stringify(names));
+  saveStored(KEY, JSON.stringify(names));
   window.dispatchEvent(new Event(EVENT));
 }
 
-export function renameShell(path: string, id: string, name: string): void {
-  renameSession(path, 'shell', id, name);
-}
-
-export function useShellNames(): Record<string, string> {
-  const [names, setNames] = useState<Record<string, string>>(readShellNames);
-  useEffect(() => {
-    const update = () => setNames(readShellNames());
-    window.addEventListener(EVENT, update);
-    // cross-browser-tab changes
-    window.addEventListener('storage', update);
-    return () => {
-      window.removeEventListener(EVENT, update);
-      window.removeEventListener('storage', update);
-    };
-  }, []);
-  return names;
-}
+export const useShellNames = (): Record<string, string> => useStored(EVENT, readShellNames);

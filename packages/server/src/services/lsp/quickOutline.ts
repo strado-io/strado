@@ -41,7 +41,7 @@ export async function quickOutline(abs: string): Promise<OutlineSymbol[] | null>
     if (!klass) continue;
     const m = METHOD.exec(line) ?? FIELD_FN.exec(line);
     if (!m || NOT_METHOD.has(m[1]!)) continue;
-    (klass.children ??= []).push({ name: m[1]!, kind: m[1] === 'constructor' ? 'constructor' : 'method', line: i + 1, col: line.indexOf(m[1]!) + 1 });
+    (klass.children ??= []).push({ name: m[1]!, kind: m[1] === 'constructor' ? 'ctor' : 'method', line: i + 1, col: line.indexOf(m[1]!) + 1 });
   }
   return out;
 }

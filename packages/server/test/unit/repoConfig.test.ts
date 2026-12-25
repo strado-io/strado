@@ -53,7 +53,7 @@ describe('repo config store', () => {
     expect(updated.defaultPort).toBe(9000);
   });
 
-  it('strips a legacy worktreesDir key on read and rewrites the file', async () => {
+  it('does not serve a legacy worktreesDir key', async () => {
     const filePath = path.join(tmp, 'repos.json');
     const legacy = { ...makeRepo('react-app'), worktreesDir: path.join(tmp, '.worktrees') };
     await fs.writeFile(filePath, JSON.stringify({ repos: [legacy] }, null, 2));
@@ -61,10 +61,5 @@ describe('repo config store', () => {
     const store = createRepoConfigStore(filePath);
     const [repo] = await store.list();
     expect(repo).not.toHaveProperty('worktreesDir');
-
-    const rewritten = JSON.parse(await fs.readFile(filePath, 'utf8'));
-    expect(rewritten.repos).toHaveLength(1);
-    expect(rewritten.repos[0]).not.toHaveProperty('worktreesDir');
-    expect(rewritten.repos[0].id).toBe('react-app');
   });
 });

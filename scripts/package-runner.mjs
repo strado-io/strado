@@ -11,12 +11,10 @@ import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { ROOT, bundlePtyd, bundleServer, run, step, vendorNodePty } from './pack-common.mjs';
 
-const ROOT = process.cwd();
 const PACK = path.join(ROOT, 'build', 'runner-pack');
 const OUT = path.join(ROOT, 'release');
-const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: 'inherit', cwd: ROOT, ...opts });
-const step = (name) => console.log(`\n\x1b[36m▸ ${name}\x1b[0m`);
 
 if (process.platform !== 'linux' || process.arch !== 'x64') {
   console.error(
@@ -48,20 +46,8 @@ run('npm', ['run', 'build', '-w', 'packages/runner']);
 
 step('bundle runner (server + tunnel + CLI) → single file');
 // The runner entry pulls in @strado/server and @strado/relay, so one bundle
-// covers the whole daemon. node-pty stays external (native).
-run('npx', [
-  'esbuild', 'packages/runner/dist/index.js',
-  '--bundle', '--minify', '--platform=node', '--format=esm', '--target=node20',
-  '--external:node-pty',
-  // Same trap package-mac.mjs hit in 0.1.53: jsonc-parser's CJS entry is a UMD
-  // wrapper that calls require() through a factory parameter, so esbuild
-  // cannot follow its './impl/*' requires and the daemon dies with
-  // MODULE_NOT_FOUND the first time agent config is touched. Runner 0.1.30
-  // shipped that way; point esbuild at the package's ESM build instead.
-  '--alias:jsonc-parser=jsonc-parser/lib/esm/main.js',
-  `--banner:js=import{createRequire}from'node:module';const require=createRequire(import.meta.url);`,
-  `--outfile=${path.join(stage, 'runner.mjs')}`,
-]);
+// covers the whole daemon.
+bundleServer('packages/runner/dist/index.js', path.join(stage, 'runner.mjs'), '--target=node20');
 fs.writeFileSync(
   path.join(stage, 'package.json'),
   `${JSON.stringify({ name: 'strado-runner', private: true, type: 'module', version }, null, 2)}\n`,
@@ -81,12 +67,7 @@ fs.cpSync(path.join(ROOT, 'packages/server/assets/sandbox'), path.join(stage, 'a
 });
 
 step('vendor node-pty (prebuilt, N-API) + node-addon-api');
-for (const mod of ['node-pty', 'node-addon-api']) {
-  fs.cpSync(path.join(ROOT, 'node_modules', mod), path.join(stage, 'node_modules', mod), {
-    recursive: true,
-    dereference: true,
-  });
-}
+vendorNodePty(stage);
 // node-pty 1.2.x ships prebuilds/linux-x64/pty.node; 1.1.x compiled to
 // build/Release/pty.node. Either satisfies the runtime loader.
 const ptyCandidates = [
@@ -101,16 +82,7 @@ if (!ptyCandidates.some((p) => fs.existsSync(p))) {
 }
 
 step('bundle ptyd daemon');
-run('npx', [
-  'esbuild', 'packages/ptyd/src/main.ts',
-  '--bundle', '--minify', '--platform=node', '--format=cjs', '--target=node20',
-  '--external:node-pty',
-  `--outfile=${path.join(stage, 'ptyd.cjs')}`,
-]);
-fs.writeFileSync(
-  path.join(stage, 'ptyd.version'),
-  JSON.parse(fs.readFileSync(path.join(ROOT, 'packages/ptyd/package.json'), 'utf8')).version,
-);
+bundlePtyd(stage);
 
 step('copy web dist');
 fs.cpSync(path.join(ROOT, 'packages/web/dist'), path.join(stage, 'web'), { recursive: true });
@@ -187,6 +159,10 @@ async function smokeBootDaemon() {
   }
   child.kill('SIGTERM');
   await new Promise((r) => { if (exited) r(); else child.on('exit', r); });
+  // The terminal daemon outlives the runner on purpose; not this test's.
+  try {
+    process.kill(JSON.parse(fs.readFileSync(path.join(home, 'ptyd', 'manifest.json'), 'utf8')).pid, 'SIGTERM');
+  } catch { /* no daemon came up, or it is already gone */ }
   fs.rmSync(home, { recursive: true, force: true });
   if (!healthy) {
     console.error(`daemon smoke test failed: /api/health never reported ${version}\n--- daemon output ---\n${output.slice(-4000)}`);

@@ -129,6 +129,26 @@ describe('SearchPanel', () => {
     expect(signals[0]!.aborted).toBe(true);
   });
 
+  it('Replace all never acts on an answer the box has moved on from: a failed search, or one still running', async () => {
+    const replace = vi.fn();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const search = vi.fn(async (q: SearchQuery) => { if (q.q === '(') throw Object.assign(new Error('bad'), { code: 'VALIDATION' }); return ANSWER; });
+    render(<SearchPanel search={search} replace={replace} onPick={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle replace' }));
+    const box = screen.getByLabelText('Search text');
+    fireEvent.change(box, { target: { value: 'open' } });
+    await settle();
+    expect(screen.getByRole('button', { name: 'Replace all' })).toBeEnabled();
+    fireEvent.change(box, { target: { value: '(' } });
+    fireEvent.keyDown(screen.getByLabelText('Replace with'), { key: 'Enter', metaKey: true });
+    expect(confirm).not.toHaveBeenCalled();
+    await settle();
+    expect(screen.getByRole('button', { name: 'Replace all' })).toBeDisabled();
+    expect(screen.getByRole('search')).not.toHaveTextContent('2 results');
+    confirm.mockRestore();
+  });
+
   it('a bad pattern says so in fixed words; no matches says No results; Esc closes', async () => {
     const onClose = vi.fn();
     const search = vi.fn(async () => { throw Object.assign(new Error('regex parse error: ...'), { code: 'VALIDATION' }); });

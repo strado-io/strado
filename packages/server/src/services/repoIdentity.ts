@@ -75,8 +75,7 @@ export function matchRepo<T>(
     .filter((l): l is { repo: T; id: RepoIdentity } => l.id !== null);
 
   const exact = identified.filter((l) => l.id.key === want.key);
-  if (exact.length === 1) return exact[0]!.repo;
-  if (exact.length > 1) return exact[0]!.repo; // same host and path: genuinely the same repo
+  if (exact.length > 0) return exact[0]!.repo; // several: same host and path: genuinely the same repo
 
   const loose = identified.filter((l) => l.id.pathKey === want.pathKey);
   return loose.length === 1 ? loose[0]!.repo : null;

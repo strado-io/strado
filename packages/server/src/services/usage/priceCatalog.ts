@@ -42,10 +42,6 @@ export function parseLiteLLM(payload: unknown): RateTable {
   const table: RateTable = {};
   for (const [model, entry] of Object.entries(payload)) {
     if (!isRecord(entry)) continue;
-    const input = perMillion(entry.input_cost_per_token);
-    const output = perMillion(entry.output_cost_per_token);
-    if (input === null || output === null) continue;
-
     const band = (suffix: string): Omit<Rate, 'long'> | null => {
       const at = (key: string) => perMillion(entry[`${key}${suffix}`]);
       const bandInput = at('input_cost_per_token');
@@ -121,7 +117,7 @@ export function createPriceCatalog({
 
   async function refresh(): Promise<void> {
     try {
-      const res = await fetchImpl(LITELLM_URL, { headers: { accept: 'application/json' } });
+      const res = await fetchImpl(LITELLM_URL, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
       if (!res.ok) return;
       const rates = parseLiteLLM(await res.json());
       if (Object.keys(rates).length < MIN_ROWS) return;

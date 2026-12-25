@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { exec } from '../../src/shell';
 import { createGitWorktreeService, currentBranch } from '../../src/services/gitWorktree';
 
+const svc = createGitWorktreeService();
 let tmp: string;
 let repo: string;
 let worktreesDir: string;
@@ -29,7 +30,6 @@ afterEach(async () => {
 
 describe('git worktree service', () => {
   it('creates a worktree on a new branch', async () => {
-    const svc = createGitWorktreeService();
     const dest = path.join(worktreesDir, 'FD-1_thing');
     await svc.create({ repoPath: repo, branch: 'FD-1_thing', sourceBranch: 'main', targetPath: dest });
     expect((await fs.stat(dest)).isDirectory()).toBe(true);
@@ -38,14 +38,12 @@ describe('git worktree service', () => {
   it('with no source branch, branches from whatever the repo is on (master here, not a guessed main)', async () => {
     await exec('git', ['branch', '-m', 'main', 'master'], { cwd: repo });
     expect(await currentBranch(repo)).toBe('master');
-    const svc = createGitWorktreeService();
     const dest = path.join(worktreesDir, 'FD-2');
     await svc.create({ repoPath: repo, branch: 'FD-2', targetPath: dest });
     expect((await fs.stat(path.join(dest, 'README.md'))).isFile()).toBe(true);
   });
 
   it('says why it failed: a repo with no commits, or git\'s own reason, never "git exited 128"', async () => {
-    const svc = createGitWorktreeService();
     await expect(svc.create({ repoPath: repo, branch: 'x', sourceBranch: 'nope', targetPath: path.join(worktreesDir, 'x') }))
       .rejects.toThrow(/^could not create worktree: .*nope/);
     const empty = path.join(tmp, 'empty');
@@ -56,7 +54,6 @@ describe('git worktree service', () => {
   });
 
   it('lists worktrees with branch info', async () => {
-    const svc = createGitWorktreeService();
     const dest = path.join(worktreesDir, 'FD-1_thing');
     await svc.create({ repoPath: repo, branch: 'FD-1_thing', sourceBranch: 'main', targetPath: dest });
     const list = await svc.list(repo);
@@ -64,15 +61,20 @@ describe('git worktree service', () => {
   });
 
   it('removes a worktree', async () => {
-    const svc = createGitWorktreeService();
     const dest = path.join(worktreesDir, 'FD-1_thing');
     await svc.create({ repoPath: repo, branch: 'FD-1_thing', sourceBranch: 'main', targetPath: dest });
     await svc.remove({ repoPath: repo, targetPath: dest, force: false });
     await expect(fs.stat(dest)).rejects.toThrow();
   });
 
+  it('a failed removal is not called dirty because of a word in the path', async () => {
+    const dest = path.join(worktreesDir, 'fix-modified-date');
+    await fs.mkdir(dest, { recursive: true });
+    await expect(svc.remove({ repoPath: repo, targetPath: dest, force: false }))
+      .rejects.toMatchObject({ code: 'SHELL_FAILED', message: expect.stringContaining('is not a working tree') });
+  });
+
   it('refuses to remove a dirty worktree without force', async () => {
-    const svc = createGitWorktreeService();
     const dest = path.join(worktreesDir, 'FD-1_thing');
     await svc.create({ repoPath: repo, branch: 'FD-1_thing', sourceBranch: 'main', targetPath: dest });
     await fs.writeFile(path.join(dest, 'dirty.txt'), 'x');

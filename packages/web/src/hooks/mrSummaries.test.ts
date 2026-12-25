@@ -5,10 +5,9 @@ import { api } from '../api';
 import type { MergeRequest } from '../types';
 
 vi.mock('../api', () => ({
-  api: { worktrees: { mergeRequests: vi.fn(), mergeRequestsBatch: vi.fn() } },
+  api: { worktrees: { mergeRequestsBatch: vi.fn() } },
 }));
 
-const mocked = vi.mocked(api.worktrees.mergeRequests);
 const batched = vi.mocked(api.worktrees.mergeRequestsBatch);
 
 function mr(over: Partial<MergeRequest>): MergeRequest {
@@ -21,7 +20,6 @@ function mr(over: Partial<MergeRequest>): MergeRequest {
 
 beforeEach(() => {
   __resetMrCache();
-  mocked.mockReset();
   batched.mockReset();
 });
 
@@ -110,6 +108,32 @@ describe('useMrSummaries', () => {
   });
 });
 
+describe('useMrSummaries after a create or merge', () => {
+  const announce = () => { invalidateMrPath('/a'); window.dispatchEvent(new Event('strado:code-reviews-changed')); };
+  const answer = (number: number) => ({ results: { '/a': { kind: 'list' as const, provider: 'github' as const, mergeRequests: [mr({ number })] } } });
+
+  it('a mounted hook refetches at once', async () => {
+    batched.mockResolvedValueOnce(answer(1)).mockResolvedValue(answer(2));
+    const { result } = renderHook(() => useMrSummaries('ws1', ['/a']));
+    await waitFor(() => expect(result.current.get('/a')?.number).toBe(1));
+    announce();
+    await waitFor(() => expect(result.current.get('/a')?.number).toBe(2));
+  });
+
+  it('an answer from before the change is not kept', async () => {
+    let old!: (r: ReturnType<typeof answer>) => void;
+    batched.mockImplementationOnce(() => new Promise((r) => { old = r; })).mockResolvedValue(answer(2));
+    const { result } = renderHook(() => useMrSummaries('ws1', ['/a']));
+    announce();
+    await waitFor(() => expect(result.current.get('/a')?.number).toBe(2));
+    old(answer(1));
+    await new Promise((r) => setTimeout(r));
+    expect(result.current.get('/a')?.number).toBe(2);
+    const later = renderHook(() => useMrSummaries('ws1', ['/a']));
+    await waitFor(() => expect(later.result.current.get('/a')?.number).toBe(2));
+  });
+});
+
 describe('useMrSummaries polling cadence', () => {
   it('serves the fresh cache instead of refetching once a minute', async () => {
     vi.useFakeTimers();
@@ -173,21 +197,6 @@ describe('useMrSummaries batching', () => {
 
     expect(second.result.current.get('/a')?.number).toBe(1);
     expect(batched).toHaveBeenLastCalledWith('ws1', ['/b']);
-  });
-
-  it('keeps the last known chip when the batch call fails', async () => {
-    batched.mockResolvedValueOnce({
-      results: { '/a': { kind: 'list' as const, provider: 'github' as const, mergeRequests: [mr({ number: 3 })] } },
-    });
-    const first = renderHook(() => useMrSummaries('ws1', ['/a']));
-    await waitFor(() => expect(first.result.current.get('/a')?.number).toBe(3));
-    first.unmount();
-
-    __resetMrCacheTtlOnly();
-    batched.mockRejectedValueOnce(new Error('server down'));
-    const second = renderHook(() => useMrSummaries('ws1', ['/a']));
-    await waitFor(() => expect(batched).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(second.result.current.get('/a')?.number).toBe(3));
   });
 
   it('maps a per-path error entry to no chip', async () => {

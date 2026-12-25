@@ -21,6 +21,7 @@ export function LicenseGate({ children }: { children: ReactNode }) {
     | { kind: 'stale'; apiUrl: string }
   >({ kind: 'loading' });
   const [retrying, setRetrying] = useState(false);
+  const [retryFailed, setRetryFailed] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -34,7 +35,7 @@ export function LicenseGate({ children }: { children: ReactNode }) {
         else setState({ kind: 'open' });
 
         if (required && license) {
-          const { telemetryOptOut } = await api.profile.get().catch(() => ({ telemetryOptOut: false }));
+          const { telemetryOptOut } = await api.profile.get().catch(() => ({ telemetryOptOut: true })); // unknown: send nothing
           initTelemetry({ apiUrl, token: license.token, enabled: telemetry !== false && !telemetryOptOut });
           track('app_launched');
           // background revocation check — fire and forget, offline tolerated.
@@ -70,11 +71,14 @@ export function LicenseGate({ children }: { children: ReactNode }) {
     const apiUrl = state.apiUrl;
     const retry = async () => {
       setRetrying(true);
+      setRetryFailed(false);
       try {
         const r = await api.license.verify();
         if (r.ok) setState({ kind: 'open' });
         else if (r.reason === 'revoked') setState({ kind: 'locked', apiUrl });
-        // still unreachable/unconfirmed — stay put, they can try again
+        else setRetryFailed(true); // still unreachable/unconfirmed — stay put, they can try again
+      } catch {
+        setRetryFailed(true);
       } finally {
         setRetrying(false);
       }
@@ -95,6 +99,7 @@ export function LicenseGate({ children }: { children: ReactNode }) {
         >
           {retrying ? 'Checking…' : 'Retry'}
         </button>
+        {retryFailed && <p role="alert" className="mt-2 text-xs text-red-300">Still couldn’t confirm the license. Check your connection and try again.</p>}
         <div className="my-4 flex items-center gap-3 text-[0.68rem] uppercase tracking-[0.2em] text-zinc-500">
           <div className="h-px flex-1 bg-zinc-700" />
           or

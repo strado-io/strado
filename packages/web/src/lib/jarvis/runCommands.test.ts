@@ -1,15 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
 import { buildModelContext, describeRun, planFromModel } from './model';
-import { planKey } from './parse';
-import { runPlan, type JarvisPorts } from './execute';
+import { runPlan } from './execute';
+import { serverPorts as ports, W } from './testKit';
 import { createJarvisServerPort, scriptsContext } from './serverPort';
 import type { ParseContext, Plan } from './types';
 
 // "run api" / "stop web": the box starts and stops the repo's named run
 // commands (server.start / server.stop with a run name; none = the default).
 
-const W = '/wt/app';
 const ctx: ParseContext = {
   tabs: [], focused: null, lastActedOn: null, currentWorktree: W,
   worktrees: [{ path: W, name: 'app' }, { path: '/wt/other', name: 'other' }], focuses: [],
@@ -18,14 +17,6 @@ const ctx: ParseContext = {
 };
 const m = (action: string, args: unknown, c: ParseContext = ctx) => planFromModel([{ action, args }], c);
 const first = (p: Plan) => p.steps[0] as unknown as { action: string; args: Record<string, unknown>; chips: { label: string }[] } | undefined;
-const ports = (over: Partial<JarvisPorts['server']> = {}): JarvisPorts => ({
-  hub: null,
-  nav: { worktree: vi.fn(), focus: vi.fn(), workspace: vi.fn(), repo: vi.fn(), addRepo: vi.fn(), newWorktree: vi.fn() },
-  server: {
-    spawn: vi.fn(), run: vi.fn(), interrupt: vi.fn(), close: vi.fn(), message: vi.fn(), startServer: vi.fn(), stopServer: vi.fn(),
-    answerCall: vi.fn(), dismissCall: vi.fn(), ...over,
-  } as JarvisPorts['server'],
-});
 
 describe('named run commands in the box', () => {
   it('the model sees the current worktree\'s run command names', () => {
@@ -66,14 +57,10 @@ describe('named run commands in the box', () => {
     expect(first(m('server.start', { worktree: 'other', run: 'web' }))).toMatchObject({ args: { worktreePath: '/wt/other', run: 'web' } });
   });
 
-  it('planKey tells runs apart', () => {
-    expect(planKey(m('server.start', { worktree: null, run: 'api server' }))).not.toBe(planKey(m('server.start', { worktree: null })));
-  });
-
   it('runPlan starts and stops that run', async () => {
     const p = ports();
     await runPlan(m('server.start', { worktree: null, run: 'api server' }), p);
-    expect(p.server.startServer).toHaveBeenCalledWith(W, expect.any(String), null, 'api');
+    expect(p.server.startServer).toHaveBeenCalledWith(W, 'api');
     await runPlan(m('server.stop', { worktree: null, run: 'api server' }), p);
     expect(p.server.stopServer).toHaveBeenCalledWith(W, 'api');
     await runPlan(m('server.stop', { worktree: null }), p);
@@ -92,8 +79,8 @@ describe('server port and scripts context', () => {
     const start = vi.spyOn(api.worktrees, 'start').mockResolvedValue({} as never);
     const stop = vi.spyOn(api.worktrees, 'stop').mockResolvedValue(undefined);
     const port = createJarvisServerPort('ws1');
-    await port.startServer(W, 'x', null, 'api');
-    await port.startServer(W, 'x', null);
+    await port.startServer(W, 'api');
+    await port.startServer(W);
     await port.stopServer(W, 'api');
     await port.stopServer(W);
     expect(start.mock.calls).toEqual([['ws1', W, 'api'], ['ws1', W]]);

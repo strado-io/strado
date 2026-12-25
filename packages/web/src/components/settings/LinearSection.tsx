@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { publishTickets } from '../../hooks/tickets';
-import { ConnectionStatus } from './IntegrationStatus';
+import { ConnectionStatus, TestConnection } from './IntegrationStatus';
+import { LoadFailed } from './LoadFailed';
 
 // OAuth runs through api.strado.io (the broker holds the client secret); the
 // token this exchanges for lands in ~/.strado/linear.json on this machine
@@ -16,21 +17,26 @@ function refreshConfiguredProviders(): void {
 export function LinearSection() {
   const [connected, setConnected] = useState<boolean | null>(null);
   const [workspace, setWorkspace] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [connecting, setConnecting] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [tested, setTested] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  const load = useCallback(() => {
+    setLoadFailed(false);
+    api.tickets.linearConfig()
+      .then((c) => {
+        setConnected(c.connected);
+        setWorkspace(c.workspaceName);
+      })
+      .catch(() => setLoadFailed(true));
+  }, []);
   useEffect(() => {
-    api.tickets.linearConfig().then((c) => {
-      setConnected(c.connected);
-      setWorkspace(c.workspaceName);
-    });
+    load();
     return () => {
       if (timer.current) clearInterval(timer.current);
     };
-  }, []);
+  }, [load]);
 
   const connect = async () => {
     setError(null);
@@ -68,32 +74,25 @@ export function LinearSection() {
   };
 
   const disconnect = async () => {
-    await api.tickets.linearDisconnect();
-    setConnected(false);
-    setWorkspace(null);
-    refreshConfiguredProviders();
-  };
-
-  const testConnection = async () => {
-    setTesting(true); setTested(false); setError(null);
+    setError(null);
     try {
-      await api.tickets.linearTest();
-      setTested(true);
+      await api.tickets.linearDisconnect();
+      setConnected(false);
+      setWorkspace(null);
+      refreshConfiguredProviders();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Linear connection failed');
-    } finally {
-      setTesting(false);
+      setError(err instanceof Error ? err.message : 'Failed to disconnect Linear');
     }
   };
+
+  if (loadFailed) return <div className="max-w-xl"><LoadFailed what="the Linear connection" onRetry={load} /></div>;
 
   return (
     <div className="max-w-xl space-y-5">
       <section className="rounded-xl bg-zinc-900/25 p-4">
-      <div className="flex items-center">
-        <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
-          <span>{connected ? 'Connected workspace' : 'Connection'}</span>
-          <ConnectionStatus connected={connected === true} loading={connected === null} />
-        </div>
+      <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
+        <span>{connected ? 'Connected workspace' : 'Connection'}</span>
+        <ConnectionStatus connected={connected === true} loading={connected === null} />
       </div>
       {connected === true ? (
         <div className="mt-3 flex items-center justify-between rounded-lg bg-zinc-900/50 px-3 py-2.5 text-sm">
@@ -110,15 +109,7 @@ export function LinearSection() {
           </button>
         </div>
       ) : null}
-      {tested && <p className="mt-3 text-xs text-emerald-400">Connection is working.</p>}
-      {connected === true && (
-        <div className="mt-3 flex justify-end">
-          <button type="button" disabled={testing} onClick={() => void testConnection()}
-            className="rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100 disabled:opacity-40">
-            {testing ? 'Testing…' : 'Test connection'}
-          </button>
-        </div>
-      )}
+      {connected === true && <TestConnection name="Linear" test={api.tickets.linearTest} onError={setError} />}
       </section>
       {connected === false && (
         <div className="flex items-center justify-end">

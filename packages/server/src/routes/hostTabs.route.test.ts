@@ -100,11 +100,15 @@ describe('GET sandboxes', () => {
     expect(res.json().error.message).toBe('the runner sent an unusable answer');
   });
 
-  it('offline or failing runner → fixed message, never the far side text', async () => {
-    answer = () => { throw new AppError('CLOUD_UNREACHABLE', 'r1 returned 500: podman: secret stderr'); };
+  it.each([
+    [new AppError('CLOUD_UNREACHABLE', 'could not reach runner r1 (secret stderr)'), 502, 'runner is offline or unreachable'],
+    // What runnerFetch makes of the runner's own 500.
+    [new AppError('VALIDATION', 'r1: podman: secret stderr', { runnerStatus: 500 }), 500, 'the runner could not read that'],
+  ])('offline or failing runner → fixed message, never the far side text (%s)', async (err, status, message) => {
+    answer = () => { throw err; };
     const res = await get('/api/runners/r1/sandboxes');
-    expect(res.statusCode).toBe(502);
-    expect(res.json().error.message).toBe('runner is offline or unreachable');
+    expect(res.statusCode).toBe(status);
+    expect(res.json().error.message).toBe(message);
     expect(res.body).not.toContain('secret stderr');
   });
 
@@ -129,6 +133,12 @@ describe('GET logs', () => {
     const u = new URL(`http://x${calls[0]!.path}`);
     expect(u.pathname).toBe('/api/sandbox/runner-logs');
     expect(Object.fromEntries(u.searchParams)).toEqual({ lines: '50', grep: 'error x', since: '123' });
+  });
+
+  it('follows from a fractional cursor, as a runner gives for a plain journal line', async () => {
+    const res = await get('/api/runners/r1/logs?since=1792835168371.098');
+    expect(res.statusCode).toBe(200);
+    expect(new URL(`http://x${calls[0]!.path}`).searchParams.get('since')).toBe('1792835168371.098');
   });
 
   it('no params → none forwarded', async () => {
@@ -181,8 +191,10 @@ describe('POST action', () => {
     const res = await post('/api/runners/r1/sandboxes/strado-sbx-app-feat/stop');
     expect(res.statusCode).toBe(404);
     expect(res.json().error.message).toBe('no such sandbox on this runner');
-    answer = () => { throw new AppError('VALIDATION', 'r1: not ours: label missing'); };
+    answer = () => { throw new AppError('VALIDATION', 'r1: not ours: label missing', { runnerStatus: 409 }); };
     expect((await post('/api/runners/r1/sandboxes/strado-sbx-app-feat/stop')).json().error.message).toBe('the runner refused that');
+    answer = () => { throw new AppError('VALIDATION', 'r1: sandbox stop failed', { runnerStatus: 500 }); };
+    expect((await post('/api/runners/r1/sandboxes/strado-sbx-app-feat/stop')).json().error.message).toBe('the runner tried, but it failed');
   });
 
   it('rebuild: a local job that follows the runner job; progress is fixed text only', async () => {

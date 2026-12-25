@@ -4,33 +4,16 @@ const jf = vi.hoisted(() => vi.fn());
 vi.mock('./hubToken', () => ({ jarvisFetch: jf }));
 
 import { planFromModel } from './model';
-import { planKey } from './parse';
 import { runPlan, type JarvisPorts } from './execute';
+import { agentsCtx, serverPorts as ports } from './testKit';
 import { createJarvisServerPort } from './serverPort';
-import { ACTION_IDS, type ParseContext, type Plan } from './types';
+import type { Plan } from './types';
 
-const W = '/wt/app';
-const ctx: ParseContext = {
-  tabs: [
-    { worktreePath: W, mode: 'claude', sessionId: '1', label: 'Claude 1', busy: false, agentId: 'claude-1@app', alias: 'reviewer' },
-    { worktreePath: W, mode: 'codex', sessionId: '1', label: 'Codex 1', busy: true, agentId: 'codex-1@app' },
-    { worktreePath: W, mode: 'shell', sessionId: '1', label: 'Shell 1', busy: false, agentId: 'shell-1@app' },
-  ],
-  focused: { worktreePath: W, mode: 'claude', sessionId: '1' }, lastActedOn: null, currentWorktree: W,
-  worktrees: [{ path: W, name: 'app' }], focuses: [], packageScripts: {},
-  peers: [
-    { agentId: 'claude-1@app', alias: 'reviewer', mode: 'claude', worktreePath: W },
-    { agentId: 'codex-1@app', alias: null, mode: 'codex', worktreePath: W },
-    { agentId: 'shell-1@app', alias: null, mode: 'shell', worktreePath: W },
-  ],
-};
+const ctx = agentsCtx('codex');
 const m = (action: string, args: unknown) => planFromModel([{ action, args }], ctx);
 const first = (p: Plan) => p.steps[0] as unknown as { action: string; args: Record<string, unknown>; needsConfirm: boolean; risk: string; where: string; undoable: boolean } | undefined;
 
 describe('agent.ask / agent.recap from the model', () => {
-  it('are in the registry, before tab.rename', () => {
-    expect(ACTION_IDS.slice(ACTION_IDS.indexOf('tab.rename') - 2, ACTION_IDS.indexOf('tab.rename'))).toEqual(['agent.ask', 'agent.recap']);
-  });
   it('agent.ask resolves the agent like agent.message', () => {
     const p = m('agent.ask', { to: 'reviewer', question: 'do the tests pass?' });
     expect(p.executable).toBe(true);
@@ -46,11 +29,6 @@ describe('agent.ask / agent.recap from the model', () => {
     const all = m('agent.recap', { agent: 'all' });
     expect(first(all)!.args.agentIds).toBe('all');
     expect(all.summary).toBe('Recap all agents');
-  });
-  it('planKey', () => {
-    expect(planKey(m('agent.ask', { to: 'reviewer', question: 'x' }))).toBe('agent.ask:claude-1@app');
-    expect(planKey(m('agent.recap', { agent: 'all' }))).toBe('agent.recap:all');
-    expect(planKey(m('agent.recap', { agent: 'reviewer' }))).toBe('agent.recap:claude-1@app');
   });
   it.each([
     ['ask with no question', 'agent.ask', { to: 'reviewer' }],
@@ -85,15 +63,6 @@ describe('the recap carries the user\'s own words', () => {
 });
 
 describe('agent.ask / agent.recap in runPlan', () => {
-  const ports = (over: Partial<JarvisPorts['server']> = {}): JarvisPorts => ({
-    hub: null,
-    nav: { worktree: vi.fn(), focus: vi.fn(), workspace: vi.fn(), repo: vi.fn(), addRepo: vi.fn(), newWorktree: vi.fn() },
-    server: {
-      spawn: vi.fn(), run: vi.fn(), interrupt: vi.fn(), close: vi.fn(), message: vi.fn(), startServer: vi.fn(), stopServer: vi.fn(),
-      answerCall: vi.fn(), dismissCall: vi.fn(), recap: vi.fn(), ...over,
-    } as JarvisPorts['server'],
-  });
-
   it('asks with ask: true and records the question id so the UI can wait for the reply', async () => {
     const message = vi.fn().mockResolvedValue({ delivered: 'queued', id: 'Q1', ask: true, to: { agentId: 'codex-1@app', alias: null } });
     const r = await runPlan(m('agent.ask', { to: 'codex', question: 'why X?' }), ports({ message }));
@@ -102,8 +71,8 @@ describe('agent.ask / agent.recap in runPlan', () => {
     expect(r.asks).toEqual([{ id: 'Q1', delivered: 'queued', to: { agentId: 'codex-1@app', alias: null } }]);
     expect(r.messages).toEqual([]);
   });
-  it('an older server\'s typed counts as sent; an answer with no id records nothing', async () => {
-    const message = vi.fn().mockResolvedValueOnce({ delivered: 'typed', id: 'Q2', to: { agentId: 'claude-1@app', alias: null } }).mockResolvedValueOnce({ delivered: 'sent', to: { agentId: 'claude-1@app', alias: null } });
+  it('an answer with no id records nothing', async () => {
+    const message = vi.fn().mockResolvedValueOnce({ delivered: 'sent', id: 'Q2', to: { agentId: 'claude-1@app', alias: null } }).mockResolvedValueOnce({ delivered: 'sent', to: { agentId: 'claude-1@app', alias: null } });
     const r = await runPlan(planFromModel([{ action: 'agent.ask', args: { to: 'reviewer', question: 'a' } }, { action: 'agent.ask', args: { to: 'reviewer', question: 'b' } }], ctx), ports({ message }));
     expect(r.asks).toEqual([{ id: 'Q2', delivered: 'sent', to: { agentId: 'claude-1@app', alias: null } }]);
   });

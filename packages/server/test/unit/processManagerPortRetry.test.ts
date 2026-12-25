@@ -1,31 +1,19 @@
 import net from 'node:net';
 import { once } from 'node:events';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createProcessManager, type ProcessManager } from '../../src/services/processManager.js';
 import { createEventBus } from '../../src/events/bus.js';
+import { createTerminalManager } from '../../src/services/terminalManager.js';
+import { freePort, nodeRun } from '../helpers/run';
 
 // A "dev server" that, like webpack-dev-server with SSL, binds a HARD-CODED
 // port that has nothing to do with the PORT env Strado configured.
 const listenScript = (port: number) =>
   `const s=require('net').createServer();s.listen(${port},()=>console.log('listening '+${port}));`;
 
-async function freePort(): Promise<number> {
-  const srv = net.createServer();
-  srv.listen(0, '127.0.0.1');
-  await once(srv, 'listening');
-  const port = (srv.address() as net.AddressInfo).port;
-  srv.close();
-  await once(srv, 'close');
-  return port;
-}
+const until = (cond: () => boolean, timeout = 10_000) => vi.waitUntil(cond, { timeout, interval: 100 });
 
-async function until(cond: () => boolean, ms = 10_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > deadline) throw new Error('condition not met in time');
-    await new Promise((r) => setTimeout(r, 100));
-  }
-}
+const term = createTerminalManager();
 
 describe('processManager EADDRINUSE retry', () => {
   let proc: ProcessManager | null = null;
@@ -34,20 +22,14 @@ describe('processManager EADDRINUSE retry', () => {
   afterEach(async () => {
     for (const key of keys) await proc?.stop(key).catch(() => undefined);
     keys.length = 0;
+    term.killUnder('/');
   });
 
   it('evicts the squatter (a managed sibling) and retries once', async () => {
-    proc = createProcessManager(createEventBus());
+    proc = createProcessManager(createEventBus(), () => term);
     const realPort = await freePort();
-    const opts = (key: string) => ({
-      key,
-      cwd: process.cwd(),
-      command: process.execPath,
-      args: ['-e', listenScript(realPort)],
-      env: {},
-      // the configured port is intentionally different from the real bind
-      port: realPort + 1,
-    });
+    // the configured port is intentionally different from the real bind
+    const opts = (key: string) => nodeRun(key, listenScript(realPort), realPort + 1);
 
     keys.push('/wt/a', '/wt/b');
     await proc.start(opts('/wt/a'));
@@ -64,7 +46,7 @@ describe('processManager EADDRINUSE retry', () => {
   }, 20_000);
 
   it('does not retry forever when eviction cannot free the port', async () => {
-    proc = createProcessManager(createEventBus());
+    proc = createProcessManager(createEventBus(), () => term);
     // squatter OUTSIDE the manager that ignores SIGTERM is hard to fake
     // portably; instead verify the retry flag: two consecutive EADDRINUSE
     // crashes end in 'crashed', not an infinite loop.
@@ -77,14 +59,7 @@ describe('processManager EADDRINUSE retry', () => {
     // the vitest process owns the port; eviction skips process.pid, so the
     // retry's second attempt crashes again and must NOT schedule a third
     keys.push('/wt/c');
-    await proc.start({
-      key: '/wt/c',
-      cwd: process.cwd(),
-      command: process.execPath,
-      args: ['-e', listenScript(realPort)],
-      env: {},
-      port: realPort + 1,
-    });
+    await proc.start(nodeRun('/wt/c', listenScript(realPort), realPort + 1));
     await until(() => {
       const tail = proc!.snapshot('/wt/c').join('\n');
       return proc!.status('/wt/c').status === 'crashed' && tail.includes('evicting');
@@ -98,21 +73,13 @@ describe('processManager EADDRINUSE retry', () => {
   }, 20_000);
 
   it('never evicts the dev proxy: a crash on the proxy port explains instead of retrying', async () => {
-    proc = createProcessManager(createEventBus());
+    proc = createProcessManager(createEventBus(), () => term);
     const proxyPort = await freePort();
     const srv = net.createServer();
     srv.listen(proxyPort);
     await once(srv, 'listening');
     keys.push('/wt/p');
-    await proc.start({
-      key: '/wt/p',
-      cwd: process.cwd(),
-      command: process.execPath,
-      args: ['-e', listenScript(proxyPort)],
-      env: {},
-      port: proxyPort + 1,
-      proxyPort,
-    });
+    await proc.start({ ...nodeRun('/wt/p', listenScript(proxyPort), proxyPort + 1), proxyPort });
     await until(() => proc!.status('/wt/p').status === 'crashed' &&
       proc!.snapshot('/wt/p').some((l) => l.includes('belongs to the dev proxy')));
     expect(proc.snapshot('/wt/p').some((l) => l.includes('evicting'))).toBe(false);

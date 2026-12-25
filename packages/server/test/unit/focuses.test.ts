@@ -76,7 +76,8 @@ describe('focus store', () => {
     await expect(store.list()).rejects.toThrow(/corrupt/);
     await expect(store.create({ name: 'g' })).rejects.toThrow(/corrupt/);
     const backups = (await fs.readdir(tmp)).filter((f) => f.startsWith('focuses.json.corrupt-'));
-    expect(backups.length).toBeGreaterThan(0);
+    expect(backups).toHaveLength(1); // read twice, copied once
+    expect(await fs.readFile(path.join(tmp, backups[0]!), 'utf8')).toBe('{not json');
     expect(await fs.readFile(file, 'utf8')).toBe('{not json');
   });
 

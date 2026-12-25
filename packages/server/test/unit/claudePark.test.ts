@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import { claudeProjectDir, hasBackgroundJobs, jobsUnder, noTranscriptSince, parkMinutesFromEnv, processStartMs, startClaudeParkSweep, type ParkedSession } from '../../src/services/claudePark';
 import { claudeKey, type LiveSession } from '../../src/services/terminalManager';
@@ -121,9 +121,9 @@ describe('claude park sweep', () => {
   it('only parks Claude tabs, never shells or other agents', async () => {
     const { tick, parked } = sweep({
       live: [{ path: '/wt', mode: 'shell', id: '1' }, { path: '/wt', mode: 'codex', id: '1' }],
+      last: { '/wt': 0 },
       now: () => 3 * HOUR,
     });
-    await tick();
     await tick();
     expect(parked).toEqual([]);
   });
@@ -167,6 +167,11 @@ describe('empty-tab detection helpers', () => {
     expect(await noTranscriptSince(dir, 2_000_000)).toBe(true);
     expect(await noTranscriptSince(dir, 0)).toBe(false);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('reads the start time whatever language the server runs in', async () => {
+    vi.stubEnv('LC_ALL', 'de_DE.UTF-8');
+    try { expect(await processStartMs(process.pid)).not.toBeNull(); } finally { vi.unstubAllEnvs(); }
   });
 
   it('reads a live process start time', async () => {

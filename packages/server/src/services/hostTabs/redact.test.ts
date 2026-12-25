@@ -55,6 +55,11 @@ describe('redact', () => {
 });
 
 describe('lineRedactor', () => {
+  it('redacts the lines of a key whose BEGIN line was not read', () => {
+    const r = lineRedactor();
+    expect([`${'MIIEowIBAAKCAQEA'.repeat(4)}`, 'after'].map(r)).toEqual([R, 'after']);
+  });
+
   it('redacts a PEM block split across lines, then carries on', () => {
     const r = lineRedactor();
     const out = [

@@ -13,6 +13,8 @@
 // Deliberately untyped: pi loads this through jiti with no type-check, and
 // importing `@earendil-works/pi-coding-agent` for types would make the file
 // depend on pi's own node_modules being resolvable from Strado's hooks dir.
+import { requestJson } from './lib/transport.mjs';
+
 export default function stradoStatus(pi: any) {
   const port = process.env.STRADO_STATUS_PORT;
   const cwd = process.env.STRADO_WORKTREE;
@@ -25,29 +27,6 @@ export default function stradoStatus(pi: any) {
   // Set only inside a sandbox, where the host's loopback is unreachable: the
   // server is bind-mounted in as a unix socket that forwards status routes.
   const socketPath = process.env.STRADO_SERVER_SOCKET;
-
-  // Inside a sandbox. Best-effort like the fetch below: resolves on any
-  // failure, so a status post never blocks or crashes pi.
-  function postOverSocket(body: string) {
-    return new Promise((resolve) => {
-      import('node:http').then(({ request }) => {
-        const req = request(
-          {
-            socketPath,
-            path: '/api/pi/status',
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            timeout: 1000,
-          },
-          (res) => res.resume(),
-        );
-        req.on('timeout', () => req.destroy());
-        req.on('error', resolve);
-        req.on('close', resolve);
-        req.end(body);
-      }, resolve).catch(resolve); // a throw inside the then() must still settle
-    });
-  }
 
   // `ctx` is absent only where pi gives a handler none; the ids are then
   // simply left out, exactly as they are for a pre-handoff Strado build.
@@ -81,24 +60,8 @@ export default function stradoStatus(pi: any) {
       // the newest one for the worktree.
       ...(status === 'closed' ? {} : sessionRef(ctx)),
     });
-    if (socketPath) {
-      await postOverSocket(body);
-      return;
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1000);
-    try {
-      await fetch(`http://127.0.0.1:${port}/api/pi/status`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body,
-        signal: controller.signal,
-      });
-    } catch {
-      // server down/slow — never block pi
-    } finally {
-      clearTimeout(timer);
-    }
+    // Best-effort: a server that is down or slow never blocks pi.
+    await requestJson({ socketPath, port, urlPath: '/api/pi/status', body }).catch(() => {});
   }
 
   // The turn started. `turn_start` would fire per LLM round-trip; this fires

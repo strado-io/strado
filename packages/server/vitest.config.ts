@@ -16,7 +16,7 @@ export default defineConfig({
     // whose shell they were started from.
     // STRADO_SESSION_ID is the same story: the hook scripts read it, so a suite
     // run from inside a Strado terminal saw that terminal's session id in
-    // payloads the test never sent.
+    // payloads the test never sent. So are STRADO_SESSION_MODE and STRADO_CLAUDE_HOOK.
     env: {
       STRADO_INPROC_PTY: '1',
       // No suite should reach the LiteLLM price catalog; tests inject rates.
@@ -24,6 +24,10 @@ export default defineConfig({
       STRADO_HOME: '',
       STRADO_LICENSE_REQUIRED: '',
       STRADO_SESSION_ID: '',
+      STRADO_SESSION_MODE: '',
+      STRADO_CLAUDE_HOOK: '',
+      // Set, it moves where Claude's transcripts are looked for, past a test's temp home.
+      CLAUDE_CONFIG_DIR: '',
       STRADO_CLAUDE_JSON: path.join(os.tmpdir(), `strado-vitest-${process.pid}-claude.json`),
     },
   },

@@ -1,3 +1,9 @@
+// Types the server also has come from its own files. Only `import type` / `export
+// type`, so none of the server's code reaches this package.
+import type { SshSetupQuestion, SshSetupResult, SshSetupStepId } from '../../server/src/services/sshSetup/types.js';
+import type { AgentConnection, ConnectionAgent, DeviceLoginPrompt } from '../../server/src/services/connections/types.js';
+import type { LspServerId, OutlineSymbol } from '../../server/src/services/lsp/types.js';
+
 /** A named way to run a worktree of a repo (the header's Run menu): several can run at once, each in its own tab.
  * A repo's list order is its tab order; the first is the default (the header's main Run). */
 export type RunCommand = { id: string; name: string; command: string; envFile?: string | null };
@@ -12,7 +18,6 @@ export type RepoConfig = {
   startCommand: string;
   defaultPort: number;
   fixedPort?: boolean;
-  openUrl?: string | null;
   /** Named run commands (startCommand mirrors the first). The first is the default. */
   runCommands?: RunCommand[];
   // Serves every worktree behind one origin: `host` for the main checkout,
@@ -117,10 +122,6 @@ export type Worktree = {
   activitySeconds?: number;
 };
 
-export type ApiError = {
-  error: { code: string; message: string; details?: unknown };
-};
-
 export type Workspace = {
   id: string;
   name: string;
@@ -128,13 +129,6 @@ export type Workspace = {
   icon: string;
   defaultPortBase: number;
   logDir: string | null;
-  /**
-   * Where new worktrees go. Null = beside each repo (`<repo>.worktrees`); a path
-   * = everything under one root, `<root>/<repoId>`.
-   *
-   * Only affects worktrees created after it changes — git records a worktree by
-   * absolute path, so existing ones stay where they are.
-   */
 };
 
 export type WorkflowStatus =
@@ -215,12 +209,6 @@ export type MergeRequestChange = {
   status: 'A' | 'M' | 'D' | 'R';
   diff: string;
   truncated?: boolean;
-};
-
-export type ReviewChanges = {
-  files: MergeRequestChange[];
-  truncated: boolean;
-  total: number | null;
 };
 
 /** Which agent a usage figure came from. */
@@ -332,10 +320,9 @@ export type SessionMetrics = {
   processes?: Array<{ pid: number; cpu: number; rssBytes: number; processes: number }>;
 };
 
-// "Add a host over SSH" — mirrors packages/server/src/services/sshSetup/types.ts.
-// The dialog sends only a destination, a name and yes/no answers; the server
-// job builds every command.
-export type SshSetupStepId = 'connect' | 'check' | 'install' | 'pair' | 'service' | 'podman' | 'online';
+// "Add a host over SSH". The dialog sends only a destination, a name and
+// yes/no answers; the server job builds every command.
+export type { SshSetupStepId, SshSetupQuestion, SshSetupResult };
 export const SSH_SETUP_STEPS: { id: SshSetupStepId; label: string }[] = [
   { id: 'connect', label: 'Connect' },
   { id: 'check', label: 'Check machine' },
@@ -345,36 +332,16 @@ export const SSH_SETUP_STEPS: { id: SshSetupStepId; label: string }[] = [
   { id: 'podman', label: 'Podman' },
   { id: 'online', label: 'Online' },
 ];
-export type SshSetupQuestion = {
-  id: string;
-  kind: 'repair-other-account' | 'overwrite-install' | 'linger' | 'podman';
-  message: string;
-  /** The exact command a yes runs in the terminal. */
-  command?: string;
-};
 export type SshSetupProgress =
   | { step: SshSetupStepId; detail?: string }
   | { question: SshSetupQuestion }
   | { terminal: { key: string } };
-export type SshSetupResult = { runnerId: string; name: string; sandboxes: boolean; warnings: string[] };
 export const SSH_SETUP_TERMINAL_PATH = '/ws/ssh-setup-terminal';
 
-// Host connections — mirrors packages/server/src/services/connections/types.ts.
-// connected only ever comes from a real check on the runner; never a token.
-export type ConnectionAgent = 'claude' | 'codex' | 'opencode' | 'pi';
+// Host connections. connected only ever comes from a real check on the runner; never a token.
+export type { ConnectionAgent, AgentConnection, DeviceLoginPrompt };
+export type { ConnectionState, HostInfo } from '../../server/src/services/connections/types.js';
 export const CONNECTION_AGENTS: ConnectionAgent[] = ['claude', 'codex', 'opencode', 'pi'];
-export type ConnectionState = 'connected' | 'not-connected' | 'failed' | 'unknown';
-export type AgentConnection = {
-  agent: ConnectionAgent;
-  state: ConnectionState;
-  /** One fixed-string line for the row. Never a secret. */
-  detail: string | null;
-  /** ms epoch of the check that produced state; null if never checked. */
-  checkedAt: number | null;
-  /** Pi/OpenCode: a provider login only an interactive terminal can do here. */
-  needsTerminal?: boolean;
-};
-export type DeviceLoginPrompt = { url: string; code: string; expiresAt: number };
 export type ConnectPhase = 'opening-browser' | 'waiting-approval' | 'saving' | 'syncing' | 'checking';
 export type ConnectQuestion = {
   id: string;
@@ -385,147 +352,26 @@ export type ConnectQuestion = {
   previousFingerprint?: string;
 };
 export type ConnectProgress = { phase: ConnectPhase } | { device: DeviceLoginPrompt } | { question: ConnectQuestion };
-export type ConnectResult = { connection: AgentConnection };
-export type HostInfo = {
-  runnerId: string;
-  ssh: { target: string; port: number | null; addedAt: number; lastInstallVersion: string | null } | null;
-  /** The runner's box-key fingerprint as pinned on this laptop, null if never synced. */
-  pinnedRunnerFingerprint: string | null;
-  laptopFingerprint: string;
-};
 
-// Host Sandboxes and Logs tabs — mirrors packages/server/src/services/hostTabs/types.ts.
-// Never an env value: only these fields leave the runner; log text is redacted there.
+// Host Sandboxes and Logs tabs. Never an env value: only these fields leave
+// the runner; log text is redacted there.
+export type { SandboxRow, SandboxList, LogLine, LogQuery, LogPage } from '../../server/src/services/hostTabs/types.js';
 export type SandboxAction = 'restart' | 'stop' | 'start' | 'rebuild' | 'remove';
-export type SandboxRow = {
-  /** Container identity (strado-sbx-<slug>), the key for actions. */
-  slug: string;
-  /** null for a container with no label of ours (shown, never actionable). */
-  worktreePath: string | null;
-  repoName: string | null;
-  worktreeName: string | null;
-  status: 'running' | 'stopped' | 'creating' | 'unknown';
-  image: string;
-  /** ms epoch. */
-  createdAt: number;
-  startedAt: number | null;
-  cpuPercent: number | null;
-  memBytes: number | null;
-  memLimitBytes: number | null;
-  /** Agents whose login changed on the runner after this container was made. */
-  staleLogins: ('claude' | 'codex' | 'opencode' | 'pi')[];
-};
-export type SandboxList = { sandboxes: SandboxRow[]; runtime: 'podman' | 'docker' | null };
-export type LogLine = { ts: number; level: 'info' | 'warn' | 'error' | 'debug'; text: string };
-export type LogQuery = { lines?: number; grep?: string; since?: number };
-export type LogPage = { lines: LogLine[]; source: 'journal' | 'file' | 'none'; nextSince: number | null };
 
-// Files tab — mirrors packages/server/src/services/files/types.ts. Every path
-// is relative to the worktree root, uses '/', and never leaves it.
-export type FileChange = 'M' | 'A' | 'D' | 'R' | '?';
-export type FileTreeEntry = {
-  name: string;
-  /** Relative to the worktree root, e.g. "src/app.ts". */
-  path: string;
-  kind: 'dir' | 'file';
-  size?: number;
-  /** Files: its own change. Dirs: set when anything under it changed. */
-  change?: FileChange;
-  /** Matched by .gitignore (only listed when ignored files were asked for). */
-  ignored?: boolean;
-};
-export type FileTreePage = { dir: string; entries: FileTreeEntry[]; truncated: boolean };
-export type FileList = { files: string[]; truncated: boolean };
-export type FileContent = {
-  path: string;
-  size: number;
-  binary: boolean;
-  tooLarge: boolean;
-  text?: string;
-  /** A CodeMirror language hint, e.g. "typescript"; null = plain. */
-  language: string | null;
-  change?: FileChange;
-  /** Set with `text`: an opaque token for the bytes read; a write sends it back. */
-  version?: string;
-  /** Not valid UTF-8: `text` was decoded lossily, so it is read-only (a save would change bytes). */
-  notUtf8?: true;
-};
-/** The Files tab's one write: replace an existing text file (mirrors server/src/services/files/types.ts). */
+// Files tab. Every path is relative to the worktree root, uses '/', and never leaves it.
+export type { FileChange, FileTreeEntry, FileTreePage, FileList, FileContent, FileWriteResult, FileMarks, BlameCommit, FileBlame } from '../../server/src/services/files/types.js';
+/** The Files tab's one write: replace an existing text file (`baseVersion`: the FileContent.version it started from). */
 export type FileWriteBody = { path: string; text: string; baseVersion: string; force?: boolean };
-export type FileWriteResult = { path: string; version: string; size: number };
 /** The Files tab's create: a new file (and its missing folders); 409 CONFLICT when anything is there. */
 export type FileCreateBody = { path: string; text?: string };
-/** 1-based lines in the current file where it differs from HEAD. */
-export type FileMarks = {
-  path: string;
-  added: [number, number][];
-  modified: [number, number][];
-  /** Lines AFTER which something was deleted (0 = before the first line). */
-  deletedAfter: number[];
-};
-/** Who last changed each line (mirrors server/src/services/files/types.ts). */
-export type BlameCommit = { hash: string; author: string; authorMail: string; time: number; summary: string; message: string; you: boolean };
-/** lines[i] = the commit behind line i + 1, or null (uncommitted). */
-export type FileBlame = { path: string; lines: (string | null)[]; commits: Record<string, BlameCommit> };
-export const FILES_LIMITS = { treeEntries: 2000, listFiles: 50_000, readBytes: 1024 * 1024 } as const;
 export type FileAskContext = { worktreePath: string; path: string; from: number; to: number; snippet: string };
 
-// Code navigation in the Files tab — mirrors packages/server/src/services/lsp/types.ts.
+// Code navigation in the Files tab, and its language servers (Settings › Files).
 // Lines and columns are 1-based; paths are relative to the worktree.
-export type LspServerId =
-  | 'typescript' | 'pyright' | 'gopls' | 'rust-analyzer' | 'clangd'
-  | 'jdtls' | 'solargraph' | 'lua' | 'zls' | 'omnisharp' | 'texlab';
-export type NavHit = { path: string; line: number; col: number; endLine?: number; endCol?: number; preview: string };
-/** Why an answer came from search instead of a language server. */
-export type NavFallback = 'no-server' | 'not-installed' | 'disabled' | 'starting' | 'failed' | 'timeout';
-/** exact: found by following the import (server-side), so a single hit is jumped to. */
-export type NavAnswer = { source: 'lsp' | 'search'; server?: LspServerId; fallback?: NavFallback; hits: NavHit[]; exact?: true };
-export type HoverAnswer = { server: LspServerId; markdown: string } | null;
-export type OutlineSymbol = { name: string; kind: string; line: number; col: number; children?: OutlineSymbol[] };
-export type OutlineAnswer = { server: LspServerId; symbols: OutlineSymbol[] } | { server: null; symbols: [] };
-export type SearchQuery = { q: string; word?: boolean; case?: boolean; regex?: boolean; glob?: string };
-export type SearchAnswer = { hits: NavHit[]; truncated: boolean; engine: 'rg' | 'git-grep' };
+export type { LspServerId, OutlineSymbol };
+export type { NavHit, NavFallback, NavAnswer, HoverAnswer, SearchQuery, SearchAnswer, LspServerStatus } from '../../server/src/services/lsp/types.js';
+/** `provisional`: found by pattern while the server loads; ask again. */
+export type OutlineAnswer = { server: LspServerId; symbols: OutlineSymbol[]; provisional?: true } | { server: null; symbols: [] };
 
-// Settings › Files › Language servers (this machine) — mirrors LspServerStatus in server/src/services/lsp/types.ts.
-export type LspInstall = { command: string; os?: 'darwin' | 'linux'; needs?: string };
-export type LspServerStatus = {
-  id: LspServerId;
-  lang: string;
-  enabled: boolean;
-  installed: boolean;
-  binary?: string;
-  /** Install commands for this machine's OS; `available` = its `needs` tool is present. */
-  install: (LspInstall & { available: boolean })[];
-  running: { worktreePath: string; pid: number; rssBytes: number | null; startedAt: string; lastUsedAt: string }[];
-  /** Why it last failed to start or answer (cleared by a Stop or a good start). */
-  lastError?: string;
-};
-
-// "Open in editor" (replaces the embedded VS Code) — mirrors server/src/services/editors/types.ts.
-export type EditorId =
-  | 'vscode' | 'vscode-insiders' | 'cursor' | 'windsurf' | 'antigravity' | 'zed' | 'sublime'
-  | 'webstorm' | 'idea' | 'pycharm' | 'goland' | 'xcode' | 'system';
-export type EditorStatus = { id: EditorId; label: string; available: boolean; lines: boolean };
-/** preferred: the person's choice; null = first available, then 'system'. */
-export type EditorsAnswer = { editors: EditorStatus[]; preferred: EditorId | null };
-/** path omitted = open the worktree folder; line/col 1-based. */
-export type OpenInEditorBody = { worktreePath: string; path?: string; line?: number; col?: number; editor?: EditorId };
-
-// A `jarvis.action` ui command: one action from the server, run by this
-// window's action engine. Mirrors the server's ui command args.
-export type JarvisCardKind = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'shell' | 'run' | 'browser';
-/** A tab an action opened or names: `tab` is its session name ("claude-1"), `worktree` the
- * worktree's name, `worktreePath` its exact path (older refs lack it). */
-export type TabCardRef = { kind: JarvisCardKind; worktree: string; worktreePath?: string; tab: string; label?: string; url?: string };
-/** The ui command the server sends this window: one action, in model args. */
-export const JARVIS_UI_OP = 'jarvis.action';
-/** `scope`: the Focus's member worktree paths; a step outside them is refused. `focusId`: the
- * action's Focus, which may not be the one the window shows. */
-export type JarvisUiActionArgs = {
-  action: string; args: Record<string, unknown>; scope: string[]; focusId: string;
-  /** Set by the server only: the action acts on exactly the tab at
-   * target.worktreePath named target.tab, never a lookup. */
-  target?: TabCardRef;
-};
-/** The ack's `result` for JARVIS_UI_OP. `askId`: agent.ask's intercom message id. */
-export type JarvisUiActionResult = { ok: boolean; text: string; card?: TabCardRef; askId?: string };
+// "Open in editor" (replaces the embedded VS Code).
+export type { EditorId, EditorStatus, EditorsAnswer, OpenInEditorBody } from '../../server/src/services/editors/types.js';

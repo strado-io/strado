@@ -21,7 +21,6 @@ export interface RunnerPaths {
   versions: string;
   current: string;
   binDir: string;
-  /** M2 identity file */
   identity: string;
   envFile: string;
   logDir: string;

@@ -56,6 +56,16 @@ describe('FilePicker', () => {
     expect(screen.queryByText(/boom/)).toBeNull();
   });
 
+  it('a render of the hub (a new load function) does not list the files again', async () => {
+    const load = vi.fn(async () => ({ files: FILES, truncated: false }));
+    const at = () => <FilePicker load={() => load()} cacheKey="local:/once" onPick={vi.fn()} onClose={vi.fn()} />;
+    const { rerender } = render(at());
+    await act(async () => {});
+    rerender(at());
+    await act(async () => {});
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it('a truncated list is flagged', async () => {
     await open(vi.fn(async () => ({ files: FILES, truncated: true })));
     expect(screen.getByText(/Showing the first/)).toBeInTheDocument();

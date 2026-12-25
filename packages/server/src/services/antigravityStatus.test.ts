@@ -58,6 +58,13 @@ describe('a tab’s status from its reports', () => {
     expect(onTurn.mock.calls).toEqual([[key, 'ready'], [key, 'started'], [key, 'ended']]);
   });
 
+  it('agy in a finished Run terminal does not speak for Shell 1', () => {
+    store.set('/w', 'working', 'shell:1');
+    out(say('done'), '/w\0run');
+    expect(store.sessions('/w')['shell:1']).toBe('working');
+    expect(onTurn).not.toHaveBeenCalled();
+  });
+
   it('the finish is told once, though agy repeats it when it names the chat', () => {
     out(say('working')); out(say('done'));
     const at = store.finishedAt('/w', '1');

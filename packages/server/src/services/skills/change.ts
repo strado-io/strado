@@ -7,7 +7,7 @@ import path from 'node:path';
 import { AppError } from '../../errors.js';
 import { editFileGuarded, resolveWriteTarget } from '../agentConfig/engine.js';
 import type { NewSkill, Skill, SkillAgentId, SkillDetail } from './types.js';
-import { AGENTS, labelOf, rootsFor, type Root } from './facts.js';
+import { AGENTS, rootsFor, type Root } from './facts.js';
 import { newSkillText, parseFront } from './frontmatter.js';
 import { linkName, listSkills, type Entry, type Where } from './list.js';
 import { inside } from './scan.js';

@@ -147,6 +147,19 @@ describe('writeHomeVolume', () => {
     });
   });
 
+  it('an entry left over from before a failed write is replaced or removed too', async () => {
+    const dir = path.join(home, '.pi/agent');
+    const key = (k: string) => ({ type: 'api' as const, key: k });
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'auth.json'), JSON.stringify({ a: key('a1'), b: key('b1'), c: key('by-hand') }));
+    const { exec } = localRunner(home);
+    await writeHomeVolume(
+      { rt, exec, image: 'img', userArgs: [] },
+      { pi: { providers: { a: key('a3') }, prev: { a: key('a2') }, unwritten: { a: key('a1'), b: key('b1'), c: key('c1') } } },
+    );
+    expect(read(path.join(dir, 'auth.json'))).toEqual({ a: key('a3'), c: key('by-hand') });
+  });
+
   it('without prev (a re-apply) a hand-changed entry is not restored', async () => {
     const dir = path.join(home, '.pi/agent');
     fs.mkdirSync(dir, { recursive: true });
@@ -168,7 +181,7 @@ describe('writeHomeVolume', () => {
     };
     await writeHomeVolume({ rt, exec, image: 'img', userArgs: [] }, { codex: { apiKey: 'k' } });
     const name = calls[0]![calls[0]!.indexOf('--name') + 1];
-    expect(name).toMatch(/^strado-vol-[0-9a-f]{12}$/);
+    expect(name).toMatch(/^strado-conn-[0-9a-f]{12}$/);
     expect(calls[1]).toEqual(['rm', '-f', name]);
   });
 

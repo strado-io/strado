@@ -65,30 +65,6 @@ export async function registerTicketRoutes(app: FastifyInstance) {
     return { issues: await getTicketProvider(provider).getMyOpenIssues() };
   });
 
-  app.get<{ Params: { provider: string }; Querystring: { project?: string } }>(
-    '/api/tickets/:provider/sprints',
-    async (req, reply) => {
-      const provider = ProviderParam.parse(req.params.provider);
-      if (!(await guardProvider(provider, reply))) return reply;
-      return { sprints: await getTicketProvider(provider).getSprints(req.query.project) };
-    },
-  );
-
-  app.get<{ Params: { provider: string; sprintId: string }; Querystring: { mine?: string } }>(
-    '/api/tickets/:provider/sprint/:sprintId/issues',
-    async (req, reply) => {
-      const provider = ProviderParam.parse(req.params.provider);
-      if (!(await guardProvider(provider, reply))) return reply;
-      return { issues: await getTicketProvider(provider).getSprintIssues(req.params.sprintId, req.query.mine === '1') };
-    },
-  );
-
-  app.get<{ Params: { provider: string; key: string } }>('/api/tickets/:provider/issue/:key', async (req, reply) => {
-    const provider = ProviderParam.parse(req.params.provider);
-    if (!(await guardProvider(provider, reply))) return reply;
-    return getTicketProvider(provider).getIssue(req.params.key);
-  });
-
   app.get<{ Params: { provider: string; key: string } }>('/api/tickets/:provider/issue/:key/transitions', async (req, reply) => {
     const provider = ProviderParam.parse(req.params.provider);
     if (!(await guardProvider(provider, reply))) return reply;

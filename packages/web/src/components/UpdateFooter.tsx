@@ -1,11 +1,11 @@
-import type { UpdateInfo, UpdatePhase } from '../hooks/useUpdate';
+import type { UpdateInfo, UpdateMode, UpdatePhase } from '../hooks/useUpdate';
 
 export type UpdateFooterProps = {
   phase: UpdatePhase;
   info: UpdateInfo | null;
   progress: number;
   error: string | null;
-  mode: 'swap' | 'link';
+  mode: UpdateMode;
   onUpdate: () => void;
   onInstall: () => void;
   onDismiss: () => void;
@@ -24,9 +24,7 @@ function Spinner() {
   );
 }
 
-// Compact update control that lives in the sidebar footer (above Feedback)
-// rather than the old full-width top banner. Deliberately does NOT show the
-// release notes/changelog — just the action + progress, to stay unobtrusive.
+// No release notes here on purpose: just the action and progress.
 export function UpdateFooter({
   phase, info, progress, error, mode, onUpdate, onInstall, onDismiss,
 }: UpdateFooterProps) {
@@ -34,7 +32,7 @@ export function UpdateFooter({
 
   // A small card in the tab bar's look; the phase is a coloured accent dot, the text stays quiet.
   const card = 'tab-bar flex items-center gap-1 rounded-[10px] p-[3px]';
-  const row = 'group flex h-7 items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors';
+  const row = 'group flex min-h-7 items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors';
   const accent = (color: string) => <span aria-hidden data-testid="update-accent" className={`h-1.5 w-1.5 shrink-0 rounded-full ${color}`} />;
 
   if (phase === 'downloading') {
@@ -63,10 +61,13 @@ export function UpdateFooter({
   if (phase === 'error') {
     return (
       <div data-testid="update-card" className={card}>
-        <button onClick={onUpdate} title={error ?? "Couldn't update"} aria-label="Retry update"
-          className={`${row} w-full text-zinc-300 hover:bg-white/[0.06]`}>
+        <button onClick={onUpdate} title={error ?? undefined} aria-label="Retry update" aria-describedby={error ? 'update-error' : undefined}
+          className={`${row} w-full py-1 text-zinc-300 hover:bg-white/[0.06]`}>
           {accent('bg-red-400')}
-          <span className="min-w-0 flex-1 truncate">Update failed — retry</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">Update failed — retry</span>
+            {error && <span id="update-error" className="line-clamp-3 break-words text-[11px] text-zinc-500">{error}</span>}
+          </span>
         </button>
       </div>
     );

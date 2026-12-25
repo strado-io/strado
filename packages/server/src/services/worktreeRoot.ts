@@ -1,15 +1,12 @@
 // Where a repo's worktrees live.
 //
 // One place, not a choice: `<homeStateDir>/worktrees/<repoId>`, computed from
-// the repo id alone — there is no per-repo `worktreesDir` field and no
-// workspace setting any more. The location used to be configurable (sibling
-// `<repo>.worktrees`, a workspace-chosen root, per-repo overrides), which
-// scattered worktrees across layouts and made "is this path mine" answers
-// drift between installs. Worktrees that still sit in the old locations (or
-// wherever an agent created them) remain on disk and in git's registry, but
+// the repo id alone. Worktrees elsewhere (older versions let you choose the
+// location; agents create their own) remain on disk and in git's registry, but
 // Strado neither lists nor operates on them.
 import path from 'node:path';
 import { AppError } from '../errors.js';
+import { assertPathUnder } from '../paths.js';
 
 /**
  * The single root for all worktrees: `<home>/worktrees`.
@@ -81,12 +78,7 @@ function underAnyRoot(target: string, roots: string[]): boolean {
   return roots.some((root) => target === root || target.startsWith(root + path.sep));
 }
 
-/**
- * The repo that owns a path, by worktree root (and optionally its own checkout).
- *
- * Replaces fifteen hand-rolled `target.startsWith(r.worktreesDir)` checks that
- * had drifted apart — only two of them appended a separator.
- */
+/** The repo that owns a path, by worktree root (and optionally its own checkout). */
 export function findOwningRepo<T extends { id: string; path: string }>(
   repos: T[],
   target: string,
@@ -98,4 +90,13 @@ export function findOwningRepo<T extends { id: string; path: string }>(
       (opts.includeRepoRoot && target === r.path) ||
       underAnyRoot(target, worktreeRootsFor(homeStateDir, r)),
   );
+}
+
+/** The repo that owns `target` (a worktree of it, or its own checkout), or an
+ *  error. The lookup is lexical: assertPathUnder is what refuses a `..`. */
+export function owningRepo<T extends { id: string; path: string }>(repos: T[], target: string, homeStateDir: string): T {
+  const repo = findOwningRepo(repos, target, homeStateDir, { includeRepoRoot: true });
+  if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
+  assertPathUnder(target, [repo.path, ...worktreeRootsFor(homeStateDir, repo)]);
+  return repo;
 }

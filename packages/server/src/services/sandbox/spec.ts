@@ -5,38 +5,24 @@
 // restarts and daemon upgrades exactly as before — the container is on the
 // other side of the pty, not around it.
 
-import type { BuildSpec, SpawnSpec, SpecWrapper } from '../terminalManager.js';
+import { createHash } from 'node:crypto';
+import { shQuote } from '../../shell.js';
+import type { SpawnSpec, SpecWrapper } from '../terminalManager.js';
+import type { ProcessSandbox } from '../processManager.js';
 import { realExec, type ExecFn, type SandboxRuntime } from './runtime.js';
 
 /** Where the host hook socket is bind-mounted inside every sandbox — the
- * container side of `sandbox.create({ socketPath })`. Task 8 owns the host
- * end; this constant is the contract the two halves agree on. */
+ * container side of `sandbox.create({ socketPath })`. hookSocket.ts is the
+ * host end; this constant is the contract the two halves agree on. */
 export const SANDBOX_SOCKET_PATH = '/run/strado/api.sock';
-
-const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Session identity forwarded into the container. `--env KEY` (no value)
  * copies KEY from the exec client's environment — which is sessionEnv()
  * plus extraEnv(), because ptyd spawns THIS command with that env. Values
  * never hit argv.
  *
- * Most keys here are guaranteed to be set on a sandboxed spawn: sessionEnv
- * computes those STRADO_* ones unconditionally, node-pty sets TERM, and the
- * generated script exports STRADO_SERVER_SOCKET itself (see below). The
- * three agent-identity keys are set only when the agent registry has an
- * execution for this key (extraEnv), so they can be absent. That is fine:
- * neither podman nor docker is installed to test live, so this is verified
- * against each project's own docs rather than `--help` output. Per
- * docs.podman.io's podman-run(1)/podman-exec(1) man pages, `--env KEY` with
- * no `=`: "If an environment variable is specified without a value, Podman
- * checks the host environment for a value and set the variable only if it
- * is set on the host" — an unset KEY is silently dropped from `--env`, not
- * an error. Per docs.docker.com's `docker container run` reference, `-e`/
- * `--env KEY` with no `=`: "If no `=` is provided and that variable isn't
- * exported in your local environment, the variable is unset in the
- * container" — same no-op, not an error. So the guarantee "every key is
- * always set" relaxes, for these three, to "set when the registry has an
- * execution, harmlessly absent otherwise". */
+ * The three agent-identity keys may be unset (no execution on record): podman
+ * and docker both ignore `--env KEY` for an unset KEY. */
 const FORWARDED = [
   'STRADO_SESSION_ID',
   'STRADO_SESSION_MODE',
@@ -76,10 +62,25 @@ function containerArgv(spec: SpawnSpec): string[] {
   return SHELLS.has(base) ? ['bash', ...spec.args] : [spec.file, ...spec.args];
 }
 
-/** Where a dev server started by the process manager records its pid inside
- * the container, so Stop can reach it: killing the host-side `exec` client
- * does not end the process it started in there. */
-export const SANDBOX_DEV_PID_FILE = '/tmp/strado-dev-server.pid';
+/** Where a run started by the process manager records its pid inside the
+ * container, so Stop can reach it: killing the host-side `exec` client does
+ * not end the process it started in there. One per run command. */
+const runPidFile = (key: string) => `/tmp/strado-run-${createHash('sha256').update(key).digest('hex').slice(0, 16)}.pid`;
+
+/** Signals the recorded process and everything under it. /proc rather than ps:
+ * an image need not have ps. Fails when no pid was recorded. */
+function signalTreeScript(pidFile: string, signal: 'TERM' | 'KILL'): string {
+  return [
+    `root=$(cat ${pidFile} 2>/dev/null) && [ -n "$root" ] || exit 3`,
+    // "pid ppid" of every process.
+    'all=$(for s in /proc/[0-9]*/status; do',
+    '  while read -r k v _; do case $k in Pid:) p=$v;; PPid:) echo "$p $v"; break;; esac; done 2>/dev/null <"$s"',
+    'done)',
+    'tree() { echo "$1"; for c in $(echo "$all" | while read -r p pp; do [ "$pp" = "$1" ] && echo "$p"; done); do tree "$c"; done; }',
+    `kill -${signal} $(tree "$root") 2>/dev/null`,
+    'true',
+  ].join('\n');
+}
 
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -88,24 +89,19 @@ function wrap(
   slug: string,
   cwd: string,
   inner: SpawnSpec,
-  opts: { extraEnvKeys?: string[]; pidFile?: string; tty?: boolean } = {},
+  extraEnvKeys: string[] = [],
 ): SpawnSpec {
   const ctr = `strado-sbx-${slug}`;
   // Names only: `--env KEY` copies the value from the exec client's own
   // environment, which is the spawn env — values never hit argv.
-  const extra = (opts.extraEnvKeys ?? []).filter((k) => ENV_KEY.test(k) && !FORWARDED.includes(k));
+  const extra = extraEnvKeys.filter((k) => ENV_KEY.test(k) && !FORWARDED.includes(k));
   const envFlags = `${[...FORWARDED, ...extra].map((k) => `--env ${k}`).join(' ')} --env STRADO_INNER_SHELL=/bin/bash`;
-  const argv = containerArgv(inner).map(shq).join(' ');
-  // A pid file for the process manager: the inner sh records itself, then
-  // execs into the command so the pid stays the command's.
-  const innerCmd = opts.pidFile
-    ? `sh -c ${shq(`echo $$ > ${opts.pidFile}; exec ${argv}`)}`
-    : argv;
+  const argv = containerArgv(inner).map(shQuote).join(' ');
   // The socket path is a property of being sandboxed, so the wrapper — not
   // sessionEnv — defines it: an unsandboxed session cannot inherit a var that
   // is only ever exported inside this script, and the host pty env stays
   // byte-for-byte what it is today.
-  const socketEnv = `STRADO_SERVER_SOCKET=${shq(SANDBOX_SOCKET_PATH)}; export STRADO_SERVER_SOCKET;`;
+  const socketEnv = `STRADO_SERVER_SOCKET=${shQuote(SANDBOX_SOCKET_PATH)}; export STRADO_SERVER_SOCKET;`;
   // start is idempotent: a parked (stopped) sandbox resumes on attach, and a
   // running one is a no-op. Its stdout is dropped — both runtimes echo the
   // container name, which is noise in the user's terminal — but its STDERR is
@@ -117,66 +113,44 @@ function wrap(
   // untouched by container stops, server restarts and its own upgrades. A
   // LIVE SESSION is not: the exec'd process dies with its container and the
   // pty exits; only the next attach brings it back, via the start above.
-  // Parking a sandbox (Task 10) is therefore free only for worktrees with no
+  // Parking a sandbox is therefore free only for worktrees with no
   // live session — it kills the agents running in the ones that have them.
   const script =
     `${socketEnv} ${rt.bin} start ${ctr} >/dev/null; ` +
-    // -t only for a pty session: the process manager spawns with pipes, and
-    // `exec -t` without a terminal is refused by both runtimes.
-    `exec ${rt.bin} exec ${opts.tty === false ? '-i' : '-it'} ${envFlags} -w ${shq(cwd)} ${ctr} ${innerCmd}`;
+    `exec ${rt.bin} exec -it ${envFlags} -w ${shQuote(cwd)} ${ctr} ${argv}`;
   return { file: '/bin/sh', args: ['-c', script] };
 }
 
-export function sandboxBuildSpec(opts: {
-  rt: SandboxRuntime;
-  isSandboxed: (cwd: string) => string | null;
-  inner: BuildSpec;
-  extraEnvKeys?: string[];
-  pidFile?: string;
-  tty?: boolean;
-}): BuildSpec {
-  return (cwd: string): SpawnSpec => {
-    const slug = opts.isSandboxed(cwd);
-    const inner = opts.inner(cwd);
-    if (!slug) return inner;
-    return wrap(opts.rt, slug, cwd, inner, { extraEnvKeys: opts.extraEnvKeys, pidFile: opts.pidFile, tty: opts.tty });
-  };
-}
-
-/** The same wrapper as a spec-to-spec transform, for the managers: they
- * resolve `override ?? buildSpec(cwd)` first and hand the winner here, so a
+/** A spec-to-spec transform, for the managers: they resolve
+ * `override ?? buildSpec(cwd)` first and hand the winner here, so a
  * mode-specific override (shell/codex/opencode) is sandboxed too. */
 export function sandboxSpecWrapper(opts: {
   rt: SandboxRuntime;
   isSandboxed: (cwd: string) => string | null;
 }): SpecWrapper {
-  return (cwd, spec, extraEnvKeys) => sandboxBuildSpec({ ...opts, inner: () => spec, extraEnvKeys })(cwd);
+  return (cwd, spec, extraEnvKeys) => {
+    const slug = opts.isSandboxed(cwd);
+    return slug ? wrap(opts.rt, slug, cwd, spec, extraEnvKeys) : spec;
+  };
 }
 
 /**
- * The process manager's view: Start runs the dev server INSIDE the worktree's
- * container (where node_modules live and the published port is bound), with
- * the spawn env forwarded by name, and Stop reaches the process in there.
- * Before this, Start ran on the host — no dependencies, and EADDRINUSE on a
- * port the container had already published.
+ * The process manager's view of a dev server that runs INSIDE the worktree's
+ * container: where it records its pid, and how Stop reaches it in there.
  */
-export function sandboxProcessWrapper(opts: {
+export function sandboxProcess(opts: {
   rt: SandboxRuntime;
   isSandboxed: (cwd: string) => string | null;
   exec?: ExecFn;
-}): { wrap: SpecWrapper; stopInside: (cwd: string) => Promise<void> } {
+}): ProcessSandbox {
   const exec = opts.exec ?? realExec;
   return {
-    wrap: (cwd, spec, extraEnvKeys) =>
-      sandboxBuildSpec({ rt: opts.rt, isSandboxed: opts.isSandboxed, inner: () => spec, extraEnvKeys, pidFile: SANDBOX_DEV_PID_FILE, tty: false })(cwd),
-    async stopInside(cwd) {
+    pidFile: (cwd, key) => (opts.isSandboxed(cwd) ? runPidFile(key) : null),
+    async stopInside(cwd, pidFile, signal) {
       const slug = opts.isSandboxed(cwd);
-      if (!slug) return;
-      // TERM to the recorded pid; the shell exec'd into the command, so that
-      // IS the dev server (npm forwards the signal to its child). Best effort:
-      // a container that is already stopped has nothing to kill.
-      const script = `pid=$(cat ${SANDBOX_DEV_PID_FILE} 2>/dev/null) && kill -TERM "$pid" 2>/dev/null; rm -f ${SANDBOX_DEV_PID_FILE}; true`;
-      await exec(opts.rt.bin, ['exec', `strado-sbx-${slug}`, 'sh', '-c', script], 10_000);
+      if (!slug) throw new Error('its sandbox is gone');
+      const res = await exec(opts.rt.bin, ['exec', `strado-sbx-${slug}`, 'sh', '-c', signalTreeScript(pidFile, signal)], 10_000);
+      if (res.code !== 0) throw new Error(res.stderr.trim() || `exit code ${res.code}`);
     },
   };
 }

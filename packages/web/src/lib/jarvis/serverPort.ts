@@ -19,9 +19,8 @@ export function scriptsContext(s: JarvisScripts | null): Pick<ParseContext, 'pac
 
 type JarvisServer = JarvisServerPort & {
   spawn: (...a: Parameters<JarvisServerPort['spawn']>) => Promise<{ tab: TabRef; agentId: string }>;
-  recap: NonNullable<JarvisServerPort['recap']>;
-  /** Fetch (once per worktree, unless `refresh`) the worktree's scripts; never throws. */
-  loadScripts(worktreePath: string, opts?: { refresh?: boolean }): Promise<JarvisScripts>;
+  /** Fetch the worktree's scripts; never throws. */
+  loadScripts(worktreePath: string): Promise<JarvisScripts>;
   /** What loadScripts last got, for the synchronous parse context. */
   cachedScripts(worktreePath: string): JarvisScripts | null;
 };
@@ -44,24 +43,15 @@ export function createJarvisServerPort(wsId: string): JarvisServer {
     if (tab.mode === 'browser') throw new Error('Browser tabs have no terminal');
     return tab as PtyRef;
   };
-  const scripts = new Map<string, Promise<JarvisScripts>>();
   const loaded = new Map<string, JarvisScripts>();
 
   return {
-    loadScripts: (worktreePath, opts) => {
-      let p = scripts.get(worktreePath);
-      if (!p || opts?.refresh) {
-        p = call<JarvisScripts>(`/scripts?worktreePath=${encodeURIComponent(worktreePath)}`)
-          // No scripts is a fine answer; "run dev" just stays literal.
-          .catch((): JarvisScripts => ({ packageManager: 'npm', scripts: [] }))
-          .then((r) => { loaded.set(worktreePath, r); return r; });
-        scripts.set(worktreePath, p);
-      }
-      return p;
-    },
+    loadScripts: (worktreePath) => call<JarvisScripts>(`/scripts?worktreePath=${encodeURIComponent(worktreePath)}`)
+      // No scripts is a fine answer; "run dev" just stays literal.
+      .catch((): JarvisScripts => ({ packageManager: 'npm', scripts: [] }))
+      .then((r) => { loaded.set(worktreePath, r); return r; }),
     cachedScripts: (worktreePath) => loaded.get(worktreePath) ?? null,
-    // The box places the tab first, then runs the command (run below): the
-    // spawn route's own command option only answers once the command settles.
+    // The box places the tab first, then runs its command (run below).
     spawn: async ({ mode, worktreePath, prompt, behalf, byAgent }) => {
       const r = await call<JarvisSpawnResult>('/spawn', { mode, worktreePath, ...(prompt ? { prompt } : {}), ...(behalf ? { behalf } : {}), ...(byAgent ? { byAgent } : {}) });
       const { agentId, mode: m, worktreePath: path, sessionId, executionId } = r.agent;
@@ -90,9 +80,8 @@ export function createJarvisServerPort(wsId: string): JarvisServer {
     answerCall: (callId, text) => api.intercom.escalations.resolve(wsId, callId, text),
     dismissCall: (callId) => api.intercom.escalations.dismiss(wsId, callId),
     interruptAgent: (agentId) => api.intercom.interrupt(wsId, agentId),
-    // The worktree's configured dev command; P0 has no per-call override.
-    // The default run: no runId at all, exactly as before run commands.
-    startServer: (worktreePath, _command, _script, run) => (run ? api.worktrees.start(wsId, worktreePath, run) : api.worktrees.start(wsId, worktreePath)),
+    // No run named: no runId at all, so the server starts its default.
+    startServer: (worktreePath, run) => (run ? api.worktrees.start(wsId, worktreePath, run) : api.worktrees.start(wsId, worktreePath)),
     stopServer: (worktreePath, run) => (run ? api.worktrees.stop(wsId, worktreePath, run) : api.worktrees.stop(wsId, worktreePath)),
   };
 }

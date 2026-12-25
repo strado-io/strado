@@ -61,7 +61,6 @@ describe('ConnectionsTab', () => {
     expect(within(row('opencode')).getByRole('button', { name: 'Retry' })).toBeEnabled();
     expect(row('pi')).toHaveTextContent('Not checked yet');
     expect(within(row('pi')).getByRole('button', { name: 'Check now' })).toBeEnabled();
-    for (const a of ['claude', 'codex', 'opencode', 'pi']) expect(row(a)).toHaveAttribute('data-state');
     expect(row('claude')).toHaveAttribute('data-state', 'connected');
   });
 
@@ -113,6 +112,18 @@ describe('ConnectionsTab', () => {
     expect(conn.cancel).toHaveBeenCalledWith('job-1');
     expect(row('codex')).toHaveTextContent('Not connected');
     expect(within(row('codex')).getByRole('button', { name: 'Connect' })).toBeEnabled();
+  });
+
+  it('Cancel before the job has an id still stops it', async () => {
+    let started!: (v: { jobId: string }) => void;
+    conn.connect.mockReturnValueOnce(new Promise((r) => { started = r; }));
+    await shown();
+    fireEvent.click(within(row('codex')).getByRole('button', { name: 'Connect' }));
+    fireEvent.click(within(row('codex')).getByRole('button', { name: 'Cancel' }));
+    await act(async () => { started({ jobId: 'job-1' }); });
+    expect(conn.cancel).toHaveBeenCalledWith('job-1');
+    expect(jobs.handlers.has('job-1')).toBe(false);
+    expect(row('codex')).toHaveTextContent('Not connected');
   });
 
   it('Claude connect: opening the browser, waiting, syncing, checking — never a code', async () => {

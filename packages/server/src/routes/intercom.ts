@@ -11,7 +11,7 @@ import {
   BODY_MAX, CONTEXT_MAX, ConfirmBody, DiaryQuery, EscalationCreateBody, EscalationResolveBody,
   ESCALATION_BODY_MAX, HOOK_PULL_LIMIT, HookBody, HUMAN_AGENT_ID, ListQuery, PullBody,
   READ_LINES_DEFAULT, READ_LINES_MAX, ReadQuery, RUN_TIMEOUT_MAX_MS, RUN_TIMEOUT_MIN_MS, RUN_TIMEOUT_MS, RunBody, SendBody, SHELL_RUN_ENV,
-  TaskCreateBody, TaskListQuery, TASKS_ENV, UI_LIST_MAX,
+  TaskCreateBody, TaskListQuery, TASKS_ENV,
 } from '../services/intercomSchema.js';
 import { ShellRunError } from '../services/shellRunner.js';
 import { parseSessionKey, sessionKeyFor } from '../services/terminalManager.js';
@@ -24,8 +24,6 @@ const assertTasksEnabled = (): void => {
   if (process.env[TASKS_ENV] === '0') throw new AppError('UNAVAILABLE', 'tasks and escalations are disabled');
 };
 const actorOf = (ex: Execution) => ({ agentId: ex.agentId, executionId: ex.executionId });
-
-export type { MessageWithAlias } from '../services/intercomStore.js';
 
 /** Join each sender's current alias from the registry. Aliases are names, not identity: agentId stays canonical. */
 export async function withAliases(app: FastifyInstance, scopeId: string, messages: Message[]): Promise<MessageWithAlias[]> {
@@ -54,17 +52,6 @@ function assertTaskSandboxBoundary(app: FastifyInstance, ex: Execution, worktree
   if (worktreePath !== callerPath) {
     throw new AppError('FORBIDDEN', 'a sandboxed tab can only take tasks of its own worktree');
   }
-}
-
-/** Resolve `agent` (exact id or unique alias, never a guess) and list its turns newest first. */
-async function diaryFor(app: FastifyInstance, scopeId: string, query: unknown, caller?: Execution) {
-  const q = DiaryQuery.parse(query ?? {});
-  const agent = await app.deps.agents.resolve(scopeId, q.agent);
-  // A peer's diary is its conversation: reading one across the boundary is
-  // the same leak read_tab is guarded against.
-  if (caller) assertSandboxBoundary(app, caller, agent);
-  const turns = app.deps.intercom.listTurns(scopeId, agent.agentId, { limit: q.limit, before: q.before });
-  return { agent: { agentId: agent.agentId, alias: agent.alias }, turns };
 }
 
 /** Token-authenticated intercom routes. Sender and scope come from the execution token; a body naming a sender is ignored. */
@@ -114,11 +101,6 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     return app.deps.intercom.ack(ex.scopeId, ex.agentId, req.params.id);
   });
 
-  app.get<{ Params: { id: string } }>('/api/intercom/messages/:id', async (req) => {
-    const ex = requireAgent(app, req);
-    return app.deps.intercom.receipt(ex.scopeId, ex.agentId, req.params.id);
-  });
-
   app.get('/api/intercom/peers', async (req) => {
     const ex = requireAgent(app, req);
     return { peers: await app.deps.agents.list(ex.scopeId) };
@@ -127,7 +109,13 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
   // Turn diary (step 4b): what a peer tab was asked and answered, newest first.
   app.get('/api/intercom/diary', async (req) => {
     const ex = requireAgent(app, req);
-    return diaryFor(app, ex.scopeId, req.query, ex);
+    const q = DiaryQuery.parse(req.query ?? {});
+    const agent = await app.deps.agents.resolve(ex.scopeId, q.agent);
+    // A peer's diary is its conversation: reading one across the boundary is
+    // the same leak read_tab is guarded against.
+    assertSandboxBoundary(app, ex, agent);
+    const turns = app.deps.intercom.listTurns(ex.scopeId, agent.agentId, { limit: q.limit, before: q.before });
+    return { agent: { agentId: agent.agentId, alias: agent.alias }, turns };
   });
 
   // Shell adapters (step 6). `run`: type a command into a peer SHELL tab of the
@@ -228,22 +216,6 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     // read, comparing the deadline against the store's own clock.
     return { escalation: app.deps.intercom.pollEscalation(ex.scopeId, req.params.id, ex.agentId) };
   });
-  app.post<{ Params: { id: string } }>('/api/intercom/escalations/:id/resolve', { bodyLimit: ESCALATION_BODY_MAX + 16 * 1024 }, async (req) => {
-    const ex = requireAgent(app, req); assertTasksEnabled();
-    const b = EscalationResolveBody.parse(req.body);
-    // The store's resolve is idempotent for an already-resolved row (any
-    // caller may read back a settled fact) and answers a plain CONFLICT for a
-    // dismissed one regardless of caller — either way a stranger must never
-    // be the one to discover that a settled row exists by calling resolve.
-    // Gate on identity here before it can reach either path. An open
-    // escalation is left to the store's own target-only check below, which
-    // answers FORBIDDEN for a wrong agent rather than NOT_FOUND.
-    const e = app.deps.intercom.getEscalation(ex.scopeId, req.params.id);
-    if (e.status !== 'open' && e.from.agentId !== ex.agentId && e.to !== ex.agentId) {
-      throw new AppError('NOT_FOUND', `no escalation "${req.params.id}"`);
-    }
-    return { escalation: app.deps.intercom.resolveEscalation(ex.scopeId, req.params.id, actorOf(ex), b.resolution) };
-  });
 
   // Claude hook entry point (step 4). SessionStart/UserPromptSubmit: peek →
   // choose what fits the budget → claim exactly that as one batch → render.
@@ -277,24 +249,23 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
   });
 
   // Mission control. A Claude PermissionRequest hook holds this request open
-  // while the TUI shows its own dialog: the box's Approve/Deny answers it here,
-  // or the tab answers first and Claude cancels the hook, which closes the
-  // request (the approval is then gone). Null decision: the dialog decides.
+  // while the TUI shows its own dialog. When the tab answers, Claude cancels
+  // the hook, which closes the request.
   app.post('/api/intercom/hook/permission', { bodyLimit: 256 * 1024 }, async (req, reply) => {
     const ex = requireAgent(app, req);
     const b = PermissionHookBody.parse(req.body);
-    const ask = describeTool(b.tool_name, b.tool_input, worktreeOf(ex.key), hideSecrets);
-    // The hook went away before we answered: Claude cancelled it (the tab's
+    const ask = describeTool(b.tool_name, b.tool_input, parseSessionKey(ex.key).path, hideSecrets);
+    // The hook went away: Claude cancelled it (the tab's
     // dialog was answered) or it timed out. The request body's own 'close'
     // fires once it is read, so watch the response instead.
     const closed = new AbortController();
     reply.raw.on('close', () => { if (!reply.raw.writableFinished) closed.abort(); });
     const askedAt = Date.now();
-    const decision = await app.deps.agentControl.request(ex.scopeId, ex.agentId, { kind: ask.kind, title: ask.title, detail: ask.detail }, closed.signal);
-    // Answered (here, or in the tab: Claude cancels the hook) → it works again.
+    await app.deps.agentControl.request(ex.scopeId, ex.agentId, { kind: ask.kind, title: ask.title, detail: ask.detail }, closed.signal);
+    // Answered in the tab (Claude cancels the hook) → it works again.
     // Nobody answered before the wait ran out → its dialog is still up.
-    if (decision !== null || Date.now() - askedAt < APPROVAL_WAIT_MS - 5_000) resumeClaude(app, ex);
-    return { decision };
+    if (Date.now() - askedAt < APPROVAL_WAIT_MS - 5_000) resumeClaude(app, ex);
+    return { ok: true };
   });
 
   // The agent's live line: a tool started, or the turn ended with its final words.
@@ -302,7 +273,7 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     const ex = requireAgent(app, req);
     const b = ActivityHookBody.parse(req.body);
     if (b.phase === 'tool') {
-      const { line } = describeTool(b.tool_name ?? 'tool', b.tool_input, worktreeOf(ex.key), hideSecrets);
+      const { line } = describeTool(b.tool_name, b.tool_input, parseSessionKey(ex.key).path, hideSecrets);
       app.deps.agentControl.toolStarted(ex.scopeId, ex.agentId, line);
       resumeClaude(app, ex);
     } else {
@@ -330,10 +301,6 @@ const ActivityHookBody = z.discriminatedUnion('phase', [
   z.object({ phase: z.literal('tool'), tool_name: z.string().min(1).max(200), tool_input: z.unknown().optional() }),
   z.object({ phase: z.literal('stop'), message: z.string().max(64 * 1024).nullable().optional() }),
 ]);
-/** The worktree a session key belongs to (paths in the box are shown relative to it). */
-const worktreeOf = (key: string): string | null => {
-  try { return parseSessionKey(key)?.path ?? null; } catch { return null; }
-};
 
 /** Workspace-scoped, read-only UI view. No token, like every other /api/w route. */
 export async function registerIntercomScopedRoutes(app: FastifyInstance): Promise<void> {
@@ -347,8 +314,6 @@ export async function registerIntercomScopedRoutes(app: FastifyInstance): Promis
     const rows = app.deps.intercom.listScope(scopeId, agent === null ? q : { ...q, agent });
     return { messages: await withAliases(app, scopeId, rows) };
   });
-
-  app.get('/intercom/diary', async (req) => diaryFor(app, req.workspace!.id, req.query));
 
   // `attention`: a Claude tab waiting on its folder-trust question (the hub's cards show "needs you").
   app.get('/intercom/peers', async (req) => {
@@ -412,16 +377,7 @@ export async function registerIntercomScopedRoutes(app: FastifyInstance): Promis
   });
   app.post<{ Params: { id: string } }>('/intercom/escalations/:id/dismiss', async (req) => { assertTasksEnabled(); return { escalation: app.deps.intercom.dismissEscalation(req.workspace!.id, req.params.id) }; });
 
-  // Mission control, the human's side: answer an agent's permission request
-  // from the box (a click — never the model), or stop an agent mid-turn.
-  app.post<{ Params: { id: string } }>('/intercom/approvals/:id', async (req) => {
-    assertHubRequest(req.headers);
-    const { decision } = ApprovalBody.parse(req.body);
-    if (app.deps.agentControl.decide(req.workspace!.id, req.params.id, decision) === 'gone') {
-      throw new AppError('CONFLICT', 'already answered in the tab, or no longer waiting', { reason: 'gone' });
-    }
-    return { ok: true };
-  });
+  // Mission control, the human's side: stop an agent mid-turn.
   app.post<{ Params: { agentId: string } }>('/intercom/agents/:agentId/interrupt', async (req) => {
     assertHubRequest(req.headers);
     const agents = await app.deps.agents.list(req.workspace!.id);
@@ -432,5 +388,3 @@ export async function registerIntercomScopedRoutes(app: FastifyInstance): Promis
     return { ok: true };
   });
 }
-
-const ApprovalBody = z.object({ decision: z.enum(['allow', 'deny']) });

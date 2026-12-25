@@ -28,7 +28,8 @@ const ActionParams = RunnerParams.extend({
 const LogParams = z.object({
   lines: z.coerce.number().int().min(1).max(1000).optional(),
   grep: z.string().min(1).max(200).optional(),
-  since: z.coerce.number().int().min(0).optional(),
+  // The runner's own cursor, fractional for a plain journal line.
+  since: z.coerce.number().min(0).optional(),
 }).strict();
 
 const AGENT = z.enum(['claude', 'codex', 'opencode', 'pi']);
@@ -68,6 +69,8 @@ function mapRunnerError(err: unknown, kind: 'read' | 'action'): AppError {
   if (code === 'NOT_FOUND') {
     return new AppError('NOT_FOUND', kind === 'read' ? 'update this runner to use this tab' : 'no such sandbox on this runner');
   }
+  const { runnerStatus = 0 } = ((err as AppError)?.details ?? {}) as { runnerStatus?: number };
+  if (runnerStatus >= 500) return new AppError('SHELL_FAILED', kind === 'read' ? 'the runner could not read that' : 'the runner tried, but it failed');
   if (code === 'VALIDATION' || code === 'CONFLICT') return new AppError('VALIDATION', 'the runner refused that');
   return new AppError('CLOUD_UNREACHABLE', 'runner is offline or unreachable');
 }

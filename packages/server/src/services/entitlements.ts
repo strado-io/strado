@@ -13,31 +13,29 @@ import { createCloudApi } from './cloudApi.js';
 type Features = Record<string, boolean>;
 
 const TTL_MS = 60_000;
+// Long enough for one board's burst of calls, not for the user to notice.
+const FAILED_TTL_MS = 5_000;
 const { token, cloud } = createCloudApi();
-let cache: { at: number; features: Features } | null = null;
+let cache: { account: string; until: number; features: Features } | null = null;
 
-export async function orgFeatures(): Promise<Features> {
-  if (cache && Date.now() - cache.at < TTL_MS) return cache.features;
+async function orgFeatures(): Promise<Features> {
+  const account = await token().catch(() => null);
+  if (account === null) return {}; // signed out
+  if (cache?.account === account && Date.now() < cache.until) return cache.features;
   let features: Features = {};
+  let ttl = TTL_MS;
   try {
-    const t = await token();
     const view = await cloud<{ entitlements?: { features?: Features } }>(
-      `/v1/org?token=${encodeURIComponent(t)}`,
+      `/v1/org?token=${encodeURIComponent(account)}`,
     );
     features = view?.entitlements?.features ?? {};
   } catch {
-    // no account / cloud down → Free
-    features = {};
+    ttl = FAILED_TTL_MS;
   }
-  cache = { at: Date.now(), features };
+  cache = { account, until: Date.now() + ttl, features };
   return features;
 }
 
 export async function hasFeature(feature: string): Promise<boolean> {
-  return (await orgFeatures()) [feature] === true;
-}
-
-/** Test/seam hook — drop the cache so the next call re-resolves. */
-export function resetEntitlementsCache(): void {
-  cache = null;
+  return (await orgFeatures())[feature] === true;
 }

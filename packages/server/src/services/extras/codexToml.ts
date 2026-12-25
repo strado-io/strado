@@ -4,15 +4,10 @@
 //   [[hooks.PreToolUse.hooks]]
 //   command = "…"
 // New hooks go to hooks.json; these stay where the person wrote them.
-import { parseToml, quote, type TomlDoc } from '../mcpServers/toml.js';
+import { cut, parseToml, quote, same, type TomlDoc } from '../mcpServers/toml.js';
 import { Refusal } from '../mcpServers/values.js';
 
 type Statement = TomlDoc['statements'][number];
-const same = (a: string[], b: string[]) => a.length === b.length && a.every((k, n) => k === b[n]);
-const cut = (text: string, from: number, to: number) => {
-  const before = text.slice(0, from), after = text.slice(to);
-  return before + (before === '' || /\n\r?\n$/.test(before) ? after.replace(/^(\r?\n)+/, '') : after);
-};
 
 function find(text: string, event: string, group: number, index: number): { statements: Statement[]; head: Statement; hook: Statement } {
   const { statements } = parseToml(text);

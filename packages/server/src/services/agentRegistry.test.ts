@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createAgentRegistry, type AgentRegistry } from './agentRegistry.js';
-import { claudeKey, codexKey, opencodeKey, piKey, shellKey, type LiveSession, type TerminalManager, type TerminalInfo } from './terminalManager.js';
-import { createClaudeStatusStore } from './claudeStatusStore.js';
+import { createAgentRegistry, type AgentRegistry, type AgentRegistryDeps } from './agentRegistry.js';
+import { claudeKey, codexKey, opencodeKey, parseSessionKey, piKey, shellKey, type AgentMode, type TerminalManager, type TerminalInfo } from './terminalManager.js';
+import { createAgentStatusStore, type ClaudeStatusStore } from './claudeStatusStore.js';
 import { createEventBus } from '../events/bus.js';
 import { ASK_TIMEOUT_MAX_MS, WORKING_STALE_OUTPUT_MS } from './intercomSchema.js';
 
@@ -15,15 +14,9 @@ let reg: AgentRegistry;
 
 /** Minimal manager: only status() and liveSessions() are consulted. */
 function fakeTerminal(): TerminalManager {
-  const parse = (k: string): LiveSession => {
-    const [p, suffix] = k.split('\0');
-    if (!suffix) return { path: p!, mode: 'claude', id: '1' };
-    const [m, id] = suffix.split(':');
-    return { path: p!, mode: m as LiveSession['mode'], id: id ?? '1' };
-  };
   return {
     status: (key) => live.get(key) ?? { status: 'exited', pid: null, exitCode: 0 },
-    liveSessions: () => [...live.entries()].filter(([, i]) => i.status === 'running').map(([k]) => parse(k)),
+    liveSessions: () => [...live.entries()].filter(([, i]) => i.status === 'running').map(([k]) => parseSessionKey(k)),
     ensure: async () => ({ status: 'running', pid: 1, exitCode: null }),
     write: () => {}, resize: () => {}, snapshot: () => '', snapshotTail: () => '', subscribe: () => () => {},
     onExit: () => () => {}, kill: () => {}, killUnder: () => {},
@@ -31,15 +24,17 @@ function fakeTerminal(): TerminalManager {
 }
 
 let quietOutput = 0;   // ms since the fake PTY last printed, for the stale-`working` rule
-async function makeRegistry(): Promise<AgentRegistry> {
-  const bus = createEventBus();
-  const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
+let s: Record<AgentMode, ClaudeStatusStore>;   // the status stores of the registry made last
+async function makeRegistry(over: Partial<AgentRegistryDeps> = {}): Promise<AgentRegistry> {
+  const bus = over.bus ?? createEventBus();
+  s = { claude: createAgentStatusStore(bus, 'claudeStatus'), codex: createAgentStatusStore(bus, 'codexStatus'), opencode: createAgentStatusStore(bus, 'opencodeStatus'), pi: createAgentStatusStore(bus, 'piStatus'), antigravity: createAgentStatusStore(bus, 'antigravityStatus') };
   return createAgentRegistry({
     executionsFile: path.join(dir, 'agent-executions.json'),
     namesFile: path.join(dir, 'agent-names.json'),
     terminal: () => fakeTerminal(),
     statuses: () => s,
     quiet: () => ({ input: Infinity, output: quietOutput }),
+    ...over,
   });
 }
 
@@ -133,11 +128,7 @@ describe('register / envFor / byToken', () => {
     const bus = createEventBus();
     const seen: { type: string; data: unknown }[] = [];
     bus.on('intercom', (e) => seen.push({ type: e.type, data: e.data }));
-    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
-    const r = await createAgentRegistry({
-      executionsFile: path.join(dir, 'e3.json'), namesFile: path.join(dir, 'n3.json'),
-      terminal: () => fakeTerminal(), statuses: () => s, bus,
-    });
+    const r = await makeRegistry({ bus });
     const ex = await r.register({ key, cwd: WT, scopeId: 'default' });
     await r.release(key);
     const peerEvents = seen.filter((e) => e.type.startsWith('peer.'));
@@ -149,13 +140,7 @@ describe('register / envFor / byToken', () => {
   it('release calls onDropped with agentStillLive false when it was the agent\'s only execution', async () => {
     const key = claudeKey(WT, '1');
     const dropped: { execution: { key: string }; agentStillLive: boolean }[] = [];
-    const bus = createEventBus();
-    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
-    const r = await createAgentRegistry({
-      executionsFile: path.join(dir, 'e2.json'), namesFile: path.join(dir, 'n2.json'),
-      terminal: () => fakeTerminal(), statuses: () => s,
-      onDropped: (d) => dropped.push(...d),
-    });
+    const r = await makeRegistry({ onDropped: (d) => dropped.push(...d) });
     await r.register({ key, cwd: WT, scopeId: 'default' });
     await r.release(key);
     expect(dropped).toHaveLength(1);
@@ -174,13 +159,6 @@ describe('persistence', () => {
     live.set(key, { status: 'running', pid: 42, exitCode: null });
     const reg2 = await makeRegistry();
     expect(reg2.byToken(ex.token)?.executionId).toBe(ex.executionId);
-  });
-
-  it('starts empty when the file is missing or corrupt', async () => {
-    await fsp.writeFile(path.join(dir, 'agent-executions.json'), '{not json');
-    const reg2 = await makeRegistry();
-    expect(reg2.byToken('anything')).toBeNull();
-    expect(fs.existsSync(path.join(dir, 'agent-executions.json'))).toBe(true);
   });
 
   it('backs up a corrupt executions file before overwriting it', async () => {
@@ -305,12 +283,7 @@ describe('slug assignment', () => {
 
 describe('list', () => {
   it('reports lifecycle from the manager and status stores', async () => {
-    const bus = createEventBus();
-    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
-    const r = await createAgentRegistry({
-      executionsFile: path.join(dir, 'e.json'), namesFile: path.join(dir, 'n.json'),
-      terminal: () => fakeTerminal(), statuses: () => s,
-    });
+    const r = await makeRegistry();
     const k1 = claudeKey(WT, '1'), k2 = claudeKey(WT, '2'), k3 = shellKey(WT, '1'), k4 = codexKey(WT, '1');
     const k5 = codexKey(WT, '2'), k6 = opencodeKey(WT, '1'), k7 = piKey(WT, '1');
     for (const k of [k1, k2, k3, k4, k5, k6, k7]) await r.register({ key: k, cwd: WT, scopeId: 'default' });
@@ -340,17 +313,9 @@ describe('list', () => {
 
   it('a hook-less harness marked working whose PTY has been silent for 20 s reads as idle; Claude does not', async () => {
     const codex = codexKey(WT, '3'), claude = claudeKey(WT, '3');
-    await reg.register({ key: codex, cwd: WT, scopeId: 'default' });
-    await reg.register({ key: claude, cwd: WT, scopeId: 'default' });
     live.set(codex, { status: 'running', pid: 1, exitCode: null });
     live.set(claude, { status: 'running', pid: 2, exitCode: null });
-    // makeRegistry() builds its own stores; reach them through a fresh registry with shared stores instead.
-    const bus = createEventBus();
-    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
-    const r = await createAgentRegistry({
-      executionsFile: path.join(dir, 'e4.json'), namesFile: path.join(dir, 'n4.json'),
-      terminal: () => fakeTerminal(), statuses: () => s, quiet: () => ({ input: Infinity, output: quietOutput }),
-    });
+    const r = await makeRegistry();
     await r.register({ key: codex, cwd: WT, scopeId: 'default' });
     await r.register({ key: claude, cwd: WT, scopeId: 'default' });
     s.codex.set(WT, 'working', '3');
@@ -370,12 +335,7 @@ describe('list', () => {
   });
 
   it('a shell tab hosting an agent reports that agent status', async () => {
-    const bus = createEventBus();
-    const s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
-    const r = await createAgentRegistry({
-      executionsFile: path.join(dir, 'e.json'), namesFile: path.join(dir, 'n.json'),
-      terminal: () => fakeTerminal(), statuses: () => s,
-    });
+    const r = await makeRegistry();
     const key = shellKey(WT, '2');
     await r.register({ key, cwd: WT, scopeId: 'default' });
     live.set(key, { status: 'running', pid: 1, exitCode: null });

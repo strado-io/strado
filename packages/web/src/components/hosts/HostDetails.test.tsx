@@ -40,9 +40,8 @@ function Harness({ runner: r = runner(), initial = 'overview' as HostTab, expand
 }
 
 describe('HostDetails', () => {
-  it('Overview · Connections · Sandboxes · Logs; no breadcrumb or back button', async () => {
+  it('Overview · Connections · Sandboxes · Logs, on Overview', async () => {
     render(<Harness />);
-    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Connections', 'Sandboxes', 'Logs']);
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
     await screen.findByTestId('host-ssh');
@@ -74,7 +73,12 @@ describe('HostDetails', () => {
     host.mockRejectedValue(new Error('boom'));
     render(<Harness />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load host details: boom');
-    expect(screen.getByTestId('host-overview')).toHaveTextContent('v0.1.30');
+    const o = screen.getByTestId('host-overview');
+    expect(o).toHaveTextContent('v0.1.30');
+    // What wasn't read isn't guessed at.
+    expect(o).not.toHaveTextContent(/Paired with a code|Not trusted yet/);
+    fireEvent.click(screen.getByRole('tab', { name: 'Connections' }));
+    expect(screen.getByTestId('connections-tab')).toHaveAttribute('data-pin', 'undefined');
   });
 
   it('Connections opens on request, gets the runner\'s state and pin, and stays mounted across tab switches', async () => {

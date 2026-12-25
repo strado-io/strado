@@ -26,10 +26,7 @@ export function MarkdownFile({ surface, onStage }: SurfaceProps) {
         bound to the 'text' format (a whole file, not a JSON key), and
         engine.ts's `writeSurface` refuses to "remove" a text-format surface
         outright (there's no key to delete — only a file whose bytes you
-        must set to something). Offering a Reset button that always fails on
-        Save is exactly the "always-400s" anti-pattern this same review pass
-        fixed for the Skills panel — so only "Override here" applies here;
-        no Reset action shows.
+        must set to something). A Reset button would always fail on Save.
       */}
       <InheritedBadge surface={surface} overridden={overridden} onOverride={activate} />
       <textarea
@@ -37,12 +34,7 @@ export function MarkdownFile({ surface, onStage }: SurfaceProps) {
         value={text}
         readOnly={readOnly}
         onChange={(e) => {
-          // Defense in depth alongside the `readOnly` attribute above: a
-          // change event that reaches here despite it (e.g. `fireEvent.change`
-          // in a test, or anything else that doesn't go through a real
-          // browser's own readonly enforcement) must not stage the inherited
-          // global content plus an edit — the exact leak this widget exists
-          // to prevent.
+          // A script can get past `readOnly`, and personal text must never be staged into a repo's file.
           if (readOnly) return;
           setText(e.target.value);
           onStage?.(e.target.value);

@@ -3,18 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { daemonBinaryReplaced, helperSource, pruneHelperCopies, stableHelperRuntime, ensurePtyDaemon, readExpectedDaemonVersion, readManifest, releasePtyDaemon, versionLess } from './supervisor.js';
 import { launchdEnabled } from './launchd.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-// Repo-relative path to the built daemon bundle. Task 5 must have run
-// `npm run build -w packages/ptyd` for these tests to pass — the test
-// asserts this precondition explicitly for a readable failure.
 const daemonScript = path.resolve(here, '../../../../ptyd/dist/ptyd.cjs');
 
 let stateDir: string;
-const spawned: number[] = [];
 
 beforeEach(() => {
   stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ptyd-sup-'));
@@ -26,9 +22,6 @@ afterEach(() => {
   // is one (a loaded job with a dead process would otherwise linger in the
   // user's launchd domain), else SIGTERMs the manifest pid.
   releasePtyDaemon(stateDir);
-  for (const pid of spawned.splice(0)) {
-    try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ }
-  }
   fs.rmSync(stateDir, { recursive: true, force: true });
 });
 
@@ -39,13 +32,11 @@ describe('ensurePtyDaemon', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(stateDir, 'ptyd', 'manifest.json'), 'utf8'));
     expect(manifest.socketPath).toBe(socketPath);
     expect(manifest.pid).toBeGreaterThan(0);
-    spawned.push(manifest.pid);
   }, 15000);
 
   it('adopts a live daemon instead of spawning a second one', async () => {
     const first = await ensurePtyDaemon({ stateDir, daemonScript });
     const m1 = JSON.parse(fs.readFileSync(path.join(stateDir, 'ptyd', 'manifest.json'), 'utf8'));
-    spawned.push(m1.pid);
     const second = await ensurePtyDaemon({ stateDir, daemonScript });
     const m2 = JSON.parse(fs.readFileSync(path.join(stateDir, 'ptyd', 'manifest.json'), 'utf8'));
     expect(second.socketPath).toBe(first.socketPath);
@@ -61,7 +52,6 @@ describe('ensurePtyDaemon', () => {
     const m2 = JSON.parse(fs.readFileSync(path.join(stateDir, 'ptyd', 'manifest.json'), 'utf8'));
     expect(m2.pid).not.toBe(m1.pid);
     expect(second.socketPath).toBe(first.socketPath);
-    spawned.push(m2.pid);
   }, 15000);
 
   it('rejects when the daemon script cannot start', async () => {
@@ -93,7 +83,6 @@ describe('ensurePtyDaemon', () => {
     const m = readManifest(stateDir)!;
     if (!m.launchdLabel) {
       console.warn('launchd refused the job here; detached fallback exercised instead');
-      spawned.push(m.pid);
       return;
     }
     expect(m.launchdLabel).toMatch(/^io\.strado\.ptyd\.[0-9a-f]{10}$/);
@@ -115,8 +104,6 @@ describe('ensurePtyDaemon', () => {
   it('ensurePtyDaemon reports the running daemon version', async () => {
     const { daemonVersion } = await ensurePtyDaemon({ stateDir, daemonScript });
     expect(daemonVersion).toMatch(/^\d+\.\d+\.\d+$/);
-    const m = JSON.parse(fs.readFileSync(path.join(stateDir, 'ptyd', 'manifest.json'), 'utf8'));
-    spawned.push(m.pid);
   }, 15000);
 });
 
@@ -147,7 +134,6 @@ describe('daemonBinaryReplaced: an app update swapped the daemon\'s program file
     fs.writeFileSync(path.join(dir, 'nap.c'), '#include <unistd.h>\nint main(void){sleep(30);return 0;}\n');
     execFileSync('cc', ['-o', bin, path.join(dir, 'nap.c')]);
     fs.copyFileSync(bin, `${bin}.new`);
-    const { spawn } = await import('node:child_process');
     const child = spawn(bin, [], { stdio: 'ignore' });
     try {
       await new Promise((r) => setTimeout(r, 1_500));
@@ -253,7 +239,6 @@ describe.runIf(process.platform === 'darwin')('stableHelperRuntime: daemons run 
     execFileSync('cc', ['-o', nap, src]);
     const node = bundle('0.1.69', 'seal-a', fs.readFileSync(nap) as unknown as string);
     const a = stableHelperRuntime(node, state())!;
-    const { spawn } = await import('node:child_process');
     const child = spawn(a.node, [], { stdio: 'ignore' });
     try {
       await new Promise((r) => setTimeout(r, 300));

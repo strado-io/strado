@@ -108,6 +108,9 @@ describe('buffers', () => {
     expect(getBuffer(WT, 'a.ts')!.conflict).toBeNull();
     openBuffer(WT, 'a.ts', { text: 'changed again', version: 'v3' }, w);
     expect(getBuffer(WT, 'a.ts')).toMatchObject({ text: 'mine', conflict: { version: 'v3' } });
+    // The disk goes back to what the edits started from: nothing to resolve.
+    openBuffer(WT, 'a.ts', { text: 'one, by an agent', version: 'v2' }, w);
+    expect(getBuffer(WT, 'a.ts')).toMatchObject({ text: 'mine', version: 'v2', conflict: null });
     // Reload takes the disk; Don't save drops the buffer.
     reloadBuffer(WT, 'a.ts', { text: 'changed again', version: 'v3' });
     expect(getBuffer(WT, 'a.ts')).toMatchObject({ text: 'changed again', base: 'changed again', version: 'v3', conflict: null });

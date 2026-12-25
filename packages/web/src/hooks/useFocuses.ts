@@ -65,7 +65,8 @@ async function migrateLoose(wsId: string, focuses: Focus[]): Promise<Focus[]> {
   migrated.add(wsId);
   const ids = readLooseWorktrees(wsId);
   if (ids.length === 0 || focuses.length > 0) return focuses;
-  const created = await api.focuses.create(wsId, { name: 'Working on', members: ids });
+  const created = await api.focuses.create(wsId, { name: 'Working on', members: ids })
+    .catch((err) => { migrated.delete(wsId); throw err; }); // the next load tries again
   clearLooseWorktrees(wsId);
   writeActive(wsId, created.id);
   return [created];
@@ -105,11 +106,6 @@ export function focusHolding(wsId: string, memberId: string): Focus | null {
   if (active?.members.includes(memberId)) return active;
   const holders = (snapshots.get(wsId)?.focuses ?? []).filter((f) => f.members.includes(memberId));
   return holders.reduce<Focus | null>((best, f) => (!best || f.lastActiveAt > best.lastActiveAt ? f : best), null);
-}
-
-/** Refetch the list now: a change made on the server (an action adding a worktree) has no push. */
-export function refreshFocuses(wsId: string): Promise<void> {
-  return load(wsId, true);
 }
 
 /** Make sure the list is loaded (for callers outside React, like the Dashboard's open path). */

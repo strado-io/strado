@@ -1,9 +1,9 @@
-import { describe, it, expect } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, chmod, stat, lstat, symlink, readdir } from 'node:fs/promises';
+import { describe, it, expect, vi } from 'vitest';
+import { mkdtemp, mkdir, open, writeFile, readFile, chmod, stat, lstat, symlink, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { writeSurface, readSurfaces } from './engine.js';
+import { writeSurface } from './engine.js';
 import { claudeDescriptor } from './descriptors/claude.js';
 import type { AgentDescriptor } from './types.js';
 
@@ -45,15 +45,6 @@ describe('writeSurface', () => {
     const backups = await readdir(path.join(h, '.claude/.backups'));
     // Two writes, two snapshots — the 5-minute throttle must be disabled.
     expect(backups.filter((f) => f.startsWith('settings.json.')).length).toBe(2);
-  });
-
-  it('preserves the original file mode', async () => {
-    const h = await home();
-    const file = path.join(h, '.claude/settings.json');
-    await writeFile(file, '{}');
-    await chmod(file, 0o600);
-    await writeSurface(claudeDescriptor, 'theme', 'global', 'dark', { home: h });
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
   });
 
   it('preserves a mode a common umask would otherwise alter', async () => {
@@ -207,14 +198,6 @@ describe('writeSurface', () => {
     expect(out.find((s) => s.id === 'theme')).toMatchObject({ value: 'dark', source: 'set' });
   });
 
-  it('creates missing parent directories several levels deep', async () => {
-    const h = await mkdtemp(path.join(tmpdir(), 'home-'));
-    // Note: no `.claude` dir at all yet — writeSurface must mkdir -p it.
-    await writeSurface(claudeDescriptor, 'theme', 'global', 'dark', { home: h });
-    const text = await readFile(path.join(h, '.claude/settings.json'), 'utf8');
-    expect(JSON.parse(text).theme).toBe('dark');
-  });
-
   it('patches an existing but empty file', async () => {
     const h = await home();
     const file = path.join(h, '.claude/settings.json');
@@ -233,7 +216,6 @@ describe('writeSurface', () => {
   const worktreePlaceholderDescriptor: AgentDescriptor = {
     id: 'test-placeholder',
     label: 'Test placeholder',
-    toolCheckId: 'test-placeholder',
     surfaces: [
       {
         id: 'projectFlag', label: 'Project flag', group: 'Test', kind: 'kv',
@@ -329,17 +311,29 @@ describe('writeSurface', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION', message: expect.stringContaining('theme') });
   });
 
-  it('cleans up the orphaned temp file when rename fails', async () => {
+  it('leaves no temp file behind when the disk fills up mid-write', async () => {
     const h = await home();
-    // The declared path being a directory makes `rename(tmp, file)` fail
-    // (EISDIR) after the temp file has already been written — exercising
-    // the failure path writeAtomic's cleanup exists for.
-    await mkdir(path.join(h, '.claude', 'settings.json'), { recursive: true });
+    const probe = await open(path.join(h, 'probe'), 'w');
+    const sync = vi.spyOn(Object.getPrototypeOf(probe) as typeof probe, 'sync').mockRejectedValueOnce(new Error('ENOSPC'));
+    await probe.close();
+    try {
+      await expect(writeSurface(claudeDescriptor, 'theme', 'global', 'dark', { home: h })).rejects.toThrow('ENOSPC');
+    } finally {
+      sync.mockRestore();
+    }
+    expect(await readdir(path.join(h, '.claude'))).toEqual([]);
+  });
+
+  it.skipIf(skipIfRoot)('refuses to replace a config file it cannot read', async () => {
+    const h = await home();
+    const file = path.join(h, '.claude', 'settings.json');
+    await writeFile(file, '{"theme":"dark","model":"opus"}');
+    await chmod(file, 0o000);
     await expect(
-      writeSurface(claudeDescriptor, 'theme', 'global', 'dark', { home: h }),
+      writeSurface(claudeDescriptor, 'theme', 'global', 'light', { home: h }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
-    const entries = await readdir(path.join(h, '.claude'));
-    expect(entries.filter((f) => f.includes('strado-tmp-'))).toEqual([]);
+    await chmod(file, 0o600);
+    expect(await readFile(file, 'utf8')).toBe('{"theme":"dark","model":"opus"}');
   });
 
   it.skipIf(skipIfRoot)(

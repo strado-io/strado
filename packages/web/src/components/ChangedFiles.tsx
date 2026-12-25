@@ -160,18 +160,13 @@ const STATUS_LABEL: Record<MergeRequestChange['status'], string> = {
 
 /** Counted from the patch — GitLab gives no per-file totals of its own. */
 function diffCounts(diff: string): { added: number; removed: number } {
-  let added = 0;
-  let removed = 0;
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('+') && !line.startsWith('+++')) added += 1;
-    else if (line.startsWith('-') && !line.startsWith('---')) removed += 1;
-  }
-  return { added, removed };
+  const lines = parseUnifiedDiff(diff).hunks.flatMap((hunk) => hunk.lines);
+  return { added: lines.filter((line) => line.kind === 'add').length, removed: lines.filter((line) => line.kind === 'del').length };
 }
 
 /** The path the list column has to truncate, in full, over its diff. */
 function FileHeader({ file }: { file: MergeRequestChange }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'Copied' | "Couldn't copy" | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
   const { added, removed } = diffCounts(file.diff ?? '');
@@ -194,16 +189,15 @@ function FileHeader({ file }: { file: MergeRequestChange }) {
       )}
       <button
         type="button"
-        onClick={() => {
-          void navigator.clipboard?.writeText(file.path).catch(() => {});
-          setCopied(true);
+        onClick={async () => {
+          try { await navigator.clipboard.writeText(file.path); setCopied('Copied'); } catch { setCopied("Couldn't copy"); }
           if (copyTimer.current) clearTimeout(copyTimer.current);
-          copyTimer.current = setTimeout(() => setCopied(false), 1200);
+          copyTimer.current = setTimeout(() => setCopied(null), 1200);
         }}
         aria-label="Copy file path"
         title="Copy the full file path"
         className="shrink-0 rounded border border-zinc-800 px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
-      >{copied ? 'Copied' : 'Copy'}</button>
+      >{copied ?? 'Copy'}</button>
     </div>
   );
 }

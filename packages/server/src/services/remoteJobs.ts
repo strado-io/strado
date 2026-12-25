@@ -83,7 +83,6 @@ export async function followRemoteJob(
   if (!res.ok || !res.body) {
     throw new Error(`could not follow the runner's job (HTTP ${res.status})`);
   }
-  let terminal = false;
   for await (const { event, data } of parseSse(res.body as unknown as AsyncIterable<Uint8Array>)) {
     let payload: Record<string, unknown> = {};
     try {
@@ -104,12 +103,10 @@ export async function followRemoteJob(
         detail: typeof inner.detail === 'string' ? inner.detail : undefined,
       });
     } else if (event === 'done') {
-      terminal = true;
       onEvent({ type: 'done' });
       // Live frames wrap it as { result }; a replay of a finished job sends it bare.
       return 'result' in payload ? payload.result : payload;
     } else if (event === 'error') {
-      terminal = true;
       const code = remoteErrorCode(payload.code);
       const message = remoteErrorMessage(payload);
       const progress = payload.progress && typeof payload.progress === 'object'
@@ -128,7 +125,5 @@ export async function followRemoteJob(
       throw new AppError(code, message, payload.details);
     }
   }
-  if (!terminal) {
-    throw new Error('lost contact with the runner while it was building the worktree');
-  }
+  throw new Error('lost contact with the runner while it was building the worktree');
 }

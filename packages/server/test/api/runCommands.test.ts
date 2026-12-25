@@ -1,66 +1,27 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
-import { exec } from '../../src/shell';
-import { buildApp, buildDeps } from '../../src/app';
+import { addWorktree, appWithRepo, closeApp, listen, tempRepo, type App } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
 let worktreesDir: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
+let app: App;
 let worktree: string;
 let baseUrl: string;
 
 beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-runcmd-')));
-  repo = path.join(tmp, 'repo');
-  worktreesDir = path.join(tmp, 'home', 'worktrees', 'r');
-  await fs.mkdir(repo);
-  await fs.mkdir(worktreesDir, { recursive: true });
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'pkg.json'), '{}');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-
-  worktree = path.join(worktreesDir, 'FD-1_hi');
-  await exec('git', ['-C', repo, 'worktree', 'add', worktree, '-b', 'FD-1_hi', 'main']);
+  ({ tmp, repo } = await tempRepo());
+  ({ app, worktreesDir } = await appWithRepo({ tmp, repo }, { startCommand: 'node server.js', defaultPort: 9500 }));
+  worktree = await addWorktree(app, repo, path.join(worktreesDir, 'FD-1_hi'), 9561);
   await fs.writeFile(
     path.join(worktree, 'server.js'),
     "const p=process.env.PORT;console.log('serve on http://localhost:'+p);setInterval(()=>{},1e6);",
   );
-
-  const deps = await buildDeps({
-    configDir: path.join(tmp, 'config'),
-    homeStateDir: path.join(tmp, 'home'),
-  });
-  app = await buildApp(deps);
-  await app.inject({
-    method: 'POST',
-    url: '/api/w/default/repos',
-    payload: {
-      id: 'r',
-      name: 'r',
-      path: repo,
-      projectSubdir: null,
-      startCommand: 'node server.js',
-      defaultPort: 9500,
-      editor: 'code',
-    },
-  });
-  await app.inject({
-    method: 'POST',
-    url: `/api/w/default/worktrees/${encodeURIComponent(worktree)}/adopt`,
-    payload: { repoId: 'r', ticketId: 'FD-1', title: 'hi', port: 9561 },
-  });
   await fs.writeFile(path.join(worktree, 'api.js'), "console.log('api up port=['+(process.env.PORT||'')+'] db='+process.env.DB_URL);setInterval(()=>{},1e6);");
   await fs.writeFile(path.join(worktree, '.env.api'), 'DB_URL=postgres://local\n');
-  await app.listen({ host: '127.0.0.1', port: 0 });
-  const addr = app.server.address();
-  baseUrl = `ws://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+  baseUrl = `ws://127.0.0.1:${await listen(app)}`;
 });
 
 afterEach(async () => {
@@ -68,23 +29,18 @@ afterEach(async () => {
   await app
     .inject({ method: 'POST', url: `/api/w/default/worktrees/${encodeURIComponent(worktree)}/stop` })
     .catch(() => undefined);
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
+  await closeApp(app, tmp);
 });
 
 // Named run commands: several per worktree, each in its own Run terminal; the
-// first is the default (port, PORT, proxy). They replaced env profiles.
+// first is the default (port, PORT, proxy).
 const enc = () => encodeURIComponent(worktree);
 const url = (what: string) => `/api/w/default/worktrees/${enc()}/${what}`;
 const post = (what: string, payload?: unknown) => app.inject({ method: 'POST', url: url(what), ...(payload ? { payload } : {}) });
 const status = async (runId?: string) => (await app.inject({ method: 'GET', url: url(`status${runId ? `?runId=${runId}` : ''}`) })).json();
 const putRuns = (runCommands: unknown) => app.inject({ method: 'PUT', url: '/api/w/default/repos/r/run-commands', payload: { runCommands } });
 
-async function waitFor(pred: () => boolean | Promise<boolean>, ms = 10_000) {
-  const t = Date.now();
-  while (Date.now() - t < ms) { if (await pred()) return; await new Promise((r) => setTimeout(r, 50)); }
-  throw new Error('timeout');
-}
+const waitFor = (cond: () => boolean | Promise<boolean>, timeout = 10_000) => vi.waitUntil(cond, { timeout, interval: 50 });
 
 
 describe('run commands on the repo', () => {
@@ -112,10 +68,6 @@ describe('run commands on the repo', () => {
     const res = await putRuns(list);
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toMatchObject({ code: 'VALIDATION', details: { reason, index } });
-  });
-
-  it('the env-profile route is gone', async () => {
-    expect((await post('env-profile', { profile: 'x' })).statusCode).toBe(404);
   });
 });
 
@@ -160,9 +112,7 @@ describe('running them', () => {
 
   it('/ws/run?run=api attaches to that run', async () => {
     await post('start', { runId: 'api' });
-    const addr = app.server.address();
-    const port = typeof addr === 'object' && addr ? addr.port : 0;
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/run?ws=default&path=${enc()}&run=api`);
+    const ws = new WebSocket(`${baseUrl}/ws/run?ws=default&path=${enc()}&run=api`);
     let text = '';
     ws.on('message', (d) => { text += d.toString(); });
     await waitFor(() => text.includes('api up'));

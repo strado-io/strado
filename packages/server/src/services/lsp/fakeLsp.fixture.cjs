@@ -4,15 +4,16 @@
 //   | 'progress' (the first didOpen starts a project load that ends 1.5s later; until then
 //     definition answers with the import line, as tsserver does) | 'progress-stuck' (never ends)
 //   | 'needs-tsserver' (initialize fails unless initializationOptions.tsserver.path is a file,
-//     as typescript-language-server does) | 'stderr-exit' (writes to stderr, exits 3).
+//     as typescript-language-server does) | 'stderr-exit' (writes to stderr, exits 3)
+//   | 'stderr-long' (the same, with 2030 more characters after the secret).
 // FAKE_LSP_PIDFILE: 'grandchild' writes the pid of a child it leaves running.
 const fs = require('fs');
 
 const mode = process.env.FAKE_LSP_MODE || 'normal';
 const log = (m) => process.env.FAKE_LSP_LOG && fs.appendFileSync(process.env.FAKE_LSP_LOG, JSON.stringify(m) + '\n');
 if (mode === 'exit-at-start') process.exit(3);
-if (mode === 'stderr-exit') {
-  process.stderr.write('boom: cannot start, token=sk-ant-oat01-AAAAAAAAAAAAAAAAAAAAAAAA\n');
+if (mode === 'stderr-exit' || mode === 'stderr-long') {
+  process.stderr.write(`boom: cannot start, token=sk-ant-oat01-AAAAAAAAAAAAAAAAAAAAAAAA\n${mode === 'stderr-long' ? '. '.repeat(1015) : ''}`);
   setTimeout(() => process.exit(3), 50);
 }
 if (mode === 'grandchild') {

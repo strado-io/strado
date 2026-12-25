@@ -12,7 +12,7 @@ function runTabLabel(g: Pick<Group, 'runNames'>, id: string): string | null {
 }
 /** Process states in which the run tab is restored: live, or crashed (its output one click away). */
 const RUN_TAB_STATES = new Set(['starting', 'running', 'stopping', 'crashed']);
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { FileAskContext, RepoConfig, WorkflowStatus, Worktree } from '../types';
 import { useWorkspace } from '../hooks/useWorkspace';
@@ -44,19 +44,21 @@ import { TicketStatusSelect } from '../components/TicketStatusSelect';
 import { filePickerKey, filesSearchKey } from '../components/TerminalSearchBar';
 import { SavePromptHost, SavePromptProvided, askSaveChanges } from '../components/files/savePrompt';
 import { discardBuffer, dirtyFiles, saveAll } from '../components/files/buffers';
-import { formatActiveTime } from '../components/WorktreeRow';
+import { formatActiveTime } from '../lib/relativeTime';
 import { KnowledgeBasePanel } from '../components/KnowledgeBasePanel';
 import {
-  ArrowLeftIcon, ArrowRightIcon, BookIcon, CameraIcon, ClaudeIcon, ClockIcon,
+  MODE_ICON, ArrowLeftIcon, ArrowRightIcon, BookIcon, CameraIcon, ClaudeIcon, ClockIcon,
   CodexIcon, CopyIcon, ExternalIcon, FolderIcon, GitIcon, GlobeIcon, OpencodeIcon, PiIcon, AntigravityIcon,
-  PlayIcon, PlusIcon, ReloadIcon, ScreenIcon, ShellIcon, StopIcon, TrashIcon,
+  PlusIcon, ReloadIcon, ScreenIcon, ShellIcon, TrashIcon,
 } from '../components/hub/icons';
-import { PROC_COLOR, type ProcState } from '../components/hub/shared';
+import { type ProcState } from '../components/hub/shared';
 import { TabStrip, TabTile, animateTabOut } from '../components/hub/TabStrip';
 import { stateOf as stationState } from '../lib/dock/stations';
 import { useTickets, ticketRef } from '../hooks/tickets';
-import { applyTabOrder, readActiveTab, readTabOrder, rememberActiveTab, rememberTabOrder, tabKeyOf } from '../hooks/tabOrder';
-import { agentTabStatus, shellHostedAgent } from '../hooks/agentTabStatus';
+import { applyTabOrder, readActiveTab, readTabOrder, rememberActiveTab, rememberTabOrder, tabKeyOf, type TabMode } from '../hooks/tabOrder';
+import {
+  AGENT_MODES, AGENT_NAME, agentTabStatus, byAgent, isAgentMode, shellHostedAgent, type AgentMode, type AgentStatusValue, type StatusById,
+} from '../hooks/agentTabStatus';
 import {
   dockLeaf, hasLeaf, homeOf, leafKeys, placeLeaf, pruneLeaves, readPaneLayouts, rememberPaneLayouts,
   removeLeaf, replaceLeaf, splitLeaf, withRatio, carryNames, groupName, withGroupName, type PaneDockSide, type PaneNode,
@@ -66,29 +68,31 @@ import { PaneCard } from '../components/hub/PaneCard';
 import { FLOAT_MIN, clampFloat, nextFloatBox, readPaneFloats, rememberPaneFloats, type PaneFloat } from '../hooks/paneFloats';
 import { KIND_ICON } from '../components/hub/TabTile';
 import { PaneLayout, animatePaneOut, animatePaneZoom } from '../components/hub/PaneLayout';
-import { beginLayoutMotion, holdNativeViews, isLayoutMoving, isNativeHeld, onLayoutMotion, onLayoutSettled, onNativeHold } from '../lib/layoutMotion';
+import { beginLayoutMotion, holdNativeViews, isLayoutMoving, isNativeHeld, onLayoutMotion, onLayoutSettled, onNativeHold, reducedMotion } from '../lib/layoutMotion';
 import { OpenSurface, type NewSessionOption } from '../components/hub/OpenSurface';
 import { useHubDisplayPreferences } from '../hooks/useHubDisplayPreferences';
 import { XtermPane, type PtyTab, type RemoteTarget } from '../components/XtermPane';
-import { readRemoteShells, rememberRemoteShells, type RemoteShell } from '../hooks/remoteShells';
 import { useActivityBeacon } from '../hooks/useActivityBeacon';
 import { openInEditor as openEditor, useEditors } from '../hooks/editors';
+import { isMac } from '../lib/platform';
 import { OpenInEditorButton, type OpenWith } from '../components/hub/OpenInEditorButton';
 import { useIntercom } from '../contexts/IntercomContext';
 import { useUiHubBridge, type JarvisHubContext } from '../contexts/UiControlContext';
 import type { JarvisHubPort } from '../lib/jarvis/execute';
 import type { TabInfo as JTabInfo, TabRef as JTabRef } from '../lib/jarvis/types';
-import { hubKeyOf, nextBrowserId, type ParsedUiCommand, type UiPlace } from '../lib/uiCommands';
+import { hubKeyOf, nextTabId, type ParsedUiCommand, type UiPlace } from '../lib/uiCommands';
 
-const isMacPlatform = () => window.strado?.platform === 'darwin' || /Mac/i.test(navigator.platform);
 
 type Tab = {
   path: string;
-  mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'browser' | 'kb' | 'diff' | 'files';
+  mode: TabMode;
   id: string;
   /** Set when this session's pty lives on a runner rather than this machine. */
   remote?: RemoteTarget | null;
 };
+
+/** Tabs with a terminal behind them, which lives on the worktree's machine. The others are drawn by this window. */
+const isPtyMode = (m: TabMode): m is PtyTab['mode'] => m !== 'browser' && m !== 'kb' && m !== 'diff' && m !== 'files';
 
 /**
  * Same tab? The runner is part of the identity: a local Shell 1 and a runner's
@@ -104,20 +108,27 @@ function sameTab(a: { path: string; mode: string; id: string; remote?: { runnerI
   );
 }
 
-// One group per worktree that has (or is about to have) live sessions. The
-// terminal panel is a workspace-wide session hub: a super tab per group
-// ("repo | worktree"), sub tabs for that group's sessions.
+/** One agent's sessions. */
+type AgentTabs = {
+  /** Session 1's tab is open. */
+  open: boolean;
+  status?: AgentStatusValue;
+  // Per-session status; id '1' falls back to `status` when absent (older servers).
+  statusById?: StatusById;
+  // Sessions BEYOND session 1; same server/local split as shells.
+  serverIds: string[];
+  localIds: string[];
+};
+
+/** The open tabs of the hub's worktree. */
 type Group = {
   path: string;
   /** Run tabs' command names, by runId (the default's tab is just "run"). */
   runNames?: Record<string, string>;
-  repoName: string;
-  label: string;
-  claudeOpen: boolean;
-  codexOpen: boolean;
-  opencodeOpen: boolean;
-  piOpen: boolean;
-  antigravityOpen: boolean;
+  agents: Record<AgentMode, AgentTabs>;
+  // Claude tab ids the server parked (process stopped, tab kept; the next
+  // keystroke resumes the conversation).
+  parkedClaudeIds?: string[];
   // Electron-only embedded preview (webview) of the worktree's dev server.
   browserOpen: boolean;
   // Extra Browser tabs beyond 1 (client-side, persisted in localStorage).
@@ -132,44 +143,39 @@ type Group = {
   // Client-side too: the Files tab (folders and files, read-only). Local or
   // a runner's worktree: it reads through the runner's API.
   filesOpen: boolean;
-  claudeStatus?: 'idle' | 'working' | 'waiting';
-  // Per-session status for multi-session worktrees; id '1' falls back to the
-  // aggregate field when absent (older servers).
-  claudeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
-  // Claude tab ids the server parked (process stopped, tab kept; the next
-  // keystroke resumes the conversation).
-  parkedClaudeIds?: string[];
-  codexStatus?: 'idle' | 'working' | 'waiting';
-  codexStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
-  opencodeStatus?: 'idle' | 'working' | 'waiting';
-  opencodeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
-  piStatus?: 'idle' | 'working' | 'waiting';
-  antigravityStatus?: 'idle' | 'working' | 'waiting';
-  piStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
-  antigravityStatusById?: Record<string, 'idle' | 'working' | 'waiting'>;
   serverShellIds: string[];
   // Tabs the user opened locally that the server may not report live yet.
   localShellIds: string[];
-  // Agent sessions BEYOND session 1 (which the *Open flag governs, with its
-  // user-closed suppression); same server/local split as shells.
-  serverClaudeIds: string[];
-  localClaudeIds: string[];
-  serverCodexIds: string[];
-  localCodexIds: string[];
-  serverOpencodeIds: string[];
-  localOpencodeIds: string[];
-  serverPiIds: string[];
-  serverAntigravityIds: string[];
-  localPiIds: string[];
-  localAntigravityIds: string[];
   /** Set when this group's sessions live on a runner. */
   remote?: RemoteTarget | null;
 };
 
-// Extra session ids only — session 1 stays on the agent's *Open flag.
+const withAgent = (g: Group, mode: AgentMode, patch: Partial<AgentTabs>): Group =>
+  ({ ...g, agents: { ...g.agents, [mode]: { ...g.agents[mode], ...patch } } });
+
+/** An agent tab's status, session 1's from the aggregate when its own isn't listed. */
+const statusOf = (g: Group, mode: AgentMode, id: string) =>
+  g.agents[mode].statusById?.[id] ?? (id === '1' ? g.agents[mode].status : undefined);
+
+const WIRE_NAME = { claude: 'Claude', codex: 'Codex', opencode: 'Opencode', pi: 'Pi', antigravity: 'Antigravity' } as const;
+/** What a worktree row, or an update to one, says about an agent's sessions; undefined where it says nothing. */
+function agentReport(w: Partial<Worktree>, mode: AgentMode) {
+  const ids = w[`${mode}Sessions`];
+  return {
+    live: w[`has${WIRE_NAME[mode]}Session`],
+    ids: Array.isArray(ids) ? ids : undefined,
+    status: w[`${mode}Status`],
+    statusById: w[`${mode}StatusById`],
+  };
+}
+
+// Extra session ids only — session 1 stays on the agent's `open` flag.
 function extraIds(ids: Iterable<string> | undefined): string[] {
   return [...(ids ?? [])].filter((id) => id !== '1');
 }
+
+/** The ids of a kind's open tabs: tab 1 lives on its open flag, the extras in a list. */
+const openIds = (open: boolean, ids: string[]): string[] => [...(open ? ['1'] : []), ...extraIds(ids)];
 
 // Tab icons are the mode identity; their COLOR carries status only
 // (amber = agent working, blue = needs your input, neutral = idle).
@@ -178,8 +184,6 @@ const IDLE_ICON = 'text-zinc-500';
 migrateEditorTabs();
 // An agent command may not move or split a pane the human touched this recently.
 const HUMAN_ACTIVE_MS = 5_000;
-const SHELL_HOST_ICON = { claude: ClaudeIcon, codex: CodexIcon, opencode: OpencodeIcon, pi: PiIcon, antigravity: AntigravityIcon };
-const SHELL_HOST_LABEL = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity' };
 
 // Parked: no process behind the tab, so dimmer than idle.
 const PARKED_ICON = 'text-zinc-500 opacity-40';
@@ -202,19 +206,6 @@ function sortIds(ids: Iterable<string>): string[] {
   return [...new Set(ids)].sort((a, b) => n(a) - n(b) || a.localeCompare(b));
 }
 
-function rowLabel(w: Pick<Worktree, 'path' | 'branch' | 'meta'>): string {
-  return w.meta?.ticketId?.trim() || w.branch || w.path.split('/').pop() || w.path;
-}
-
-// Human title stored at create time is a slug; show it readably next to the
-// ticket. Empty when absent or when it just echoes the ticket id.
-function metaTitle(w: Pick<Worktree, 'meta'>): string {
-  const t = w.meta?.title?.trim();
-  if (!t) return '';
-  const pretty = t.replace(/[-_]+/g, ' ').trim();
-  return pretty && pretty !== w.meta?.ticketId?.trim() ? pretty : '';
-}
-
 // Favicon with a graceful fallback: some sites' icons 404 or sit behind auth
 // (dev environments) — a broken-image glyph looks worse than the globe.
 function FaviconIcon({ src }: { src: string }) {
@@ -232,75 +223,47 @@ function FaviconIcon({ src }: { src: string }) {
 
 function groupTabs(
   g: Group,
-  shellNames: Record<string, string> = {},
-  browserMeta: Record<string, { title?: string; favicon?: string | null }> = {},
-  kbTitles: Record<string, string> = {},
-  // Shells whose pty lives on a runner. They sit in this worktree's strip
-  // alongside local ones — that adjacency is the whole point of the feature.
-  remoteShells: RemoteShell[] = [],
+  shellNames: Record<string, string>,
+  browserMeta: Record<string, { title?: string; favicon?: string | null }>,
+  kbTitles: Record<string, string>,
   // The Browser preview is rendered by the LOCAL desktop (a WebContentsView
   // pointing at the forwarded 127.0.0.1 URL), not by the worktree's server, so
   // it IS available for a remote worktree.
-  browserEmbeds = true,
+  browserEmbeds: boolean,
 ): { tab: Tab; label: string; icon: React.ReactNode; hint?: string }[] {
   // saved drag order applies at the end, so every consumer (strip, switcher,
   // hotkeys) sees the same sequence
-  const agentTabs = <M extends 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity'>(
-    mode: M,
-    open: boolean,
-    server: string[],
-    local: string[],
-    label: string,
-    byId: Group['claudeStatusById'],
-    aggregate: Group['claudeStatus'],
-    Icon: (props: { className?: string }) => React.ReactElement,
-    parked: string[] = [],
-  ) => {
-    const ids = [...(open ? ['1'] : []), ...sortIds([...server, ...local]).filter((id) => id !== '1')];
-    return ids.map((id) => {
-      const status = agentTabStatus(id, byId, aggregate) ?? 'idle';
-      const isParked = parked.includes(id);
-      return {
-        tab: { path: g.path, mode, id },
-        label: shellNames[sessionNameKey(g.path, mode, id)] ?? (id === '1' ? label : `${label} ${id}`),
-        icon: <Icon className={isParked ? PARKED_ICON : status === 'idle' ? KIND_ICON[mode] : AGENT_ICON[status] ?? KIND_ICON[mode]} />,
-        hint: isParked ? 'Parked to free memory, press a key in the tab to resume' : undefined,
-      };
-    });
-  };
   const entries = [
-    ...agentTabs('claude', g.claudeOpen, g.serverClaudeIds, g.localClaudeIds, 'Claude', g.claudeStatusById, g.claudeStatus, ClaudeIcon, g.parkedClaudeIds),
-    ...agentTabs('codex', g.codexOpen, g.serverCodexIds, g.localCodexIds, 'Codex', g.codexStatusById, g.codexStatus, CodexIcon),
-    ...agentTabs('opencode', g.opencodeOpen, g.serverOpencodeIds, g.localOpencodeIds, 'OpenCode', g.opencodeStatusById, g.opencodeStatus, OpencodeIcon),
-    ...agentTabs('pi', g.piOpen, g.serverPiIds, g.localPiIds, 'Pi', g.piStatusById, g.piStatus, PiIcon),
-    ...agentTabs('antigravity', g.antigravityOpen, g.serverAntigravityIds, g.localAntigravityIds, 'Antigravity', g.antigravityStatusById, g.antigravityStatus, AntigravityIcon),
+    ...AGENT_MODES.flatMap((mode) => {
+      const a = g.agents[mode];
+      const Icon = MODE_ICON[mode];
+      return openIds(a.open, sortIds([...a.serverIds, ...a.localIds])).map((id) => {
+        const status = agentTabStatus(id, a.statusById, a.status) ?? 'idle';
+        const isParked = mode === 'claude' && !!g.parkedClaudeIds?.includes(id);
+        return {
+          tab: { path: g.path, mode, id },
+          label: shellNames[sessionNameKey(g.path, mode, id)] ?? (id === '1' ? AGENT_NAME[mode] : `${AGENT_NAME[mode]} ${id}`),
+          icon: <Icon className={isParked ? PARKED_ICON : status === 'idle' ? KIND_ICON[mode] : AGENT_ICON[status] ?? KIND_ICON[mode]} />,
+          hint: isParked ? 'Parked to free memory, press a key in the tab to resume' : undefined,
+        };
+      });
+    }),
     ...sortIds([...g.serverShellIds, ...g.localShellIds]).map((id) => {
       // An agent typed by hand inside a Shell tab takes the tab's icon over
       // for as long as it runs, so the strip says WHICH tab is busy — the
       // plain terminal glyph comes back when the agent exits.
-      const hosted = shellHostedAgent(id, {
-        claude: g.claudeStatusById, codex: g.codexStatusById,
-        opencode: g.opencodeStatusById, pi: g.piStatusById, antigravity: g.antigravityStatusById,
-      });
-      const Icon = hosted ? SHELL_HOST_ICON[hosted.mode] : ShellIcon;
+      const hosted = shellHostedAgent(id, byAgent((m) => g.agents[m].statusById));
+      const Icon = MODE_ICON[hosted?.mode ?? 'shell'];
       return {
         tab: { path: g.path, mode: 'shell' as const, id },
         label: shellNames[shellNameKey(g.path, id)] ?? runTabLabel(g, id) ?? (id === '1' ? 'Shell' : `Shell ${id}`),
         icon: <Icon className={hosted ? AGENT_ICON[hosted.status] ?? KIND_ICON[hosted.mode] : KIND_ICON.shell} />,
         // the swapped icon needs a name on hover, or a Codex-hosted shell just
         // looks like a mislabelled Codex tab
-        hint: hosted ? `${SHELL_HOST_LABEL[hosted.mode]} ${hosted.status}` : undefined,
+        hint: hosted ? `${AGENT_NAME[hosted.mode]} ${hosted.status}` : undefined,
       };
     }),
-    ...remoteShells.map((rs) => ({
-      // Labelled by machine, not "Cloud": the user picked a specific runner and
-      // the tab has to keep saying which one, because where it runs changes what
-      // it can see (its own filesystem, its own git credentials).
-      tab: { path: g.path, mode: 'shell' as const, id: rs.id, remote: rs as RemoteTarget },
-      label: rs.runnerId.replace(/-[a-z0-9]{4}$/, ''),
-      icon: <ShellIcon className={KIND_ICON.shell} />,
-    })),
-    ...(browserEmbeds ? [...(g.browserOpen ? ['1'] : []), ...g.browserIds.filter((id) => id !== '1')] : []).map((id) => {
+    ...(browserEmbeds ? openIds(g.browserOpen, g.browserIds) : []).map((id) => {
       const meta = browserMeta[previewKey(g.path, id)];
       return {
         tab: { path: g.path, mode: 'browser' as const, id },
@@ -315,7 +278,7 @@ function groupTabs(
         ),
       };
     }),
-    ...[...(g.kbOpen ? ['1'] : []), ...g.kbIds.filter((id) => id !== '1')].map((id) => {
+    ...openIds(g.kbOpen, g.kbIds).map((id) => {
       const key = `${g.path}\0kb:${id}`;
       return {
           tab: { path: g.path, mode: 'kb' as const, id },
@@ -335,11 +298,7 @@ function groupTabs(
   // Files are client-side — so none of those get the runner target; only pty
   // modes do.
   const withTarget = g.remote
-    ? entries.map((e) =>
-        e.tab.mode === 'browser' || e.tab.mode === 'kb' || e.tab.mode === 'diff' || e.tab.mode === 'files'
-          ? e
-          : { ...e, tab: { ...e.tab, remote: g.remote } },
-      )
+    ? entries.map((e) => (isPtyMode(e.tab.mode) ? { ...e, tab: { ...e.tab, remote: g.remote } } : e))
     : entries;
   return applyTabOrder(readTabOrder(g.path), withTarget);
 }
@@ -392,6 +351,18 @@ function useBoundsSync(
   }, []);
 }
 
+/** Freezes a native view's last frame, then hides it, unless `isStale` by then. */
+function captureThenHide(thumb: Promise<unknown>, hide: () => unknown, setFreeze: (src: string) => void, isStale: () => boolean) {
+  void thumb
+    .then((r) => {
+      if (typeof r === 'string' && r.startsWith('data:')) setFreeze(r);
+    })
+    .catch(() => undefined)
+    .then(() => {
+      if (!isStale()) void hide();
+    });
+}
+
 function DevtoolsDockPane({
   side,
   fraction,
@@ -436,15 +407,7 @@ function DevtoolsDockPane({
     let stale = false;
     if (suppressed) {
       // capture before hiding — a hidden pane captures black
-      void bridge
-        .devtools('thumb', targetId)
-        .then((r) => {
-          if (typeof r === 'string' && r.startsWith('data:')) setFreeze(r);
-        })
-        .catch(() => undefined)
-        .then(() => {
-          if (!stale) void bridge.devtools('hide', targetId);
-        });
+      captureThenHide(bridge.devtools('thumb', targetId), () => bridge.devtools('hide', targetId), setFreeze, () => stale);
     } else {
       setFreeze(null);
       void bridge.devtools('show', targetId, elementBounds(el));
@@ -537,15 +500,13 @@ function BrowserPreviewPane({
     img.src = src;
     void img.decode?.().catch(() => undefined);
   };
-  const showSnap = (src: string | undefined) => loadSnap(src);
   const coverRef = useRef<(on: boolean) => void>(() => undefined);
   useEffect(() => { coverRef.current(covered); }, [covered]);
   const grabSnap = () => {
     void window.strado?.preview?.('thumb', path).then((r) => {
       if (typeof r !== 'string' || !r.startsWith('data:')) return;
       browserSnaps.set(path, r);
-      if (parked.current) showSnap(r);
-      else loadSnap(r);
+      loadSnap(r);
     }, () => undefined);
   };
   useEffect(() => {
@@ -557,7 +518,7 @@ function BrowserPreviewPane({
     parked.current = parkedNow();
     const at = elementBounds(el);
     if (parked.current) {
-      showSnap(browserSnaps.get(path));
+      loadSnap(browserSnaps.get(path));
       grabSnap();
     }
     void bridge
@@ -585,15 +546,7 @@ function BrowserPreviewPane({
       // view captures black, leaving the placeholder dark instead of frozen.
       // If the overlay closed while capturing, the hide must not fire: it
       // would park the view offscreen with nothing showing until heartbeat.
-      void bridge
-        .preview('thumb', path)
-        .then((r) => {
-          if (typeof r === 'string' && r.startsWith('data:')) setFreeze(r);
-        })
-        .catch(() => undefined)
-        .then(() => {
-          if (!stale) void bridge.preview?.('hide', path);
-        });
+      captureThenHide(bridge.preview('thumb', path), () => bridge.preview?.('hide', path), setFreeze, () => stale);
     } else {
       setFreeze(null);
       if (!parked.current) void bridge.preview('open', path, { bounds: elementBounds(el) });
@@ -614,7 +567,7 @@ function BrowserPreviewPane({
       const snap = browserSnaps.get(path);
       if (!snap) return; // nothing to stand in: the live page stays, as before
       parked.current = true;
-      showSnap(snap);
+      loadSnap(snap);
       void parkPreview(path);
     };
     // Covered: a fresh snapshot first (the page is still live, so it's a
@@ -692,18 +645,17 @@ export function TerminalView({
   onClose,
   mode: modeProp,
   sessionId: sessionIdProp = '1',
-  onExpandSidebar,
   openSeq = 0,
   openSoft = false,
   onActiveTab,
   modalOpen = false,
-  mission,
+  stations,
 }: {
   worktree: Worktree;
   onClose: () => void;
   /** undefined = a generic open (sidebar row, palette) — restore the tab the
    *  user was on last time; an explicit mode always wins */
-  mode?: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'browser' | 'kb' | 'diff' | 'files';
+  mode?: TabMode;
   sessionId?: string;
   /** Bumps on every explicit open request from the parent (for example, a
    *  notification). `mode`/`sessionId` are read once at mount, so this is what
@@ -715,14 +667,11 @@ export function TerminalView({
   openSoft?: boolean;
   /** The tab on screen changed: a place for ⌘[ / ⌘]. */
   onActiveTab?: (tab: { path: string; mode: string; id: string }) => void;
-  onExpandSidebar?: () => void;
   /** A renderer modal outside this hub is open. WebContentsViews always paint
    *  above renderer HTML, so the preview and DevTools must be detached. */
   modalOpen?: boolean;
   /** Mission Control in the tab bar: the stations (a tab wears its agent's state). */
-  mission?: {
-    stations: StationDto[];
-  };
+  stations?: StationDto[];
 }) {
   const { workspace } = useWorkspace();
   // The worktree's branch and ahead/behind, for the Git pill and the Changes pane's title.
@@ -740,10 +689,7 @@ export function TerminalView({
   const remote = worktree.remote ?? null;
   // Session and workspace ids are the RUNNER's when remote — opaque here.
   const wsId = remote ? remote.wsId : localWsId;
-  // Server-declared capabilities: a runner has no Electron embeds. A remote
-  // worktree is on a runner by definition, so never offer them for one.
   const localCaps = useCapabilities();
-  const caps = remote ? { ...localCaps, embeds: false, notifications: false } : localCaps;
   // The Browser preview is a LOCAL desktop surface (WebContentsView on the
   // forwarded 127.0.0.1 URL), so it stays available for a REMOTE worktree.
   // Keyed on the desktop's
@@ -765,25 +711,28 @@ export function TerminalView({
     // `active` away every render — an infinite remount loop that repeatedly
     // tears the pane down and respawns the agent (the "blank until I switch
     // tabs" churn). Mirror the shell rule (below) for agents too.
-    if (t.mode === 'claude') return (t.id === '1' ? !!w.hasClaudeSession : (w.claudeSessions ?? []).includes(t.id)) && !closed.claude.has(w.path);
-    if (t.mode === 'codex') return (t.id === '1' ? !!w.hasCodexSession : (w.codexSessions ?? []).includes(t.id)) && !closed.codex.has(w.path);
-    if (t.mode === 'opencode') return (t.id === '1' ? !!w.hasOpencodeSession : (w.opencodeSessions ?? []).includes(t.id)) && !closed.opencode.has(w.path);
-    if (t.mode === 'pi') return (t.id === '1' ? !!w.hasPiSession : (w.piSessions ?? []).includes(t.id)) && !closed.pi.has(w.path);
-    if (t.mode === 'antigravity') return (t.id === '1' ? !!w.hasAntigravitySession : (w.antigravitySessions ?? []).includes(t.id)) && !closed.antigravity.has(w.path);
+    if (isAgentMode(t.mode)) {
+      const r = agentReport(w, t.mode);
+      return (t.id === '1' ? !!r.live : !!r.ids?.includes(t.id)) && !closed[t.mode].has(w.path);
+    }
     if (t.mode === 'shell') return t.id === '1' || (w.shellSessions ?? []).includes(t.id);
     if (t.mode === 'kb') {
       return t.id === '1'
         ? readKbTabs().has(w.path)
         : (readKbTabIds()[w.path] ?? []).includes(t.id);
     }
-    if (t.mode === 'browser') return isElectron && readBrowserTabs().has(w.path);
+    if (t.mode === 'browser') {
+      return isElectron && (t.id === '1'
+        ? readBrowserTabs().has(w.path)
+        : (readBrowserTabIds()[w.path] ?? []).includes(t.id));
+    }
     if (t.mode === 'diff') return !w.remote && readDiffTabs().has(w.path);
     if (t.mode === 'files') return readFilesTabs().has(w.path);
     return false;
   };
   const [{ mode, sessionId }] = useState(() => {
     if (modeProp !== undefined) return { mode: modeProp, sessionId: sessionIdProp };
-    const saved = readActiveTab(worktree.path);
+    const saved = readActiveTab(worktree.path, worktree.remote?.runnerId);
     if (saved && savedTabAvailable(saved, worktree)) return { mode: saved.mode, sessionId: saved.id };
     // Default entry tab: a shell — never silently spawn an agent.
     return { mode: 'shell' as const, sessionId: '1' };
@@ -834,9 +783,9 @@ export function TerminalView({
   // match the tabs the strip builds.
   const remoteFor = (path: string) => (remote ? { ...remote, path } : null);
   const [active, setActive] = useState<Tab>(
-    mode === 'browser' || mode === 'kb' || mode === 'diff' || mode === 'files'
-      ? { path: worktree.path, mode, id: mode === 'diff' || mode === 'files' ? '1' : sessionId }
-      : { path: worktree.path, mode, id: sessionId, remote: remoteFor(worktree.path) },
+    isPtyMode(mode)
+      ? { path: worktree.path, mode, id: sessionId, remote: remoteFor(worktree.path) }
+      : { path: worktree.path, mode, id: mode === 'diff' || mode === 'files' ? '1' : sessionId },
   );
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -863,18 +812,17 @@ export function TerminalView({
   const activeFileRef = useRef(new Map<string, { path: string; line: number } | null>());
   const lastNonDiffRef = useRef<Tab | null>(null);
   // Agent tabs the user explicitly closed. A close kills the session AND sets
-  // claudeOpen=false optimistically, but a stale in-flight SSE snapshot (taken
+  // its `open` to false optimistically, but a stale in-flight SSE snapshot (taken
   // before the kill, hasClaudeSession=true) would otherwise re-open the tab —
   // and on reload the hub's `mode` default would recreate it. Seeded from (and
   // written through to) localStorage so the close survives a reload; cleared
   // when the user opens the agent again (openMode / openInlineHub). Declared
-  // before `groups` so the initial-state seed below can read it.
+  // before `group` so the initial-state seed below can read it.
   const closedAgentsRef = useRef<AgentPaths | null>(null);
   if (!closedAgentsRef.current) closedAgentsRef.current = readClosedAgents();
   // Remote sessions the user closed from THIS hub. A remote hub has no SSE —
-  // its session lists come from a 5s poll whose merge is additive — so a
-  // snapshot taken before the runner-side kill landed would resurrect the tab
-  // forever. Session-scoped (not persisted): cleared when the id is reused.
+  // its session lists come from a 5s poll — so a snapshot taken before the
+  // runner-side kill landed would resurrect the tab. Session-scoped (not persisted): cleared when the id is reused.
   const killedRemoteRef = useRef(new Set<string>());
   const remoteKillKey = (p: string, m: string, id: string) => `${p}\0${m}:${id}`;
 
@@ -882,20 +830,24 @@ export function TerminalView({
   // its worktree's activity clock while the window is focused.
   useActivityBeacon(active.path);
 
-  const [groups, setGroups] = useState<Group[]>(() => [{
+  const [group, setGroup] = useState<Group>(() => ({
     path: worktree.path,
-    repoName: '',
-    label: rowLabel(worktree),
     // Stamp the hub's runner on its own group: groupTabs bakes it into every
     // pty tab, and sameTab() treats the runner as part of a tab's identity —
     // without it a runner-stamped `active` never matches the strip (no
     // highlight until the first click).
-    remote: worktree.remote ? { ...worktree.remote, path: worktree.path } : null,
-    claudeOpen: (mode === 'claude' || !!worktree.hasClaudeSession) && !closedAgentsRef.current!.claude.has(worktree.path),
-    codexOpen: (mode === 'codex' || !!worktree.hasCodexSession) && !closedAgentsRef.current!.codex.has(worktree.path),
-    opencodeOpen: (mode === 'opencode' || !!worktree.hasOpencodeSession) && !closedAgentsRef.current!.opencode.has(worktree.path),
-    piOpen: (mode === 'pi' || !!worktree.hasPiSession) && !closedAgentsRef.current!.pi.has(worktree.path),
-    antigravityOpen: (mode === 'antigravity' || !!worktree.hasAntigravitySession) && !closedAgentsRef.current!.antigravity.has(worktree.path),
+    remote: remoteFor(worktree.path),
+    agents: byAgent((m) => {
+      const r = agentReport(worktree, m);
+      return {
+        open: (mode === m || !!r.live) && !closedAgentsRef.current![m].has(worktree.path),
+        status: r.status,
+        statusById: r.statusById,
+        serverIds: extraIds(r.ids),
+        localIds: mode === m && sessionId !== '1' ? [sessionId] : [],
+      };
+    }),
+    parkedClaudeIds: worktree.parkedClaudeSessions,
     browserOpen: isElectron && readBrowserTabs().has(worktree.path),
     browserIds: isElectron ? readBrowserTabIds()[worktree.path] ?? [] : [],
     kbOpen: (mode === 'kb' && sessionId === '1') || readKbTabs().has(worktree.path),
@@ -905,48 +857,18 @@ export function TerminalView({
     ]),
     diffOpen: !worktree.remote && (mode === 'diff' || readDiffTabs().has(worktree.path)),
     filesOpen: mode === 'files' || readFilesTabs().has(worktree.path),
-    claudeStatus: worktree.claudeStatus,
-    claudeStatusById: worktree.claudeStatusById,
-    parkedClaudeIds: worktree.parkedClaudeSessions,
-    codexStatus: worktree.codexStatus,
-    codexStatusById: worktree.codexStatusById,
-    opencodeStatus: worktree.opencodeStatus,
-    opencodeStatusById: worktree.opencodeStatusById,
-    piStatus: worktree.piStatus,
-    antigravityStatus: worktree.antigravityStatus,
-    piStatusById: worktree.piStatusById,
-    antigravityStatusById: worktree.antigravityStatusById,
     serverShellIds: worktree.shellSessions ?? (worktree.hasShellSession ? ['1'] : []),
     localShellIds: mode === 'shell' ? [sessionId] : [],
-    serverClaudeIds: extraIds(worktree.claudeSessions),
-    localClaudeIds: mode === 'claude' && sessionId !== '1' ? [sessionId] : [],
-    serverCodexIds: extraIds(worktree.codexSessions),
-    localCodexIds: mode === 'codex' && sessionId !== '1' ? [sessionId] : [],
-    serverOpencodeIds: extraIds(worktree.opencodeSessions),
-    localOpencodeIds: mode === 'opencode' && sessionId !== '1' ? [sessionId] : [],
-    serverPiIds: extraIds(worktree.piSessions),
-    serverAntigravityIds: extraIds(worktree.antigravitySessions),
-    localPiIds: mode === 'pi' && sessionId !== '1' ? [sessionId] : [],
-    localAntigravityIds: mode === 'antigravity' && sessionId !== '1' ? [sessionId] : [],
-  }]);
+  }));
 
-  // Agent sessions the server has confirmed live at least once. A
+  // Agents whose session 1 the server has confirmed live at least once. A
   // has…Session:false SSE event only closes a tab that
   // was previously confirmed — a false that lands before a just-spawned pty
   // registers (common when a brand-new worktree is opened straight into
   // Claude) is a pre-spawn snapshot, not a real close. Honoring it would wipe
   // the only tab and close the hub, which for new users looked like the panel
   // flashing open then falling back to the empty board.
-  const confirmedRef = useRef<AgentPaths | null>(null);
-  if (!confirmedRef.current) {
-    confirmedRef.current = {
-      claude: new Set(worktree.hasClaudeSession ? [worktree.path] : []),
-      codex: new Set(worktree.hasCodexSession ? [worktree.path] : []),
-      opencode: new Set(worktree.hasOpencodeSession ? [worktree.path] : []),
-      pi: new Set(worktree.hasPiSession ? [worktree.path] : []),
-      antigravity: new Set(worktree.hasAntigravitySession ? [worktree.path] : []),
-    };
-  }
+  const confirmedRef = useRef(new Set(AGENT_MODES.filter((m) => agentReport(worktree, m).live)));
 
   // Dev-server run state per worktree, seeded from the list fetch and kept
   // live by the same SSE stream that feeds the session tabs.
@@ -968,17 +890,17 @@ export function TerminalView({
   const runTabShownRef = useRef(new Set<string>());
   const runShownKey = (path: string, runId: string) => `${path}\0${runId}`;
   useEffect(() => {
-    const restore = (path: string, runId: string, p: { tab?: 'run' | null; status: string; name?: string }) => {
+    const path = worktree.path;
+    const restore = (runId: string, p: { tab?: 'run' | null; status: string; name?: string }) => {
       const key = runShownKey(path, runId);
       if (p.tab !== 'run' || !RUN_TAB_STATES.has(p.status) || runTabShownRef.current.has(key)) return;
-      if (!groups.some((g) => g.path === path)) return;
       runTabShownRef.current.add(key);
-      addRunTab(path, runId || undefined, p.name);
+      addRunTab(runId || undefined, p.name);
     };
-    for (const [path, p] of Object.entries(procs)) restore(path, '', p);
-    for (const [path, byId] of Object.entries(runs)) for (const [runId, p] of Object.entries(byId)) restore(path, runId, p);
+    if (procs[path]) restore('', procs[path]!);
+    for (const [runId, p] of Object.entries(runs[path] ?? {})) restore(runId, p);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [procs, runs, groups]);
+  }, [procs, runs]);
 
   // Repo configs (run commands).
   const [reposById, setReposById] = useState<Record<string, RepoConfig>>({});
@@ -1004,13 +926,10 @@ export function TerminalView({
   // reporting a start.
   const [runError, setRunError] = useState<{ path: string; message: string } | null>(null);
   // Workflow-status changes made from this panel (optimistic, per worktree).
-  const [statusSel, setStatusSel] = useState<Record<string, WorkflowStatus | null>>({});
+  const [statusSel, setStatusSel] = useState<Record<string, WorkflowStatus | null | undefined>>({});
 
-  // Meta for every known worktree so SSE can add super tabs for worktrees
-  // that gain sessions after mount.
-  const rowMetaRef = useRef(new Map<string, { repoName: string; label: string }>());
-  // Full rows so the in-modal diff can target any group's worktree.
-  const rowsRef = useRef(new Map<string, Worktree>());
+  // This worktree's row as last listed: the default for what `worktree` was mounted with.
+  const rowRef = useRef<Worktree | null>(null);
   // Preview URL per worktree; seeded from the running dev server when opened.
   const [browserUrl, setBrowserUrl] = useState<Record<string, string>>(migrateGuessedBrowserUrls);
   const [browserDraft, setBrowserDraft] = useState<Record<string, string>>({});
@@ -1189,18 +1108,16 @@ export function TerminalView({
     if (devtoolsModeRef.current[pk]) devtoolsAction(pk, 'close');
     else devtoolsAction(pk, lastDockRef.current);
   };
-  const defaultPreviewUrl = (path: string) => {
-    const row = rowsRef.current.get(path) ?? (path === worktree.path ? worktree : undefined);
+  const defaultPreviewUrl = () => {
+    const row = rowRef.current ?? worktree;
     // An explicit override is always intentional. Otherwise only navigate
     // automatically when Strado knows a dev server is running; guessing port
     // 3000 (or a configured-but-idle port) produces a hostile error page.
-    const proc = path === worktree.path
-      ? procs[path]
-      : row?.process as { status?: string; detectedUrl?: string | null; proxyUrl?: string | null; port?: number | null } | undefined;
-    const livePort = proc?.status === 'running' ? (proc.port ?? row?.meta?.port) : null;
+    const proc = procs[worktree.path];
+    const livePort = proc?.status === 'running' ? (proc.port ?? row.meta?.port) : null;
     // The proxy hostname resolves on the runner, not here: remote keeps the
     // forwarded private port.
-    const raw = row?.meta?.previewUrl ?? (remote ? null : proc?.proxyUrl) ?? proc?.detectedUrl ?? (livePort ? `http://localhost:${livePort}` : '');
+    const raw = row.meta?.previewUrl ?? (remote ? null : proc?.proxyUrl) ?? proc?.detectedUrl ?? (livePort ? `http://localhost:${livePort}` : '');
     if (!raw) return '';
     if (!remote) return raw;
     // Everything above names a port on the RUNNER's loopback. Pointing a browser
@@ -1208,9 +1125,9 @@ export function TerminalView({
     // through the forward or show nothing.
     return localizeRemoteUrl(raw, remoteForward.forward) ?? '';
   };
-  const resolvedBrowserUrl = (key: string, path: string) => {
+  const resolvedBrowserUrl = (key: string) => {
     const saved = browserUrl[key];
-    const fallback = defaultPreviewUrl(path);
+    const fallback = defaultPreviewUrl();
     if (!saved || saved === 'about:blank') return fallback;
     return saved;
   };
@@ -1218,11 +1135,9 @@ export function TerminalView({
   // Once a real default becomes available, heal every untouched blank tab.
   // Historical builds persisted `about:blank`, so treat that as blank too.
   useEffect(() => {
-    const g = groups.find((x) => x.path === worktree.path);
-    if (!g) return;
-    const url = defaultPreviewUrl(worktree.path);
+    const url = defaultPreviewUrl();
     if (!url) return;
-    for (const id of [...(g.browserOpen ? ['1'] : []), ...g.browserIds.filter((i) => i !== '1')]) {
+    for (const id of openIds(group.browserOpen, group.browserIds)) {
       const pk = previewKey(worktree.path, id);
       const cur = browserUrl[pk];
       if (cur && cur !== 'about:blank') continue;
@@ -1232,42 +1147,26 @@ export function TerminalView({
       void window.strado?.preview?.('navigate', pk, { url });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remote, remoteForward.forward, groups, browserUrl, procs[worktree.path]?.status, procs[worktree.path]?.port, procs[worktree.path]?.detectedUrl, procs[worktree.path]?.proxyUrl]);
+  }, [remote, remoteForward.forward, group, browserUrl, procs[worktree.path]?.status, procs[worktree.path]?.port, procs[worktree.path]?.detectedUrl, procs[worktree.path]?.proxyUrl]);
   // Custom shell-tab names (double-click a shell tab to rename; shell only —
   // agent/browser tabs keep their fixed labels). `renaming` holds the
   // tab being edited plus the draft text for the inline input.
   const shellNames = useShellNames();
-  // Remote shells per worktree path, restored from storage so a reopened window
-  // finds the sessions still running on the runner.
-  const [remoteShells, setRemoteShells] = useState<Record<string, RemoteShell[]>>(() => readRemoteShells());
   const [renaming, setRenaming] = useState<{ path: string; mode: NamedSessionMode; id: string; value: string } | null>(null);
   // "+" on the session-tab row: pick which session type to open.
   const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
-  // The agent-usage popover lives in the toolbar; like the menus it must
-  // detach the native Browser view, which otherwise paints over it.
-  const addMenuRef = useRef(false);
-  addMenuRef.current = addMenu !== null;
-  // "More" menu popover holding the per-worktree header controls.
   // OpenCode, Pi and Antigravity are the add-menu rows gated on the binary actually being
   // installed — the server's tool-check reports them, so the menu can grey them
   // out with a hint instead of spawning a session that just fails.
-  const [opencodeInstalled, setOpencodeInstalled] = useState<boolean | null>(null);
-  const [piInstalled, setPiInstalled] = useState<boolean | null>(null);
-  const [antigravityInstalled, setAntigravityInstalled] = useState<boolean | null>(null);
+  const [installed, setInstalled] = useState<Partial<Record<AgentMode, boolean>>>({});
   useEffect(() => {
     let live = true;
     api.envCheck()
       .then((tools) => {
-        if (!live) return;
-        setOpencodeInstalled(!!tools.find((t) => t.id === 'opencode')?.found);
-        setPiInstalled(!!tools.find((t) => t.id === 'pi')?.found);
-        setAntigravityInstalled(!!tools.find((t) => t.id === 'antigravity')?.found);
+        if (live) setInstalled(byAgent((m) => !!tools.find((t) => t.id === m)?.found));
       })
       .catch(() => {
-        if (!live) return;
-        setOpencodeInstalled(false);
-        setPiInstalled(false);
-        setAntigravityInstalled(false);
+        if (live) setInstalled(byAgent(() => false));
       });
     return () => { live = false; };
   }, []);
@@ -1292,26 +1191,79 @@ export function TerminalView({
     return { repos: repos.repos, rows: worktrees.worktrees };
   }, [remote, localWsId]);
 
+  // What the server says now about this worktree's sessions, over what the tabs
+  // showed: listed sessions appear, ones it no longer lists go.
+  const withServerState = (g: Group, data: Partial<Worktree>): Group => {
+    // Once the server confirms an id, the server list owns it; drop it
+    // from the local (unconfirmed) set so a later server-side removal
+    // actually removes the tab. Ids the server hasn't reported yet stay
+    // local (e.g. a freshly-opened tab whose pty hasn't spawned yet).
+    const unconfirmed = (local: string[], listed: string[]) => local.filter((id) => !listed.includes(id));
+    const shells = Array.isArray(data.shellSessions) ? data.shellSessions : undefined;
+    return {
+      ...g,
+      ...(shells ? { serverShellIds: shells, localShellIds: unconfirmed(g.localShellIds, shells) } : {}),
+      ...(Array.isArray(data.parkedClaudeSessions) ? { parkedClaudeIds: data.parkedClaudeSessions } : {}),
+      agents: byAgent((m) => {
+        const was = g.agents[m];
+        const r = agentReport(data, m);
+        let open = was.open;
+        // Only a session confirmed live at least once may be closed by a
+        // false — otherwise a pre-spawn snapshot would wipe a tab the user
+        // just opened (see confirmedRef).
+        if (r.live) {
+          confirmedRef.current.add(m);
+          if (!closedAgentsRef.current![m].has(g.path)) open = true;
+        } else if (r.live === false && confirmedRef.current.has(m)) {
+          confirmedRef.current.delete(m);
+          open = false;
+        }
+        return {
+          open,
+          status: r.status ?? was.status,
+          statusById: r.statusById ?? was.statusById,
+          serverIds: r.ids ? extraIds(r.ids) : was.serverIds,
+          localIds: r.ids ? unconfirmed(was.localIds, r.ids) : was.localIds,
+        };
+      }),
+    };
+  };
+  // The local list on mount merges additively: it may be a snapshot taken
+  // before the pty we just spawned existed, and it can land after the SSE
+  // event that confirmed the session. Replacing would wipe the only tab and
+  // close the panel; removals are SSE's job.
+  const withListedSessions = (g: Group, row: Worktree): Group => ({
+    ...g,
+    serverShellIds: sortIds([...(row.shellSessions ?? []), ...g.serverShellIds]),
+    parkedClaudeIds: row.parkedClaudeSessions ?? g.parkedClaudeIds,
+    agents: byAgent((m) => {
+      const was = g.agents[m];
+      const r = agentReport(row, m);
+      return {
+        open: (was.open || !!r.live) && !closedAgentsRef.current![m].has(g.path),
+        status: r.status ?? was.status,
+        statusById: r.statusById ?? was.statusById,
+        serverIds: sortIds([...extraIds(r.ids), ...was.serverIds]),
+        localIds: was.localIds,
+      };
+    }),
+  });
+
   useEffect(() => {
     let cancelled = false;
+    let asked = 0;
+    let shown = 0;
     const load = () => {
+    const turn = ++asked;
     loadRows()
       .then(({ repos, rows }) => {
-        if (cancelled) return;
-        const repoName = new Map(repos.map((r) => [r.id, r.name]));
+        // An older answer landing late would bring back what a newer one dropped.
+        if (cancelled || turn < shown) return;
+        shown = turn;
         setReposById(Object.fromEntries(repos.map((r) => [r.id, r])));
-        rowMetaRef.current = new Map(rows.map((row) => [row.path, {
-          repoName: (row.repoId && repoName.get(row.repoId)) || '',
-          label: rowLabel(row),
-        }]));
-        rowsRef.current = new Map(rows.map((row) => [row.path, row]));
-        for (const row of rows) {
-          if (row.hasClaudeSession) confirmedRef.current!.claude.add(row.path);
-          if (row.hasCodexSession) confirmedRef.current!.codex.add(row.path);
-          if (row.hasOpencodeSession) confirmedRef.current!.opencode.add(row.path);
-          if (row.hasPiSession) confirmedRef.current!.pi.add(row.path);
-          if (row.hasAntigravitySession) confirmedRef.current!.antigravity.add(row.path);
-        }
+        const row = rows.find((r) => r.path === worktree.path);
+        rowRef.current = row ?? null;
+        for (const m of AGENT_MODES) if (row && agentReport(row, m).live) confirmedRef.current.add(m);
         setRuns((prev) => {
           const next = { ...prev };
           for (const row of rows) {
@@ -1334,119 +1286,19 @@ export function TerminalView({
           }
           return next;
         });
-        setGroups((prev) => {
-          const next = prev.map((g) => {
-            const meta = rowMetaRef.current.get(g.path);
-            return meta ? { ...g, ...meta } : g;
-          });
-          for (const rawRow of rows) {
-            // A remote hub's rows come from a poll, and the merge below is
-            // additive — drop ids the user killed from this hub so a snapshot
-            // taken before the runner processed the kill can't resurrect them.
-            const killed = killedRemoteRef.current;
-            const surviving = (m: string, ids: string[] | undefined) =>
-              ids?.filter((i) => !killed.has(remoteKillKey(rawRow.path, m, i)));
-            const row = remote && killed.size
-              ? {
-                  ...rawRow,
-                  shellSessions: surviving('shell', rawRow.shellSessions),
-                  claudeSessions: surviving('claude', rawRow.claudeSessions),
-                  codexSessions: surviving('codex', rawRow.codexSessions),
-                  opencodeSessions: surviving('opencode', rawRow.opencodeSessions),
-                  piSessions: surviving('pi', rawRow.piSessions),
-                  antigravitySessions: surviving('antigravity', rawRow.antigravitySessions),
-                }
-              : rawRow;
-            const idx = next.findIndex((g) => g.path === row.path);
-            if (idx !== -1) {
-              const g = next[idx]!;
-              next[idx] = {
-                ...g,
-                claudeOpen: (g.claudeOpen || !!row.hasClaudeSession) && !closedAgentsRef.current!.claude.has(row.path),
-                codexOpen: (g.codexOpen || !!row.hasCodexSession) && !closedAgentsRef.current!.codex.has(row.path),
-                opencodeOpen: (g.opencodeOpen || !!row.hasOpencodeSession) && !closedAgentsRef.current!.opencode.has(row.path),
-                piOpen: (g.piOpen || !!row.hasPiSession) && !closedAgentsRef.current!.pi.has(row.path),
-                antigravityOpen: (g.antigravityOpen || !!row.hasAntigravitySession) && !closedAgentsRef.current!.antigravity.has(row.path),
-                claudeStatus: row.claudeStatus ?? g.claudeStatus,
-                claudeStatusById: row.claudeStatusById ?? g.claudeStatusById,
-                parkedClaudeIds: row.parkedClaudeSessions ?? g.parkedClaudeIds,
-                codexStatus: row.codexStatus ?? g.codexStatus,
-                codexStatusById: row.codexStatusById ?? g.codexStatusById,
-                opencodeStatus: row.opencodeStatus ?? g.opencodeStatus,
-                opencodeStatusById: row.opencodeStatusById ?? g.opencodeStatusById,
-                piStatus: row.piStatus ?? g.piStatus,
-                antigravityStatus: row.antigravityStatus ?? g.antigravityStatus,
-                piStatusById: row.piStatusById ?? g.piStatusById,
-                antigravityStatusById: row.antigravityStatusById ?? g.antigravityStatusById,
-                // Merge additively: this response may be a snapshot taken
-                // before the pty we just spawned existed, and it can land
-                // after the SSE event that confirmed the session. Replacing
-                // would wipe the only tab and close the panel; removals are
-                // SSE's job.
-                serverShellIds: sortIds([...(row.shellSessions ?? []), ...g.serverShellIds]),
-                serverClaudeIds: sortIds([...extraIds(row.claudeSessions), ...g.serverClaudeIds]),
-                serverCodexIds: sortIds([...extraIds(row.codexSessions), ...g.serverCodexIds]),
-                serverOpencodeIds: sortIds([...extraIds(row.opencodeSessions), ...g.serverOpencodeIds]),
-                serverPiIds: sortIds([...extraIds(row.piSessions), ...g.serverPiIds]),
-                serverAntigravityIds: sortIds([...extraIds(row.antigravitySessions), ...g.serverAntigravityIds]),
-              };
-              continue;
-            }
-            const storedBrowser = isElectron && readBrowserTabs().has(row.path);
-            const storedKb = readKbTabs().has(row.path);
-            const storedKbIds = readKbTabIds()[row.path] ?? [];
-            const storedDiff = !remote && readDiffTabs().has(row.path);
-            const storedFiles = readFilesTabs().has(row.path);
-            const live =
-              row.hasClaudeSession || row.hasCodexSession || row.hasOpencodeSession || row.hasPiSession || row.hasAntigravitySession ||
-              storedBrowser || storedDiff || storedFiles ||
-              storedKb || storedKbIds.length > 0 || (row.shellSessions?.length ?? 0) > 0;
-            if (!live) continue;
-            const meta = rowMetaRef.current.get(row.path)!;
-            next.push({
-              path: row.path,
-              ...meta,
-              // Per-group target: every row in a remote hub is a different
-              // worktree on the same runner.
-              remote: remote ? { ...remote, path: row.path } : null,
-              claudeOpen: !!row.hasClaudeSession && !closedAgentsRef.current!.claude.has(row.path),
-              codexOpen: !!row.hasCodexSession && !closedAgentsRef.current!.codex.has(row.path),
-              opencodeOpen: !!row.hasOpencodeSession && !closedAgentsRef.current!.opencode.has(row.path),
-              piOpen: !!row.hasPiSession && !closedAgentsRef.current!.pi.has(row.path),
-              antigravityOpen: !!row.hasAntigravitySession && !closedAgentsRef.current!.antigravity.has(row.path),
-              browserOpen: storedBrowser,
-              browserIds: isElectron ? readBrowserTabIds()[row.path] ?? [] : [],
-              kbOpen: storedKb,
-              kbIds: storedKbIds,
-              diffOpen: storedDiff,
-              filesOpen: storedFiles,
-              claudeStatus: row.claudeStatus,
-              claudeStatusById: row.claudeStatusById,
-              parkedClaudeIds: row.parkedClaudeSessions,
-              codexStatus: row.codexStatus,
-              codexStatusById: row.codexStatusById,
-              opencodeStatus: row.opencodeStatus,
-              opencodeStatusById: row.opencodeStatusById,
-              piStatus: row.piStatus,
-              antigravityStatus: row.antigravityStatus,
-              piStatusById: row.piStatusById,
-              antigravityStatusById: row.antigravityStatusById,
-              serverShellIds: row.shellSessions ?? [],
-              localShellIds: [],
-              serverClaudeIds: extraIds(row.claudeSessions),
-              localClaudeIds: [],
-              serverCodexIds: extraIds(row.codexSessions),
-              localCodexIds: [],
-              serverOpencodeIds: extraIds(row.opencodeSessions),
-              localOpencodeIds: [],
-              serverPiIds: extraIds(row.piSessions),
-              serverAntigravityIds: extraIds(row.antigravitySessions),
-              localPiIds: [],
-              localAntigravityIds: [],
-            });
-          }
-          return next;
-        });
+        if (!row) return;
+        if (!remote) {
+          setGroup((g) => withListedSessions(g, row));
+          return;
+        }
+        // A runner pushes no events here: its list alone says what ended. Drop
+        // ids the user killed from this hub, so a snapshot taken before the
+        // runner processed the kill can't resurrect them.
+        const left = (m: PtyTab['mode'], ids: string[] | undefined) =>
+          ids?.filter((id) => !killedRemoteRef.current.has(remoteKillKey(row.path, m, id)));
+        const kept = { ...row, shellSessions: left('shell', row.shellSessions) };
+        for (const m of AGENT_MODES) kept[`${m}Sessions`] = left(m, row[`${m}Sessions`]);
+        setGroup((g) => withServerState(g, kept));
       })
       .catch(() => undefined);
     };
@@ -1482,188 +1334,27 @@ export function TerminalView({
           setRunError((cur) => (cur?.path === path ? null : cur));
         }
       }
-      const shellSessions = Array.isArray(evt.data.shellSessions) ? evt.data.shellSessions : null;
-      const claudeSessions = Array.isArray(evt.data.claudeSessions) ? (evt.data.claudeSessions as string[]) : null;
-      const codexSessions = Array.isArray(evt.data.codexSessions) ? (evt.data.codexSessions as string[]) : null;
-      const opencodeSessions = Array.isArray(evt.data.opencodeSessions) ? (evt.data.opencodeSessions as string[]) : null;
-      const piSessions = Array.isArray(evt.data.piSessions) ? (evt.data.piSessions as string[]) : null;
-      const antigravitySessions = Array.isArray(evt.data.antigravitySessions) ? (evt.data.antigravitySessions as string[]) : null;
-      setGroups((prev) => {
-        const idx = prev.findIndex((g) => g.path === path);
-        if (idx === -1) {
-          const gained =
-            evt.data.hasClaudeSession || evt.data.hasCodexSession || evt.data.hasOpencodeSession ||
-            evt.data.hasPiSession || evt.data.hasAntigravitySession || (shellSessions?.length ?? 0) > 0;
-          if (!gained) return prev;
-          const meta = rowMetaRef.current.get(path) ?? {
-            repoName: '',
-            label: path.split('/').pop() ?? path,
-          };
-          return [...prev, {
-            path,
-            ...meta,
-            claudeOpen: !!evt.data.hasClaudeSession && !closedAgentsRef.current!.claude.has(path),
-            codexOpen: !!evt.data.hasCodexSession && !closedAgentsRef.current!.codex.has(path),
-            opencodeOpen: !!evt.data.hasOpencodeSession && !closedAgentsRef.current!.opencode.has(path),
-            piOpen: !!evt.data.hasPiSession && !closedAgentsRef.current!.pi.has(path),
-            antigravityOpen: !!evt.data.hasAntigravitySession && !closedAgentsRef.current!.antigravity.has(path),
-            browserOpen: false,
-            browserIds: [],
-            kbOpen: false,
-            kbIds: [],
-            diffOpen: false,
-            filesOpen: false,
-            claudeStatus: evt.data.claudeStatus,
-            claudeStatusById: evt.data.claudeStatusById,
-            parkedClaudeIds: Array.isArray(evt.data.parkedClaudeSessions) ? (evt.data.parkedClaudeSessions as string[]) : undefined,
-            codexStatus: evt.data.codexStatus,
-            codexStatusById: evt.data.codexStatusById,
-            opencodeStatus: evt.data.opencodeStatus,
-            opencodeStatusById: evt.data.opencodeStatusById,
-            piStatus: evt.data.piStatus,
-            antigravityStatus: evt.data.antigravityStatus,
-            piStatusById: evt.data.piStatusById,
-            antigravityStatusById: evt.data.antigravityStatusById,
-            serverShellIds: shellSessions ?? [],
-            localShellIds: [],
-            serverClaudeIds: extraIds(claudeSessions ?? []),
-            localClaudeIds: [],
-            serverCodexIds: extraIds(codexSessions ?? []),
-            localCodexIds: [],
-            serverOpencodeIds: extraIds(opencodeSessions ?? []),
-            localOpencodeIds: [],
-            serverPiIds: extraIds(piSessions ?? []),
-            serverAntigravityIds: extraIds(antigravitySessions ?? []),
-            localPiIds: [],
-            localAntigravityIds: [],
-          }];
-        }
-        const g = prev[idx]!;
-        const ng = { ...g };
-        if (shellSessions) {
-          ng.serverShellIds = shellSessions;
-          // Once the server confirms an id, the server list owns it; drop it
-          // from the local (unconfirmed) set so a later server-side removal
-          // actually removes the tab. Ids the server hasn't reported yet stay
-          // local (e.g. a freshly-opened tab whose pty hasn't spawned yet).
-          ng.localShellIds = g.localShellIds.filter((id) => !shellSessions.includes(id));
-        }
-        if (Array.isArray(evt.data.parkedClaudeSessions)) {
-          ng.parkedClaudeIds = evt.data.parkedClaudeSessions as string[];
-        }
-        if (claudeSessions) {
-          // Same server/local handoff as shells, for agent ids beyond 1.
-          ng.serverClaudeIds = extraIds(claudeSessions);
-          ng.localClaudeIds = g.localClaudeIds.filter((id) => !claudeSessions.includes(id));
-        }
-        if (codexSessions) {
-          ng.serverCodexIds = extraIds(codexSessions);
-          ng.localCodexIds = g.localCodexIds.filter((id) => !codexSessions.includes(id));
-        }
-        if (opencodeSessions) {
-          ng.serverOpencodeIds = extraIds(opencodeSessions);
-          ng.localOpencodeIds = g.localOpencodeIds.filter((id) => !opencodeSessions.includes(id));
-        }
-        if (piSessions) {
-          ng.serverPiIds = extraIds(piSessions);
-          ng.localPiIds = g.localPiIds.filter((id) => !piSessions.includes(id));
-        }
-        if (antigravitySessions) {
-          ng.serverAntigravityIds = extraIds(antigravitySessions);
-          ng.localAntigravityIds = g.localAntigravityIds.filter((id) => !antigravitySessions.includes(id));
-        }
-        if (evt.data.claudeStatusById !== undefined) {
-          ng.claudeStatusById = evt.data.claudeStatusById as Group['claudeStatusById'];
-        }
-        if (evt.data.codexStatusById !== undefined) {
-          ng.codexStatusById = evt.data.codexStatusById as Group['codexStatusById'];
-        }
-        if (evt.data.opencodeStatusById !== undefined) {
-          ng.opencodeStatusById = evt.data.opencodeStatusById as Group['opencodeStatusById'];
-        }
-        if (evt.data.piStatusById !== undefined) {
-          ng.piStatusById = evt.data.piStatusById as Group['piStatusById'];
-        }
-        if (evt.data.antigravityStatusById !== undefined) {
-          ng.antigravityStatusById = evt.data.antigravityStatusById as Group['antigravityStatusById'];
-        }
-        if (evt.data.claudeStatus !== undefined) ng.claudeStatus = evt.data.claudeStatus;
-        if (evt.data.codexStatus !== undefined) ng.codexStatus = evt.data.codexStatus;
-        if (evt.data.opencodeStatus !== undefined) ng.opencodeStatus = evt.data.opencodeStatus;
-        if (evt.data.piStatus !== undefined) ng.piStatus = evt.data.piStatus;
-        if (evt.data.antigravityStatus !== undefined) ng.antigravityStatus = evt.data.antigravityStatus;
-        // Only a session confirmed live at least once may be closed by a
-        // false — otherwise a pre-spawn snapshot would wipe a tab the user
-        // just opened (see confirmedRef).
-        if (evt.data.hasClaudeSession) {
-          confirmedRef.current!.claude.add(path);
-          if (!closedAgentsRef.current!.claude.has(path)) ng.claudeOpen = true;
-        } else if (evt.data.hasClaudeSession === false && confirmedRef.current!.claude.has(path)) {
-          confirmedRef.current!.claude.delete(path);
-          ng.claudeOpen = false;
-        }
-        if (evt.data.hasCodexSession) {
-          confirmedRef.current!.codex.add(path);
-          if (!closedAgentsRef.current!.codex.has(path)) ng.codexOpen = true;
-        } else if (evt.data.hasCodexSession === false && confirmedRef.current!.codex.has(path)) {
-          confirmedRef.current!.codex.delete(path);
-          ng.codexOpen = false;
-        }
-        if (evt.data.hasOpencodeSession) {
-          confirmedRef.current!.opencode.add(path);
-          if (!closedAgentsRef.current!.opencode.has(path)) ng.opencodeOpen = true;
-        } else if (evt.data.hasOpencodeSession === false && confirmedRef.current!.opencode.has(path)) {
-          confirmedRef.current!.opencode.delete(path);
-          ng.opencodeOpen = false;
-        }
-        if (evt.data.hasPiSession) {
-          confirmedRef.current!.pi.add(path);
-          if (!closedAgentsRef.current!.pi.has(path)) ng.piOpen = true;
-        } else if (evt.data.hasPiSession === false && confirmedRef.current!.pi.has(path)) {
-          confirmedRef.current!.pi.delete(path);
-          ng.piOpen = false;
-        }
-        if (evt.data.hasAntigravitySession) {
-          confirmedRef.current!.antigravity.add(path);
-          if (!closedAgentsRef.current!.antigravity.has(path)) ng.antigravityOpen = true;
-        } else if (evt.data.hasAntigravitySession === false && confirmedRef.current!.antigravity.has(path)) {
-          confirmedRef.current!.antigravity.delete(path);
-          ng.antigravityOpen = false;
-        }
-        const next = [...prev];
-        next[idx] = ng;
-        return next;
-      });
+      if (path === worktree.path) setGroup((g) => withServerState(g, evt.data));
     });
-   }, [worktree.path, remote]);
+  }, [worktree.path, remote]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       // Esc peels popovers (the add-session menu). The hub itself is left via
       // Back / sidebar, not Esc.
-      if (addMenuRef.current) setAddMenu(null);
+      setAddMenu(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-
-
-  // Phase 2: the hub is scoped to one worktree — render only its own group.
-  // Cross-worktree groups may still exist in `groups` (SSE), but they never
-  // surface in the UI now that the super-tab row is gone.
-  const ordered = useMemo(() => {
-    const own = groups.find((g) => g.path === worktree.path);
-    return own ? [own] : [];
-  }, [groups, worktree.path]);
-
-  const activeGroup = ordered.find((g) => g.path === active.path) ?? null;
-  const tabs = activeGroup ? groupTabs(activeGroup, shellNames, browserMeta, kbTitles, remoteShells[activeGroup.path] ?? [], browserEmbeds) : [];
+  const tabs = groupTabs(group, shellNames, browserMeta, kbTitles, browserEmbeds);
+  // For what outlives this render (long-lived listeners, commands waiting for a tab).
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
 
   // ---------- split panes (Cmd+D / Cmd+Shift+D) ----------
-  const isPtyMode = (m: Tab['mode']): m is PtyTab['mode'] =>
-    m !== 'browser' && m !== 'kb' && m !== 'diff' && m !== 'files';
   // Resolve against the actual strip rather than reparsing the key. Besides
   // keeping remote runner identity exact, this lets Browser and Knowledge Base
   // leaves participate in the same layout tree as PTY sessions.
@@ -1766,26 +1457,17 @@ export function TerminalView({
     setLayouts(worktree.path, next);
   };
 
-  // A tab already in the tiled layout restores that layout and focuses its
-  // pane. A normal/undocked tab opens full-size without destroying the layout.
-  const activateTab = (tab: Tab) => {
-    setActive(tab);
-  };
-
   // Split the focused pane, spawning a fresh session of the same mode into
   // the new half (right for row, below for col).
   const splitPaneAt = (at: Tab, dir: 'row' | 'col') => {
     if (!isPtyMode(at.mode) || at.path !== worktree.path) return;
     const newTab = allocSession(at.mode);
-    if (!newTab) return;
     commitLayoutAt(activeLayoutIndex, splitLeaf(paneTree, tabKeyOf(at), tabKeyOf(newTab), dir));
     setActive(newTab);
   };
   const splitPane = (dir: 'row' | 'col') => splitPaneAt(active, dir);
   const splitPaneRef = useRef(splitPane);
   splitPaneRef.current = splitPane;
-  const activateTabRef = useRef(activateTab);
-  activateTabRef.current = activateTab;
 
   const startDividerDrag = (e: React.PointerEvent<HTMLDivElement>, addr: number[], dir: 'row' | 'col') => {
     e.preventDefault();
@@ -1905,7 +1587,7 @@ export function TerminalView({
     const group = splitGroups.find((g) => g.layoutIndex === layoutIndex);
     if (!group || group.layoutIndex === activeLayoutIndex) return;
     const first = group.tabs[0];
-    if (first) activateTab(first.tab);
+    if (first) setActive(first.tab);
   };
   const renameGroup = (layoutIndex: number, name: string | null) => {
     const current = paneLayoutsRef.current[worktree.path] ?? [];
@@ -2115,33 +1797,23 @@ export function TerminalView({
       ? { position: 'absolute', left: rect.left, top: rect.top, width: rect.width, height: rect.height }
       : undefined;
   };
-  // Diffstat for the active worktree, shown on the Changes toggle. The hub is
-  // scoped to one worktree, so the active tab is normally this worktree — read
-  // the `worktree` prop, which Dashboard keeps fresh (its 15s poll of the
-  // worktrees list, where diffStats is computed; SSE merges preserve it). The
-  // mount-time rowsRef never gets fresh diffStats (SSE events don't carry it),
-  // so it's only the fallback for a non-own path.
-  const activeDiff =
-    (active.path === worktree.path ? worktree : rowsRef.current.get(active.path))?.diffStats ?? null;
-
   // Cmd+Right/Left: Arc-style tab switcher for the ACTIVE worktree. Hold Cmd
   // and tap arrows to cycle a card strip with live previews; releasing Cmd
   // commits the selection. Capture-phase so xterm never sees the keys.
-  const [switcher, setSwitcher] = useState<{ kind: 'tabs' | 'groups'; index: number } | null>(null);
-  const switcherRef = useRef<{ kind: 'tabs' | 'groups'; index: number } | null>(null);
+  const [switcher, setSwitcher] = useState<{ index: number } | null>(null);
+  const switcherRef = useRef<{ index: number } | null>(null);
   switcherRef.current = switcher;
   // Cmd+Tab-style LRU: the switcher lists tabs most-recently-used first, so
   // the active tab is index 0 and ONE Cmd+Right lands on the previous tab.
   const tabMruRef = useRef<Record<string, string[]>>({});
   useEffect(() => {
-    const k = `${active.mode}:${active.id}`;
+    const k = tabKeyOf(active);
     const list = tabMruRef.current[active.path] ?? [];
     tabMruRef.current[active.path] = [k, ...list.filter((x) => x !== k)].slice(0, 24);
   }, [active]);
-  const switcherTabs = (g: Group) => {
-    const base = groupTabs(g, shellNames, browserMeta, kbTitles, remoteShells[g.path] ?? [], browserEmbeds);
-    const mru = tabMruRef.current[g.path] ?? [];
-    return base
+  const switcherTabs = () => {
+    const mru = tabMruRef.current[worktree.path] ?? [];
+    return tabsRef.current
       .map((t, i) => {
         const j = mru.indexOf(tabKeyOf(t.tab));
         return { t, r: j < 0 ? mru.length + i : j };
@@ -2155,25 +1827,22 @@ export function TerminalView({
     const commit = () => {
       const s = switcherRef.current;
       if (s) {
-        track('switcher_used', { kind: s.kind });
-        if (activeGroup) {
-          const t = switcherTabs(activeGroup)[s.index];
-          if (t) activateTabRef.current(t.tab);
-        }
+        track('switcher_used', { kind: 'tabs' });
+        const t = switcherTabs()[s.index];
+        if (t) setActive(t.tab);
       }
       setSwitcher(null);
     };
     // Cmd+Arrow cycles the worktree's tabs. Cmd+Opt+Arrow is focus-group
     // cycling, handled by the dashboard (useFocusShortcut).
-    const advance = (kindWanted: 'tabs' | 'groups', dir: 1 | -1) => {
-      const kind = switcherRef.current?.kind ?? kindWanted;
-      const count = activeGroup ? switcherTabs(activeGroup).length : 0;
+    const advance = (dir: 1 | -1) => {
+      const count = tabsRef.current.length;
       if (count < 2) return;
       setSwitcher((prev) => {
         const cur =
           prev?.index ??
-          switcherTabs(activeGroup!).findIndex((t) => t.tab.mode === active.mode && t.tab.id === active.id);
-        return { kind, index: (Math.max(cur, 0) + dir + count) % count };
+          switcherTabs().findIndex((t) => t.tab.mode === active.mode && t.tab.id === active.id);
+        return { index: (Math.max(cur, 0) + dir + count) % count };
       });
     };
     commitRef.current = commit;
@@ -2195,7 +1864,7 @@ export function TerminalView({
       }
       // Cmd+P (Ctrl+P off a Mac): go to a file in the active worktree, in the
       // Files tab. Only with focus in the hub (never forwarded from an embed).
-      if (filePickerKey(e, isMacPlatform())) {
+      if (filePickerKey(e, isMac())) {
         if (e.repeat) return;
         e.preventDefault();
         e.stopPropagation();
@@ -2205,7 +1874,7 @@ export function TerminalView({
       // Cmd+Shift+F (Ctrl+Shift+F off a Mac): search the worktree's files,
       // from any tab (a terminal, an agent, Files itself), as in VS Code. A
       // dialog keeps its keys. Cmd+F stays each pane's own find.
-      if (filesSearchKey(e, isMacPlatform())) {
+      if (filesSearchKey(e, isMac())) {
         if ((e.target as Element | null)?.closest?.('[role="dialog"], [aria-modal="true"]')) return;
         if (e.repeat) return;
         e.preventDefault();
@@ -2258,7 +1927,7 @@ export function TerminalView({
       if (e.repeat) return;
       e.preventDefault();
       e.stopPropagation();
-      advance('tabs', e.key === 'ArrowRight' ? 1 : -1);
+      advance(e.key === 'ArrowRight' ? 1 : -1);
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key === 'Meta') commit();
@@ -2304,7 +1973,7 @@ export function TerminalView({
       const dir = combo === 'tab-next' ? 1 : combo === 'tab-prev' ? -1 : null;
       if (dir === null) return; // palette, group-* (focus groups), etc. — handled elsewhere
       rootRef.current?.focus();
-      advance('tabs', dir);
+      advance(dir);
     });
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
@@ -2313,7 +1982,7 @@ export function TerminalView({
       offHotkey?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeGroup, active, ordered]);
+  }, [group, active]);
   // Card previews load once per open: terminal tails + browser thumbnail.
   const switcherOpen = switcher !== null;
   useEffect(() => {
@@ -2324,18 +1993,17 @@ export function TerminalView({
       return;
     }
     let alive = true;
-    const loadFor = (cardKey: string, t: Tab | undefined, path: string) => {
-      if (!t) return;
+    const loadFor = (cardKey: string, t: Tab) => {
       if (t.mode === 'browser') {
-        const pk = previewKey(path, t.id);
-        const url = resolvedBrowserUrl(pk, path);
+        const pk = previewKey(t.path, t.id);
+        const url = resolvedBrowserUrl(pk);
         setSwitchCards((p) => ({ ...p, [cardKey]: { url } }));
         void window.strado?.preview?.('thumb', pk).then((r) => {
           if (alive && typeof r === 'string' && r.startsWith('data:')) {
             setSwitchCards((p) => ({ ...p, [cardKey]: { url, img: r } }));
           }
         });
-      } else if (t.mode !== 'kb' && t.mode !== 'diff' && t.mode !== 'files') {
+      } else if (isPtyMode(t.mode)) {
         // Hover previews read the LOCAL pty buffer; a remote session's buffer
         // lives on the runner, and asking here would return an empty preview
         // that looks like a dead session.
@@ -2348,16 +2016,12 @@ export function TerminalView({
           .catch(() => undefined);
       }
     };
-    if (activeGroup) {
-      for (const t of groupTabs(activeGroup, shellNames, browserMeta, kbTitles, remoteShells[activeGroup.path] ?? [], browserEmbeds)) {
-        loadFor(`${t.tab.mode}:${t.tab.id}`, t.tab, activeGroup.path);
-      }
-    }
+    for (const { tab } of tabs) loadFor(`${tab.mode}:${tab.id}`, tab);
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [switcherOpen, activeGroup?.path]);
+  }, [switcherOpen]);
   // Classic pointer-based tab reorder (Chrome-tabs style): the real tab
   // follows the cursor on its own transform, siblings slide aside with eased
   // transforms computed from their ORIGINAL rects (stable — no feedback
@@ -2568,7 +2232,7 @@ export function TerminalView({
     const card = document.querySelector<HTMLElement>(`[data-float-key="${CSS.escape(key)}"]`);
     const pill = document.querySelector<HTMLElement>(`[data-float-pill="${CSS.escape(key)}"]`);
     if (!card || !pill || typeof card.animate !== 'function'
-      || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)) return done();
+      || reducedMotion()) return done();
     // Minimized mid zoom-ease: land the box first. Left running under the
     // flight, the card slid on while its surface stayed put.
     const easing = card.getAnimations?.().filter((a) => typeof CSSTransition !== 'undefined' && a instanceof CSSTransition) ?? [];
@@ -2619,9 +2283,8 @@ export function TerminalView({
       // Back where it started: from however faded it was, up to full.
       void Promise.all(anims.map((a) => a.finished)).then(() => {
         // Played back to its start, it's as faded as when the minimize began.
-        const ops = start;
         anims.forEach((a) => a.cancel());
-        els.forEach((el, i) => { if (ops[i]! < 0.99) el.animate([{ opacity: ops[i] }, { opacity: 1 }], { duration: 140, easing: 'cubic-bezier(0.2, 0, 0, 1)' }); });
+        els.forEach((el, i) => { if (start[i]! < 0.99) el.animate([{ opacity: start[i] }, { opacity: 1 }], { duration: 140, easing: 'cubic-bezier(0.2, 0, 0, 1)' }); });
         remeasureRef.current();
         releaseHold();
       }, releaseHold);
@@ -2665,7 +2328,7 @@ export function TerminalView({
     ];
     for (const el of els) if (el) el.style.opacity = '';
     const releaseHold = () => popHoldRef.current.get(key)?.();
-    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return releaseHold();
+    if (reducedMotion()) return releaseHold();
     // All of it pivots on the card's centre, so the surface scales with the
     // card instead of drifting about its own.
     const box = els[0]?.getBoundingClientRect();
@@ -2823,7 +2486,7 @@ export function TerminalView({
   }, [tabs, worktree.path]);
 
   const tabPointerDown = (e: React.PointerEvent<HTMLElement>, tKey: string) => {
-    if (e.button !== 0 || !activeGroup) return;
+    if (e.button !== 0) return;
     // close button / rename input keep their own gestures
     if ((e.target as HTMLElement).closest('[data-tab-close], input')) return;
     const slots = displayedTabs
@@ -2924,7 +2587,7 @@ export function TerminalView({
       const keys = d.slots.map((s) => s.key);
       keys.splice(d.fromIdx, 1);
       keys.splice(d.insertIdx, 0, d.key);
-      if (activeGroup) rememberTabOrder(activeGroup.path, keys);
+      rememberTabOrder(worktree.path, keys);
       clearTabDragStyles(d);
       bumpTabOrder();
     };
@@ -2941,79 +2604,61 @@ export function TerminalView({
   };
 
   // If the active tab disappears (closed elsewhere / via SSE), fall back to
-  // another tab in the same group, then any group, and close the panel only
-  // when no session remains anywhere.
+  // another tab, and close the panel only when none is left.
   useEffect(() => {
     const exists = tabs.some(
       (t) => t.tab.path === active.path && t.tab.mode === active.mode && t.tab.id === active.id,
     );
     if (exists) return;
-    const fallback = tabs[0] ?? ordered.flatMap((g) => groupTabs(g, shellNames, browserMeta, kbTitles, remoteShells[g.path] ?? [], browserEmbeds))[0];
-    if (fallback) setActive(fallback.tab);
+    if (tabs[0]) setActive(tabs[0].tab);
     else onCloseRef.current();
-  }, [tabs, ordered, active]);
+  }, [tabs, active]);
+
+  // List a session this window opened, until the server reports it. For agents,
+  // id 1 lives on the `open` flag rather than the lists.
+  const withLocalId = (g: Group, m: PtyTab['mode'], id: string): Group =>
+    m === 'shell' ? { ...g, localShellIds: sortIds([...g.localShellIds, id]) }
+    : id === '1' ? withAgent(g, m, { open: true })
+    : withAgent(g, m, { localIds: sortIds([...g.agents[m].localIds, id]) });
+  // Opening an agent again lifts its user-closed suppression, so session
+  // detection can drive the tab.
+  const liftClosed = (m: AgentMode) => {
+    confirmedRef.current.delete(m); // the new session has not been seen live yet
+    closedAgentsRef.current![m].delete(worktree.path);
+    rememberClosedAgent(m, worktree.path, false);
+  };
 
   // Allocate the lowest unused session id of a mode and register it as a
   // local (not yet server-confirmed) tab. Returns the new tab; the caller
   // decides where it appears (active tab, or a fresh split pane).
-  const allocSession = (m: 'shell' | 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity'): Tab | null => {
-    const g = activeGroup;
-    if (!g) return null;
-    const serverIds =
-      m === 'shell' ? g.serverShellIds
-      : m === 'claude' ? g.serverClaudeIds
-      : m === 'codex' ? g.serverCodexIds
-      : m === 'opencode' ? g.serverOpencodeIds
-      : m === 'pi' ? g.serverPiIds : g.serverAntigravityIds;
-    const localKey =
-      m === 'shell' ? ('localShellIds' as const)
-      : m === 'claude' ? ('localClaudeIds' as const)
-      : m === 'codex' ? ('localCodexIds' as const)
-      : m === 'opencode' ? ('localOpencodeIds' as const)
-      : m === 'pi' ? ('localPiIds' as const)
-      : ('localAntigravityIds' as const);
-    // For agents, id 1 lives on the *Open flag rather than the lists.
-    const agentOpen =
-      m === 'claude' ? g.claudeOpen
-      : m === 'codex' ? g.codexOpen
-      : m === 'opencode' ? g.opencodeOpen
-      : m === 'pi' ? g.piOpen : g.antigravityOpen;
-    const ids = [
-      ...(m !== 'shell' && agentOpen ? ['1'] : []),
-      ...sortIds([...serverIds, ...g[localKey]]),
-    ];
+  const allocSession = (m: PtyTab['mode']): Tab => {
+    const ids = m === 'shell'
+      ? [...group.serverShellIds, ...group.localShellIds]
+      : openIds(group.agents[m].open, [...group.agents[m].serverIds, ...group.agents[m].localIds]);
     let n = 1;
     while (ids.includes(String(n))) n++;
     const id = String(n);
     // Reusing a killed remote id lifts its poll suppression — the new session
     // must be allowed to show up in runner snapshots again.
-    killedRemoteRef.current.delete(remoteKillKey(g.path, m, id));
-    setGroups((prev) =>
-      prev.map((x) => (x.path === g.path ? { ...x, [localKey]: sortIds([...x[localKey], id]) } : x)),
-    );
-    return { path: g.path, mode: m, id };
+    killedRemoteRef.current.delete(remoteKillKey(group.path, m, id));
+    if (m !== 'shell' && id === '1') liftClosed(m);
+    setGroup((g) => withLocalId(g, m, id));
+    return { path: group.path, mode: m, id };
   };
 
-  const addShell = () => {
-    const tab = allocSession('shell');
-    if (tab) activateTab(tab);
-  };
+  const addShell = () => setActive(allocSession('shell'));
 
   // The run tab: the shell session the dev server runs in. Open it (as a
   // local tab until the server lists it) and focus it, reusing it if open.
   // A run command's tab (`runId` absent = the default's), listed until the user closes it.
-  const addRunTab = (path: string, runId?: string, name?: string) => {
+  const addRunTab = (runId?: string, name?: string) => {
     const id = runTabId(runId);
-    setGroups((prev) => prev.map((x) => {
-      if (x.path !== path) return x;
-      const runNames = runId && name ? { ...x.runNames, [runId]: name } : x.runNames;
-      return x.localShellIds.includes(id) ? { ...x, runNames } : { ...x, runNames, localShellIds: sortIds([...x.localShellIds, id]) };
-    }));
+    setGroup((g) => withLocalId(runId && name ? { ...g, runNames: { ...g.runNames, [runId]: name } } : g, 'shell', id));
     return id;
   };
   const openRunTab = (path: string, runId?: string, name?: string) => {
     runTabShownRef.current.add(runShownKey(path, runId ?? ''));
-    activateTab({ path, mode: 'shell', id: addRunTab(path, runId, name) });
+    setActive({ path, mode: 'shell', id: addRunTab(runId, name) });
   };
   addShellRef.current = addShell;
 
@@ -3024,8 +2669,7 @@ export function TerminalView({
   runInShellRef.current = ({ worktreePath, command }) => {
     if (worktreePath !== worktree.path) return;
     const tab = allocSession('shell');
-    if (!tab) return;
-    activateTab(tab);
+    setActive(tab);
     // A runner's shell is typed into only by the person: the command is copied for a paste there.
     if (remote) {
       navigator.clipboard?.writeText(command).catch(() => undefined);
@@ -3062,23 +2706,19 @@ export function TerminalView({
   // "Browser" in the new-session menu: open the primary preview if it isn't
   // open, otherwise add another Browser tab (its own WebContentsView).
   const addBrowser = () => {
-    const g = activeGroup;
-    if (!g) return;
+    const g = group;
     if (!g.browserOpen) {
       openMode('browser');
       return;
     }
-    const ids = ['1', ...sortIds(g.browserIds)];
-    let n = 1;
-    while (ids.includes(String(n))) n++;
-    const id = String(n);
+    const id = nextTabId(g.browserOpen, g.browserIds);
     const nextIds = sortIds([...g.browserIds, id]);
-    setGroups((prev) => prev.map((x) => (x.path === g.path ? { ...x, browserIds: nextIds } : x)));
+    setGroup((x) => ({ ...x, browserIds: nextIds }));
     rememberBrowserTabIds(g.path, nextIds);
     const pk = previewKey(g.path, id);
     setBrowserUrl((prev) => {
       if (prev[pk] !== undefined) return prev;
-      const url = defaultPreviewUrl(g.path);
+      const url = defaultPreviewUrl();
       if (!url) return prev;
       rememberBrowserUrl(pk, url);
       return { ...prev, [pk]: url };
@@ -3090,19 +2730,15 @@ export function TerminalView({
   // state. The first uses id 1 for backward compatibility; later tabs use the
   // same lowest-free-id scheme as Browser and terminal sessions.
   const addKb = (initialDocument?: string) => {
-    const g = activeGroup;
-    if (!g) return;
-    const used = [...(g.kbOpen ? ['1'] : []), ...g.kbIds];
-    let n = 1;
-    while (used.includes(String(n))) n++;
-    const id = String(n);
+    const g = group;
+    const id = nextTabId(g.kbOpen, g.kbIds);
     if (id === '1') {
       rememberKbTab(g.path, true);
-      setGroups((prev) => prev.map((x) => (x.path === g.path ? { ...x, kbOpen: true } : x)));
+      setGroup((x) => ({ ...x, kbOpen: true }));
     } else {
       const nextIds = sortIds([...g.kbIds, id]);
       rememberKbTabIds(g.path, nextIds);
-      setGroups((prev) => prev.map((x) => (x.path === g.path ? { ...x, kbIds: nextIds } : x)));
+      setGroup((x) => ({ ...x, kbIds: nextIds }));
     }
     if (initialDocument) rememberKbSelection(g.path, id, initialDocument);
     setActive({ path: g.path, mode: 'kb', id });
@@ -3110,27 +2746,16 @@ export function TerminalView({
 
   // An agent in the new-session menu: open the primary session if it isn't
   // open, otherwise spawn the lowest unused id — same scheme as shells.
-  const addAgent = (m: 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity') => {
-    const g = activeGroup;
-    if (!g) return;
-    const open =
-      m === 'claude' ? g.claudeOpen
-      : m === 'codex' ? g.codexOpen
-      : m === 'opencode' ? g.opencodeOpen
-      : m === 'pi' ? g.piOpen : g.antigravityOpen;
-    if (!open) {
-      openMode(m);
-      return;
-    }
-    const tab = allocSession(m);
-    if (tab) activateTab(tab);
+  const addAgent = (m: AgentMode) => {
+    if (group.agents[m].open) setActive(allocSession(m));
+    else openMode(m);
   };
 
   // The kinds the hub can open, in the new-session (+) menu's order with its
   // rules; a card's split menu offers the same list.
   // A runner that knows Antigravity tabs always says whether it has one; an
   // older one says nothing, and would open Claude in its place.
-  const runnerTooOld = !!remote && (rowsRef.current.get(active.path) ?? worktree).hasAntigravitySession === undefined;
+  const runnerTooOld = !!remote && (rowRef.current ?? worktree).hasAntigravitySession === undefined;
   const newSessionOptions = (): NewSessionOption[] => [
     { mode: 'claude', label: 'Claude', icon: <ClaudeIcon />, run: () => addAgent('claude') },
     { mode: 'codex', label: 'Codex', icon: <CodexIcon />, run: () => addAgent('codex') },
@@ -3139,7 +2764,7 @@ export function TerminalView({
       label: 'OpenCode',
       icon: <OpencodeIcon />,
       run: () => addAgent('opencode'),
-      disabled: opencodeInstalled === false,
+      disabled: installed.opencode === false,
       hint: 'OpenCode needs to be installed to use',
     },
     {
@@ -3147,7 +2772,7 @@ export function TerminalView({
       label: 'Pi',
       icon: <PiIcon />,
       run: () => addAgent('pi'),
-      disabled: piInstalled === false,
+      disabled: installed.pi === false,
       hint: 'Pi needs to be installed to use',
     },
     {
@@ -3155,7 +2780,7 @@ export function TerminalView({
       label: 'Antigravity',
       icon: <AntigravityIcon />,
       run: () => addAgent('antigravity'),
-      disabled: antigravityInstalled === false || runnerTooOld,
+      disabled: installed.antigravity === false || runnerTooOld,
       badge: runnerTooOld ? 'update' : undefined,
       hint: runnerTooOld ? `Update Strado on ${remote?.runnerName} to use Antigravity there` : 'Antigravity needs to be installed to use',
     },
@@ -3177,16 +2802,13 @@ export function TerminalView({
   // ACTIVE worktree without leaving the panel. Marking the group open and
   // activating the tab is enough — the terminal WS spawns the pty on connect.
   const openMode = (
-    m: 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'browser' | 'kb' | 'diff' | 'files',
+    m: Exclude<TabMode, 'shell'>,
     opts?: { path?: string; id?: string },
   ) => {
     const path = opts?.path ?? active.path;
     const id = m === 'diff' || m === 'files' ? '1' : opts?.id ?? '1';
-    // Re-opening an agent lifts the user-closed suppression so SSE session
-    // detection can drive the tab again.
-    if (m === 'claude' || m === 'codex' || m === 'opencode' || m === 'pi' || m === 'antigravity') {
-      closedAgentsRef.current![m].delete(path);
-      rememberClosedAgent(m, path, false);
+    if (isAgentMode(m)) {
+      liftClosed(m);
       killedRemoteRef.current.delete(remoteKillKey(path, m, id));
     }
     if (m === 'diff') rememberDiffTab(path, true);
@@ -3202,38 +2824,27 @@ export function TerminalView({
       rememberBrowserTab(path, true);
       setBrowserUrl((prev) => {
         if (prev[path] !== undefined) return prev;
-        const url = defaultPreviewUrl(path);
+        const url = defaultPreviewUrl();
         if (!url) return prev;
         rememberBrowserUrl(path, url);
         return { ...prev, [path]: url };
       });
     }
-    setGroups((prev) =>
-      prev.map((g) =>
-        g.path === path
-          ? {
-              ...g,
-              claudeOpen: g.claudeOpen || m === 'claude',
-              codexOpen: g.codexOpen || m === 'codex',
-              opencodeOpen: g.opencodeOpen || m === 'opencode',
-              piOpen: g.piOpen || m === 'pi',
-              antigravityOpen: g.antigravityOpen || m === 'antigravity',
-              browserOpen: g.browserOpen || m === 'browser',
-              kbOpen: g.kbOpen || (m === 'kb' && id === '1'),
-              kbIds: m === 'kb' && id !== '1' ? sortIds([...g.kbIds, id]) : g.kbIds,
-              diffOpen: g.diffOpen || m === 'diff',
-              filesOpen: g.filesOpen || m === 'files',
-            }
-          : g,
-      ),
-    );
+    setGroup((g) => ({
+      ...(isAgentMode(m) ? withAgent(g, m, { open: true }) : g),
+      browserOpen: g.browserOpen || m === 'browser',
+      kbOpen: g.kbOpen || (m === 'kb' && id === '1'),
+      kbIds: m === 'kb' && id !== '1' ? sortIds([...g.kbIds, id]) : g.kbIds,
+      diffOpen: g.diffOpen || m === 'diff',
+      filesOpen: g.filesOpen || m === 'files',
+    }));
     // Embed tabs carry no runner identity (they're local desktop surfaces);
     // stamping one would make sameTab() miss the strip entry — no highlight.
     setActive({
       path,
       mode: m,
       id,
-      remote: m === 'browser' || m === 'kb' || m === 'diff' || m === 'files' ? null : remoteFor(path),
+      remote: isPtyMode(m) ? remoteFor(path) : null,
     });
   };
 
@@ -3245,7 +2856,7 @@ export function TerminalView({
     if (remote) return;
     const back = lastNonDiffRef.current;
     if (activeRef.current.mode === 'diff' && back && tabs.some((t) => sameTab(t.tab, back))) {
-      activateTab(back);
+      setActive(back);
       return;
     }
     openMode('diff', { path: worktree.path });
@@ -3334,7 +2945,7 @@ export function TerminalView({
 
   // Apply an explicit open request from the parent (such as a notification)
   // that lands while THIS worktree's hub is already open — the
-  // initial mount is already handled by the seeded `active`/`groups` state,
+  // initial mount is already handled by the seeded `active`/`group` state,
   // which deliberately respects a user-closed agent (a reload passes mode=…
   // and must NOT resurrect a closed tab). So skip the mount run and only react
   // to LATER requests; openSeq bumps per request so re-selecting the same
@@ -3355,8 +2966,6 @@ export function TerminalView({
   // ---------- app control: agents placing tabs (UiControlContext) ----------
   // Commands arrive async and may wait for a just-spawned session to reach the
   // strip, so everything they read goes through refs, not this render's values.
-  const tabsRef = useRef(tabs);
-  tabsRef.current = tabs;
   // ⌘[ / ⌘]: the tab on screen is a place; a closed tab stops being one.
   useEffect(() => {
     onActiveTab?.({ path: active.path, mode: active.mode, id: active.id });
@@ -3366,8 +2975,8 @@ export function TerminalView({
   useEffect(() => {
     noteHubTabs(worktree.path, tabsRef.current.map((e) => ({ mode: e.tab.mode, id: e.tab.id })));
   }, [openTabsKey, worktree.path]);
-  const groupsRef = useRef(groups);
-  groupsRef.current = groups;
+  const groupRef = useRef(group);
+  groupRef.current = group;
   const hasTab = (key: string) => tabsRef.current.some((entry) => tabKeyOf(entry.tab) === key);
   // A just-spawned session reaches the strip on worktree.updated; wait for it
   // up to the command's deadline (UiControlContext's per-command budget).
@@ -3381,17 +2990,11 @@ export function TerminalView({
   // A session the server spawned for an agent may not be in the strip yet (or
   // the user closed that agent earlier): an explicit request brings it in.
   const adoptSession = (mode: PtyTab['mode'], id: string) => {
-    const path = worktree.path;
-    if (mode !== 'shell' && id === '1') {
-      closedAgentsRef.current![mode].delete(path);
-      rememberClosedAgent(mode, path, false);
-      const flag = `${mode}Open` as const;
-      setGroups((prev) => prev.map((g) => (g.path === path ? { ...g, [flag]: true } : g)));
-      return;
+    if (id === '1') {
+      if (mode === 'shell') return;
+      liftClosed(mode);
     }
-    if (mode === 'shell' && id === '1') return;
-    const localKey = ({ shell: 'localShellIds', claude: 'localClaudeIds', codex: 'localCodexIds', opencode: 'localOpencodeIds', pi: 'localPiIds', antigravity: 'localAntigravityIds' } as const)[mode];
-    setGroups((prev) => prev.map((g) => (g.path === path && !g[localKey].includes(id) ? { ...g, [localKey]: sortIds([...g[localKey], id]) } : g)));
+    setGroup((g) => withLocalId(g, mode, id));
   };
   // Beside the anchor when it is one of this worktree's tabs, else beside the
   // focused pane (`anchor_not_visible`). `tab` leaves the layout alone: a pane
@@ -3415,19 +3018,18 @@ export function TerminalView({
   // A new Browser tab in this worktree at `url`; null if it never reached the strip.
   const openBrowserTab = async (url: string, deadline: number): Promise<Tab | null> => {
     if (!browserEmbeds) return null;
-    const g = groupsRef.current.find((x) => x.path === worktree.path);
-    if (!g) return null;
-    const id = nextBrowserId(g.browserOpen, g.browserIds);
+    const g = groupRef.current;
+    const id = nextTabId(g.browserOpen, g.browserIds);
     const pk = previewKey(g.path, id);
     rememberBrowserUrl(pk, url);
     setBrowserUrl((prev) => ({ ...prev, [pk]: url }));
     if (id === '1') {
       rememberBrowserTab(g.path, true);
-      setGroups((prev) => prev.map((x) => (x.path === g.path ? { ...x, browserOpen: true } : x)));
+      setGroup((x) => ({ ...x, browserOpen: true }));
     } else {
       const nextIds = sortIds([...g.browserIds, id]);
       rememberBrowserTabIds(g.path, nextIds);
-      setGroups((prev) => prev.map((x) => (x.path === g.path ? { ...x, browserIds: nextIds } : x)));
+      setGroup((x) => ({ ...x, browserIds: nextIds }));
     }
     const tab: Tab = { path: g.path, mode: 'browser', id };
     return (await waitForTab(tabKeyOf(tab), deadline)) ? tab : null;
@@ -3484,7 +3086,6 @@ export function TerminalView({
     const ack = placeTab(tab, cmd.place ?? { split: 'tab', anchor: null, focus: false });
     return { ...ack, result: { tabId: tab.id } };
   };
-  // A runner's worktree isn't addressable by this server: no bridge.
   // ---------- Jarvis (⌘K box): the human's own layout ops ----------
   // Same primitives as agent commands, minus the human_active guard, plus a
   // snapshot for Undo and the strip as parse context.
@@ -3542,24 +3143,20 @@ export function TerminalView({
       if (ref.worktreePath === worktree.path && hasTab(tabKeyOf(tab))) closeTab(tab);
     },
     context: () => {
-      const g = groupsRef.current.find((x) => x.path === worktree.path);
       // Working, or waiting on the user (a permission prompt, a question): closing loses either.
       const isLiveWork = (st: string | undefined) => st === 'working' || st === 'waiting';
-      const statusOf = (mode: string, id: string) => {
-        const byId = g?.[`${mode}StatusById` as 'claudeStatusById'];
-        return byId?.[id] ?? (id === '1' ? g?.[`${mode}Status` as 'claudeStatus'] : undefined);
-      };
       const infos: JTabInfo[] = [];
       for (const entry of tabsRef.current) {
         const ref = refOfTab(entry.tab);
         // humanActive: the box itself isn't held off (it IS the human), but a
         // model plan touching a tab the user just clicked asks first.
-        if (ref) infos.push({ ...ref, label: entry.label, busy: ref.mode !== 'shell' && ref.mode !== 'browser' && isLiveWork(statusOf(ref.mode, ref.sessionId)), instance: instanceOf(tabKeyOf(entry.tab)), ...(inUse(tabKeyOf(entry.tab)) ? { humanActive: true } : {}) });
+        if (ref) infos.push({ ...ref, label: entry.label, busy: isAgentMode(ref.mode) && isLiveWork(statusOf(groupRef.current, ref.mode, ref.sessionId)), instance: instanceOf(tabKeyOf(entry.tab)), ...(inUse(tabKeyOf(entry.tab)) ? { humanActive: true } : {}) });
       }
       return { tabs: infos, focused: refOfTab(activeRef.current) };
     },
   };
 
+  // A runner's worktree isn't addressable by this server: no bridge.
   const notifyUi = useUiHubBridge(remote ? null : {
     jarvis: jarvisHub,
     path: worktree.path,
@@ -3595,21 +3192,8 @@ export function TerminalView({
         busy = false; // don't block closing if the check fails
       }
       if (busy && !confirm('A command is still running in this shell. Close it anyway?')) return;
-    } else if (tab.mode === 'claude' || tab.mode === 'codex' || tab.mode === 'opencode' || tab.mode === 'pi' || tab.mode === 'antigravity') {
-      const g = groups.find((x) => x.path === tab.path);
-      const byId =
-        tab.mode === 'claude' ? g?.claudeStatusById
-        : tab.mode === 'codex' ? g?.codexStatusById
-        : tab.mode === 'opencode' ? g?.opencodeStatusById
-        : tab.mode === 'pi' ? g?.piStatusById : g?.antigravityStatusById;
-      const aggregate =
-        tab.mode === 'claude' ? g?.claudeStatus
-        : tab.mode === 'codex' ? g?.codexStatus
-        : tab.mode === 'opencode' ? g?.opencodeStatus
-        : tab.mode === 'pi' ? g?.piStatus : g?.antigravityStatus;
-      const status = byId?.[tab.id] ?? (tab.id === '1' ? aggregate : undefined);
-      const label = SHELL_HOST_LABEL[tab.mode];
-      if (status === 'working' && !confirm(`${label} is still working. Close it anyway?`)) return;
+    } else if (isAgentMode(tab.mode)) {
+      if (statusOf(group, tab.mode, tab.id) === 'working' && !confirm(`${AGENT_NAME[tab.mode]} is still working. Close it anyway?`)) return;
     }
     // Its tab shrinks out of the strip and, in a split, its pane shuts as the neighbour grows.
     const key = tabKeyOf(tab);
@@ -3631,12 +3215,9 @@ export function TerminalView({
   // Settings → Sessions closes them by writing storage; run the normal close
   // for any tab here that storage no longer lists, so the strip updates live.
   const closeTabRef = useRef<(tab: Tab) => void>(() => {});
-  const groupsForSyncRef = useRef(groups);
-  groupsForSyncRef.current = groups;
   useEffect(() => {
     const sync = () => {
-      const g = groupsForSyncRef.current.find((x) => x.path === worktree.path);
-      if (!g) return;
+      const g = groupRef.current;
       if (isElectron) {
         if (g.browserOpen && !readBrowserTabs().has(g.path)) {
           closeTabRef.current({ path: g.path, mode: 'browser', id: '1' });
@@ -3654,35 +3235,13 @@ export function TerminalView({
   }, [worktree.path]);
 
   const closeTab = (tab: Tab) => {
-    // Closing a runner shell ATTACHED to a local hub DETACHES — it never
-    // kills the pty. That session is the thing the user came for (it outlives
-    // this window on purpose). A REMOTE hub's own tabs are different: there
-    // the user is managing the runner's sessions, so close means kill (below).
-    if (tab.remote && !remote) {
-      const next = (remoteShells[tab.path] ?? []).filter(
-        (s) => !(s.runnerId === tab.remote!.runnerId && s.id === tab.id),
-      );
-      setRemoteShells((prev) => ({ ...prev, [tab.path]: next }));
-      rememberRemoteShells(tab.path, next);
-      const currentLayouts = paneLayoutsRef.current[worktree.path] ?? [];
-      const containingIndex = currentLayouts.findIndex((candidate) => hasLeaf(candidate, tabKeyOf(tab)));
-      if (containingIndex >= 0) {
-        const pruned = removeLeaf(currentLayouts[containingIndex]!, tabKeyOf(tab));
-        commitLayoutAt(containingIndex, pruned);
-        if (pruned && sameTab(active, tab)) {
-          const next = keyToTab(worktree.path, leafKeys(pruned)[0]!);
-          if (next) setActive(next);
-        }
-      }
-      return;
-    }
     // Browser / Knowledge Base / Changes / Files are client-side tabs — nothing
     // to kill server-side.
     // A run tab: its idle post-run shell ends; a live run only detaches (the
     // server refuses with 409 'running' and the dev server keeps running).
     const runTab = tab.mode === 'shell' && isRunTab(tab.id) && !tab.remote;
     if (runTab) api.worktrees.closeRunTab(localWsId, tab.path, runIdOfTab(tab.id) || undefined).catch(() => undefined);
-    if (tab.mode !== 'browser' && tab.mode !== 'kb' && tab.mode !== 'diff' && tab.mode !== 'files' && !runTab) {
+    if (isPtyMode(tab.mode) && !runTab) {
       if (remote) {
         // The session lives on the runner — the local server has never heard
         // of this path. Suppress the id BEFORE the request so a poll snapshot
@@ -3719,134 +3278,108 @@ export function TerminalView({
     // re-open them (cleared when the user opens the agent again via openMode).
     // Only the PRIMARY session carries the suppression — extra ids are
     // list-driven like shells, so a close just drops them from the lists.
-    if ((tab.mode === 'claude' || tab.mode === 'codex' || tab.mode === 'opencode' || tab.mode === 'pi' || tab.mode === 'antigravity') && tab.id === '1') {
+    if (isAgentMode(tab.mode) && tab.id === '1') {
       closedAgentsRef.current![tab.mode].add(tab.path);
       rememberClosedAgent(tab.mode, tab.path, true);
     }
-    // Forget a closed Browser tab's URL (state + persisted): new tabs reuse
-    // the lowest free id, and a leftover URL would open the closed tab's page
-    // instead of a fresh one.
+    // Forget a closed Browser tab's page (URL, title, icon, history): new tabs
+    // reuse the lowest free id, and leftovers would open the closed tab's page
+    // or wear its name.
     if (tab.mode === 'browser') {
       const pk = previewKey(tab.path, tab.id);
+      const forget = <T,>(prev: Record<string, T>): Record<string, T> => {
+        if (!(pk in prev)) return prev;
+        const next = { ...prev };
+        delete next[pk];
+        return next;
+      };
       rememberBrowserUrl(pk, null);
-      setBrowserUrl((prev) => {
-        if (!(pk in prev)) return prev;
-        const next = { ...prev };
-        delete next[pk];
-        return next;
-      });
-      setBrowserDraft((prev) => {
-        if (!(pk in prev)) return prev;
-        const next = { ...prev };
-        delete next[pk];
-        return next;
-      });
+      setBrowserUrl(forget);
+      setBrowserDraft(forget);
+      setBrowserMeta(forget);
+      setBrowserLoad(forget);
+      setBwNav(forget);
     }
     // Only update session state here; the active-tab recovery effect owns the
     // transition (activate the first remaining tab, or onClose when none
     // remain), so onClose fires exactly once.
-    setGroups((prev) =>
-      prev.map((g) => {
-        if (g.path !== tab.path) return g;
-        if (tab.mode === 'claude') {
-          if (tab.id !== '1') {
-            return {
-              ...g,
-              serverClaudeIds: g.serverClaudeIds.filter((i) => i !== tab.id),
-              localClaudeIds: g.localClaudeIds.filter((i) => i !== tab.id),
-            };
-          }
-          return { ...g, claudeOpen: false };
+    setGroup((g) => {
+      const others = (ids: string[]) => ids.filter((i) => i !== tab.id);
+      if (isAgentMode(tab.mode)) {
+        const a = g.agents[tab.mode];
+        return withAgent(g, tab.mode, tab.id === '1' ? { open: false } : { serverIds: others(a.serverIds), localIds: others(a.localIds) });
+      }
+      if (tab.mode === 'browser') {
+        const pk = previewKey(tab.path, tab.id);
+        rememberBrowserMeta(pk, null);
+        // main tears down the view AND any docked devtools with it
+        void window.strado?.preview?.('close', pk);
+        setDevtoolsMode((prev) => ({ ...prev, [pk]: null }));
+        setPreviewIds((prev) => {
+          const next = { ...prev };
+          delete next[pk];
+          return next;
+        });
+        if (tab.id === '1') {
+          rememberBrowserTab(tab.path, false);
+          return { ...g, browserOpen: false };
         }
-        if (tab.mode === 'codex') {
-          if (tab.id !== '1') {
-            return {
-              ...g,
-              serverCodexIds: g.serverCodexIds.filter((i) => i !== tab.id),
-              localCodexIds: g.localCodexIds.filter((i) => i !== tab.id),
-            };
-          }
-          return { ...g, codexOpen: false };
+        const nextIds = others(g.browserIds);
+        rememberBrowserTabIds(tab.path, nextIds);
+        return { ...g, browserIds: nextIds };
+      }
+      if (tab.mode === 'diff') {
+        rememberDiffTab(tab.path, false);
+        return { ...g, diffOpen: false };
+      }
+      if (tab.mode === 'files') {
+        rememberFilesTab(tab.path, false);
+        return { ...g, filesOpen: false };
+      }
+      if (tab.mode === 'kb') {
+        forgetKbTabState(tab.path, tab.id);
+        if (tab.id === '1') {
+          rememberKbTab(tab.path, false);
+          return { ...g, kbOpen: false };
         }
-        if (tab.mode === 'opencode') {
-          if (tab.id !== '1') {
-            return {
-              ...g,
-              serverOpencodeIds: g.serverOpencodeIds.filter((i) => i !== tab.id),
-              localOpencodeIds: g.localOpencodeIds.filter((i) => i !== tab.id),
-            };
-          }
-          return { ...g, opencodeOpen: false };
-        }
-        if (tab.mode === 'pi') {
-          if (tab.id !== '1') {
-            return {
-              ...g,
-              serverPiIds: g.serverPiIds.filter((i) => i !== tab.id),
-              localPiIds: g.localPiIds.filter((i) => i !== tab.id),
-            };
-          }
-          return { ...g, piOpen: false };
-        }
-        if (tab.mode === 'antigravity') {
-          if (tab.id !== '1') {
-            return {
-              ...g,
-              serverAntigravityIds: g.serverAntigravityIds.filter((i) => i !== tab.id),
-              localAntigravityIds: g.localAntigravityIds.filter((i) => i !== tab.id),
-            };
-          }
-          return { ...g, antigravityOpen: false };
-        }
-        if (tab.mode === 'browser') {
-          const pk = previewKey(tab.path, tab.id);
-          rememberBrowserMeta(pk, null);
-          // main tears down the view AND any docked devtools with it
-          void window.strado?.preview?.('close', pk);
-          setDevtoolsMode((prev) => ({ ...prev, [pk]: null }));
-          setPreviewIds((prev) => {
-            const next = { ...prev };
-            delete next[pk];
-            return next;
-          });
-          if (tab.id === '1') {
-            rememberBrowserTab(tab.path, false);
-            return { ...g, browserOpen: false };
-          }
-          const nextIds = g.browserIds.filter((i) => i !== tab.id);
-          rememberBrowserTabIds(tab.path, nextIds);
-          return { ...g, browserIds: nextIds };
-        }
-        if (tab.mode === 'diff') {
-          rememberDiffTab(tab.path, false);
-          return { ...g, diffOpen: false };
-        }
-        if (tab.mode === 'files') {
-          rememberFilesTab(tab.path, false);
-          return { ...g, filesOpen: false };
-        }
-        if (tab.mode === 'kb') {
-          forgetKbTabState(tab.path, tab.id);
-          if (tab.id === '1') {
-            rememberKbTab(tab.path, false);
-            return { ...g, kbOpen: false };
-          }
-          const nextIds = g.kbIds.filter((id) => id !== tab.id);
-          rememberKbTabIds(tab.path, nextIds);
-          return { ...g, kbIds: nextIds };
-        }
-        return {
-          ...g,
-          serverShellIds: g.serverShellIds.filter((i) => i !== tab.id),
-          localShellIds: g.localShellIds.filter((i) => i !== tab.id),
-        };
-      }),
-    );
+        const nextIds = others(g.kbIds);
+        rememberKbTabIds(tab.path, nextIds);
+        return { ...g, kbIds: nextIds };
+      }
+      return {
+        ...g,
+        serverShellIds: others(g.serverShellIds),
+        localShellIds: others(g.localShellIds),
+      };
+    });
   };
   closeTabRef.current = closeTab;
+  // A tab this window draws itself (not a terminal), laid over its pane and kept mounted while hidden.
+  const renderSurface = (
+    mode: Exclude<TabMode, PtyTab['mode']>, id: string, testId: string, layoutClass: string,
+    body: (placed: boolean, focused: boolean) => React.ReactNode,
+  ) => {
+    const tab: Tab = { path: worktree.path, mode, id };
+    const paneKey = tabKeyOf(tab);
+    const placement = dockedSurfaceStyle(paneKey);
+    const placed = inView(paneKey) && !!placement;
+    const focused = sameTab(active, tab);
+    return (
+      <div
+        key={paneKey}
+        data-testid={testId}
+        data-surface-key={paneKey}
+        className={placed ? `${floatKeys.has(paneKey) ? '' : 'z-10'} ${layoutClass} overflow-hidden bg-pane-card` : 'hidden'}
+        style={surfaceStyle(paneKey, placement)}
+        onPointerDownCapture={() => { if (!focused) setActive(tab); }}
+      >
+        {body(placed, focused)}
+      </div>
+    );
+  };
   // The station (intercom agent) behind a tab: same worktree, kind and session. A runner's shells have none here.
   const stationOfTab = (tab: Tab): StationDto | undefined =>
-    tab.remote ? undefined : mission?.stations.find((st) => st.worktreePath === tab.path && st.mode === tab.mode && st.sessionId === tab.id);
+    tab.remote ? undefined : stations?.find((st) => st.worktreePath === tab.path && st.mode === tab.mode && st.sessionId === tab.id);
 
   return (
     <SavePromptProvided.Provider value>
@@ -3877,13 +3410,12 @@ export function TerminalView({
       })()}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="app-drag flex items-center gap-2 border-b border-zinc-900 px-3 py-1.5 text-sm text-zinc-200">
-          <OpenSidebarButton onClick={onExpandSidebar} />
+          <OpenSidebarButton />
           {/* tabs scroll inside this container; the status/action controls sit
               at the row's end — one row, maximum vertical space for panes */}
           <TabStrip
             tabs={displayedTabs}
             isActive={(tab) => sameTab(active, tab)}
-            splitGroups={splitGroups.map((group) => ({ layoutIndex: group.layoutIndex, keys: group.tabs.map((entry) => tabKeyOf(entry.tab)) }))}
             groups={stripGroups}
             onActivateGroup={activateGroup}
             onCloseGroup={(i) => { void closeGroup(i); }}
@@ -3894,10 +3426,10 @@ export function TerminalView({
             tabEl={(key, el) => { if (el) tabElsRef.current.set(key, el); else tabElsRef.current.delete(key); }}
             pointer={{ down: tabPointerDown, move: tabPointerMove, up: tabPointerUp, cancel: tabPointerCancel }}
             justDraggedRef={justDraggedRef}
-            onActivate={activateTab}
+            onActivate={setActive}
             onClose={(tab) => { void requestCloseTab(tab); }}
             onAdd={(r) => setAddMenu((m) => (m ? null : { x: r.left, y: r.bottom + 4 }))}
-            stateOf={mission ? (tab) => { const st = stationOfTab(tab); return st ? stationState(st) : null; } : undefined}
+            stateOf={stations ? (tab) => { const st = stationOfTab(tab); return st ? stationState(st) : null; } : undefined}
           />
           {(() => {
             // The default run command's process (the header's main Run).
@@ -3920,8 +3452,8 @@ export function TerminalView({
                     ? `forwarding port ${remotePreviewPort}…`
                     : ''
               : p.proxyUrl ?? p.detectedUrl ?? (p.port ? `port ${p.port}` : '');
-            const row = rowsRef.current.get(active.path) ?? (active.path === worktree.path ? worktree : undefined);
-            const repo = row?.repoId ? reposById[row.repoId] : undefined;
+            const row = rowRef.current ?? worktree;
+            const repo = row.repoId ? reposById[row.repoId] : undefined;
             // The repo's run commands (the first is the default; its state is `p`), else one unnamed default.
             const commands = repo?.runCommands ?? [];
             const runEntries: RunEntry[] = commands.length > 0
@@ -3930,8 +3462,8 @@ export function TerminalView({
                 return { id: c.id, name: c.name, status: (st?.status ?? 'idle') as RunStatus, port: st?.port ?? null };
               })
               : [{ id: '', name: '', status: p.status as RunStatus, port: p.port ?? null }];
-            const jiraIssue = row?.meta?.ticketId ? tickets.issues[ticketRef(row.meta.ticketProvider, row.meta.ticketId)] : undefined;
-            const spent = formatActiveTime(row?.activitySeconds);
+            const jiraIssue = row.meta?.ticketId ? tickets.issues[ticketRef(row.meta.ticketProvider, row.meta.ticketId)] : undefined;
+            const spent = formatActiveTime(row.activitySeconds);
             const origEstimate = jiraIssue?.estimate && !/^0[mhd]$/.test(jiraIssue.estimate) ? jiraIssue.estimate : null;
             return (
               <>
@@ -3946,7 +3478,8 @@ export function TerminalView({
                     )}
                   </span>
                 )}
-                {showStatus && (row?.meta || jiraIssue) && (
+                {/* A ticket's own status changes anywhere; the worktree's is this machine's to store. */}
+                {showStatus && ((!remote && row.meta) || jiraIssue) && (
                   <span className="ml-3 shrink-0 self-center">
                     {jiraIssue ? (
                       <TicketStatusSelect issue={jiraIssue} />
@@ -3954,12 +3487,17 @@ export function TerminalView({
                       <WorkflowStatusSelect
                         value={
                           statusSel[active.path] === undefined
-                            ? row?.meta?.workflowStatus ?? null
-                            : statusSel[active.path]!
+                            ? row.meta?.workflowStatus ?? null
+                            : statusSel[active.path] ?? null
                         }
                         onChange={(s) => {
-                          setStatusSel((prev) => ({ ...prev, [active.path]: s }));
-                          api.worktrees.patch(localWsId, active.path, { workflowStatus: s }).catch(() => undefined);
+                          const path = active.path;
+                          const before = statusSel[path];
+                          setStatusSel((prev) => ({ ...prev, [path]: s }));
+                          api.worktrees.patch(localWsId, path, { workflowStatus: s }).catch(() => {
+                            setStatusSel((prev) => ({ ...prev, [path]: before }));
+                            setHubHint('Couldn’t change the status. Try again.');
+                          });
                         }}
                       />
                     )}
@@ -3980,6 +3518,18 @@ export function TerminalView({
                     setRunError((cur) => (cur?.path === path ? null : cur));
                     void (async () => {
                       try {
+                        if (remote) {
+                          // Its dev server is the runner's: this machine has never heard of the path.
+                          const start = (opts?: { force: boolean }) => api.runners.startRun(remote.runnerId, remote.wsId, path, opts);
+                          const proc = await start().catch((err: { code?: string }) => {
+                            // Through the runner only the code survives; for a start it means the busy run tab.
+                            if (err.code !== 'CONFLICT') throw err;
+                            return confirm('The run tab is running something. Stop it and run?') ? start({ force: true }) : null;
+                          });
+                          // Shown now rather than at the next poll.
+                          if (proc) setProcs((prev) => ({ ...prev, [path]: { ...prev[path], ...proc } }));
+                          return;
+                        }
                         try {
                           await (runId ? api.worktrees.start(localWsId, path, runId) : api.worktrees.start(localWsId, path));
                         } catch (err) {
@@ -3989,7 +3539,7 @@ export function TerminalView({
                           await api.worktrees.start(localWsId, path, runId, { force: true });
                         }
                         // A start runs in its run tab: bring it up once the server has made it.
-                        if (!remote) openRunTab(path, runId, cmd?.name);
+                        openRunTab(path, runId, cmd?.name);
                       } catch (err) {
                         // SSE carries the process states; a refused request has no
                         // SSE and would otherwise be a click that did nothing.
@@ -4000,7 +3550,10 @@ export function TerminalView({
                   onStop={(id) => {
                     const path = active.path;
                     setRunError((cur) => (cur?.path === path ? null : cur));
-                    (id === runEntries[0]?.id ? api.worktrees.stop(localWsId, path) : api.worktrees.stop(localWsId, path, id))
+                    (remote
+                      ? api.runners.stopRun(remote.runnerId, remote.wsId, path)
+                        .then(() => setProcs((prev) => ({ ...prev, [path]: { ...prev[path], status: 'stopped' } })))
+                      : id === runEntries[0]?.id ? api.worktrees.stop(localWsId, path) : api.worktrees.stop(localWsId, path, id))
                       .catch((err: unknown) => setRunError({ path, message: (err as Error).message || 'request failed' }));
                   }}
                   onOpenTab={(id) => openRunTab(active.path, id === runEntries[0]?.id ? undefined : id, runEntries.find((x) => x.id === id)?.name)}
@@ -4025,23 +3578,22 @@ export function TerminalView({
               </>
             );
           })()}
-          {/* Diff and the changes rail read LOCAL git state. For a worktree on a runner they would silently show
-              nothing, so they are absent rather than inert — the same rule the
-              capability flag applies to the Browser. */}
+          {/* Git without opening Changes: branch, counts, push/pull, Create PR
+              (GitPill). It reads LOCAL git state: for a worktree on a runner it
+              would silently show nothing, so it is absent rather than inert.
+              diffStats come from the prop: the Dashboard poll keeps them
+              fresh, and SSE does not carry them. */}
           {!remote && (
-            <>
-              {/* Git without opening Changes: branch, counts, push/pull, Create PR (GitPill). */}
-              <GitPill
-                wsId={wsId}
-                worktree={worktree}
-                status={gitStatus}
-                additions={activeDiff?.additions ?? 0}
-                deletions={activeDiff?.deletions ?? 0}
-                active={active.mode === 'diff'}
-                onOpenChanges={openChanges}
-                onOpenTree={() => { setDiffTreeSeq((n) => n + 1); if (active.mode !== 'diff') openChanges(); }}
-              />
-            </>
+            <GitPill
+              wsId={wsId}
+              worktree={worktree}
+              status={gitStatus}
+              additions={worktree.diffStats?.additions ?? 0}
+              deletions={worktree.diffStats?.deletions ?? 0}
+              active={active.mode === 'diff'}
+              onOpenChanges={openChanges}
+              onOpenTree={() => { setDiffTreeSeq((n) => n + 1); if (active.mode !== 'diff') openChanges(); }}
+            />
           )}
           {/* Which machine, always visible. Without it a remote hub is
               indistinguishable from a local one. */}
@@ -4108,20 +3660,18 @@ export function TerminalView({
               )}
             </div>
           );
-          const cards = activeGroup
-            ? switcherTabs(activeGroup).map((t, i) => ({
-                key: `${t.tab.mode}:${t.tab.id}`,
-                sel: i === switcher.index,
-                data: switchCards[`${t.tab.mode}:${t.tab.id}`],
-                icon: t.icon,
-                label: (
-                  <>
-                    {t.icon}
-                    <span>{t.label}</span>
-                  </>
-                ),
-              }))
-            : [];
+          const cards = switcherTabs().map((t, i) => ({
+            key: `${t.tab.mode}:${t.tab.id}`,
+            sel: i === switcher.index,
+            data: switchCards[`${t.tab.mode}:${t.tab.id}`],
+            icon: t.icon,
+            label: (
+              <>
+                {t.icon}
+                <span>{t.label}</span>
+              </>
+            ),
+          }));
           if (cards.length === 0) return null;
           return (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
@@ -4130,7 +3680,7 @@ export function TerminalView({
                   <div
                     key={c.key}
                     onClick={() => {
-                      setSwitcher((prev) => (prev ? { ...prev, index: i } : prev));
+                      setSwitcher((prev) => (prev ? { index: i } : prev));
                       // state update lands before the ref-based commit runs
                       window.setTimeout(() => commitRef.current(), 0);
                     }}
@@ -4150,13 +3700,29 @@ export function TerminalView({
         })()}
         {bwMenu && (() => {
           const path = bwMenu.path; // a preview key: worktree path, or path\0browser:id
-          const currentUrl = resolvedBrowserUrl(path, path.split('\0')[0]!);
-          const act = (fn: () => void) => () => {
-            setBwMenu(null);
-            fn();
+          // Says so only once it happened: with no page loaded there is nothing to clear.
+          const clear = (action: 'clear-history' | 'clear-cookies' | 'clear-data', done: string) => () => {
+            void window.strado?.preview?.(action, path).then(
+              (ok) => flashNote(path, ok ? done : 'Nothing to clear'),
+              () => flashNote(path, 'Couldn’t clear it'),
+            );
           };
-          const ITEM =
-            'flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100';
+          const items: { label: string; Icon: typeof CameraIcon; run: () => void; divider?: boolean }[] = [
+            { label: 'Take Screenshot', Icon: CameraIcon, run: () => {
+              void window.strado?.preview?.('screenshot', path).then((r) => {
+                if (typeof r === 'string') flashNote(path, 'Saved to Downloads & clipboard');
+              });
+            } },
+            { label: 'Hard Reload', Icon: ReloadIcon, run: () => void window.strado?.preview?.('hard-reload', path) },
+            { label: 'Copy URL', Icon: CopyIcon, run: () => {
+              void navigator.clipboard.writeText(resolvedBrowserUrl(path));
+              flashNote(path, 'URL copied');
+            } },
+            { label: 'Open in Browser', Icon: ExternalIcon, run: () => void window.strado?.preview?.('open-external', path) },
+            { label: 'Clear Browsing History', Icon: ClockIcon, run: clear('clear-history', 'History cleared'), divider: true },
+            { label: 'Clear Cookies', Icon: TrashIcon, run: clear('clear-cookies', 'Cookies cleared') },
+            { label: 'Clear All Data', Icon: TrashIcon, run: clear('clear-data', 'Site data cleared') },
+          ];
           return (
             <>
               <div className="fixed inset-0 z-30" onClick={(e) => { e.stopPropagation(); setBwMenu(null); }} />
@@ -4166,79 +3732,19 @@ export function TerminalView({
                 className="surface-pop fixed z-40 w-52 rounded-lg p-1"
                 style={{ left: bwMenu.x, top: bwMenu.y }}
               >
-                <button
-                  role="menuitem"
-                  className={ITEM}
-                  onClick={act(() => {
-                    void window.strado?.preview?.('screenshot', path).then((r) => {
-                      if (typeof r === 'string') flashNote(path, 'Saved to Downloads & clipboard');
-                    });
-                  })}
-                >
-                  <CameraIcon className="shrink-0 text-zinc-500" />
-                  <span>Take Screenshot</span>
-                </button>
-                <button
-                  role="menuitem"
-                  className={ITEM}
-                  onClick={act(() => void window.strado?.preview?.('hard-reload', path))}
-                >
-                  <ReloadIcon className="shrink-0 text-zinc-500" />
-                  <span>Hard Reload</span>
-                </button>
-                <button
-                  role="menuitem"
-                  className={ITEM}
-                  onClick={act(() => {
-                    void navigator.clipboard.writeText(currentUrl);
-                    flashNote(path, 'URL copied');
-                  })}
-                >
-                  <CopyIcon className="shrink-0 text-zinc-500" />
-                  <span>Copy URL</span>
-                </button>
-                <button
-                  role="menuitem"
-                  className={ITEM}
-                  onClick={act(() => void window.strado?.preview?.('open-external', path))}
-                >
-                  <ExternalIcon className="shrink-0 text-zinc-500" />
-                  <span>Open in Browser</span>
-                </button>
-                <div className="my-1 border-t border-zinc-900" />
-                <button
-                  role="menuitem"
-                  className={ITEM}
-                  onClick={act(() => {
-                    void window.strado?.preview?.('clear-history', path);
-                    flashNote(path, 'History cleared');
-                  })}
-                >
-                  <ClockIcon className="shrink-0 text-zinc-500" />
-                  <span>Clear Browsing History</span>
-                </button>
-                <button
-                  role="menuitem"
-                  className={ITEM}
-                  onClick={act(() => {
-                    void window.strado?.preview?.('clear-cookies', path);
-                    flashNote(path, 'Cookies cleared');
-                  })}
-                >
-                  <TrashIcon className="shrink-0 text-zinc-500" />
-                  <span>Clear Cookies</span>
-                </button>
-                <button
-                  role="menuitem"
-                  className={ITEM}
-                  onClick={act(() => {
-                    void window.strado?.preview?.('clear-data', path);
-                    flashNote(path, 'Site data cleared');
-                  })}
-                >
-                  <TrashIcon className="shrink-0 text-zinc-500" />
-                  <span>Clear All Data</span>
-                </button>
+                {items.map(({ label, Icon, run, divider }) => (
+                  <Fragment key={label}>
+                    {divider && <div className="my-1 border-t border-zinc-900" />}
+                    <button
+                      role="menuitem"
+                      onClick={() => { setBwMenu(null); run(); }}
+                      className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100"
+                    >
+                      <Icon className="shrink-0 text-zinc-500" />
+                      <span>{label}</span>
+                    </button>
+                  </Fragment>
+                ))}
               </div>
             </>
           );
@@ -4316,298 +3822,212 @@ export function TerminalView({
               placeholder. Panes mount only for the visible tab — the view
               survives hidden in main, so switching tabs never reloads. */}
           {isElectron &&
-            groups
-              .flatMap((g) => [...(g.browserOpen ? ['1'] : []), ...g.browserIds.filter((i) => i !== '1')].map((bid) => ({ g, bid })))
-              .map(({ g, bid }) => {
-                const pk = previewKey(g.path, bid);
-                const paneKey = tabKeyOf({ mode: 'browser', id: bid });
-                const shown = g.path === worktree.path && inView(paneKey);
-                const placement = dockedSurfaceStyle(paneKey);
-                const placed = shown && !!placement;
-                const url = resolvedBrowserUrl(pk, g.path);
-                // renderer overlays paint UNDER native views — detach the
-                // panes while any menu or in-hub dialog is open
-                const overlayUp = !!(modalOpen || dtMenu || bwMenu || addMenu || switcher || tabDragging || paneDrop || filePicker || fileAsk);
-                const navigate = (raw: string) => {
-                  const q = raw.trim();
-                  if (!q) return;
-                  // URL-ish goes to the address, anything else to search
-                  const urlish =
-                    /^https?:\/\//.test(q) ||
-                    /^localhost(:\d+)?([/?#]|$)/.test(q) ||
-                    /^[\w-]+(\.[\w-]+)+(:\d+)?([/?#]|$)/.test(q) ||
-                    /^\d{1,3}(\.\d{1,3}){3}(:\d+)?([/?#]|$)/.test(q);
-                  const next = /^https?:\/\//.test(q)
-                    ? q
-                    : urlish
-                      ? `http://${q}`
-                      : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
-                  setBrowserUrl((p) => ({ ...p, [pk]: next }));
-                  setBrowserDraft((p) => ({ ...p, [pk]: next }));
-                  rememberBrowserUrl(pk, next);
-                  void window.strado?.preview?.('navigate', pk, { url: next });
-                };
-                const BWBTN =
-                  'shrink-0 rounded-md p-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 disabled:pointer-events-none disabled:opacity-40';
-                return (
-                  <div
-                    key={`bw:${pk}`}
-                    data-testid={`browser-pane-${bid}`}
-                    data-surface-key={paneKey}
-                  className={placed ? `${floatKeys.has(paneKey) ? '' : 'z-10'} flex flex-col overflow-hidden bg-pane-card` : 'hidden'}
-                    style={surfaceStyle(paneKey, placement)}
-                    onPointerDownCapture={() => {
-                      if (!sameTab(active, { path: g.path, mode: 'browser', id: bid })) {
-                        setActive({ path: g.path, mode: 'browser', id: bid });
-                      }
-                    }}
-                  >
-                    <div className="flex items-center gap-0.5 border-b border-zinc-900 px-2 py-1">
-                      <button
-                        onClick={() => void window.strado?.preview?.('back', pk)}
-                        disabled={!bwNav[pk]?.canBack}
-                        title="Back"
-                        aria-label="Back"
-                        className={BWBTN}
-                      >
-                        <ArrowLeftIcon />
-                      </button>
-                      <button
-                        onClick={() => void window.strado?.preview?.('forward', pk)}
-                        disabled={!bwNav[pk]?.canForward}
-                        title="Forward"
-                        aria-label="Forward"
-                        className={BWBTN}
-                      >
-                        <ArrowRightIcon />
-                      </button>
-                      <button
-                        onClick={() => void window.strado?.preview?.('reload', pk)}
-                        disabled={!url}
-                        title="Reload"
-                        aria-label="Reload preview"
-                        className={BWBTN}
-                      >
-                        <ReloadIcon />
-                      </button>
-                      <span className="mx-1.5 h-4 w-px shrink-0 bg-zinc-800" />
-                      <form
-                        className="min-w-0 flex-1"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          navigate(browserDraft[pk] ?? url);
-                        }}
-                      >
-                        <input
-                          value={browserDraft[pk] ?? url}
-                          onChange={(e) => setBrowserDraft((p) => ({ ...p, [pk]: e.target.value }))}
-                          aria-label="Preview URL"
-                          placeholder="Enter URL or search…"
-                          spellCheck={false}
-                          className="h-7 w-full bg-transparent px-1 font-mono text-xs text-zinc-300 outline-none placeholder:text-zinc-600"
-                        />
-                      </form>
-                      {bwNote[pk] && (
-                        <span className="shrink-0 px-2 text-[11px] text-zinc-500">{bwNote[pk]}</span>
-                      )}
-                      <span className="mx-1.5 h-4 w-px shrink-0 bg-zinc-800" />
-                      <button
-                        onClick={(e) => {
-                          const r = e.currentTarget.getBoundingClientRect();
-                          setDtMenu((m) =>
-                            m?.path === pk ? null : { x: r.right - 176, y: r.bottom + 4, path: pk },
-                          );
-                        }}
-                        title="DevTools"
-                        aria-label="DevTools"
-                        disabled={!url}
-                        className={BWBTN}
-                      >
-                        <ScreenIcon />
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          const r = e.currentTarget.getBoundingClientRect();
-                          setBwMenu((m) =>
-                            m?.path === pk ? null : { x: r.right - 208, y: r.bottom + 4, path: pk },
-                          );
-                        }}
-                        title="Browser actions"
-                        aria-label="Browser actions"
-                        className={BWBTN}
-                      >
-                        ⋯
-                      </button>
-                    </div>
-                    {url && browserLoad[pk]?.loading && (
-                      <div className="h-0.5 w-full overflow-hidden bg-zinc-900">
-                        <div className="h-full w-1/3 animate-pulse bg-sky-500" />
-                      </div>
+            openIds(group.browserOpen, group.browserIds).map((bid) => {
+              const pk = previewKey(worktree.path, bid);
+              const paneKey = tabKeyOf({ mode: 'browser', id: bid });
+              const url = resolvedBrowserUrl(pk);
+              // renderer overlays paint UNDER native views — detach the
+              // panes while any menu or in-hub dialog is open
+              const overlayUp = !!(modalOpen || dtMenu || bwMenu || addMenu || switcher || tabDragging || paneDrop || filePicker || fileAsk);
+              const navigate = (raw: string) => {
+                const q = raw.trim();
+                if (!q) return;
+                // URL-ish goes to the address, anything else to search
+                const urlish =
+                  /^https?:\/\//.test(q) ||
+                  /^localhost(:\d+)?([/?#]|$)/.test(q) ||
+                  /^[\w-]+(\.[\w-]+)+(:\d+)?([/?#]|$)/.test(q) ||
+                  /^\d{1,3}(\.\d{1,3}){3}(:\d+)?([/?#]|$)/.test(q);
+                const next = /^https?:\/\//.test(q)
+                  ? q
+                  : urlish
+                    ? `http://${q}`
+                    : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+                setBrowserUrl((p) => ({ ...p, [pk]: next }));
+                setBrowserDraft((p) => ({ ...p, [pk]: next }));
+                rememberBrowserUrl(pk, next);
+                void window.strado?.preview?.('navigate', pk, { url: next });
+              };
+              const BWBTN =
+                'shrink-0 rounded-md p-1.5 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100 disabled:pointer-events-none disabled:opacity-40';
+              return renderSurface('browser', bid, `browser-pane-${bid}`, 'flex flex-col', (placed, focused) => (
+                <>
+                  <div className="flex items-center gap-0.5 border-b border-zinc-900 px-2 py-1">
+                    <button
+                      onClick={() => void window.strado?.preview?.('back', pk)}
+                      disabled={!bwNav[pk]?.canBack}
+                      title="Back"
+                      aria-label="Back"
+                      className={BWBTN}
+                    >
+                      <ArrowLeftIcon />
+                    </button>
+                    <button
+                      onClick={() => void window.strado?.preview?.('forward', pk)}
+                      disabled={!bwNav[pk]?.canForward}
+                      title="Forward"
+                      aria-label="Forward"
+                      className={BWBTN}
+                    >
+                      <ArrowRightIcon />
+                    </button>
+                    <button
+                      onClick={() => void window.strado?.preview?.('reload', pk)}
+                      disabled={!url}
+                      title="Reload"
+                      aria-label="Reload preview"
+                      className={BWBTN}
+                    >
+                      <ReloadIcon />
+                    </button>
+                    <span className="mx-1.5 h-4 w-px shrink-0 bg-zinc-800" />
+                    <form
+                      className="min-w-0 flex-1"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        navigate(browserDraft[pk] ?? url);
+                      }}
+                    >
+                      <input
+                        value={browserDraft[pk] ?? url}
+                        onChange={(e) => setBrowserDraft((p) => ({ ...p, [pk]: e.target.value }))}
+                        aria-label="Preview URL"
+                        placeholder="Enter URL or search…"
+                        spellCheck={false}
+                        className="h-7 w-full bg-transparent px-1 font-mono text-xs text-zinc-300 outline-none placeholder:text-zinc-600"
+                      />
+                    </form>
+                    {bwNote[pk] && (
+                      <span className="shrink-0 px-2 text-[11px] text-zinc-500">{bwNote[pk]}</span>
                     )}
-                    {url && browserLoad[pk]?.error && (
-                      <div className="border-b border-zinc-900 bg-red-950/40 px-3 py-2 text-xs text-red-200">
-                        {browserLoad[pk]!.error}
-                      </div>
-                    )}
-                    <div className={`flex min-h-0 flex-1 ${devtoolsMode[pk] === 'right' ? 'flex-row' : 'flex-col'}`}>
-                      {placed && url && window.strado?.preview && (
-                        <BrowserPreviewPane
-                          path={pk}
-                          initialUrl={url}
-                          suppressed={overlayUp}
-                          immediateSuppress={tabDragging}
-                          covered={coveredKeys.has(paneKey) && !sameTab(active, { path: g.path, mode: 'browser', id: bid })}
-                          onReady={(wcId) => setPreviewIds((prev) => ({ ...prev, [pk]: wcId }))}
-                        />
-                      )}
-                      {placed && !url && (
-                        <div
-                          data-testid={`browser-start-${bid}`}
-                          className="flex flex-1 flex-col items-center justify-center gap-2 bg-zinc-950 px-6 text-center"
-                        >
-                          <span className="text-sky-400/70"><GlobeIcon /></span>
-                          <p className="text-sm text-zinc-300">Open a preview</p>
-                          <p className="max-w-sm text-xs leading-relaxed text-zinc-600">
-                            Enter a URL above, or start this worktree&apos;s dev server with Run.
-                          </p>
-                        </div>
-                      )}
-                      {placed && url && !window.strado?.preview && (
-                        <div className="flex flex-1 items-center justify-center p-6 text-sm text-zinc-500">
-                          Browser preview needs the updated desktop shell — quit the app fully (Cmd+Q) and run `npm run desktop` again.
-                        </div>
-                      )}
-                      {devtoolsMode[pk] && previewIds[pk] !== undefined && (
-                        <>
-                          {placed && (
-                            <div
-                              role="separator"
-                              aria-label="Resize DevTools"
-                              title="Drag to resize DevTools"
-                              onPointerDown={(e) => startDevtoolsResize(e, devtoolsMode[pk]!, pk)}
-                              className={
-                                devtoolsMode[pk] === 'right'
-                                  ? `w-1 shrink-0 cursor-col-resize hover:bg-blue-500 ${resizing ? 'bg-blue-500' : 'bg-zinc-800'}`
-                                  : `h-1 shrink-0 cursor-row-resize hover:bg-blue-500 ${resizing ? 'bg-blue-500' : 'bg-zinc-800'}`
-                              }
-                            />
-                          )}
-                          <DevtoolsDockPane
-                            side={devtoolsMode[pk]!}
-                            fraction={devtoolsSize[devtoolsMode[pk]!]}
-                            targetId={previewIds[pk]!}
-                            suppressed={!placed || overlayUp}
-                            onFail={() => setDevtoolsMode((prev) => ({ ...prev, [pk]: null }))}
-                          />
-                        </>
-                      )}
-                    </div>
+                    <span className="mx-1.5 h-4 w-px shrink-0 bg-zinc-800" />
+                    <button
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setDtMenu((m) =>
+                          m?.path === pk ? null : { x: r.right - 176, y: r.bottom + 4, path: pk },
+                        );
+                      }}
+                      title="DevTools"
+                      aria-label="DevTools"
+                      disabled={!url}
+                      className={BWBTN}
+                    >
+                      <ScreenIcon />
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setBwMenu((m) =>
+                          m?.path === pk ? null : { x: r.right - 208, y: r.bottom + 4, path: pk },
+                        );
+                      }}
+                      title="Browser actions"
+                      aria-label="Browser actions"
+                      className={BWBTN}
+                    >
+                      ⋯
+                    </button>
                   </div>
-                );
-              })}
-          {groups
-            .flatMap((g) => [...(g.kbOpen ? ['1'] : []), ...g.kbIds.filter((id) => id !== '1')].map((id) => ({ g, id })))
-            .map(({ g, id }) => {
-              const paneKey = tabKeyOf({ mode: 'kb', id });
-              const shown = g.path === worktree.path && inView(paneKey);
-              const placement = dockedSurfaceStyle(paneKey);
-              const placed = shown && !!placement;
-              // Kept mounted so the selected doc and scroll position survive
-              // tab switching — it holds no server session, only local state.
-              return (
-                <div
-                  key={`kb-${g.path}-${id}`}
-                  data-testid={id === '1' ? `kb-pane-${g.path}` : `kb-pane-${g.path}-${id}`}
-                  data-surface-key={paneKey}
-                  className={placed ? `${floatKeys.has(paneKey) ? '' : 'z-10'} overflow-hidden bg-pane-card` : 'hidden'}
-                  style={surfaceStyle(paneKey, placement)}
-                  onPointerDownCapture={() => {
-                    if (!sameTab(active, { path: g.path, mode: 'kb', id })) {
-                      setActive({ path: g.path, mode: 'kb', id });
-                    }
-                  }}
-                >
-                  <KnowledgeBasePanel
-                    wsId={wsId}
-                    worktreePath={g.path}
-                    instanceId={id}
-                    active={placed}
-                    onSelectedPath={(rel) => {
-                      const titleKey = `${g.path}\0kb:${id}`;
-                      const label = rel?.split('/').pop();
-                      setKbTitles((prev) => {
-                        if (label ? prev[titleKey] === label : !(titleKey in prev)) return prev;
-                        const next = { ...prev };
-                        if (label) next[titleKey] = label;
-                        else delete next[titleKey];
-                        return next;
-                      });
-                    }}
-                    onOpenInNewTab={(rel) => addKb(rel)}
-                    onOpenInFiles={(rel) => openFile(g.path, rel)}
-                  />
-                </div>
-              );
+                  {url && browserLoad[pk]?.loading && (
+                    <div className="h-0.5 w-full overflow-hidden bg-zinc-900">
+                      <div className="h-full w-1/3 animate-pulse bg-sky-500" />
+                    </div>
+                  )}
+                  {url && browserLoad[pk]?.error && (
+                    <div className="border-b border-zinc-900 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+                      {browserLoad[pk]!.error}
+                    </div>
+                  )}
+                  <div className={`flex min-h-0 flex-1 ${devtoolsMode[pk] === 'right' ? 'flex-row' : 'flex-col'}`}>
+                    {placed && url && window.strado?.preview && (
+                      <BrowserPreviewPane
+                        path={pk}
+                        initialUrl={url}
+                        suppressed={overlayUp}
+                        immediateSuppress={tabDragging}
+                        covered={coveredKeys.has(paneKey) && !focused}
+                        onReady={(wcId) => setPreviewIds((prev) => ({ ...prev, [pk]: wcId }))}
+                      />
+                    )}
+                    {placed && !url && (
+                      <div
+                        data-testid={`browser-start-${bid}`}
+                        className="flex flex-1 flex-col items-center justify-center gap-2 bg-zinc-950 px-6 text-center"
+                      >
+                        <span className="text-sky-400/70"><GlobeIcon /></span>
+                        <p className="text-sm text-zinc-300">Open a preview</p>
+                        <p className="max-w-sm text-xs leading-relaxed text-zinc-600">
+                          Enter a URL above, or start this worktree&apos;s dev server with Run.
+                        </p>
+                      </div>
+                    )}
+                    {devtoolsMode[pk] && previewIds[pk] !== undefined && (
+                      <>
+                        {placed && (
+                          <div
+                            role="separator"
+                            aria-label="Resize DevTools"
+                            title="Drag to resize DevTools"
+                            onPointerDown={(e) => startDevtoolsResize(e, devtoolsMode[pk]!, pk)}
+                            className={
+                              devtoolsMode[pk] === 'right'
+                                ? `w-1 shrink-0 cursor-col-resize hover:bg-blue-500 ${resizing ? 'bg-blue-500' : 'bg-zinc-800'}`
+                                : `h-1 shrink-0 cursor-row-resize hover:bg-blue-500 ${resizing ? 'bg-blue-500' : 'bg-zinc-800'}`
+                            }
+                          />
+                        )}
+                        <DevtoolsDockPane
+                          side={devtoolsMode[pk]!}
+                          fraction={devtoolsSize[devtoolsMode[pk]!]}
+                          targetId={previewIds[pk]!}
+                          suppressed={!placed || overlayUp}
+                          onFail={() => setDevtoolsMode((prev) => ({ ...prev, [pk]: null }))}
+                        />
+                      </>
+                    )}
+                  </div>
+                </>
+              ));
             })}
-          {groups
-            .filter((g) => g.diffOpen && !g.remote)
-            .map((g) => {
-              const paneKey = tabKeyOf({ mode: 'diff', id: '1' });
-              const shown = g.path === worktree.path && inView(paneKey);
-              const placement = dockedSurfaceStyle(paneKey);
-              const placed = shown && !!placement;
-              // Kept mounted like the KB: the selected file and scroll survive tab switches.
-              return (
-                <div
-                  key={`diff-${g.path}`}
-                  data-testid={`diff-pane-${g.path}`}
-                  data-surface-key={paneKey}
-                  className={placed ? `${floatKeys.has(paneKey) ? '' : 'z-10'} overflow-hidden bg-pane-card` : 'hidden'}
-                  style={surfaceStyle(paneKey, placement)}
-                  onPointerDownCapture={() => {
-                    if (!sameTab(active, { path: g.path, mode: 'diff', id: '1' })) setActive({ path: g.path, mode: 'diff', id: '1' });
-                  }}
-                >
-                  <DiffView
-                    embedded
-                    treeSeq={g.path === worktree.path ? diffTreeSeq : 0}
-                    active={placed && sameTab(active, { path: g.path, mode: 'diff', id: '1' })}
-                    worktree={rowsRef.current.get(g.path) ?? (g.path === worktree.path ? worktree : ({ path: g.path } as Worktree))}
-                  />
-                </div>
-              );
-            })}
-          {groups
-            .filter((g) => g.filesOpen)
-            .map((g) => {
-              const paneKey = tabKeyOf({ mode: 'files', id: '1' });
-              const shown = g.path === worktree.path && inView(paneKey);
-              const placement = dockedSurfaceStyle(paneKey);
-              const placed = shown && !!placement;
-              // Kept mounted like Changes: the open folders, file and scroll survive tab switches.
-              return (
-                <div
-                  key={`files-${g.path}`}
-                  data-testid={`files-pane-${g.path}`}
-                  data-surface-key={paneKey}
-                  className={placed ? `${floatKeys.has(paneKey) ? '' : 'z-10'} overflow-hidden bg-pane-card` : 'hidden'}
-                  style={surfaceStyle(paneKey, placement)}
-                  onPointerDownCapture={() => {
-                    if (!sameTab(active, { path: g.path, mode: 'files', id: '1' })) setActive({ path: g.path, mode: 'files', id: '1' });
-                  }}
-                >
-                  <FilesTab
-                    wsId={wsId}
-                    worktreePath={g.path}
-                    remote={filesTarget}
-                    openPath={filesOpenPath[g.path]}
-                    searchRequest={filesSearch[g.path]}
-                    onAskAgent={setFileAsk}
-                    onActiveFile={(f) => activeFileRef.current.set(g.path, f)}
-                  />
-                </div>
-              );
-            })}
+          {/* These stay mounted too: a document, its scroll and open folders
+              survive tab switching. They hold no server session. */}
+          {openIds(group.kbOpen, group.kbIds).map((id) =>
+            renderSurface('kb', id, id === '1' ? `kb-pane-${worktree.path}` : `kb-pane-${worktree.path}-${id}`, '', (placed) => (
+              <KnowledgeBasePanel
+                wsId={wsId}
+                worktreePath={worktree.path}
+                instanceId={id}
+                active={placed}
+                onSelectedPath={(rel) => {
+                  const titleKey = `${worktree.path}\0kb:${id}`;
+                  const label = rel?.split('/').pop();
+                  setKbTitles((prev) => {
+                    if (label ? prev[titleKey] === label : !(titleKey in prev)) return prev;
+                    const next = { ...prev };
+                    if (label) next[titleKey] = label;
+                    else delete next[titleKey];
+                    return next;
+                  });
+                }}
+                onOpenInNewTab={(rel) => addKb(rel)}
+                onOpenInFiles={(rel) => openFile(worktree.path, rel)}
+              />
+            )))}
+          {group.diffOpen && !remote && renderSurface('diff', '1', `diff-pane-${worktree.path}`, '', (placed, focused) => (
+            <DiffView embedded treeSeq={diffTreeSeq} active={placed && focused} worktree={rowRef.current ?? worktree} />
+          ))}
+          {group.filesOpen && renderSurface('files', '1', `files-pane-${worktree.path}`, '', () => (
+            <FilesTab
+              wsId={wsId}
+              worktreePath={worktree.path}
+              remote={filesTarget}
+              openPath={filesOpenPath[worktree.path]}
+              searchRequest={filesSearch[worktree.path]}
+              onAskAgent={setFileAsk}
+              onActiveFile={(f) => activeFileRef.current.set(worktree.path, f)}
+            />
+          ))}
         <div data-testid="xterm-pane" className="relative h-full w-full p-2">
           <PaneLayout node={paneTree} renderLeaf={renderLeaf} onDividerPointerDown={startDividerDrag} />
           {drawnFloats.map((f) => (

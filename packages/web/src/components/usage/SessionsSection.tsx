@@ -8,10 +8,10 @@
 // collect under "Not in this workspace" with a bulk End.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
-import { readBrowserTabIds, rememberBrowserTab, rememberBrowserTabIds } from '../../hooks/browserTabs';
+import { readBrowserTabIds, rememberBrowserMeta, rememberBrowserTab, rememberBrowserTabIds, rememberBrowserUrl } from '../../hooks/browserTabs';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import type { LspServerId, RepoConfig, SessionMetrics, Worktree } from '../../types';
-import { AntigravityIcon, ClaudeIcon, CodexIcon, GlobeIcon, OpencodeIcon, PiIcon, ScreenIcon, ShellIcon } from '../hub/icons';
+import { GlobeIcon, MODE_ICON, ScreenIcon } from '../hub/icons';
 import { BranchIcon, RepoIcon } from '../sidebar/rowBits';
 import {
   KIND_BG, KIND_LABEL, KIND_TEXT, MB, appRows, filterGroups, fmtCpu, fmtMem, groupSessions, lspRows, memoryByKind, serverPids, sum,
@@ -28,16 +28,12 @@ const CONFIRM_MS = 4_000;
 
 function KindIcon({ kind, size = 13 }: { kind: Kind; size?: number }) {
   const cls = `shrink-0 ${KIND_TEXT[kind]}`;
-  if (kind === 'claude') return <ClaudeIcon size={size} className={cls} />;
-  if (kind === 'codex') return <CodexIcon size={size} className={cls} />;
-  if (kind === 'opencode') return <OpencodeIcon size={size} className={cls} />;
-  if (kind === 'pi') return <PiIcon size={size} className={cls} />;
-  if (kind === 'antigravity') return <AntigravityIcon size={size} className={cls} />;
   if (kind === 'browser') return <GlobeIcon className={`h-[13px] w-[13px] ${cls}`} />;
   if (kind === 'app') return <StradoMark className={cls} />;
   if (kind === 'server') return <ScreenIcon size={size} className={cls} />;
   if (kind === 'lsp') return <BracesMark className={cls} />;
-  return <ShellIcon size={size} className={cls} />;
+  const Icon = MODE_ICON[kind];
+  return <Icon size={size} className={cls} />;
 }
 
 function StradoMark({ className = '' }: { className?: string }) {
@@ -188,6 +184,8 @@ export function SessionsSection() {
   const [worktrees, setWorktrees] = useState<Worktree[]>([]);
   const [repos, setRepos] = useState<RepoConfig[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // Apart from `error`, which the next good sample clears a second later.
+  const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   // Strado's own processes start folded: the page is about sessions.
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(['strado', 'lsp']));
@@ -204,9 +202,11 @@ export function SessionsSection() {
       // measures alongside the daemon's sessions.
       let l = lists.current;
       if (fresh || !l || Date.now() - l.at >= LIST_MS) {
+        // A failed worktree list must fail the whole read: as an empty one, it
+        // would put every live session under "Not in this workspace", by End all.
         const [wts, rs] = await Promise.all([
-          api.worktrees.list(workspace.id).catch(() => [] as Worktree[]),
-          api.repos.list(workspace.id).catch(() => [] as RepoConfig[]),
+          api.worktrees.list(workspace.id),
+          api.repos.list(workspace.id).catch(() => lists.current?.repos ?? []),
         ]);
         l = { worktrees: wts, repos: rs, at: Date.now() };
         lists.current = l;
@@ -243,12 +243,13 @@ export function SessionsSection() {
   // Fixed words on failure: the error's own text can be whatever a server relayed.
   const run = async (id: string, action: () => Promise<unknown>, failed = 'That didn’t work. Try again.') => {
     setBusy(id);
+    setActionError(null);
     try {
       await action();
       await load(true);
     } catch (err) {
       console.warn('[usage] action failed:', err);
-      setError(failed);
+      setActionError(failed);
     } finally {
       setBusy(null);
     }
@@ -260,9 +261,11 @@ export function SessionsSection() {
     if (s.kind === 'server') {
       return run(s.key, () => (s.external ? api.worktrees.killExternal(workspace.id, s.path) : api.worktrees.stop(workspace.id, s.path)));
     }
-    // Same close the hub's ✕ does: forget the tab (the strip listens).
+    // Same close the hub's ✕ does: forget the tab and its page (the strip listens).
     return run(s.key, async () => {
       await window.strado?.preview?.('close', s.key);
+      rememberBrowserUrl(s.key, null);
+      rememberBrowserMeta(s.key, null);
       if (s.id === '1') rememberBrowserTab(s.path, false);
       else rememberBrowserTabIds(s.path, (readBrowserTabIds()[s.path] ?? []).filter((i) => i !== s.id));
     });
@@ -315,8 +318,8 @@ export function SessionsSection() {
     <section className="flex flex-col gap-4" data-testid="sessions-section">
       <h2 className="text-[11px] font-medium uppercase tracking-wider text-zinc-600">Sessions</h2>
 
-      {error && (
-        <p role="alert" className="rounded-md bg-red-950/60 px-3 py-2 text-xs text-red-300">{error}</p>
+      {(actionError ?? error) && (
+        <p role="alert" className="rounded-md bg-red-950/60 px-3 py-2 text-xs text-red-300">{actionError ?? error}</p>
       )}
 
       {metrics === null ? (

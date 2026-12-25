@@ -109,8 +109,8 @@ describe('switched off in an agent\'s own settings', () => {
   });
 
   it('reads config.toml', () => {
-    const c = parseCodexConfig('[plugins."a@m"] # c\nenabled = true\n[plugins.b]\nenabled=false\n[other]\nenabled = true\n');
-    expect([...c.plugins]).toEqual([['a@m', true], ['b', false]]);
+    const c = parseCodexConfig('[plugins."a@m"] # c\nenabled = true\n[plugins.b]\nenabled=false\n[other]\nenabled = true\n[plugins.c]\n');
+    expect([...c.plugins]).toEqual([['a@m', true], ['b', false], ['c', true]]);
   });
 });
 
@@ -132,6 +132,18 @@ describe('plugins, built in and synced', () => {
     expect(list[1]).toMatchObject({ source: 'plugin', from: 'p', editable: false });
     expect(use(list[1]!, 'claude')).toMatchObject({ on: true, invoke: '/p:good', fixed: expect.any(String) });
     expect(use(list[1]!, 'codex')).toMatchObject({ on: false, fixed: expect.stringContaining('plugin') });
+  });
+
+  it("lists the main checkout's plugins in its linked worktree", async () => {
+    await put('proj/.git/worktrees/linked/HEAD', '');
+    await put('linked/.git', `gitdir: ${worktree}/.git/worktrees/linked\n`);
+    await skill('home/.claude/plugins/cache/m/p/1/skills/a');
+    await put('home/.claude/plugins/installed_plugins.json', JSON.stringify({ plugins: {
+      'p@m': [{ scope: 'local', projectPath: worktree, installPath: path.join(home, '.claude/plugins/cache/m/p/1') }],
+    } }));
+    await put('proj/.claude/settings.local.json', '{"enabledPlugins":{"p@m":true}}');
+    expect(on(await one('a', path.join(tmp, 'linked')))).toEqual(['claude']);
+    expect(await all()).toEqual([]);
   });
 
   it('treats a plugin kept in ~/.claude/skills as a plugin', async () => {

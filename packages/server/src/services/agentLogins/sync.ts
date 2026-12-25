@@ -18,7 +18,7 @@ export type SyncDeps = {
   peekPin: (runnerId: string) => Promise<string | null>;
   collect: () => Promise<CollectedBundle>;
   senderKey: () => Promise<SenderKey>;
-  issuedAt: () => number;
+  issuedAt: () => number | Promise<number>;
   /** Explicit mode, a runner key not pinned yet or changed: ask the person,
    *  showing the runner's key, this laptop's, and the pinned one it replaces
    *  (null on first contact), before trusting it. Without it the first explicit
@@ -34,7 +34,7 @@ export const KEY_CHANGED = 'runner key changed — re-trust it with Connect on i
 /** The runner pinned a different laptop's sender key. */
 export const SENDER_UNTRUSTED = 'sender not trusted by this runner — it trusts a different laptop';
 export const STALE_BUNDLE = 'runner already has newer logins than this sync — try again';
-const NOT_PINNED = 'runner not trusted yet — sync it once from Runners';
+const NOT_PINNED = 'runner not trusted yet — connect an agent on its host page first';
 export const PIN_DECLINED = 'runner not trusted yet';
 const SYNC_FAILED = 'agent login sync failed on the runner';
 
@@ -55,7 +55,7 @@ function mapRunnerError(err: unknown): AppError {
 }
 
 /**
- * 'explicit' (the Sync button) pins a runner's key on first use. 'auto' (worktree
+ * 'explicit' (a Connect) pins a runner's key once the person confirms it. 'auto' (worktree
  * create) never pins: it sends only to a runner whose key already matches.
  */
 export async function syncAgentLogins(
@@ -112,7 +112,7 @@ export async function syncAgentLogins(
 
   const sender = await senderKey();
   const marker = mode === 'explicit' && connect ? { connect } : {};
-  const sealed = sealBundle({ ...(await collect()), ...marker, issuedAt: issuedAt() }, key.publicKey, sender.privateKey);
+  const sealed = sealBundle({ ...(await collect()), ...marker, issuedAt: await issuedAt() }, key.publicKey, sender.privateKey);
   let answer: unknown;
   try {
     answer = await fetch<unknown>(runnerId, AGENT_LOGIN_PATHS.sync, { method: 'POST', body: sealed, timeoutMs: 60_000 });

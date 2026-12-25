@@ -16,8 +16,10 @@ export function stripAnsi(text: string): string {
     .replace(/\x1b\[[0-9;?]*[0-9A-Za-z]/g, '')
     .replace(/\x1b[()][0-9A-Za-z]/g, '')
     .replace(/\x1b[=>]/g, '')
+    // A CRLF file printed through a PTY ends its lines in CR CR LF.
+    .replace(/\r+\n/g, '\n')
     // carriage-return overwrites: keep what the terminal would show
-    .replace(/^.*\r(?!\n)/gm, '')
+    .replace(/^.*\r/gm, '')
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 }
 

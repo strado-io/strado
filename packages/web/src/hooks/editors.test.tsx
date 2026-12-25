@@ -53,6 +53,10 @@ describe('useEditors', () => {
     const { result } = renderHook(() => useEditors());
     await waitFor(() => expect(result.current.loaded).toBe(true));
     expect(result.current.chosen).toBeNull();
+    // The next one to mount asks again, and everyone gets the answer.
+    editorsApi.list.mockResolvedValue(answer());
+    renderHook(() => useEditors());
+    await waitFor(() => expect(result.current.chosen?.label).toBe('Cursor'));
   });
 });
 

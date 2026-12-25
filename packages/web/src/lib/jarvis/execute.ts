@@ -29,19 +29,19 @@ export type JarvisServerPort = {
   run(tab: TabRef, command: string): Promise<unknown>;
   interrupt(tab: TabRef): Promise<unknown>;
   close(tab: TabRef): Promise<unknown>;
-  /** `ask`: an intercom request whose reply comes back to the box. */
-  /** context: intercom context items riding on the message (the Files tab's lines). */
+  /** `ask`: an intercom request whose reply comes back to the box. `context`:
+   * intercom context items riding on the message (the Files tab's lines). */
   message(agentId: string, text: string, opts?: { ask?: boolean; context?: IntercomContextItem[] }): Promise<unknown>;
   /** A short recap of what the agents are doing / have done, from their saved turns. */
-  recap?(agents: string[] | 'all', question?: string | null): Promise<{ text: string }>;
+  recap(agents: string[] | 'all', question?: string | null): Promise<{ text: string }>;
   /** `run`: a run command (id or name); null = the default. */
-  startServer(worktreePath: string, command: string, script: string | null, run?: string | null): Promise<unknown>;
+  startServer(worktreePath: string, run?: string | null): Promise<unknown>;
   stopServer(worktreePath: string, run?: string | null): Promise<unknown>;
   /** A call to the human (an open escalation): answer it, or hang up. */
   answerCall(callId: string, text: string): Promise<unknown>;
   dismissCall(callId: string): Promise<unknown>;
   /** Esc to an agent's tab, by agent id (Mission Control). */
-  interruptAgent?(agentId: string): Promise<unknown>;
+  interruptAgent(agentId: string): Promise<unknown>;
 };
 /** How the server delivered a message to an agent, always through the
  * intercom: 'sent' (at rest, told it has mail just now) or 'queued' (busy,
@@ -53,8 +53,7 @@ export type MessageDelivery = {
 };
 const asDelivery = (v: unknown): MessageDelivery | null => {
   const d = v as { delivered?: unknown; to?: { agentId?: unknown; alias?: string | null }; answered?: { callId?: unknown; title?: unknown } } | null;
-  // An older server says 'typed' for what is now 'sent'.
-  const delivered = d?.delivered === 'typed' ? 'sent' : d?.delivered;
+  const delivered = d?.delivered;
   if (!d || (delivered !== 'sent' && delivered !== 'queued') || typeof d.to?.agentId !== 'string') return null;
   const a = d.answered;
   const answered = typeof a?.callId === 'string' && typeof a.title === 'string' ? { answered: { callId: a.callId, title: a.title } } : {};
@@ -158,8 +157,6 @@ export async function runPlan(plan: { steps: Step[] }, ports: JarvisPorts): Prom
     if (s.action === 'tab.place' || s.action === 'tab.focus') return resolve(s.target)?.worktreePath ?? null;
     return null;
   };
-  // One snapshot per worktree, before the plan's first layout change there,
-  // undoes every layout step in it (a plan can move from one worktree to another).
   /** run, retried while the server has no live tab yet (a just-shown Shell 1). */
   const runWhenLive = async (tab: TabRef, command: string) => {
     const until = Date.now() + SHELL_LIVE_WAIT_MS;
@@ -170,6 +167,8 @@ export async function runPlan(plan: { steps: Step[] }, ports: JarvisPorts): Prom
       }
     }
   };
+  // One snapshot per worktree, before the plan's first layout change there,
+  // undoes every layout step in it (a plan can move from one worktree to another).
   const beforeLayout = (h: JarvisHubPort) => {
     if (snapshotted.has(h.path)) return;
     snapshotted.add(h.path);
@@ -291,10 +290,10 @@ export async function runPlan(plan: { steps: Step[] }, ports: JarvisPorts): Prom
           break;
         }
         case 'agent.interrupt':
-          await (ports.server.interruptAgent ?? fail('Stopping agents is not available here'))(s.args.agentId);
+          await ports.server.interruptAgent(s.args.agentId);
           break;
         case 'agent.steer': {
-          await (ports.server.interruptAgent ?? fail('Stopping agents is not available here'))(s.args.agentId);
+          await ports.server.interruptAgent(s.args.agentId);
           const d = asDelivery(await ports.server.message(s.args.agentId, s.args.text));
           if (d) messages.push(d);
           break;
@@ -312,12 +311,12 @@ export async function runPlan(plan: { steps: Step[] }, ports: JarvisPorts): Prom
             answers.push(`No agents are running in ${s.args.focus ?? 'that Focus'}.`);
             break;
           }
-          const r = await (ports.server.recap ?? fail('Recaps are not available here'))(s.args.agentIds, s.args.question);
+          const r = await ports.server.recap(s.args.agentIds, s.args.question);
           if (r && typeof r.text === 'string' && r.text.trim()) answers.push(r.text.trim());
           break;
         }
         case 'server.start':
-          await ports.server.startServer(s.args.worktreePath, s.args.command, s.args.script, s.args.run ?? null);
+          await ports.server.startServer(s.args.worktreePath, s.args.run ?? null);
           break;
         case 'server.stop':
           await ports.server.stopServer(s.args.worktreePath, s.args.run ?? null);
@@ -355,11 +354,6 @@ export async function runPlan(plan: { steps: Step[] }, ports: JarvisPorts): Prom
         case 'nav.newWorktree': ports.nav.newWorktree(s.args.repoPath); break;
         case 'call.answer': await ports.server.answerCall(s.args.callId, s.args.text); break;
         case 'call.dismiss': await ports.server.dismissCall(s.args.callId); break;
-        // Agent-side tools in the shared registry; the box never runs them.
-        case 'agent.wait':
-        case 'ui.state':
-          fail('Not available from the command box');
-          break;
         default: {
           const unknown: never = s;
           fail(`Unknown action ${(unknown as Step).action}`);

@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { codexRolloutFiles, readCodexEvents } from './codexLogs.js';
+import { readCodexEvents } from './codexLogs.js';
 
 let dir = '';
 
@@ -61,19 +61,19 @@ describe('readCodexEvents', () => {
       agent: 'codex',
       model: 'gpt-5.6',
       cwd: '/repo/wt',
-      // Codex reports total input including the cached share; the priced
-      // uncached input is the remainder.
-      tokens: { input: 40, cacheRead: 60, cacheWrite: 10, cacheWrite1h: 0, output: 5 },
+      // Codex reports total input including the cached share, read and
+      // written; the priced uncached input is the remainder.
+      tokens: { input: 30, cacheRead: 60, cacheWrite: 10, cacheWrite1h: 0, output: 5 },
     });
   });
 
-  it('counts reasoning tokens as output', async () => {
+  it('does not add reasoning tokens to the output that already includes them', async () => {
     const file = await write('rollout-a.jsonl', [
       meta,
       tokenCount({ input_tokens: 0, output_tokens: 8, reasoning_output_tokens: 3 }),
     ]);
     const { events } = await readCodexEvents(file, 0);
-    expect(events[0]!.tokens.output).toBe(11);
+    expect(events[0]!.tokens.output).toBe(8);
   });
 
   it('skips token_count events with no tokens at all', async () => {
@@ -157,19 +157,5 @@ describe('readCodexEvents', () => {
     const second = await readCodexEvents(file, first.offset, { cwd: first.cwd, model: 'gpt-5.6' });
     expect(second.events).toHaveLength(1);
     expect(second.events[0]).toMatchObject({ cwd: '/repo/wt', model: 'gpt-5.6' });
-  });
-});
-
-describe('codexRolloutFiles', () => {
-  it('finds rollouts nested under year/month/day', async () => {
-    await write(path.join('2026', '08', '31', 'rollout-a.jsonl'), [meta]);
-    await write(path.join('2026', '09', '01', 'rollout-b.jsonl'), [meta]);
-    await write(path.join('2026', '09', '01', 'notes.txt'), ['x']);
-    const files = await codexRolloutFiles(dir);
-    expect(files.map((f) => path.basename(f)).sort()).toEqual(['rollout-a.jsonl', 'rollout-b.jsonl']);
-  });
-
-  it('returns nothing when the root is missing', async () => {
-    expect(await codexRolloutFiles(path.join(dir, 'missing'))).toEqual([]);
   });
 });

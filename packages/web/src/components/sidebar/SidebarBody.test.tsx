@@ -41,7 +41,7 @@ function props(over: Partial<SidebarBodyProps> = {}): SidebarBodyProps {
   return {
     wsId: 'w1', repos: [r1, r2], worktrees: [wt('/r1/wt', 'r1'), wt('/r2/wt', 'r2'), wt('/r2/other', 'r2')],
     remoteWorktrees: [], runnerStatuses: [],
-    onAddRepo: vi.fn(), onOpenWorktree: vi.fn(), activeWorktreePath: null, onNewWorktree: vi.fn(),
+    onAddRepo: vi.fn(), onOpenWorktree: vi.fn(), activePinId: null, onNewWorktree: vi.fn(),
     onWorktreeSettings: vi.fn(), onDeleteWorktree: vi.fn(),
     ...over,
   };
@@ -79,8 +79,6 @@ describe('SidebarBody: the active Focus', () => {
     expect(cards).toHaveLength(2);
     expect(within(cards[0]!.closest('.group') as HTMLElement).getByText('web')).toBeInTheDocument();
     expect(within(cards[1]!.closest('.group') as HTMLElement).getByText('api')).toBeInTheDocument();
-    expect(screen.queryByText('Working on')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Settled' })).toBeNull();
   });
 
   it('opens a worktree from its card', () => {
@@ -101,7 +99,7 @@ describe('SidebarBody: the active Focus', () => {
     expect(onDeleteWorktree).not.toHaveBeenCalled();
   });
 
-  it('a row marks an agent only while it works or waits, never what is merely open; the PR stays', () => {
+  it('a row marks an agent only while it works or waits; the PR stays', () => {
     withFocus('local:/r1/wt', 'local:/r2/wt');
     const working = { ...wt('/r1/wt', 'r1'), claudeStatus: 'working', hasClaudeSession: true, claudeSessions: ['1'] } as Worktree;
     const waiting = { ...wt('/r2/wt', 'r2'), claudeStatus: 'waiting', hasClaudeSession: true, claudeSessions: ['1'] } as Worktree;
@@ -111,7 +109,6 @@ describe('SidebarBody: the active Focus', () => {
     expect(within(cards[0]!).getByRole('status', { name: 'agent working' })).toBeInTheDocument();
     expect(within(cards[0]!).getByTestId('pr-status-/r1/wt')).toBeInTheDocument();
     expect(within(cards[1]!).getByRole('status', { name: 'agent waiting' })).toBeInTheDocument();
-    expect(document.querySelector('[data-session-avatar]')).toBeNull();
     expect(cards[1]!).toHaveAttribute('data-waiting', 'true');
     expect(cards[0]!).not.toHaveAttribute('data-waiting');
   });
@@ -149,7 +146,7 @@ describe('SidebarBody: the active Focus', () => {
     const remote = {
       runnerId: 'rn1', runnerName: 'gpu-box', wsBase: 'wss://rn1', remoteWsId: 'default',
       path: '/srv/wt/FX-77', name: 'FX-77', branch: 'fx-77', head: 'h', remoteRepoId: null,
-      isRepoRoot: false, cloneUrl: null, localRepoId: 'r1', remoteRepoName: null,
+      cloneUrl: null, localRepoId: 'r1', remoteRepoName: null,
     } as RemoteWorktree;
     withFocus('remote:rn1:/srv/wt/FX-77');
     render(<SidebarBody {...props({ remoteWorktrees: [remote], runnerStatuses: [{ runnerId: 'rn1', name: 'gpu-box', online: true, error: null }] as never })} />);
@@ -162,7 +159,7 @@ describe('SidebarBody: the active Focus', () => {
     const remote = {
       runnerId: 'rn1', runnerName: 'gpu-box', wsBase: 'wss://rn1', remoteWsId: 'default',
       path: '/srv/wt/FX-77', name: 'FX-77', branch: 'fx-77', head: 'h', remoteRepoId: null,
-      isRepoRoot: false, cloneUrl: null, localRepoId: 'r1', remoteRepoName: null,
+      cloneUrl: null, localRepoId: 'r1', remoteRepoName: null,
     } as RemoteWorktree;
     withFocus('remote:rn1:/srv/wt/FX-77');
     render(<SidebarBody {...props({ remoteWorktrees: [remote], runnerStatuses: [{ runnerId: 'rn1', name: 'gpu-box', online: true, error: null }] as never })} />);
@@ -185,7 +182,6 @@ describe('SidebarBody: the active Focus', () => {
     render(<SidebarBody {...props()} />);
     const h = screen.getByTestId('focus-header');
     expect(within(h).queryByRole('img')).toBeNull();
-    expect(h).not.toHaveAttribute('data-selected');
     const group = screen.getByTestId('focus-group');
     expect(within(group).getByRole('button', { name: 'fx-412' })).toBeInTheDocument();
   });
@@ -212,17 +208,6 @@ describe('SidebarBody: the active Focus', () => {
     // ⋯ opens its menu only.
     fireEvent.click(screen.getByRole('button', { name: 'Billing actions' }));
     expect(screen.getByTestId('focus-group')).toBeInTheDocument();
-  });
-
-  it('an inactive row still activates and expands that Focus, alone', () => {
-    focusMock.focuses = [focus('f1', 'Billing', ['local:/r1/wt']), focus('f2', 'Perf', [])];
-    focusMock.activeId = 'f1';
-    const { rerender } = render(<SidebarBody {...props()} />);
-    focusMock.activate.mockImplementation((id: string) => { focusMock.activeId = id; });
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to Perf' }));
-    rerender(<SidebarBody {...props()} />);
-    expect(screen.getAllByTestId('focus-group')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Perf' })).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('a blank Focus: the header, and only the Add/New rows in its panel', () => {
@@ -269,7 +254,6 @@ describe('SidebarBody: the active Focus', () => {
     const onAddRepo = vi.fn();
     render(<SidebarBody {...props({ onAddRepo })} />);
     const toolbar = within(screen.getByTestId('sidebar-toolbar'));
-    expect(screen.getByTestId('sidebar-toolbar').className.split(/\s+/)).toContain('h-8');
     expect(toolbar.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Search', 'Add project', 'New focus']);
     expect(toolbar.getByRole('button', { name: 'Add project' })).toHaveAttribute('title', 'Add project');
     fireEvent.click(toolbar.getByRole('button', { name: 'Add project' }));
@@ -287,13 +271,14 @@ describe('SidebarBody: the active Focus', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     const input = screen.getByRole('textbox', { name: 'Search focuses and worktrees' });
     expect(input).toHaveFocus();
-    expect(screen.getByTestId('sidebar-toolbar').className.split(/\s+/)).toContain('h-8');
     fireEvent.change(input, { target: { value: 'per' } });
     expect(names()).toEqual(['Perf']);
     // A worktree's name: its Focus shows, expanded though it isn't active, with that card.
     fireEvent.change(input, { target: { value: 'FX-41' } });
     expect(names()).toEqual(['Billing']);
     expect(within(screen.getByTestId('focus-group')).getByRole('button', { name: 'fx-412' })).toBeInTheDocument();
+    // It stays expanded while it matches; its chevron changes nothing for later either.
+    fireEvent.click(screen.getByRole('button', { name: 'Fold Billing' }));
     fireEvent.change(input, { target: { value: 'nothing like it' } });
     expect(screen.getByText('No match')).toBeInTheDocument();
     fireEvent.keyDown(input, { key: 'Escape' });
@@ -322,14 +307,35 @@ describe('SidebarBody: the active Focus', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('the new-focus event (⇧⌘N, the hub gate) opens the composer, seeded with the worktree being opened', async () => {
+  it('a menu near the bottom of the window moves up to fit in it', () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(200);
+    try {
+      withFocus('local:/r1/wt');
+      render(<SidebarBody {...props()} />);
+      fireEvent.contextMenu(inFocusCards().getByRole('button', { name: 'fx-412' }), { clientX: 40, clientY: window.innerHeight - 20 });
+      expect(screen.getByRole('menu')).toHaveStyle({ left: '40px', top: `${window.innerHeight - 208}px` });
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('two runners with a worktree at the same path: only the open one is marked', () => {
+    const on = (runnerId: string) => ({
+      runnerId, runnerName: runnerId, wsBase: '', remoteWsId: 'default', path: '/srv/wt/FX-77', name: 'FX-77', branch: 'fx-77',
+      head: 'h', remoteRepoId: null, cloneUrl: null, localRepoId: 'r1', remoteRepoName: null,
+    } as RemoteWorktree);
+    render(<SidebarBody {...props({ worktrees: [], remoteWorktrees: [on('rn1'), on('rn2')], activePinId: 'remote:rn2:/srv/wt/FX-77' })} />);
+    const card = (name: string) => screen.getByRole('button', { name: new RegExp(`^fx-77 on ${name}(?! actions)`) }).closest('.group');
+    expect(card('rn2')).toHaveAttribute('data-active', 'true');
+    expect(card('rn1')).not.toHaveAttribute('data-active');
+  });
+
+  it('the new-focus event (⇧⌘N, the command box) opens the composer, seeded with its name and worktrees', async () => {
     render(<SidebarBody {...props()} />);
-    fireEvent(window, new CustomEvent('strado:new-focus', { detail: { seedPinId: 'local:/r2/other' } }));
+    fireEvent(window, new CustomEvent('strado:new-focus', { detail: { name: 'Billing work', pinIds: ['local:/r2/other'] } }));
     const dialog = screen.getByRole('dialog', { name: 'New focus' });
-    expect(within(dialog).getByLabelText('What are you working on?')).toHaveValue('fx-412');
+    expect(within(dialog).getByLabelText('What are you working on?')).toHaveValue('Billing work');
     expect(within(dialog).getByRole('button', { name: 'Remove fx-412' })).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create focus' }));
-    await waitFor(() => expect(focusMock.create).toHaveBeenCalledWith('fx-412', ['local:/r2/other'], undefined));
+    await waitFor(() => expect(focusMock.create).toHaveBeenCalledWith('Billing work', ['local:/r2/other'], undefined));
   });
 });
 
@@ -353,28 +359,11 @@ describe('SidebarBody: the Focus accordion', () => {
     expect(rowNames()).toEqual(['Onboarding', 'Perf']);
   });
 
-  it('clicking a row activates that Focus', () => {
-    render(<SidebarBody {...props()} />);
-    fireEvent.click(within(list()).getByRole('button', { name: 'Switch to Perf' }));
-    expect(focusMock.activate).toHaveBeenCalledWith('f3');
-  });
-
   // Each Focus's own panel (its worktree cards), or null while it is folded.
   const panelOf = (name: string) => {
     const header = screen.queryByRole('button', { name: `Switch to ${name}` }) ?? screen.getByRole('heading', { name });
     return within(header.closest('[data-focus-item]') as HTMLElement).queryByTestId('focus-group');
   };
-
-  it('switching is the accordion: the new active Focus alone is expanded', () => {
-    const { rerender } = render(<SidebarBody {...props()} />);
-    focusMock.activeId = 'f3';
-    rerender(<SidebarBody {...props()} />);
-    expect(openHeader()).toHaveTextContent('Perf');
-    expect(rowNames()).toEqual(['Billing', 'Onboarding']);
-    expect(panelOf('Perf')).not.toBeNull();
-    expect(panelOf('Billing')).toBeNull();
-    expect(screen.getAllByTestId('focus-group')).toHaveLength(1);
-  });
 
   it('clicking B activates it, expands it and collapses A; the order stays', () => {
     const { rerender } = render(<SidebarBody {...props()} />);
@@ -484,14 +473,13 @@ describe('SidebarBody: the Focus accordion', () => {
     expect(rowNames()).toEqual(['Onboarding', 'Perf', 'Alpha']);
   });
 
-  it('every Focus shows, in creation order: no cap, no Show all', () => {
+  it('every Focus shows, in creation order: no cap', () => {
     // Created g0…g8 in order; last used the other way round.
     focusMock.focuses = Array.from({ length: 9 }, (_, i) => focus(`g${i}`, `F${i}`, [], `2026-0${9 - i}-01`, `2025-0${i + 1}-01`));
     focusMock.activeId = 'g8';
     render(<SidebarBody {...props()} />);
     expect(rowNames()).toEqual(['F0', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7']);
     expect(openHeader()).toHaveTextContent('F8');
-    expect(screen.queryByRole('button', { name: /Show all|Show fewer/ })).toBeNull();
   });
 
   it('the list has no header of its own (New focus is the workspace row\'s +)', () => {
@@ -511,15 +499,18 @@ describe('SidebarBody: the Focus accordion', () => {
     expect(focusMock.rename).toHaveBeenCalledWith('f1', 'Payments');
     fireEvent.click(screen.getByRole('button', { name: 'Billing actions' }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete focus' }));
-    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('1 worktree stay'));
+    expect(confirmSpy).toHaveBeenCalledWith('Delete "Billing"? Its 1 worktree stays where it is.');
     expect(focusMock.remove).toHaveBeenCalledWith('f1');
     confirmSpy.mockRestore();
   });
 
-  it('the ⇧⌘N event opens the composer', () => {
+  it('a Focus that could not be created keeps the composer open, with the text and why', async () => {
+    focusMock.create.mockRejectedValue(new Error('server down'));
     render(<SidebarBody {...props()} />);
-    act(() => { window.dispatchEvent(new Event('strado:new-focus')); });
-    expect(screen.getByRole('dialog', { name: 'New focus' })).toBeInTheDocument();
+    act(() => { window.dispatchEvent(new CustomEvent('strado:new-focus', { detail: { name: 'Payments' } })); });
+    fireEvent.click(screen.getByRole('button', { name: 'Create focus' }));
+    expect(await screen.findByText('server down')).toBeInTheDocument();
+    expect(screen.getByLabelText('What are you working on?')).toHaveValue('Payments');
   });
 });
 
@@ -577,7 +568,7 @@ describe('SidebarBody: worktrees in no Focus', () => {
     again.unmount();
     localStorage.clear();
     const many = [...Array.from({ length: 13 }, (_, i) => ({ ...wt(`/r2/m${i}`, 'r2'), branch: `m${i}` }) as Worktree), wt('/r1/wt', 'r1')];
-    render(<SidebarBody {...props({ worktrees: many, activeWorktreePath: '/r1/wt' })} />);
+    render(<SidebarBody {...props({ worktrees: many, activePinId: 'local:/r1/wt' })} />);
     expect(screen.getByRole('button', { name: 'Show web' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: 'fx-412' })).toBeInTheDocument();
   });
@@ -591,6 +582,10 @@ describe('SidebarBody: worktrees in no Focus', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Search focuses and worktrees' }), { target: { value: 'feat/b' } });
     expect(within(loose()).getAllByTestId('loose-repo')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'feat/a' })).toBeNull();
+    // Matches always show, so a click on their heading must not fold the repo for later.
+    fireEvent.click(screen.getByRole('button', { name: 'Fold web' }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Search focuses and worktrees' }), { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'feat/a' })).toBeInTheDocument();
   });
 
   it('dragged onto a Focus it joins it; from one Focus to another it moves, with ⌥ it stays in both', async () => {

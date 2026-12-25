@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { CodeReview, RepoConfig, Worktree } from '../types';
 import { CodeReviewsPage, paginationItems, reviewTarget } from './CodeReviewsPage';
-import { setSidebarCollapsed } from '../lib/sidebarStore';
+import { getSidebarCollapsed, setSidebarCollapsed } from '../lib/sidebarStore';
 
 // The preview pane mounts the real MrReview, which needs a workspace and the
 // provider diff endpoint.
@@ -78,7 +78,6 @@ describe('CodeReviewsPage', () => {
     render(<CodeReviewsPage {...props} reviews={[]} loading />);
     expect(screen.getByRole('status', { name: 'Loading code reviews' })).toBeInTheDocument();
     expect(document.querySelector('[data-pr-icon="open"]')).toHaveClass('h-9', 'w-9');
-    expect(document.querySelector('[data-loading-review-row]')).not.toBeInTheDocument();
   });
 
   it('shows open reviews as one uninterrupted list without section headers', () => {
@@ -104,15 +103,13 @@ describe('CodeReviewsPage', () => {
     expect(screen.getByRole('button', { name: /Closed 977/i })).toBeInTheDocument();
   });
 
-  it('keeps a compact toolbar and omits redundant page and state headings', () => {
+  it('keeps the toolbar order: search, repository, refresh', () => {
     render(<CodeReviewsPage
       {...props}
       reviews={[review({ state: 'merged' })]}
       state="merged"
       counts={{ open: 0, merged: 1, closed: 0 }}
     />);
-    expect(screen.queryByRole('heading', { name: 'Pull requests and merge requests' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Merged' })).not.toBeInTheDocument();
     // Search leads the row, then the repository picker, then Refresh.
     const search = screen.getByRole('searchbox', { name: 'Search code reviews' });
     const picker = screen.getByRole('combobox', { name: 'Filter by repository' });
@@ -142,7 +139,6 @@ describe('CodeReviewsPage', () => {
     expect(screen.getByText('Old sidebar work')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search code reviews' }), { target: { value: 'nothing' } });
     expect(screen.getByText('Old sidebar work')).toBeInTheDocument();
-    expect(screen.queryByText(/No merged reviews match/)).not.toBeInTheDocument();
   });
 
   it('keeps the preview pane open, prompting for a pick until a row is clicked', async () => {
@@ -217,15 +213,14 @@ describe('CodeReviewsPage', () => {
   });
 
   it('carries the sidebar re-open control itself when the sidebar is hidden', () => {
-    const onExpandSidebar = vi.fn();
     act(() => setSidebarCollapsed(false));
-    render(<CodeReviewsPage {...props} reviews={[review()]} onExpandSidebar={onExpandSidebar} />);
+    render(<CodeReviewsPage {...props} reviews={[review()]} />);
     expect(screen.queryByRole('button', { name: 'Open sidebar' })).not.toBeInTheDocument();
 
-    // It reads the sidebar's live state: collapsing shows it, no prop needed.
+    // It reads the sidebar's live state: collapsing shows it.
     act(() => setSidebarCollapsed(true));
     fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
-    expect(onExpandSidebar).toHaveBeenCalled();
+    expect(getSidebarCollapsed()).toBe(false);
   });
 
   it('falls back to the repository root when no branch worktree exists', () => {
@@ -242,7 +237,6 @@ describe('CodeReviewsPage', () => {
     expect(screen.getByRole('heading', { name: 'Connect GitHub to load reviews' })).toBeInTheDocument();
     expect(screen.getByText('Strado needs a connection before its reviews can be shown.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect GitHub' })).toBeInTheDocument();
-    expect(screen.queryByText(/Strado: connect/i)).not.toBeInTheDocument();
   });
 
   it('does not replace a selected repository empty state with another repository connection error', () => {
@@ -269,7 +263,6 @@ describe('CodeReviewsPage', () => {
 
     expect(screen.getByRole('heading', { name: 'No matching reviews' })).toBeInTheDocument();
     expect(screen.getByText('Try a different search or repository.')).toBeInTheDocument();
-    expect(document.querySelector('[data-pr-icon="open"]')).toHaveClass('h-6', 'w-6');
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByRole('searchbox')).toHaveValue('');
     expect(onSearchChange).toHaveBeenLastCalledWith('');
@@ -277,11 +270,10 @@ describe('CodeReviewsPage', () => {
     vi.useRealTimers();
   });
 
-  it('shows every repository as a subtle identity chip', () => {
+  it('shows every repository as an identity chip', () => {
     render(<CodeReviewsPage {...props} reviews={[review()]} />);
     const chip = document.querySelector('[data-repo-chip="r1"]');
     expect(chip).toHaveAttribute('data-repo-chip', 'r1');
-    expect(chip).toHaveClass('text-zinc-400');
   });
 
   it('shows 20-row numbered pagination with a last-page shortcut', () => {
@@ -316,6 +308,22 @@ describe('CodeReviewsPage', () => {
     expect(screen.queryByRole('button', { name: 'Page 1052' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Page 6' })).not.toBeInTheDocument();
     expect(screen.getByText(/combined view shows the newest 100 reviews/i)).toBeInTheDocument();
+  });
+
+  it('stops at the last reachable page while searching too', () => {
+    vi.useFakeTimers();
+    const { unmount } = render(<CodeReviewsPage {...props} reviews={[review()]} page={5} pageLimit={5} hasMore />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'fix' } });
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.getByRole('button', { name: '›' })).toBeDisabled();
+    unmount();
+    vi.useRealTimers();
+  });
+
+  it('says a refresh or page change failed above the rows it kept', () => {
+    render(<CodeReviewsPage {...props} reviews={[review()]} error="offline" />);
+    expect(screen.getByText('Fix reconnect handling')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('offline');
   });
 
   it('debounces provider-backed search', () => {

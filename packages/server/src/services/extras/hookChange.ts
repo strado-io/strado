@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { AppError } from '../../errors.js';
+import { withFileLock } from '../fileLock.js';
 import { editDoc, type File } from '../mcpServers/files.js';
 import { setJson } from '../mcpServers/jsonEdit.js';
 import { LABELS, Refusal } from '../mcpServers/values.js';
@@ -15,8 +16,7 @@ import { hookId, isStrados, readHooks, type RawHook } from './hooks.js';
 import { installHookPlugin, listFile, removeHookPlugin, savedHooks, type PluginAgent } from './hookPlugin.js';
 import { maskSecrets } from './mask.js';
 import { EVENT, forMoment, matcherFor, MOMENTS, momentOf, toolsOf } from './moments.js';
-import { isObj, obj, Reader, type Obj } from './read.js';
-import { parseToml } from './toml.js';
+import { isObj, obj, Reader, readToml, type Obj } from './read.js';
 import type { ExtraChange, ExtraResult, HookEdit, HookMoment, HookTools, NewHook } from './types.js';
 
 /** `opencode2`: whether the OpenCode that is installed is version 2. */
@@ -33,12 +33,7 @@ const pluginFile = (home: string, agent: PluginAgent): File => ({ path: listFile
 const UNSAFE = 'can’t be changed safely. Change it in the file';
 
 /** One after another: each looks at the files the one before it wrote. */
-let last: Promise<unknown> = Promise.resolve();
-function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  const next = last.then(work, work);
-  last = next.catch(() => undefined);
-  return next;
-}
+const inTurn = <T>(work: () => Promise<T>): Promise<T> => withFileLock('agent-hooks', work);
 
 // ---- What is there
 
@@ -89,7 +84,7 @@ const plain = (v: unknown): Obj => JSON.parse(JSON.stringify(v)) as Obj;
 
 /** Makes the steps in the text, and checks that they are all that changed. */
 function apply(text: string, format: File['format'], steps: Step[], next?: string): string {
-  const parse = (s: string) => plain(format === 'toml' ? parseToml(s) : JSON.parse(s));
+  const parse = (s: string) => plain(format === 'toml' ? readToml(s) : JSON.parse(s));
   let out = next ?? text;
   try {
     const want = parse(text);
@@ -271,7 +266,7 @@ export const editHook = (ctx: HookContext, id: string, body: HookEdit): Promise<
     const matcher = matcherFor(agent, tools);
     let moved = false;
     if (hook.file.format === 'toml') await editDoc(hook.file, ctx.home, (text) => {
-      const now = parseToml(text ?? '');
+      const now = readToml(text ?? '');
       const { event, group, index } = again(agent, hook.file, now, id);
       const at = ['hooks', event, group];
       let next = setTomlCommand(text!, event, group, index, command);
@@ -314,7 +309,7 @@ export const removeHook = (ctx: HookContext, id: string): Promise<ExtraChange> =
     const used = agent === 'codex' ? await usedIn(hook.file, config) : NEVER;
     let moved = false;
     if (hook.file.format === 'toml') await editDoc(hook.file, ctx.home, (text) => {
-      const now = plain(parseToml(text ?? ''));
+      const now = readToml(text ?? '');
       const raw = again(agent, hook.file, now, id);
       moved = movesOthers(now, raw, used);
       const [step] = takeOut(now, raw, used) as [Step];

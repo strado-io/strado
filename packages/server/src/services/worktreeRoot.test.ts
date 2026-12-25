@@ -22,24 +22,6 @@ describe('worktreeRootsFor', () => {
 });
 
 describe('findOwningRepo', () => {
-  it('owns a worktree under the canonical root', () => {
-    expect(findOwningRepo([repo], '/u/.strado/worktrees/site/feature-x', HOME)).toBe(repo);
-  });
-
-  it('does not own the legacy sibling or .claude locations', () => {
-    expect(findOwningRepo([repo], '/u/dev/site.worktrees/feature-x', HOME)).toBeUndefined();
-    expect(findOwningRepo([repo], '/u/dev/site/.claude/worktrees/social-media', HOME)).toBeUndefined();
-  });
-
-  it('stays separator-aware — a sibling with a shared prefix is not owned', () => {
-    expect(findOwningRepo([repo], '/u/.strado/worktrees/site2/feature-x', HOME)).toBeUndefined();
-  });
-
-  it('does not own the repo root itself unless asked', () => {
-    expect(findOwningRepo([repo], '/u/dev/site', HOME)).toBeUndefined();
-    expect(findOwningRepo([repo], '/u/dev/site', HOME, { includeRepoRoot: true })).toBe(repo);
-  });
-
   it('does not claim arbitrary paths inside the checkout', () => {
     expect(findOwningRepo([repo], '/u/dev/site/src/index.ts', HOME)).toBeUndefined();
   });

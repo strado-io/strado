@@ -12,7 +12,6 @@ import { SSH_SETUP_KEY_PREFIX, SSH_SETUP_ROUTES } from '../services/sshSetup/typ
 
 let tmp: string;
 let prevHome: string | undefined;
-let prevLicense: string | undefined;
 let app: Awaited<ReturnType<typeof buildApp>>;
 
 beforeEach(async () => {
@@ -21,8 +20,6 @@ beforeEach(async () => {
   await fs.mkdir(home, { recursive: true });
   prevHome = process.env.STRADO_HOME;
   process.env.STRADO_HOME = home;
-  prevLicense = process.env.STRADO_LICENSE_REQUIRED;
-  delete process.env.STRADO_LICENSE_REQUIRED;
   const deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'state') });
   app = await buildApp(deps);
   await app.listen({ host: '127.0.0.1', port: 0 });
@@ -32,8 +29,6 @@ afterEach(async () => {
   await app.close();
   if (prevHome === undefined) delete process.env.STRADO_HOME;
   else process.env.STRADO_HOME = prevHome;
-  if (prevLicense === undefined) delete process.env.STRADO_LICENSE_REQUIRED;
-  else process.env.STRADO_LICENSE_REQUIRED = prevLicense;
   await fs.rm(tmp, { recursive: true, force: true });
 });
 

@@ -6,32 +6,7 @@ import {
   type UiFont,
 } from '../../hooks/useAppearance';
 import { useHubDisplayPreferences } from '../../hooks/useHubDisplayPreferences';
-
-function Toggle({ label, checked, onChange }: {
-  label: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={label}
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className={`relative h-5 w-9 shrink-0 rounded-full border transition ${
-        checked ? 'border-sky-500 bg-sky-500' : 'border-zinc-700 bg-zinc-900'
-      }`}
-    >
-      <span
-        aria-hidden
-        className={`absolute left-0.5 top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
-          checked ? 'translate-x-4' : 'translate-x-0'
-        }`}
-      />
-    </button>
-  );
-}
+import { SkillSwitch } from './skills/SkillBits';
 
 export function AppearanceSection() {
   const {
@@ -120,21 +95,21 @@ export function AppearanceSection() {
             <div className="text-sm text-zinc-200">Show elapsed time</div>
             <div className="mt-0.5 text-xs text-zinc-500">Display active time and the original estimate.</div>
           </div>
-          <Toggle label="Show elapsed time" checked={showTime} onChange={setShowTime} />
+          <SkillSwitch label="Show elapsed time" checked={showTime} onChange={setShowTime} />
         </div>
         <div className="flex items-center justify-between gap-6 py-3">
           <div>
             <div className="text-sm text-zinc-200">Show status</div>
             <div className="mt-0.5 text-xs text-zinc-500">Display the workflow or ticket status control.</div>
           </div>
-          <Toggle label="Show status" checked={showStatus} onChange={setShowStatus} />
+          <SkillSwitch label="Show status" checked={showStatus} onChange={setShowStatus} />
         </div>
         <div className="flex items-center justify-between gap-6 py-3">
           <div>
             <div className="text-sm text-zinc-200">Show bottom bar</div>
             <div className="mt-0.5 text-xs text-zinc-500">The location and command box at the bottom. Hidden, ⌘K still opens it.</div>
           </div>
-          <Toggle label="Show bottom bar" checked={showDock} onChange={setShowDock} />
+          <SkillSwitch label="Show bottom bar" checked={showDock} onChange={setShowDock} />
         </div>
       </div>
 

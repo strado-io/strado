@@ -69,6 +69,13 @@ describe('OpenInEditorButton', () => {
     expect(screen.getByTestId('editor-glyph-cursor')).toBeInTheDocument();
   });
 
+  it('another editor chosen after that shows its own icon', () => {
+    const { rerender } = render(<OpenInEditorButton editors={editors} chosen={cursor} onOpen={() => {}} />);
+    fireEvent.error(screen.getByRole('button', { name: 'Open in Cursor' }).querySelector('img')!);
+    rerender(<OpenInEditorButton editors={editors} chosen={editors[3]!} onOpen={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Open in Zed' }).querySelector('img')).toHaveAttribute('src', '/api/editors/zed/icon');
+  });
+
   it('with no editor installed, the icon shows the folder in Finder', () => {
     const onOpen = vi.fn();
     render(<OpenInEditorButton editors={editors} chosen={editors[4]!} onOpen={onOpen} />);

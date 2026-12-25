@@ -1,17 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createTerminalManager } from '../../src/services/terminalManager';
 
 // Use `cat` as a fake interactive program: it echoes stdin to stdout.
 const catSpec = () => ({ file: 'cat', args: [] as string[] });
 
-async function waitFor(predicate: () => boolean, timeoutMs = 3_000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (predicate()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error('timeout');
-}
+const waitFor = (cond: () => boolean, timeout = 3_000) => vi.waitUntil(cond, { timeout, interval: 25 });
 
 describe('terminalManager', () => {
   it('spawns, echoes input, and buffers output for replay', async () => {
@@ -79,7 +72,12 @@ describe('terminalManager', () => {
     tm.kill('/wt/ov');
   });
 
-  it('routes the built-in spec through wrapSpec when one is supplied', async () => {
+  it.each([
+    ['the default spec', undefined, 'exit 0'],
+    // The mode-specific specs (shell/codex/opencode) arrive as overrides — a
+    // sandboxed worktree must not get an unsandboxed codex session.
+    ['an explicit override', { file: 'sh', args: ['-c', 'exit 3'] }, 'exit 3'],
+  ])('%s: routes the built-in spec through wrapSpec when one is supplied', async (_name, override, script) => {
     const seen: { cwd: string; spec: { file: string; args: string[] } }[] = [];
     const tm = createTerminalManager(
       () => ({ file: 'sh', args: ['-c', 'exit 0'] }),
@@ -91,36 +89,13 @@ describe('terminalManager', () => {
       },
     );
     let received = '';
-    await tm.ensure('/wt/wrap1', process.cwd());
+    await tm.ensure('/wt/wrap1', process.cwd(), override);
     const unsub = tm.subscribe('/wt/wrap1', (d) => { received += d; });
     tm.write('/wt/wrap1', 'echoed\n');
     await waitFor(() => received.includes('echoed')); // the wrapper's `cat`, not the exiting sh
     unsub();
-    expect(seen).toEqual([{ cwd: process.cwd(), spec: { file: 'sh', args: ['-c', 'exit 0'] } }]);
+    expect(seen).toEqual([{ cwd: process.cwd(), spec: { file: 'sh', args: ['-c', script] } }]);
     tm.kill('/wt/wrap1');
-  });
-
-  it('routes an explicit override through wrapSpec too', async () => {
-    // The mode-specific specs (shell/codex/opencode) arrive as overrides — a
-    // sandboxed worktree must not get an unsandboxed codex session.
-    const seen: { cwd: string; spec: { file: string; args: string[] } }[] = [];
-    const tm = createTerminalManager(
-      () => ({ file: 'sh', args: ['-c', 'exit 0'] }),
-      undefined,
-      undefined,
-      (cwd, spec) => {
-        seen.push({ cwd, spec });
-        return { file: 'cat', args: [] };
-      },
-    );
-    let received = '';
-    await tm.ensure('/wt/wrap2', process.cwd(), { file: 'sh', args: ['-c', 'exit 3'] });
-    const unsub = tm.subscribe('/wt/wrap2', (d) => { received += d; });
-    tm.write('/wt/wrap2', 'echoed\n');
-    await waitFor(() => received.includes('echoed'));
-    unsub();
-    expect(seen).toEqual([{ cwd: process.cwd(), spec: { file: 'sh', args: ['-c', 'exit 3'] } }]);
-    tm.kill('/wt/wrap2');
   });
 
   it('killUnder also kills a worktree session carrying a mode suffix', async () => {
@@ -150,7 +125,6 @@ describe('terminalManager', () => {
     });
     await tm.ensure('/wt/hook', process.cwd());
     await waitFor(() => exited.includes('/wt/hook'));
-    expect(exited).toContain('/wt/hook');
   });
 
 

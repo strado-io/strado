@@ -6,7 +6,7 @@ import type { LaptopSyncResult } from '../agentLogins/types.js';
 import { untilCancelled, type SetupRun } from '../sshSetup/job.js';
 import { SETUP_TOKEN_ERRORS, type SetupTokenPhase } from './claudeSetupToken.js';
 import {
-  CONNECTION_AGENTS, RUNNER_CONNECTION_PATHS,
+  CLAUDE_TOKEN_REJECTED, CONNECTION_AGENTS, RUNNER_CONNECTION_PATHS,
   type AgentConnection, type ConnectionAgent, type ConnectProgress, type ConnectResult, type RunnerCheckResult,
 } from './types.js';
 
@@ -122,9 +122,13 @@ function toConnection(agent: ConnectionAgent, r: RunnerCheckResult, checkedAt: n
   return { agent, state: r.state, detail: r.detail, checkedAt, ...(r.needsTerminal !== undefined ? { needsTerminal: r.needsTerminal } : {}) };
 }
 
-async function runCheck(runnerId: string, agent: ConnectionAgent, deps: ConnectDeps, cache: ConnectionCache): Promise<AgentConnection> {
+/** Runs a runner route that ends in a check, and keeps what it found. */
+async function runCheck(
+  runnerId: string, agent: ConnectionAgent, deps: ConnectDeps, cache: ConnectionCache,
   // A real call in a container (Claude spends a tiny prompt): give it time.
-  const r = await call(deps, runnerId, agentPath(RUNNER_CONNECTION_PATHS.check, agent), CheckResult, BAD_CHECK, 'POST', 120_000);
+  path: string = RUNNER_CONNECTION_PATHS.check, timeoutMs = 120_000,
+): Promise<AgentConnection> {
+  const r = await call(deps, runnerId, agentPath(path, agent), CheckResult, BAD_CHECK, 'POST', timeoutMs);
   const c = toConnection(agent, r, deps.now());
   cache.set(runnerId, c);
   return c;
@@ -137,10 +141,7 @@ export async function checkConnection(runnerId: string, agent: ConnectionAgent, 
 
 export async function disconnectConnection(runnerId: string, agent: ConnectionAgent, deps: ConnectDeps, cache: ConnectionCache): Promise<AgentConnection> {
   await assertOnline(runnerId, deps);
-  const r = await call(deps, runnerId, agentPath(RUNNER_CONNECTION_PATHS.disconnect, agent), CheckResult, BAD_CHECK, 'POST', 60_000);
-  const c = toConnection(agent, r, deps.now());
-  cache.set(runnerId, c);
-  return c;
+  return runCheck(runnerId, agent, deps, cache, RUNNER_CONNECTION_PATHS.disconnect, 60_000);
 }
 
 export async function runConnect(
@@ -167,22 +168,36 @@ export async function runConnect(
 
   await assertOnline(runnerId, deps);
   try {
-    if (agent === 'claude' || agent === 'pi') {
-      if (agent === 'claude' && !(await deps.hasClaudeToken())) {
-        // Only its own known fixed strings pass through; anything else is generic.
-        await guard(deps.captureSetupToken({ onPhase: phase, signal: run.signal }).catch((e: unknown) => {
-          const msg = e instanceof Error ? e.message : '';
-          throw fail(SETUP_TOKEN_ERRORS.has(msg) ? msg : 'connect failed');
-        }));
-      }
+    // Only its own known fixed strings pass through; anything else is generic.
+    const signIn = () => guard(deps.captureSetupToken({ onPhase: phase, signal: run.signal }).catch((e: unknown) => {
+      const msg = e instanceof Error ? e.message : '';
+      throw fail(SETUP_TOKEN_ERRORS.has(msg) ? msg : 'connect failed');
+    }));
+    const send = async (to: 'claude' | 'pi') => {
       phase('syncing');
-      const res = await guard(deps.sync(runnerId, confirmPin, agent));
-      if (res.agents[agent] === 'failed') throw fail(`the runner could not store the ${agent === 'claude' ? 'Claude' : 'Pi'} login`);
+      const res = await guard(deps.sync(runnerId, confirmPin, to));
+      if (res.agents[to] === 'failed') throw fail(`the runner could not store the ${to === 'claude' ? 'Claude' : 'Pi'} login`);
+    };
+    const check = () => {
+      phase('checking');
+      return guard(runCheck(runnerId, agent, deps, cache));
+    };
+
+    if (agent === 'claude') {
+      const stored = await deps.hasClaudeToken();
+      if (!stored) await signIn();
+      await send(agent);
+      const connection = await check();
+      if (!stored || connection.detail !== CLAUDE_TOKEN_REJECTED) return { connection };
+      // The stored token expired or was revoked: sending it again can't help.
+      await signIn();
+      await send(agent);
+    } else if (agent === 'pi') {
+      await send(agent);
     } else {
       await guard(deviceLogin(ctx, runnerId, agent, deps, guard));
     }
-    phase('checking');
-    return { connection: await guard(runCheck(runnerId, agent, deps, cache)) };
+    return { connection: await check() };
   } catch (err) {
     // A cancel or a trust refusal leaves the row as it was; a login that was
     // tried and failed reads failed, with our own fixed text only.
@@ -206,7 +221,8 @@ async function deviceLogin(
   // One frame, kept as the job's latest until approval: a page that attaches
   // late still gets the code.
   ctx.progress('Enter the code on the page that opened, then approve', { device } satisfies ConnectProgress);
-  const deadline = Math.min(device.expiresAt, deps.now() + DEVICE_MAX_MS);
+  // By this machine's clock only: the runner's `expiresAt` is by its own.
+  const deadline = deps.now() + DEVICE_MAX_MS;
   const id = encodeURIComponent(loginId);
   const waitPath = RUNNER_CONNECTION_PATHS.deviceWait.replace(':loginId', id);
   try {

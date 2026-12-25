@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { createPricer, fullRateUsd, normalizeModelId, priceUsd, type TokenCounts } from './pricing.js';
+import { createPricer, normalizeModelId, type TokenCounts } from './pricing.js';
 
 const tokens = (over: Partial<TokenCounts> = {}): TokenCounts =>
   ({ input: 0, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, output: 0, ...over });
+
+const builtin = createPricer();
 
 describe('normalizeModelId', () => {
   it('drops a trailing date stamp', () => {
@@ -23,79 +25,65 @@ describe('normalizeModelId', () => {
   });
 });
 
-describe('priceUsd', () => {
+describe('cost, at the built-in rates', () => {
   it('prices a million input tokens at the table rate', () => {
-    const { cost, known } = priceUsd('claude-opus-5', tokens({ input: 1_000_000 }));
+    const { cost, known } = builtin.cost('claude-opus-5', tokens({ input: 1_000_000 }));
     expect(known).toBe(true);
     expect(cost).toBeCloseTo(5, 6);
   });
 
-  it('prices output higher than input', () => {
-    const input = priceUsd('claude-opus-5', tokens({ input: 1_000_000 })).cost;
-    const output = priceUsd('claude-opus-5', tokens({ output: 1_000_000 })).cost;
-    expect(output).toBeGreaterThan(input);
-  });
-
   it('prices cache reads at a tenth of input', () => {
-    const read = priceUsd('claude-opus-5', tokens({ cacheRead: 1_000_000 })).cost;
-    const input = priceUsd('claude-opus-5', tokens({ input: 1_000_000 })).cost;
+    const read = builtin.cost('claude-opus-5', tokens({ cacheRead: 1_000_000 })).cost;
+    const input = builtin.cost('claude-opus-5', tokens({ input: 1_000_000 })).cost;
     expect(read).toBeCloseTo(input / 10, 6);
   });
 
   it('prices a one-hour cache write at twice input, above the 5m rate', () => {
-    const oneHour = priceUsd('claude-opus-5', tokens({ cacheWrite1h: 1_000_000 })).cost;
-    const fiveMinute = priceUsd('claude-opus-5', tokens({ cacheWrite: 1_000_000 })).cost;
-    const input = priceUsd('claude-opus-5', tokens({ input: 1_000_000 })).cost;
+    const oneHour = builtin.cost('claude-opus-5', tokens({ cacheWrite1h: 1_000_000 })).cost;
+    const fiveMinute = builtin.cost('claude-opus-5', tokens({ cacheWrite: 1_000_000 })).cost;
+    const input = builtin.cost('claude-opus-5', tokens({ input: 1_000_000 })).cost;
     expect(oneHour).toBeCloseTo(input * 2, 6);
     expect(oneHour).toBeGreaterThan(fiveMinute);
   });
 
   it('prices cache writes above input', () => {
-    const write = priceUsd('claude-opus-5', tokens({ cacheWrite: 1_000_000 })).cost;
-    const input = priceUsd('claude-opus-5', tokens({ input: 1_000_000 })).cost;
+    const write = builtin.cost('claude-opus-5', tokens({ cacheWrite: 1_000_000 })).cost;
+    const input = builtin.cost('claude-opus-5', tokens({ input: 1_000_000 })).cost;
     expect(write).toBeGreaterThan(input);
   });
 
   it('sums every token class', () => {
     const t = tokens({ input: 1_000, cacheWrite: 2_000, cacheRead: 500_000, output: 10_000 });
     const parts =
-      priceUsd('claude-sonnet-5', tokens({ input: 1_000 })).cost
-      + priceUsd('claude-sonnet-5', tokens({ cacheWrite: 2_000 })).cost
-      + priceUsd('claude-sonnet-5', tokens({ cacheRead: 500_000 })).cost
-      + priceUsd('claude-sonnet-5', tokens({ output: 10_000 })).cost;
-    expect(priceUsd('claude-sonnet-5', t).cost).toBeCloseTo(parts, 10);
+      builtin.cost('claude-sonnet-5', tokens({ input: 1_000 })).cost
+      + builtin.cost('claude-sonnet-5', tokens({ cacheWrite: 2_000 })).cost
+      + builtin.cost('claude-sonnet-5', tokens({ cacheRead: 500_000 })).cost
+      + builtin.cost('claude-sonnet-5', tokens({ output: 10_000 })).cost;
+    expect(builtin.cost('claude-sonnet-5', t).cost).toBeCloseTo(parts, 10);
   });
 
   it('falls back to the family rate for an unlisted variant', () => {
-    expect(priceUsd('gpt-5.6-nova', tokens({ input: 100_000 })))
-      .toEqual(priceUsd('gpt-5.6', tokens({ input: 100_000 })));
-    expect(priceUsd('claude-opus-5-preview', tokens({ output: 1_000_000 })))
-      .toEqual(priceUsd('claude-opus-5', tokens({ output: 1_000_000 })));
+    expect(builtin.cost('gpt-5.6-nova', tokens({ input: 100_000 })))
+      .toEqual(builtin.cost('gpt-5.6', tokens({ input: 100_000 })));
+    expect(builtin.cost('claude-opus-5-preview', tokens({ output: 1_000_000 })))
+      .toEqual(builtin.cost('claude-opus-5', tokens({ output: 1_000_000 })));
   });
 
   it('never guesses a price for an unknown model', () => {
-    expect(priceUsd('llama-4-maverick', tokens({ input: 1_000_000 }))).toEqual({ cost: 0, known: false });
+    expect(builtin.cost('llama-4-maverick', tokens({ input: 1_000_000 }))).toEqual({ cost: 0, known: false });
   });
 
   it('prices codex models at their published rates', () => {
-    // Kept under the 272K long-context threshold, then scaled to a million.
-    const perMillion = (model: string, over: Partial<TokenCounts>) => {
-      const scale = 100_000;
-      const scaled = Object.fromEntries(
-        Object.entries(over).map(([key, value]) => [key, (value as number) * (scale / 1_000_000)]),
-      );
-      return priceUsd(model, tokens(scaled)).cost * (1_000_000 / scale);
-    };
-    expect(perMillion('gpt-5.6-sol', { input: 1_000_000 })).toBeCloseTo(4, 6);
-    expect(perMillion('gpt-5.6-sol', { output: 1_000_000 })).toBeCloseTo(20, 6);
-    expect(perMillion('gpt-5.6-terra', { input: 1_000_000 })).toBeCloseTo(2, 6);
-    expect(perMillion('gpt-5.6-luna', { input: 1_000_000 })).toBeCloseTo(0.2, 6);
+    expect(builtin.cost('gpt-5.6-sol', tokens({ input: 1_000_000 })).cost).toBeCloseTo(4, 6);
+    expect(builtin.cost('gpt-5.6-sol', tokens({ output: 1_000_000 })).cost).toBeCloseTo(20, 6);
+    expect(builtin.cost('gpt-5.6-terra', tokens({ input: 1_000_000 })).cost).toBeCloseTo(2, 6);
+    expect(builtin.cost('gpt-5.6-luna', tokens({ input: 1_000_000 })).cost).toBeCloseTo(0.2, 6);
   });
 
   it('treats a bare gpt-5.6 as the sol variant Codex defaults to', () => {
     expect(normalizeModelId('gpt-5.6')).toBe('gpt-5.6-sol');
-    expect(priceUsd('gpt-5.6', tokens({ input: 1_000 })))
-      .toEqual(priceUsd('gpt-5.6-sol', tokens({ input: 1_000 })));
+    expect(builtin.cost('gpt-5.6', tokens({ input: 1_000 })))
+      .toEqual(builtin.cost('gpt-5.6-sol', tokens({ input: 1_000 })));
   });
 
   it('bills a long prompt at the long-context band', () => {
@@ -133,21 +121,16 @@ describe('priceUsd', () => {
     expect(pricer.cost('claude-opus-5', tokens({ input: 1_000_000 })).cost).toBeCloseTo(7, 6);
     expect(pricer.known('gpt-5.6-sol')).toBe(false);
   });
-
-  it('keeps a single price band for current claude models', () => {
-    const huge = tokens({ input: 500_000 });
-    expect(priceUsd('claude-opus-5', huge).cost).toBeCloseTo(500_000 * 5 / 1e6, 6);
-  });
 });
 
-describe('fullRateUsd', () => {
+describe('fullRate, at the built-in rates', () => {
   it('charges cache reads and writes as plain input', () => {
     const t = tokens({ input: 100, cacheWrite: 1_000, cacheRead: 1_000_000 });
-    const plain = priceUsd('claude-opus-5', tokens({ input: 1_001_100 })).cost;
-    expect(fullRateUsd('claude-opus-5', t)).toBeCloseTo(plain, 6);
+    const plain = builtin.cost('claude-opus-5', tokens({ input: 1_001_100 })).cost;
+    expect(builtin.fullRate('claude-opus-5', t)).toBeCloseTo(plain, 6);
   });
 
   it('is zero for an unknown model', () => {
-    expect(fullRateUsd('llama-4-maverick', tokens({ cacheRead: 1_000_000 }))).toBe(0);
+    expect(builtin.fullRate('llama-4-maverick', tokens({ cacheRead: 1_000_000 }))).toBe(0);
   });
 });

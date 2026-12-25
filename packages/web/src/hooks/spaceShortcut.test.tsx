@@ -49,19 +49,6 @@ describe('useSpaceShortcut', () => {
     expect(move).toHaveBeenCalledWith(1);
   });
 
-  it('still fires from inside a terminal (.xterm)', () => {
-    const container = document.createElement('div');
-    container.className = 'xterm';
-    document.body.appendChild(container);
-
-    const move = vi.fn();
-    renderHook(() => useSpaceShortcut(move));
-
-    const e = fireCtrlShiftRight(container);
-    expect(e.defaultPrevented).toBe(true);
-    expect(move).toHaveBeenCalledWith(1);
-  });
-
   it('is ignored in a real text field', () => {
     const input = document.createElement('input');
     document.body.appendChild(input);

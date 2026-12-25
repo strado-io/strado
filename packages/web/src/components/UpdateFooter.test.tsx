@@ -38,4 +38,12 @@ describe('UpdateFooter', () => {
     const { container } = render(<UpdateFooter phase="idle" {...base} />);
     expect(container).toBeEmptyDOMElement();
   });
+
+  it('says why the update failed, on the retry button', () => {
+    render(<UpdateFooter phase="error" {...base} error="could not open the update: Resource busy" />);
+    const button = screen.getByRole('button', { name: /retry update/i });
+    expect(button).toHaveTextContent('could not open the update: Resource busy');
+    fireEvent.click(button);
+    expect(base.onUpdate).toHaveBeenCalled();
+  });
 });

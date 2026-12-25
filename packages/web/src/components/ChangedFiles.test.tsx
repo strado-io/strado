@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ChangedFiles } from './ChangedFiles';
 import type { MergeRequestChange } from '../types';
@@ -37,5 +37,23 @@ describe('ChangedFiles keyboard navigation', () => {
     );
     fireEvent.keyDown(screen.getByLabelText('comment'), { key: 'ArrowDown' });
     expect(isSelected('src/a.ts')).toBe(true);
+  });
+});
+
+describe('ChangedFiles file header', () => {
+  it('counts changed lines that themselves start with ++ or --', () => {
+    const patch = '@@ -1,2 +1,2 @@\n--- drop old index\n----\n+++count;\n';
+    render(<ChangedFiles files={[{ path: 'q.sql', status: 'M', diff: patch }]} providerName="GitHub" onOpenExternal={() => {}} />);
+    expect(screen.getByText('+1')).toBeInTheDocument();
+    expect(screen.getByText('−2')).toBeInTheDocument();
+  });
+
+  it('says so when the path could not be copied', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+    try {
+      render(<ChangedFiles files={files} providerName="GitHub" onOpenExternal={() => {}} />);
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy file path' })); });
+      expect(screen.getByRole('button', { name: 'Copy file path' })).toHaveTextContent("Couldn't copy");
+    } finally { vi.unstubAllGlobals(); }
   });
 });

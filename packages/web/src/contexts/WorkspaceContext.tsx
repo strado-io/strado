@@ -24,10 +24,12 @@ export function WorkspaceProvider({
 }) {
   const [state, setState] = useState<{ all: Workspace[]; active: Workspace } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const caps = useCapabilities();
 
   async function load() {
     const result = await api.workspaces.list();
+    setLoadError(null);
     const ws = result.workspaces.find((w) => w.id === wsId);
     if (!ws) {
       setError(`workspace '${wsId}' not found`);
@@ -42,7 +44,10 @@ export function WorkspaceProvider({
     setState({ all: result.workspaces, active: ws });
   }
 
-  useEffect(() => { void load(); }, [wsId]);
+  const tryLoad = () => {
+    load().catch((err) => setLoadError(err instanceof Error ? err.message : String(err)));
+  };
+  useEffect(tryLoad, [wsId]);
 
   // Update tab title when active workspace changes, or once capabilities
   // resolve so a dev build corrects the title instead of staying "Strado"
@@ -94,7 +99,15 @@ export function WorkspaceProvider({
       </div>
     );
   }
-  if (!state) return null;
+  if (!state) {
+    if (!loadError) return null;
+    return (
+      <div role="alert" className="flex h-screen flex-col items-center justify-center gap-3 bg-zinc-950 p-4 text-sm text-zinc-300">
+        <p>Couldn't load your workspaces: {loadError}</p>
+        <button onClick={tryLoad} className="rounded-md border border-zinc-700 px-3 py-1 text-xs text-zinc-200 hover:bg-zinc-800">Retry</button>
+      </div>
+    );
+  }
 
   const value: WorkspaceContextValue = {
     workspace: state.active,

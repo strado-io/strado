@@ -30,6 +30,15 @@ function show(onSelect = vi.fn()) {
   return onSelect;
 }
 
+/** Shown, loaded, and hovered long enough to open. */
+async function openPopover() {
+  const onSelect = show();
+  await flush();
+  fireEvent.mouseEnter(usage());
+  act(() => { vi.advanceTimersByTime(300); });
+  return onSelect;
+}
+
 describe('SidebarNav usage popover', () => {
   it('hovering Usage shows every agent after a short pause', async () => {
     show();
@@ -44,10 +53,7 @@ describe('SidebarNav usage popover', () => {
   });
 
   it('moving from the button into the popover keeps it; leaving both closes it', async () => {
-    show();
-    await flush();
-    fireEvent.mouseEnter(usage());
-    act(() => { vi.advanceTimersByTime(300); });
+    await openPopover();
     fireEvent.mouseLeave(usage());
     act(() => { vi.advanceTimersByTime(100); });
     fireEvent.mouseEnter(dialog()!);
@@ -60,10 +66,7 @@ describe('SidebarNav usage popover', () => {
   });
 
   it('a click opens the popover, not the Usage page; Escape closes it', async () => {
-    const onSelect = show();
-    await flush();
-    fireEvent.mouseEnter(usage());
-    act(() => { vi.advanceTimersByTime(300); });
+    const onSelect = await openPopover();
     fireEvent.click(usage());
     // The icon no longer navigates: "Open usage details" in the popover does.
     expect(onSelect).not.toHaveBeenCalled();
@@ -82,10 +85,7 @@ describe('SidebarNav usage popover', () => {
   });
 
   it('Refresh asks for fresh limits and shows them, keeping the popover open', async () => {
-    show();
-    await flush();
-    fireEvent.mouseEnter(usage());
-    act(() => { vi.advanceTimersByTime(300); });
+    await openPopover();
     fireEvent.mouseEnter(dialog()!);
     mocks.accounts.mockResolvedValueOnce([{ ...account('claude'), windows: [{ label: 'claude 5h', usedPercent: 60, resetsAt: null }] }]);
     fireEvent.click(screen.getByRole('button', { name: 'Refresh limits' }));
@@ -113,10 +113,7 @@ describe('SidebarNav usage popover', () => {
   });
 
   it('clicking Refresh while Usage still has focus keeps the popover open', async () => {
-    show();
-    await flush();
-    fireEvent.mouseEnter(usage());
-    act(() => { vi.advanceTimersByTime(300); });
+    await openPopover();
     fireEvent.mouseEnter(dialog()!);
     const refresh = screen.getByRole('button', { name: 'Refresh limits' });
     fireEvent.blur(usage(), { relatedTarget: refresh });
@@ -134,10 +131,7 @@ describe('SidebarNav usage popover', () => {
   });
 
   it('"Open usage details" at the bottom opens the Usage page and closes the popover', async () => {
-    const onSelect = show();
-    await flush();
-    fireEvent.mouseEnter(usage());
-    act(() => { vi.advanceTimersByTime(300); });
+    const onSelect = await openPopover();
     fireEvent.click(screen.getByRole('button', { name: 'Open usage details' }));
     expect(onSelect).toHaveBeenCalledWith({ kind: 'usage' });
     expect(dialog()).toBeNull();
@@ -162,13 +156,5 @@ describe('SidebarNav usage popover', () => {
     expect(top.getAttribute('class')).toContain('text-amber-400');
     expect(bottom).toHaveAttribute('data-left', '60');
     expect(bottom.getAttribute('class')).toContain('text-zinc-400');
-  });
-
-  it('without a workspace there is no popover', async () => {
-    render(<SidebarNav selected={null} onSelect={vi.fn()} onOpenSettings={vi.fn()} />);
-    await flush();
-    fireEvent.mouseEnter(usage());
-    act(() => { vi.advanceTimersByTime(500); });
-    expect(dialog()).toBeNull();
   });
 });

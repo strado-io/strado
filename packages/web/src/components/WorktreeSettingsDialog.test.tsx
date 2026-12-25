@@ -55,6 +55,22 @@ describe('WorktreeSettingsDialog', () => {
     expect(h.onClose).toHaveBeenCalled();
   });
 
+  it('a refused link says why and leaves the dialog open', async () => {
+    const h = setup({ nodeModules: { status: 'missing' } } as Partial<Worktree>);
+    h.onLink.mockRejectedValue(new Error('the source has no node_modules'));
+    fireEvent.click(screen.getByRole('button', { name: 'Link node_modules…' }));
+    fireEvent.change(screen.getByLabelText('Link source worktree'), { target: { value: '/repos/react-app' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('the source has no node_modules');
+    expect(h.onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it('shows a variable\'s name as typed: case matters', () => {
+    setup({ meta: { ...worktree.meta!, env: { http_proxy: 'x' } } } as Partial<Worktree>);
+    expect(screen.getByLabelText('Env key 1')).not.toHaveClass('uppercase');
+  });
+
   it('closes without saving when nothing changed', async () => {
     const h = setup();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -67,11 +83,6 @@ describe('WorktreeSettingsDialog', () => {
     fireEvent.change(screen.getByLabelText('Start command override'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(h.onSave).toHaveBeenCalledWith({ startCommand: null }));
-  });
-
-  it('no env profile select: run commands (with their env file) replace profiles', () => {
-    setup();
-    expect(screen.queryByLabelText('Env profile')).toBeNull();
   });
 
   it('edits the env map', async () => {

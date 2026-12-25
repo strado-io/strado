@@ -7,17 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { afterEach, describe, expect, it } from 'vitest';
+import { freePort } from '../helpers/run';
 import { createDevProxy, worktreeHostname, type DevProxy } from '../../src/services/devProxy.js';
-
-async function freePort(): Promise<number> {
-  const srv = net.createServer();
-  srv.listen(0, '127.0.0.1');
-  await once(srv, 'listening');
-  const port = (srv.address() as net.AddressInfo).port;
-  srv.close();
-  await once(srv, 'close');
-  return port;
-}
 
 // A dev server that echoes who it is and the Host it was asked for, and
 // answers a WebSocket-style upgrade by echoing raw bytes back.
@@ -35,13 +26,15 @@ async function upstream(name: string): Promise<{ port: number; server: http.Serv
   return { port: (server.address() as net.AddressInfo).port, server };
 }
 
-function get(port: number, host: string): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> {
+function get(port: number, host: string, timeout?: number): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     http
       .get({ host: '127.0.0.1', port, path: '/', headers: { host } }, (res) => {
         let body = '';
         res.on('data', (c) => (body += c));
+        res.on('error', reject);
         res.on('end', () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
+        if (timeout) setTimeout(() => reject(new Error('response never ended')), timeout);
       })
       .on('error', reject);
   });
@@ -118,6 +111,55 @@ describe('dev proxy', () => {
     await expect(
       proxy.register({ key: '/wt/b', hostname: 'same.dev.example.test', config, resolvePort: () => null }),
     ).rejects.toThrow(/already routed/);
+  });
+
+  it('two first starts at once share one listener', async () => {
+    const port = await freePort();
+    proxy = createDevProxy();
+    const config = { host: 'dev.example.test', port };
+    const reg = (n: string) => proxy!.register({ key: `/wt/${n}`, hostname: `${n}.dev.example.test`, config, resolvePort: () => null });
+    await expect(Promise.all([reg('a'), reg('b')])).resolves.toHaveLength(2);
+  });
+
+  it('ends the browser\'s response when the dev server dies mid-response', async () => {
+    const server = http.createServer((_req, res) => { res.write('first'); setTimeout(() => res.socket?.destroy(), 50); });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    servers.push(server);
+    const port = await freePort();
+    proxy = createDevProxy();
+    await proxy.register({ key: '/repo', hostname: 'dev.example.test', config: { host: 'dev.example.test', port }, resolvePort: () => (server.address() as net.AddressInfo).port });
+    await expect(get(port, 'dev.example.test', 2_000)).rejects.toThrow(/aborted|ECONNRESET/);
+  });
+
+  it('closes the dev server\'s connection when the browser leaves an open stream', async () => {
+    let left!: () => void;
+    const closed = new Promise<void>((r) => { left = r; });
+    const server = http.createServer((_req, res) => { res.write('data: 1\n\n'); res.on('close', left); });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    servers.push(server);
+    const port = await freePort();
+    proxy = createDevProxy();
+    await proxy.register({ key: '/repo', hostname: 'dev.example.test', config: { host: 'dev.example.test', port }, resolvePort: () => (server.address() as net.AddressInfo).port });
+    const req = http.get({ host: '127.0.0.1', port, headers: { host: 'dev.example.test' } });
+    const [res] = await once(req, 'response') as [http.IncomingMessage];
+    await once(res, 'data');
+    res.on('error', () => {});
+    req.destroy();
+    const late = new Promise((_, reject) => setTimeout(() => reject(new Error('still open')), 2_000));
+    await Promise.race([closed, late]);
+  });
+
+  it('allowLan listens beyond loopback on an ordinary port', async () => {
+    const lan = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
+    if (!lan) return;
+    const port = await freePort();
+    proxy = createDevProxy();
+    await proxy.register({ key: '/repo', hostname: 'dev.example.test', config: { host: 'dev.example.test', port, allowLan: true }, resolvePort: () => null });
+    const sock = net.connect(port, lan);
+    await once(sock, 'connect');
+    sock.destroy();
   });
 
   it('relays WebSocket upgrades (HMR) to the right worktree', async () => {

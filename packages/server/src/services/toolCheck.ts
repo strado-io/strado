@@ -148,33 +148,15 @@ export async function checkTool(id: string): Promise<ToolStatus | null> {
 }
 
 async function probe(tool: ToolSpec): Promise<ToolStatus> {
-  const installable = tool.install !== undefined;
-  const installCommand = displayCommand(tool);
+  const base = {
+    id: tool.id, label: tool.label, optional: tool.optional,
+    installable: tool.install !== undefined, installCommand: displayCommand(tool),
+  };
   for (const cmd of tool.commands) {
     const out = await tryCommand(cmd);
-    if (out !== null) {
-      return {
-        id: tool.id,
-        label: tool.label,
-        found: true,
-        version: out || null,
-        optional: tool.optional,
-        hint: null,
-        installable,
-        installCommand,
-      };
-    }
+    if (out !== null) return { ...base, found: true, version: out || null, hint: null };
   }
-  return {
-    id: tool.id,
-    label: tool.label,
-    found: false,
-    version: null,
-    optional: tool.optional,
-    hint: await missingReason(tool),
-    installable,
-    installCommand,
-  };
+  return { ...base, found: false, version: null, hint: await missingReason(tool) };
 }
 
 export async function checkTools(): Promise<ToolStatus[]> {

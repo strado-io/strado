@@ -2,13 +2,15 @@
 // focus, layout version), the agent registry (who each tab is) and the board
 // (worktrees, Focuses, workspaces, repos, scripts). Pure, so it is tested
 // apart from the React host.
-import type { Focus, JarvisScripts, PeerDto, RemoteWorktree, StationDto } from '../../api';
+import type { Focus, JarvisScripts, PeerDto, StationDto } from '../../api';
 import type { JarvisHubContext } from '../../contexts/UiControlContext';
 import type { ParseContext, TabRef } from '../../lib/jarvis/types';
 import { scriptsContext } from '../../lib/jarvis/serverPort';
 import { MODEL_CAPS } from '../../lib/jarvis/model';
+import { AGENT_NAME } from '../../hooks/agentTabStatus';
 import { sessionNameKey } from '../../hooks/shellNames';
 import type { RepoConfig, Workspace, Worktree } from '../../types';
+import { worktreeLabel } from '../sidebar/labels';
 
 export function buildParseContext(input: {
   hub: { path: string; context: JarvisHubContext | null } | null;
@@ -25,14 +27,10 @@ export function buildParseContext(input: {
   activeWorkspaceId?: string | null;
   repos: RepoConfig[];
   scripts: JarvisScripts | null;
-  remoteWorktrees?: RemoteWorktree[];
   /** The strip's own tab names (hooks/shellNames): a renamed session is called by its name everywhere. */
   shellNames?: Record<string, string>;
   /** The intercom stations feed: its open calls to the human ("answer claude-1 …"). */
   stations?: StationDto[];
-  /** Browser tabs no hub shows (stored per worktree): listed with the off-screen tabs, so
-   * "close the Google tab" finds one in a worktree that isn't on screen. The `jarvis.action` runner passes its Focus's. */
-  storedBrowsers?: { worktreePath: string; sessionId: string; label: string }[];
 }): ParseContext {
   const hc = input.hub?.context ?? null;
   const live = input.peers.filter((p) => p.live);
@@ -61,10 +59,7 @@ export function buildParseContext(input: {
       agentId: p.agentId, alias: p.alias, ...(p.executionId ? { executionId: p.executionId } : {}),
       onScreen: false,
     }));
-  const browsers = (input.storedBrowsers ?? [])
-    .filter((b) => local.has(b.worktreePath) && b.worktreePath !== input.hub?.path)
-    .map((b) => ({ worktreePath: b.worktreePath, mode: 'browser' as const, sessionId: b.sessionId, label: b.label, busy: false, onScreen: false }));
-  const tabs = [...onScreen, ...offScreen, ...browsers].slice(0, Math.max(onScreen.length, MODEL_CAPS.tabs));
+  const tabs = [...onScreen, ...offScreen].slice(0, Math.max(onScreen.length, MODEL_CAPS.tabs));
   const names = uniqueWorktreeNames(input.worktrees, input.repos);
   return {
     tabs,
@@ -105,7 +100,7 @@ export function uniqueWorktreeNames(worktrees: Worktree[], repos: RepoConfig[]):
     for (const x of names) n.set(x.toLowerCase(), (n.get(x.toLowerCase()) ?? 0) + 1);
     return (x: string) => (n.get(x.toLowerCase()) ?? 0) > 1;
   };
-  const plain = worktrees.map((w) => w.meta?.ticketId || w.branch || w.path.split('/').pop() || w.path);
+  const plain = worktrees.map(worktreeLabel);
   const shared = clashes(plain);
   const named = plain.map((name, i) => {
     if (!shared(name)) return name;
@@ -117,4 +112,4 @@ export function uniqueWorktreeNames(worktrees: Worktree[], repos: RepoConfig[]):
 }
 
 /** How the strip names a session's kind ("Claude 2", "Shell"). */
-const MODE_LABEL: Record<PeerDto['mode'], string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity', shell: 'Shell' };
+const MODE_LABEL: Record<PeerDto['mode'], string> = { ...AGENT_NAME, shell: 'Shell' };

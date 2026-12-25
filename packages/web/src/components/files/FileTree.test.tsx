@@ -17,6 +17,18 @@ const item = (path: string) => document.querySelector<HTMLElement>(`[data-path="
 const visible = () => [...document.querySelectorAll('[role="treeitem"]')].map((el) => el.getAttribute('data-path'));
 
 describe('FileTree', () => {
+  it('a slow answer from the loader before (Ignored toggled off again) does not replace the new one', async () => {
+    let late!: (p: FileTreePage) => void;
+    const slow = vi.fn(() => new Promise<FileTreePage>((r) => { late = r; }));
+    const props = { changedOnly: false, selected: null, onSelect: vi.fn() };
+    const { rerender } = render(<FileTree load={slow} {...props} />);
+    await flush();
+    rerender(<FileTree load={loader()} {...props} />);
+    await flush();
+    await act(async () => { late({ dir: '', entries: [f('ignored.log')], truncated: false }); });
+    expect(visible()).toEqual(['src', 'docs', 'README.md', 'new.txt']);
+  });
+
   it('loads the root, then each folder only when it opens', async () => {
     const load = loader();
     render(<FileTree load={load} changedOnly={false} selected={null} onSelect={vi.fn()} />);
@@ -66,7 +78,6 @@ describe('FileTree', () => {
     expect(onSelect).toHaveBeenCalledWith('README.md');
     rerender(<FileTree load={load} changedOnly={false} selected="README.md" onSelect={onSelect} />);
     expect(item('README.md')).toHaveAttribute('aria-selected', 'true');
-    expect(item('README.md').className).toMatch(/glass-pill/);
     expect(item('docs')).toHaveAttribute('aria-selected', 'false');
   });
 

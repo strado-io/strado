@@ -69,6 +69,32 @@ describe('importDefinition', () => {
     expect((await at('app/src/main.tsx', 7, 'local'))?.[0]).toMatchObject({ path: 'app/src/main.tsx', line: 6 });
   });
 
+  it('reads a tsconfig whose paths and include both hold comment-like globs', async () => {
+    put('next/tsconfig.json', '{ /* c */ "compilerOptions": { "paths": { "@/*": ["./lib/*"] } }, "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx"] }');
+    put('next/lib/a.ts', 'export const alpha = 1;\n');
+    put('next/app/page.ts', "import { alpha } from '@/a';\nalpha;\n");
+    expect((await at('next/app/page.ts', 2, 'alpha'))?.[0]).toMatchObject({ path: 'next/lib/a.ts', line: 1 });
+  });
+
+  it('a changed paths entry counts at once', async () => {
+    put('moved/tsconfig.json', '{"compilerOptions":{"paths":{"#/*":["./old/*"]}}}');
+    put('moved/old/a.ts', 'export const alpha = 1;\n');
+    put('moved/newer/a.ts', 'export const alpha = 2;\n');
+    put('moved/page.ts', "import { alpha } from '#/a';\nalpha;\n");
+    expect((await at('moved/page.ts', 2, 'alpha'))?.[0]?.path).toBe('moved/old/a.ts');
+    put('moved/tsconfig.json', '{"compilerOptions":{"paths":{"#/*":["./newer/*"]}}}');
+    expect((await at('moved/page.ts', 2, 'alpha'))?.[0]?.path).toBe('moved/newer/a.ts');
+  });
+
+  it('a member of some object is not the import of the same name; a spread is', async () => {
+    put('app/src/member.ts', [
+      "import { getTime } from './utils/date';",
+      'cache.getTime(1);', 'cache?.getTime(1);', 'make().getTime(1);', '  .getTime(1);', 'f(...getTime(1));',
+    ].join('\n'));
+    for (const line of [2, 3, 4, 5]) expect(await at('app/src/member.ts', line, 'getTime')).toBeNull();
+    expect((await at('app/src/member.ts', 6, 'getTime'))?.[0]).toMatchObject({ path: 'app/src/utils/date.js' });
+  });
+
   it('gives up (null) on a package import and on non-JS files', async () => {
     expect(await at('app/src/main.tsx', 7, 'React')).toBeNull();
     put('app/notes.md', 'getTime');

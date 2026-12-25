@@ -58,10 +58,8 @@ function makeTerminalsHelper(contentsDir, version) {
   fs.chmodSync(exe, 0o755);
   // ptyd looks for strado-disclaim beside the runtime's real path.
   const disclaim = path.join(contentsDir, 'Resources', 'bin', 'strado-disclaim');
-  if (fs.existsSync(disclaim)) {
-    fs.renameSync(disclaim, path.join(path.dirname(exe), 'strado-disclaim'));
-    fs.chmodSync(path.join(path.dirname(exe), 'strado-disclaim'), 0o755);
-  }
+  fs.renameSync(disclaim, path.join(path.dirname(exe), 'strado-disclaim'));
+  fs.chmodSync(path.join(path.dirname(exe), 'strado-disclaim'), 0o755);
   // Relative, inside the bundle: the seal accepts it and a moved app keeps it.
   fs.symlinkSync(path.join('..', '..', 'Helpers', TERMINALS_APP, 'Contents', 'MacOS', 'node'), binNode);
   console.log(`  • after-pack: Node runtime moved into Helpers/${TERMINALS_APP} (${TERMINALS_ID})`);
@@ -139,14 +137,6 @@ module.exports = async function afterPack(context) {
     terminalsHelper = makeTerminalsHelper(path.dirname(resourcesDir), context.packager.appInfo.version);
   }
 
-  // spawn-helper is a macOS-only executable node-pty execs; chmod it so the
-  // packaged app can run it. Linux has no spawn-helper (build/Release/pty.node
-  // is loaded via dlopen and needs no exec bit).
-  if (context.electronPlatformName === 'darwin') {
-    const spawnHelper = path.join(dst, 'node-pty', 'prebuilds', 'darwin-arm64', 'spawn-helper');
-    if (fs.existsSync(spawnHelper)) fs.chmodSync(spawnHelper, 0o755);
-  }
-
   console.log(`  • after-pack: vendored server node_modules into the ${context.electronPlatformName} app`);
 
   // Signed build (package-mac.mjs sets this when the signing env is present).
@@ -158,20 +148,13 @@ module.exports = async function afterPack(context) {
       context.packager.projectDir, 'packages', 'desktop', 'assets', 'entitlements.mac.plist',
     );
     signNestedBinaries(resourcesDir, identity, entitlements);
-    // The helper bundle (its main executable: the Node runtime) with the app's
+    // Nested code first: the launcher (runtime only, it opens nothing). Then the
+    // helper bundle (its main executable: the Node runtime) with the app's
     // entitlements: JIT for Node, audio-input for the microphone.
-    if (terminalsHelper) {
-      // Nested code first: the launcher (runtime only, it opens nothing), then the bundle.
-      const disclaim = path.join(terminalsHelper, 'Contents', 'MacOS', 'strado-disclaim');
-      if (fs.existsSync(disclaim)) {
-        execFileSync('codesign', ['--force', '--sign', identity, '--options', 'runtime', '--timestamp', disclaim], { stdio: 'inherit' });
-      }
-      execFileSync('codesign', ['--force', '--sign', identity, '--options', 'runtime', '--timestamp',
-        '--entitlements', entitlements, terminalsHelper], { stdio: 'inherit' });
-      console.log(`  • after-pack: signed ${TERMINALS_APP}`);
-    }
+    const disclaim = path.join(terminalsHelper, 'Contents', 'MacOS', 'strado-disclaim');
+    execFileSync('codesign', ['--force', '--sign', identity, '--options', 'runtime', '--timestamp', disclaim], { stdio: 'inherit' });
+    execFileSync('codesign', ['--force', '--sign', identity, '--options', 'runtime', '--timestamp',
+      '--entitlements', entitlements, terminalsHelper], { stdio: 'inherit' });
+    console.log(`  • after-pack: signed ${TERMINALS_APP}`);
   }
 };
-
-module.exports.terminalsInfoPlist = terminalsInfoPlist;
-module.exports.makeTerminalsHelper = makeTerminalsHelper;

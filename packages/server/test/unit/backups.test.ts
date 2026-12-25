@@ -47,15 +47,15 @@ describe('backupBeforeWrite', () => {
   it('rotates: prunes oldest backups beyond keep', async () => {
     await fs.writeFile(file, '{"v":1}');
     for (let i = 0; i < 5; i++) {
-      // minIntervalMs 0 lets every call take a backup; unique mtimes not needed
       await backupBeforeWrite(file, { keep: 3, minIntervalMs: 0 });
-      await new Promise((r) => setTimeout(r, 2)); // distinct timestamps
     }
-    expect((await backups()).length).toBeLessThanOrEqual(3);
+    expect(await backups()).toHaveLength(3);
   });
 
-  it('never throws when the file is unreadable', async () => {
-    await expect(backupBeforeWrite(path.join(tmp, 'nope', 'deep.json'))).resolves.toBeUndefined();
+  it('never throws when the backup cannot be written', async () => {
+    await fs.writeFile(file, '{"v":1}');
+    await fs.writeFile(path.join(tmp, '.backups'), 'a file, not a folder');
+    await expect(backupBeforeWrite(file)).resolves.toBeUndefined();
   });
 
   it('produces N distinct files for N rapid consecutive backups', async () => {

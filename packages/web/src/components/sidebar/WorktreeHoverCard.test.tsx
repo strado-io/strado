@@ -19,9 +19,6 @@ const worktree = (over: Partial<Worktree> = {}): Worktree =>
 
 const chip = (over: Partial<SessionChip> & Pick<SessionChip, 'mode' | 'sessionId'>): SessionChip => ({
   path: '/r1/FD-1',
-  modeLabel: over.mode,
-  label: 'FD-1',
-  title: null,
   ...over,
 } as SessionChip);
 
@@ -144,20 +141,16 @@ describe('WorktreeHoverCard', () => {
         })}
       />,
     );
-    const card = screen.getByRole('dialog');
     expect(screen.getByTestId('hover-card-diff')).toHaveTextContent('2 files+12-3');
     expect(screen.getByTestId('hover-card-running')).toHaveTextContent('running :3001');
-    expect(card).toHaveTextContent('running :3001');
   });
 
-  it('keeps the footer honest on a clean, stopped worktree', () => {
+  it('says nothing about changes or a server on a clean, stopped worktree', () => {
     render(
       <WorktreeHoverCard {...props()} worktree={worktree({ diffStats: null })} />,
     );
-    // Clean and stopped says nothing.
     expect(screen.queryByTestId('hover-card-diff')).toBeNull();
     expect(screen.queryByTestId('hover-card-running')).toBeNull();
-    expect(screen.getByRole('dialog')).not.toHaveTextContent(/uncommitted/);
   });
 
   it('offers changes, files, a new shell and settings as quick actions', () => {
@@ -202,9 +195,14 @@ describe('WorktreeHoverCard', () => {
     expect(screen.getByRole('dialog').textContent!.match(/main/g)).toHaveLength(1);
   });
 
-  it('names the machine for a session that lives on a runner', () => {
-    render(<WorktreeHoverCard {...props()} runnerName="runner-dev" />);
-    expect(screen.getByRole('dialog')).toHaveTextContent('runner-dev');
+  it('says This Mac only on a Mac', () => {
+    const { rerender } = render(<WorktreeHoverCard {...props()} />);
+    expect(screen.getByRole('dialog')).toHaveTextContent('This machine');
+    (window as unknown as { strado?: unknown }).strado = { platform: 'darwin' };
+    try {
+      rerender(<WorktreeHoverCard {...props()} />);
+      expect(screen.getByRole('dialog')).toHaveTextContent('This Mac');
+    } finally { delete (window as unknown as { strado?: unknown }).strado; }
   });
 
   it('sits beside the sidebar, and flips to its left when the viewport is too narrow', () => {

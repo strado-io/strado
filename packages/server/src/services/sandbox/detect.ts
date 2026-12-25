@@ -16,8 +16,8 @@ async function exists(p: string): Promise<boolean> {
   try { await fsp.access(p); return true; } catch { return false; }
 }
 
-/** Minimal `key: "value"` / `key: value` reader — sandbox.yml is flat in
- * Phase 1, and a YAML dependency for two keys is not worth it. */
+/** Minimal `key: "value"` / `key: value` reader — sandbox.yml is flat,
+ * and a YAML dependency for two keys is not worth it. */
 function parseFlatYaml(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const line of text.split('\n')) {
@@ -37,16 +37,21 @@ export const MIN_NODE_MAJOR = 18;
  * The node major a version spec asks for, or null when it names no number
  * (`lts/*`, `node`, `latest`). A range picks its lower bound (`>=20 <23` is
  * 20); alternatives pick the newest (`^18 || ^20` is 20 — one image has to
- * serve the whole range, and the newest satisfies the most of it).
+ * serve the whole range, and the newest satisfies the most of it). With only
+ * an upper bound it is the newest below it (`<21` is 20).
  */
 export const majorOf = (spec: string): string | null => {
   const s = spec.trim();
   if (!s || /^(lts|node|latest|\*|stable|current)/i.test(s)) return null;
   const majors = s
     .split('||')
-    .map((alt) => alt.match(/(\d+)/)?.[1])
-    .filter((m): m is string => m !== undefined)
-    .map(Number);
+    .map((alt) => {
+      const versions = [...alt.matchAll(/(<=?)?\s*v?(\d+)((?:\.[\w*]+)*)/g)];
+      const [, bound, major, rest] = versions.find((v) => !v[1]) ?? versions[0] ?? [];
+      if (major === undefined) return null;
+      return bound === '<' && !/[1-9]/.test(rest!) ? Number(major) - 1 : Number(major);
+    })
+    .filter((m): m is number => m !== null);
   if (majors.length === 0) return null;
   return String(Math.max(...majors));
 };
@@ -54,7 +59,7 @@ export const majorOf = (spec: string): string | null => {
 export async function detectSandboxManifest(
   worktreePath: string,
   /** The worktree root, when `worktreePath` is a monorepo's project subdir:
-   * a root `.nvmrc` / engines applies to every package under it. */
+   * what the root declares applies to every package under it. */
   rootPath?: string,
 ): Promise<SandboxManifest> {
   let node: string | null = null;
@@ -66,7 +71,6 @@ export async function detectSandboxManifest(
     const raw = await readIf(path.join(dir, 'package.json'));
     return raw ? (() => { try { return JSON.parse(raw); } catch { return {}; } })() : {};
   };
-  const pkg = await readPkg(worktreePath);
 
   // Nearest declaration wins: the project dir first, then the worktree root.
   const dirs: { dir: string; label: string }[] = [{ dir: worktreePath, label: '' }];
@@ -78,7 +82,7 @@ export async function detectSandboxManifest(
       nodeSource = node ? `.nvmrc${label}` : `.nvmrc${label} says ${nvmrc.trim()}, using default`;
       break;
     }
-    const engines = (dir === worktreePath ? pkg : await readPkg(dir))?.engines?.node;
+    const engines = (await readPkg(dir))?.engines?.node;
     if (typeof engines === 'string') {
       node = majorOf(engines);
       nodeSource = node ? `engines${label}` : `engines${label} say ${engines}, using default`;
@@ -86,20 +90,27 @@ export async function detectSandboxManifest(
     }
   }
 
-  if (typeof pkg?.packageManager === 'string') {
-    const pm = pkg.packageManager.split('@')[0];
-    if (pm === 'pnpm' || pm === 'yarn' || pm === 'npm') { packageManager = pm; pmSource = 'packageManager'; }
-  } else if (await exists(path.join(worktreePath, 'pnpm-lock.yaml'))) { packageManager = 'pnpm'; pmSource = 'lockfile'; }
-  else if (await exists(path.join(worktreePath, 'yarn.lock'))) { packageManager = 'yarn'; pmSource = 'lockfile'; }
-  else if (await exists(path.join(worktreePath, 'package-lock.json'))) { packageManager = 'npm'; pmSource = 'lockfile'; }
-
-  const override = await readIf(path.join(worktreePath, '.strado', 'sandbox.yml'));
-  if (override) {
-    const y = parseFlatYaml(override);
-    if (y.node) { node = majorOf(y.node); nodeSource = 'sandbox.yml'; }
-    if (y.packageManager === 'pnpm' || y.packageManager === 'yarn' || y.packageManager === 'npm') {
-      packageManager = y.packageManager; pmSource = 'sandbox.yml';
+  for (const { dir, label } of dirs) {
+    const declared = (await readPkg(dir))?.packageManager;
+    if (typeof declared === 'string') {
+      const pm = declared.split('@')[0];
+      if (pm === 'pnpm' || pm === 'yarn' || pm === 'npm') { packageManager = pm; pmSource = `packageManager${label}`; }
+      break;
     }
+    const has = (lockfile: string) => exists(path.join(dir, lockfile));
+    const locked = await has('pnpm-lock.yaml') ? 'pnpm' : await has('yarn.lock') ? 'yarn' : await has('package-lock.json') ? 'npm' : null;
+    if (locked) { packageManager = locked; pmSource = `lockfile${label}`; break; }
+  }
+
+  for (const { dir, label } of dirs) {
+    const override = await readIf(path.join(dir, '.strado', 'sandbox.yml'));
+    if (!override) continue;
+    const y = parseFlatYaml(override);
+    if (y.node) { node = majorOf(y.node); nodeSource = `sandbox.yml${label}`; }
+    if (y.packageManager === 'pnpm' || y.packageManager === 'yarn' || y.packageManager === 'npm') {
+      packageManager = y.packageManager; pmSource = `sandbox.yml${label}`;
+    }
+    break;
   }
 
   // Below the oldest image we can build: say what was asked and what it gets.

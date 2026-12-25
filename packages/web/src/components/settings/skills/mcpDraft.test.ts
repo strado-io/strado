@@ -46,6 +46,13 @@ describe('readPasted', () => {
   });
 });
 
+it('draftProblem stops a saved secret from being dropped by clearing its name', () => {
+  const d = draftOf('x', { kind: 'local', command: { text: 'npx' }, args: [], env: [{ name: 'API_KEY' }] });
+  expect(draftProblem(d, [], false)).toBeNull();
+  d.env[0]!.name = '';
+  expect(draftProblem(d, [], false)).toBe('a variable has a value but no name');
+});
+
 it('draftProblem says what is missing', () => {
   const d = emptyDraft(['claude']);
   expect(draftProblem(d, [], true)).toMatch(/name/);

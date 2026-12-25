@@ -106,6 +106,31 @@ describe('listing', () => {
   });
 });
 
+describe('which plugin copy is in use', () => {
+  const plugins = async (wt?: string) => (await list(wt)).servers.filter((s) => s.source === 'plugin').map((s) => `${s.name} ${states(s)}`);
+  it('Codex: "local", else the highest version, whatever the dates or loose files say', async () => {
+    put(F.codex, '[plugins."c@m"]\nenabled = true\n');
+    const cache = '.codex/plugins/cache/m/c';
+    for (const v of ['2.0.0', '10.0.0', '1.0.0']) put(`${cache}/${v}/.mcp.json`, { mcpServers: { [`v${v}`]: { command: 'z' } } });
+    put(`${cache}/.DS_Store`, 'x');
+    for (const [i, v] of ['10.0.0', '2.0.0', '1.0.0', '.DS_Store'].entries()) fs.utimesSync(at(`${cache}/${v}`), i, 1000 + i);
+    expect(await plugins()).toEqual(['v10.0.0 absent on absent absent']);
+    put(`${cache}/local/.mcp.json`, { mcpServers: { dev: { command: 'z' } } });
+    expect(await plugins()).toEqual(['dev absent on absent absent']);
+  });
+  it('Claude: a project\'s own install and switch count there, and nowhere else', async () => {
+    put('.claude/plugins/installed_plugins.json', { plugins: { 'here@m': [{ installPath: at('p1'), projectPath: worktree }], 'all@m': [{ installPath: at('p2') }] } });
+    put('p1/.mcp.json', { one: { command: 'x' } });
+    put('p2/.mcp.json', { two: { command: 'x' } });
+    put(F.settings, { enabledPlugins: { 'all@m': true } });
+    fs.mkdirSync(path.join(worktree, '.claude'));
+    fs.writeFileSync(path.join(worktree, '.claude/settings.json'), JSON.stringify({ enabledPlugins: { 'here@m': true, 'all@m': true } }));
+    fs.writeFileSync(path.join(worktree, '.claude/settings.local.json'), JSON.stringify({ enabledPlugins: { 'all@m': false } }));
+    expect(await plugins(worktree)).toEqual(['one on absent absent absent', 'two off absent absent absent']);
+    expect(await plugins()).toEqual(['two on absent absent absent']);
+  });
+});
+
 describe('adding', () => {
   it('writes each agent’s own form, private, and reads back as one server', async () => {
     const r = await createMcp(ctx(), { name: 'docs', settings: LOCAL, agents: ALL });

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { outputUntil } from './terminalOutput.fixture.js';
 import { SSH_SETUP_KEY_PREFIX } from './sshSetup/types.js';
 import { createTerminalManager, isSetupKey, shellKey, spawnEnv, type TerminalManager } from './terminalManager.js';
 
@@ -7,12 +8,6 @@ import { createTerminalManager, isSetupKey, shellKey, spawnEnv, type TerminalMan
 const KEY = `${SSH_SETUP_KEY_PREFIX}job-1`;
 let m: TerminalManager | null = null;
 afterEach(() => { m?.kill(KEY); m?.killUnder('/'); m = null; });
-
-const output = (mgr: TerminalManager, key: string, until: string) => new Promise<string>((resolve) => {
-  let buf = mgr.snapshot(key);
-  if (buf.includes(until)) return resolve(buf);
-  const unsub = mgr.subscribe(key, (d) => { buf += d; if (buf.includes(until)) { unsub(); resolve(buf); } });
-});
 
 describe('ssh setup ptys', () => {
   it('isSetupKey matches only the prefix', () => {
@@ -26,7 +21,7 @@ describe('ssh setup ptys', () => {
     try {
       m = createTerminalManager(undefined, undefined, undefined, undefined, () => ({ STRADO_AGENT_ID: 'minted', STRADO_AGENT_TOKEN: 'minted-token' }));
       await m.ensure(KEY, '/tmp', { file: '/bin/sh', args: ['-c', 'echo "[$STRADO_AGENT_ID|$STRADO_AGENT_TOKEN|$STRADO_WORKTREE|$STRADO_SESSION_ID|${HOME:+home}]"; sleep 5'] });
-      expect(await output(m, KEY, ']')).toContain('[||||home]');
+      expect(await outputUntil(m, KEY, ']')).toContain('[||||home]');
     } finally {
       delete process.env.STRADO_AGENT_TOKEN;
     }

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtemp, mkdir, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { resolveTarget, resolvePath, allowedFiles, assertAllowedFile } from './targets.js';
+import { resolveTarget, resolvePath, allowedFiles, resolveAllowedFile } from './targets.js';
 import { claudeDescriptor } from './descriptors/claude.js';
 
 const ctx = { home: '/home/u', worktree: '/wt/repo' };
@@ -16,6 +16,11 @@ describe('resolveTarget', () => {
   it('expands the <worktree> token', () => {
     expect(resolveTarget({ file: '<worktree>/.mcp.json', path: [], format: 'json' }, ctx))
       .toBe('/wt/repo/.mcp.json');
+  });
+
+  it('takes a worktree path holding $ patterns as it is', () => {
+    expect(resolveTarget({ file: '<worktree>/.mcp.json', path: [], format: 'json' }, { home: '/home/u', worktree: '/wt/a$$b$&' }))
+      .toBe('/wt/a$$b$&/.mcp.json');
   });
 
   it('throws when <worktree> is used with no worktree in context', () => {
@@ -70,26 +75,26 @@ describe('worktree value validation', () => {
 describe('allowlist', () => {
   it('accepts a file the descriptor declares', async () => {
     await expect(
-      assertAllowedFile(claudeDescriptor, '/home/u/.claude.json', ctx),
-    ).resolves.toBeUndefined();
+      resolveAllowedFile(claudeDescriptor, '/home/u/.claude.json', ctx),
+    ).resolves.toBe('/home/u/.claude.json');
   });
 
   it('rejects an undeclared file with PATH_FORBIDDEN', async () => {
     await expect(
-      assertAllowedFile(claudeDescriptor, '/home/u/.ssh/id_rsa', ctx),
+      resolveAllowedFile(claudeDescriptor, '/home/u/.ssh/id_rsa', ctx),
     ).rejects.toMatchObject({ code: 'PATH_FORBIDDEN' });
   });
 
   it('rejects traversal that resolves outside the allowlist', async () => {
     await expect(
-      assertAllowedFile(claudeDescriptor, '/home/u/../../etc/passwd', ctx),
+      resolveAllowedFile(claudeDescriptor, '/home/u/../../etc/passwd', ctx),
     ).rejects.toMatchObject({ code: 'PATH_FORBIDDEN' });
   });
 
   it('manages a config file that is itself a symlink (dotfiles farm)', async () => {
     // A declared config path being a symlink is the normal shape of a
     // chezmoi/stow/yadm-managed dotfiles setup, not an attack — symlinks are
-    // followed deliberately (see the comment on assertAllowedFile).
+    // followed deliberately (see the comment on resolveAllowedFile).
     const home = await mkdtemp(path.join(tmpdir(), 'home-'));
     const dotfiles = path.join(home, 'dotfiles');
     await mkdir(dotfiles, { recursive: true });
@@ -98,8 +103,8 @@ describe('allowlist', () => {
     const link = path.join(home, '.claude.json');
     await symlink(real, link);
     await expect(
-      assertAllowedFile(claudeDescriptor, link, { home }),
-    ).resolves.toBeUndefined();
+      resolveAllowedFile(claudeDescriptor, link, { home }),
+    ).resolves.toBe(link);
   });
 
   it('accepts a symlink whose target is itself an allowed path', async () => {
@@ -111,8 +116,8 @@ describe('allowlist', () => {
     const link = path.join(home, '.claude', 'settings.json');
     await symlink(realClaudeMd, link);
     await expect(
-      assertAllowedFile(claudeDescriptor, link, { home }),
-    ).resolves.toBeUndefined();
+      resolveAllowedFile(claudeDescriptor, link, { home }),
+    ).resolves.toBe(link);
   });
 
   it('accepts a path that differs only by a trailing slash (same real file)', async () => {
@@ -121,8 +126,8 @@ describe('allowlist', () => {
     // allowlist to police. (A real fs.open on a non-directory path with a
     // trailing slash fails with ENOTDIR downstream, independent of this.)
     await expect(
-      assertAllowedFile(claudeDescriptor, '/home/u/.claude.json/', ctx),
-    ).resolves.toBeUndefined();
+      resolveAllowedFile(claudeDescriptor, '/home/u/.claude.json/', ctx),
+    ).resolves.toBe('/home/u/.claude.json');
   });
 
   it('never lists .claude/settings.local.json as writable', () => {
@@ -132,7 +137,7 @@ describe('allowlist', () => {
 
   it('rejects settings.local.json explicitly even though settings.json is allowed', async () => {
     await expect(
-      assertAllowedFile(claudeDescriptor, '/home/u/.claude/settings.local.json', ctx),
+      resolveAllowedFile(claudeDescriptor, '/home/u/.claude/settings.local.json', ctx),
     ).rejects.toMatchObject({ code: 'PATH_FORBIDDEN' });
   });
 });

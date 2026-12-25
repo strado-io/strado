@@ -6,12 +6,12 @@ import { z } from 'zod';
 import { AppError } from '../errors.js';
 import { cutUtf8 } from '../services/intercomContext.js';
 import { HUMAN } from '../services/intercomStore.js';
-import { NUDGE } from '../services/intercomPush.js';
+import { MCP_NUDGE, NUDGE } from '../services/intercomPush.js';
 import { BODY_MAX, ContextItem, HUMAN_AGENT_ID, STRADO_SENDER_ID } from '../services/intercomSchema.js';
+import { PEM } from '../services/hostTabs/redact.js';
 import { launchFlagsFor } from '../services/launchFlags.js';
-import { createTabOps, keyOfRef, type CommandResult } from '../services/tabOps.js';
+import { createTabOps, keyOfRef } from '../services/tabOps.js';
 import { assertHubRequest } from './appControl.js';
-import { ACTIONS } from '../services/actions.js';
 import type { RecapAgent } from '../services/jarvisModel.js';
 import { readProfile } from '../services/profileStore.js';
 import { sessionKeyFor, TAB_MODES } from '../services/terminalManager.js';
@@ -71,7 +71,6 @@ const TabRefBody = z.object({
 const SpawnBody = z.object({
   mode: z.enum(TAB_MODES),
   worktreePath: z.string().min(1).max(4096),
-  command: z.string().min(1).max(4096).refine((s) => !/[\r\n]/.test(s), { message: 'command must be a single line' }).optional(),
   prompt: z.string().min(1).max(8 * 1024).optional(),
   /** The spawnGuard pass of the agent that pressed the form's button; absent: the person did. */
   behalf: z.string().min(1).max(100).optional(),
@@ -168,9 +167,10 @@ const RECAP_ANSWERED_MAX = 900;
 /** A refresh reads the transcript; never hold the answer up for long. */
 const RECAP_REFRESH_MS = 1500;
 
-/** Turn text goes to the model: lines that look like a secret never do. */
+const HIDDEN = '[hidden: looked like a secret]';
+/** Turn text goes to the model: lines that look like a secret, and whole private keys, never do. */
 export const hideSecrets = (text: string): string =>
-  text.split('\n').map((l) => (looksSecret(l) ? '[hidden: looked like a secret]' : l)).join('\n');
+  text.replace(PEM, HIDDEN).split('\n').map((l) => (looksSecret(l) ? HIDDEN : l)).join('\n');
 
 function sameSecret(a: string, b: string): boolean {
   const ab = Buffer.from(a); const bb = Buffer.from(b);
@@ -194,12 +194,6 @@ export async function registerJarvisRoutes(app: FastifyInstance): Promise<void> 
     reply.header('cache-control', 'no-store');
     return { token: app.deps.hubToken };
   });
-
-  // The action registry, for the box's parser and any future surface.
-  app.get('/api/jarvis/actions', async (req) => {
-    assertHubRequest(req.headers);
-    return { actions: ACTIONS };
-  });
 }
 
 export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<void> {
@@ -209,7 +203,6 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
   app.post('/jarvis/spawn', { bodyLimit: 64 * 1024 }, async (req, reply) => {
     requireHub(app, req);
     const b = SpawnBody.parse(req.body);
-    if (b.command !== undefined && b.mode !== 'shell') throw new AppError('VALIDATION', 'command is only for a shell');
     if (b.prompt !== undefined && b.mode === 'shell') throw new AppError('VALIDATION', 'prompt is only for an agent');
     const scopeId = req.workspace!.id;
     await ops.assertWorktree(scopeId, b.worktreePath);
@@ -225,21 +218,15 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
       slot?.release();
     }
     const agent = await app.deps.agents.resolve(scopeId, spawned.execution.agentId);
-    let command: CommandResult | undefined;
-    if (b.command !== undefined) {
-      await ops.shellSettled(spawned.key);
-      command = await ops.runCommand(spawned.key, b.command);
-    }
     // The first prompt is the message of whoever pressed the button: it waits in the new agent's
     // inbox, and only the notice is typed once the harness is ready.
     if (b.prompt !== undefined) {
       app.deps.intercom.send({ scopeId, fromAgentId: (by ?? HUMAN).agentId, fromExecutionId: (by ?? HUMAN).executionId, toAgentId: agent.agentId, kind: 'message', replyTo: null, body: b.prompt, context: [], idempotencyKey: null, expiresInMs: null });
-      ops.deliverPrompt(scopeId, agent.agentId, spawned.key, b.mode, NUDGE(1));
+      ops.deliverPrompt(scopeId, agent.agentId, spawned.key, b.mode, b.mode === 'claude' ? NUDGE(1) : MCP_NUDGE(1));
     }
     reply.code(201);
     return {
       agent: { agentId: agent.agentId, alias: agent.alias, mode: agent.mode, worktreePath: agent.worktreePath, sessionId: agent.sessionId, executionId: spawned.execution.executionId },
-      ...(command ? { command } : {}),
       ...(b.prompt !== undefined ? { prompt: { status: 'queued' } } : {}),
     };
   });
@@ -269,25 +256,31 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     return { ok: true };
   });
 
-  // Natural language: free text → a proposed plan (or a short answer). The
-  // box previews it and runs nothing until ⏎. A `$` line is a literal shell
-  // command and never leaves the machine.
   /** What the box cannot know but the model needs to answer "what does X want"
    * and "what tasks are open": each call's question, and the task board. */
-  const contextWithBoard = (scopeId: string, context: z.infer<typeof PlanBody>['context']) => {
+  const contextWithBoard = async (scopeId: string, context: z.infer<typeof PlanBody>['context']) => {
     const list = <T>(read: () => T[]): T[] => { try { return read(); } catch { return []; } }; // the board is off
     const open = list(() => app.deps.intercom.listEscalations(scopeId, { status: 'open', limit: 200 })).filter((e) => e.to === HUMAN_AGENT_ID);
+    const short = (agentId: string) => agentId.split('@')[0]!;
+    const aliases = new Map((await app.deps.agents.list(scopeId)).map((a) => [a.agentId, a.alias] as const));
     const calls = context.calls.map((c) => {
-      const e = open.find((x) => x.title === c.title);
+      let same = open.filter((x) => x.title === c.title);
+      // The box sends the caller's display name ("claude-1", "FD-1/claude-1", an alias).
+      // Two calls it can't tell apart get no question rather than the wrong one's.
+      const from = c.from.split('/').at(-1);
+      if (same.length > 1) same = same.filter((x) => from === short(x.from.agentId) || from === aliases.get(x.from.agentId));
+      const e = same.length === 1 ? same[0] : undefined;
       return e ? { ...c, body: cutUtf8(e.body, CALL_BODY_MAX) } : c;
     });
-    const short = (agentId: string) => agentId.split('@')[0]!;
     const tasks = (['open', 'claimed'] as const).flatMap((status) => list(() => app.deps.intercom.listTasks(scopeId, { status, limit: TASKS_MAX })))
       .slice(0, TASKS_MAX)
       .map((t) => ({ title: cutUtf8(t.title, 200), status: t.status as 'open' | 'claimed', ...(t.claimedBy ? { by: short(t.claimedBy.agentId) } : {}) }));
     return { ...context, calls, tasks };
   };
 
+  // Natural language: free text → a proposed plan (or a short answer). The
+  // box previews it and runs nothing until ⏎. A `$` line is a literal shell
+  // command and never leaves the machine.
   app.post('/jarvis/plan', { bodyLimit: 128 * 1024 }, async (req, reply) => {
     requireHub(app, req);
     const b = PlanBody.parse(req.body);
@@ -307,7 +300,7 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     // decision wins and cancels the model; otherwise the model's answer is
     // already on its way, so a Jev "no" costs no extra time (live: Jev took
     // 0.6–0.9 s, which run in series added to every Haiku answer).
-    const input = { text: b.text, context: contextWithBoard(req.workspace!.id, b.context), thread: b.thread };
+    const input = { text: b.text, context: await contextWithBoard(req.workspace!.id, b.context), thread: b.thread };
     const modelAc = new AbortController();
     ac.signal.addEventListener('abort', () => modelAc.abort());
     const slow = app.deps.jarvisModel.plan(input, modelAc.signal);
@@ -376,8 +369,6 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     return { ...(await readScripts(worktreePath)), runCommands };
   });
 
-  // A message from the human to an agent, through the intercom inbox (so a
-  // busy agent reads it at its next prompt; an idle one is nudged).
   /** The agent's oldest open call to the human, or null (none, or the board is off). */
   const oldestCallFrom = (scopeId: string, agentId: string) => {
     let open: ReturnType<typeof app.deps.intercom.listEscalations> = [];
@@ -386,6 +377,8 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     return open.filter((e) => e.to === HUMAN_AGENT_ID && e.from.agentId === agentId).at(-1) ?? null;
   };
 
+  // A message from the human to an agent, through the intercom inbox (so a
+  // busy agent reads it at its next prompt; an idle one is nudged).
   app.post('/jarvis/message', { bodyLimit: BODY_MAX + 4 * ASK_CONTEXT_VALUE_MAX * 6 + 16 * 1024 }, async (req, reply) => {
     requireHub(app, req);
     const b = MessageBody.parse(req.body);
@@ -400,7 +393,7 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     // oldest open call, which then closes. An ask is a new question instead.
     const call = b.ask ? null : oldestCallFrom(scopeId, to.agentId);
     // Always through the intercom: the agent reads the human's words from its
-    // inbox (the hook's strada-intercom block / intercom_inbox), never as text
+    // inbox (the hook's strado-intercom block / intercom_inbox), never as text
     // typed into its prompt. An agent at rest is told it has mail at once: the
     // inbox push does that on arrival, except for a Claude with no status
     // since a restart ('starting'), which the push never reaches, so the

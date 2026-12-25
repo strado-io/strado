@@ -67,6 +67,19 @@ describe('useVoice (push-to-talk)', () => {
     expect(s.partial).toHaveBeenLastCalledWith('open master and run');
   });
 
+  it('the engine only gets ready after release: the wait for the final starts over', () => {
+    vi.useFakeTimers();
+    const { bridge, emit } = fakeBridge();
+    const s = setup(bridge);
+    act(() => s.v().start());
+    act(() => s.v().stop());
+    act(() => { vi.advanceTimersByTime(VOICE_FINAL_WAIT_MS - 100); });
+    emit({ type: 'ready' });
+    act(() => { vi.advanceTimersByTime(VOICE_FINAL_WAIT_MS - 100); });
+    emit({ type: 'final', text: 'close it' });
+    expect(s.final).toHaveBeenCalledWith('close it');
+  });
+
   it('no final within the wait: the last partial is used', () => {
     vi.useFakeTimers();
     const { bridge, emit } = fakeBridge();
