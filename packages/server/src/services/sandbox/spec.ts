@@ -89,19 +89,14 @@ function wrap(
   slug: string,
   cwd: string,
   inner: SpawnSpec,
-  opts: { extraEnvKeys?: string[]; pidFile?: string; tty?: boolean } = {},
+  extraEnvKeys: string[] = [],
 ): SpawnSpec {
   const ctr = `strado-sbx-${slug}`;
   // Names only: `--env KEY` copies the value from the exec client's own
   // environment, which is the spawn env — values never hit argv.
-  const extra = (opts.extraEnvKeys ?? []).filter((k) => ENV_KEY.test(k) && !FORWARDED.includes(k));
+  const extra = extraEnvKeys.filter((k) => ENV_KEY.test(k) && !FORWARDED.includes(k));
   const envFlags = `${[...FORWARDED, ...extra].map((k) => `--env ${k}`).join(' ')} --env STRADO_INNER_SHELL=/bin/bash`;
   const argv = containerArgv(inner).map(shQuote).join(' ');
-  // A pid file for the process manager: the inner sh records itself, then
-  // execs into the command so the pid stays the command's.
-  const innerCmd = opts.pidFile
-    ? `sh -c ${shQuote(`echo $$ > ${opts.pidFile}; exec ${argv}`)}`
-    : argv;
   // The socket path is a property of being sandboxed, so the wrapper — not
   // sessionEnv — defines it: an unsandboxed session cannot inherit a var that
   // is only ever exported inside this script, and the host pty env stays
@@ -122,9 +117,7 @@ function wrap(
   // live session — it kills the agents running in the ones that have them.
   const script =
     `${socketEnv} ${rt.bin} start ${ctr} >/dev/null; ` +
-    // -t only for a pty session: the process manager spawns with pipes, and
-    // `exec -t` without a terminal is refused by both runtimes.
-    `exec ${rt.bin} exec ${opts.tty === false ? '-i' : '-it'} ${envFlags} -w ${shQuote(cwd)} ${ctr} ${innerCmd}`;
+    `exec ${rt.bin} exec -it ${envFlags} -w ${shQuote(cwd)} ${ctr} ${argv}`;
   return { file: '/bin/sh', args: ['-c', script] };
 }
 
@@ -137,16 +130,15 @@ export function sandboxSpecWrapper(opts: {
 }): SpecWrapper {
   return (cwd, spec, extraEnvKeys) => {
     const slug = opts.isSandboxed(cwd);
-    return slug ? wrap(opts.rt, slug, cwd, spec, { extraEnvKeys }) : spec;
+    return slug ? wrap(opts.rt, slug, cwd, spec, extraEnvKeys) : spec;
   };
 }
 
 /**
- * The process manager's view: Start runs the dev server INSIDE the worktree's
- * container (where node_modules live and the published port is bound), with
- * the spawn env forwarded by name, and Stop reaches the process in there.
+ * The process manager's view of a dev server that runs INSIDE the worktree's
+ * container: where it records its pid, and how Stop reaches it in there.
  */
-export function sandboxProcessWrapper(opts: {
+export function sandboxProcess(opts: {
   rt: SandboxRuntime;
   isSandboxed: (cwd: string) => string | null;
   exec?: ExecFn;
@@ -154,10 +146,6 @@ export function sandboxProcessWrapper(opts: {
   const exec = opts.exec ?? realExec;
   return {
     pidFile: (cwd, key) => (opts.isSandboxed(cwd) ? runPidFile(key) : null),
-    wrap(cwd, spec, extraEnvKeys, pidFile) {
-      const slug = opts.isSandboxed(cwd);
-      return slug ? wrap(opts.rt, slug, cwd, spec, { extraEnvKeys, pidFile: pidFile ?? undefined, tty: false }) : spec;
-    },
     async stopInside(cwd, pidFile, signal) {
       const slug = opts.isSandboxed(cwd);
       if (!slug) throw new Error('its sandbox is gone');

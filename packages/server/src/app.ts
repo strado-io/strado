@@ -32,7 +32,7 @@ import { createWorkspaceStoreRegistry, WorkspaceStoreRegistry } from './workspac
 import { detectRuntime, sandboxEnabled, type SandboxRuntime } from './services/sandbox/runtime.js';
 import { createSandboxService, type SandboxService } from './services/sandbox/sandboxes.js';
 import { createSandboxSlugMap, hydrateSandboxSlugs, type SandboxSlugMap } from './services/sandbox/slugMap.js';
-import { sandboxProcessWrapper, sandboxSpecWrapper } from './services/sandbox/spec.js';
+import { sandboxProcess, sandboxSpecWrapper } from './services/sandbox/spec.js';
 import { startHookSocket } from './services/sandbox/hookSocket.js';
 import { createLastActivityTracker, portAccepts, startParkSweep } from './services/sandbox/park.js';
 import { resolveProfile } from './profile.js';
@@ -437,14 +437,13 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     git: createGitWorktreeService(),
     proc: createProcessManager(
       bus,
+      // Read at start time: the routes' terminal is deps.terminal (tests swap it).
+      () => deps.terminal,
       debugLog,
       // Dev servers of sandboxed worktrees run inside their container.
       sandbox && sandboxRuntime
-        ? sandboxProcessWrapper({ rt: sandboxRuntime, isSandboxed: (cwd) => sandboxSlugs.slugOf(cwd) })
+        ? sandboxProcess({ rt: sandboxRuntime, isSandboxed: (cwd) => sandboxSlugs.slugOf(cwd) })
         : undefined,
-      // Run in the worktree's Run terminal (a tab in the hub), not a piped child.
-      // Read at start time: the routes' terminal is deps.terminal (tests swap it).
-      () => deps.terminal,
     ),
     devProxy: createDevProxy(debugLog),
     terminal,

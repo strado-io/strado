@@ -1,10 +1,9 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { once } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { freePort } from '../helpers/run';
 import { exec } from '../../src/shell';
 import { buildApp, buildDeps } from '../../src/app';
 
@@ -16,16 +15,6 @@ let repo: string;
 let app: Awaited<ReturnType<typeof buildApp>>;
 let proxyPort: number;
 const worktrees: string[] = [];
-
-async function freePort(): Promise<number> {
-  const srv = net.createServer();
-  srv.listen(0, '127.0.0.1');
-  await once(srv, 'listening');
-  const port = (srv.address() as net.AddressInfo).port;
-  srv.close();
-  await once(srv, 'close');
-  return port;
-}
 
 function get(port: number, host: string): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
