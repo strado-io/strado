@@ -20,7 +20,7 @@ test('start spawns the helper once, sends start with cleaned names, forwards eve
   let spawns = 0;
   const v = createVoice({ platform: 'darwin', resolve: () => '/bin/strado-speech', spawn: () => { spawns++; return child; } });
   const a = fakeSender(); const b = fakeSender();
-  assert.deepStrictEqual(v.start(a, { contextual: [' shell-1 ', 'shell-1', 3, 'claude-1'], locale: 'en-US' }), { ok: true });
+  assert.deepStrictEqual(v.start(a, { contextual: [' shell-1 ', 'shell-1', 3, 'claude-1'] }), { ok: true });
   assert.deepStrictEqual(child.written[0], { cmd: 'start', contextual: ['shell-1', 'claude-1'], locale: 'en-US' });
   child.stdout.emit('data', Buffer.from('{"type":"ready"}\n{"type":"partial","text":"open a"}\n{"type":"final","text":"open a shell"}\n'));
   assert.deepStrictEqual(a.sent.map(([, e]) => e.type), ['partial', 'final']);

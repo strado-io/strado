@@ -1,6 +1,5 @@
-// strado-speech: on-device speech recognition for "talk to Strado"
-// (spec: docs/specs/2026-10-17-strado-voice-design.md). A long-lived helper
-// the Electron main process spawns on first use.
+// strado-speech: on-device speech recognition for "talk to Strado". A
+// long-lived helper the Electron main process spawns on first use.
 //
 // Protocol — one JSON object per line.
 //   stdin:  {"cmd":"start","contextual":["shell-1","FD-00029_hotfix"],"locale":"en-US"}
@@ -74,8 +73,6 @@ final class Session {
   private var finished = false
   private var contextual: [String] = []
   private var lastLevelAt = Date.distantPast
-
-  var active: Bool { task != nil }
 
   func start(contextual: [String], locale: String) {
     cancel()

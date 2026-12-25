@@ -4,7 +4,7 @@
 // before-input-event — the tab switcher's commit-on-release needs a signal
 // that bypasses event routing entirely. CGEventSourceFlagsState is a state
 // query, not an event tap: no Accessibility permission required.
-// Compiled on first launch by main.cjs: cc -O2 -framework ApplicationServices
+// Packaged builds ship it compiled; in dev main.cjs compiles it: cc -O2 -framework ApplicationServices
 #include <ApplicationServices/ApplicationServices.h>
 #include <stdbool.h>
 #include <stdio.h>

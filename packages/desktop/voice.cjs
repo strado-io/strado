@@ -1,6 +1,5 @@
-// "Talk to Strado": the main-process side of voice
-// (spec: docs/specs/2026-10-17-strado-voice-design.md). It owns one
-// long-lived strado-speech helper (packages/desktop/speech.swift), sends it
+// "Talk to Strado": the main-process side of voice. It owns one long-lived
+// strado-speech helper (packages/desktop/speech.swift), sends it
 // start/stop/cancel, and forwards its events to the window that started the
 // session. macOS only; elsewhere `available` is false and nothing spawns.
 'use strict';
@@ -29,6 +28,20 @@ function resolveHelper({ resources, userData, here, spawnSync, log }) {
     log(`voice unavailable (could not build strado-speech): ${String(err?.message ?? err).slice(0, 300)}`);
     return null;
   }
+}
+
+/** Calls `cb` with each trimmed, non-empty line that `stream` prints. */
+function eachLine(stream, cb) {
+  let buf = '';
+  stream.on('data', (d) => {
+    buf += d.toString();
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) cb(line);
+    }
+  });
 }
 
 /** Contextual names: strings only, trimmed, deduped, capped (the helper takes 100). */
@@ -60,28 +73,15 @@ function createVoice({ platform, resolve, spawn, log = () => {}, trace = () => {
     if (helper === undefined) helper = resolve();
     if (!helper) return null;
     child = spawn(helper, [], { stdio: ['pipe', 'pipe', 'pipe'] });
-    let errBuf = '';
-    child.stderr?.on('data', (d) => {
-      errBuf += d.toString();
-      let nl;
-      while ((nl = errBuf.indexOf('\n')) >= 0) { const l = errBuf.slice(0, nl).trim(); errBuf = errBuf.slice(nl + 1); if (l) trace(`helper: ${l}`); }
-    });
-    let buf = '';
-    child.stdout.on('data', (d) => {
-      buf += d.toString();
-      let nl;
-      while ((nl = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, nl).trim();
-        buf = buf.slice(nl + 1);
-        if (!line) continue;
-        let evt;
-        try { evt = JSON.parse(line); } catch { continue; }
-        if (evt.type === 'ready') continue;
-        // What happened, never what was said: types, text lengths, error codes.
-        if (evt.type !== 'level') trace(`event ${evt.type}${typeof evt.text === 'string' ? ` (${evt.text.length} chars)` : ''}${evt.code ? ` ${evt.code}` : ''}${owner ? '' : ' (no window)'}`);
-        send(evt);
-        if (evt.type === 'final' || evt.type === 'error') owner = null;
-      }
+    if (child.stderr) eachLine(child.stderr, (line) => trace(`helper: ${line}`));
+    eachLine(child.stdout, (line) => {
+      let evt;
+      try { evt = JSON.parse(line); } catch { return; }
+      if (evt.type === 'ready') return;
+      // What happened, never what was said: types, text lengths, error codes.
+      if (evt.type !== 'level') trace(`event ${evt.type}${typeof evt.text === 'string' ? ` (${evt.text.length} chars)` : ''}${evt.code ? ` ${evt.code}` : ''}${owner ? '' : ' (no window)'}`);
+      send(evt);
+      if (evt.type === 'final' || evt.type === 'error') owner = null;
     });
     const spawned = child;
     const gone = () => {
@@ -106,7 +106,7 @@ function createVoice({ platform, resolve, spawn, log = () => {}, trace = () => {
       // A new session replaces an old one (another window, or a stuck one).
       if (owner && owner !== sender) send({ type: 'error', code: 'replaced', message: 'listening moved to another window' });
       owner = sender;
-      write({ cmd: 'start', contextual: cleanContextual(opts?.contextual), locale: typeof opts?.locale === 'string' ? opts.locale.slice(0, 20) : 'en-US' });
+      write({ cmd: 'start', contextual: cleanContextual(opts?.contextual), locale: 'en-US' });
       return { ok: true };
     },
     stop(sender) { if (owner === sender) write({ cmd: 'stop' }); },
@@ -115,4 +115,4 @@ function createVoice({ platform, resolve, spawn, log = () => {}, trace = () => {
   };
 }
 
-module.exports = { createVoice, resolveHelper, cleanContextual };
+module.exports = { createVoice, eachLine, resolveHelper, cleanContextual };
