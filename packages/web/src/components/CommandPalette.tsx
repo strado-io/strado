@@ -42,7 +42,7 @@ export type JarvisPaletteProps = {
   context: () => ParseContext;
   ports: () => Omit<JarvisPorts, 'verify' | 'onStep'>;
   /** A plan ran (or failed after doing something): the board shows the undo toast. */
-  onRan: (r: { ok: boolean; summary: string; undo: UndoOp[]; undoable: boolean; notice?: boolean; action?: { label: string; run: () => void } }) => void;
+  onRan: (r: { ok: boolean; summary: string; undo: UndoOp[]; undoable: boolean; done?: number; notice?: boolean; action?: { label: string; run: () => void } }) => void;
   /** The tab the last command acted on — "it" for the next one. */
   onActed: (ref: TabRef | null) => void;
   /** Whether a shell has a process running (async, so checked at ⏎ for close/interrupt). */
@@ -729,7 +729,7 @@ export function CommandPalette({
       recordOutcome();
       if (!movedOn) patchRow(key, { busy: false, error: result.failed ?? null });
       const summary = movedOn && result.failed ? `${plan.summary} (${result.failed.reason})` : plan.summary;
-      if (movedOn || result.undo.length > 0) jarvis.onRan({ ok: false, summary, undo: result.undo, undoable });
+      if (movedOn || result.undo.length > 0) jarvis.onRan({ ok: false, done: result.done, summary, undo: result.undo, undoable });
       return;
     }
     // A tab you just opened is where you are now: it becomes the focused tab,

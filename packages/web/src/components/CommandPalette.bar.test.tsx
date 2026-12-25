@@ -527,7 +527,7 @@ describe('CommandPalette as the always-visible command bar', () => {
       const s = setup();
       const first = await typeAhead(s, s.server.run, 'run ls', 'focus claude');
       await act(async () => { first.reject(new Error('boom')); });
-      expect(s.jarvis.onRan).toHaveBeenCalledWith(expect.objectContaining({ ok: false, summary: 'Run ls (boom)' }));
+      expect(s.jarvis.onRan).toHaveBeenCalledWith(expect.objectContaining({ ok: false, done: 0, summary: 'Run ls (boom)' }));
       expect(s.input).toHaveValue('focus claude');
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
