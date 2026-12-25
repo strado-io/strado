@@ -241,10 +241,11 @@ describe('DaemonTerminalManager', () => {
 
   it('ensure() re-arms after the daemon dies and reconnect gave up', async () => {
     const key = '/tmp\0shell';
-    await manager.ensure(key, '/tmp', shSpec);
+    const { pid: orphan } = await manager.ensure(key, '/tmp', shSpec);
     // Kill the daemon out from under the manager.
     const manifest = JSON.parse(fs.readFileSync(path.join(stateDir, 'ptyd', 'manifest.json'), 'utf8'));
     process.kill(manifest.pid, 'SIGKILL');
+    try { process.kill(orphan!, 'SIGKILL'); } catch { /* went with its daemon */ }
     await vwait(() => manager.status(key).status === 'exited', 15000);
     // A fresh ensure spawns a new daemon (background loop may or may not
     // have won the race — both paths must end with a working session).
