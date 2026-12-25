@@ -20,6 +20,8 @@ import type { MissionBoxDeps } from '../mission/useMissionBox';
 
 /** `notice`: a success that still has news the screen doesn't show (a message queued for a busy agent). */
 export type JarvisRun = { ok: boolean; summary: string; undo: UndoOp[]; undoable: boolean; notice?: boolean;
+  /** Of a failed run: the steps that completed. */
+  done?: number;
   /** A button beside the summary (an agent's answer: Show brings it up in the box). */
   action?: { label: string; run: () => void } };
 
@@ -215,7 +217,7 @@ export function JarvisToast({ wsId, run, onDone }: { wsId: string; run: JarvisRu
   if (run.ok && !run.notice) return null;
   return (
     <div role="status" className="surface-pop fixed bottom-4 left-1/2 z-[70] flex max-w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 items-center gap-3 rounded-lg px-3 py-2 text-xs text-zinc-200">
-      <span className={`line-clamp-2 min-w-0 ${run.ok ? '' : 'text-amber-300'}`}>{run.ok ? run.summary : `Partly done: ${run.summary}`}</span>
+      <span className={`line-clamp-2 min-w-0 ${run.ok ? '' : 'text-amber-300'}`}>{run.ok ? run.summary : `${run.done === 0 ? 'Failed' : 'Partly done'}: ${run.summary}`}</span>
       {!run.undoable && canUndo && <span className="text-zinc-500">(commands sent can’t be taken back)</span>}
       {canUndo && (
         <button type="button" onClick={undo} className="rounded border border-zinc-700 px-2 py-0.5 text-zinc-100 hover:bg-zinc-800">
