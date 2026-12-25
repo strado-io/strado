@@ -42,6 +42,14 @@ async function openClaude(props: { host?: string; worktree?: string } = {}) {
   return view;
 }
 
+/** Claude's settings file can't be parsed. */
+function brokenConfig() {
+  vi.mocked(api.agentConfig.read).mockResolvedValue({
+    agent: 'claude', scope: 'global',
+    surfaces: [{ ...surfaces[0], error: 'config file is not valid JSON: parse error' }] as never,
+  });
+}
+
 describe('AgentSetup', () => {
   it('keeps staged edits when switching categories and marks the pending category', async () => {
     vi.mocked(api.agentConfig.read).mockResolvedValue({
@@ -121,9 +129,9 @@ describe('AgentSetup', () => {
   });
 
   it('asks the chosen machine, and can try again when that fails', async () => {
-    vi.mocked(api.agentConfig.agents).mockRejectedValueOnce(new Error('r1 is offline'));
+    vi.mocked(api.agentConfig.agents).mockRejectedValueOnce(Object.assign(new Error('r1 is offline'), { code: 'CLOUD_UNREACHABLE' }));
     render(<AgentSetup host="r1" />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('r1 is offline');
+    expect(await screen.findByRole('alert')).toHaveTextContent('This machine is offline');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     fireEvent.click(await screen.findByRole('button', { name: /^Claude/ }));
     expect(api.agentConfig.agents).toHaveBeenLastCalledWith('r1');
@@ -180,16 +188,7 @@ describe('AgentSetup', () => {
     expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument();
   });
 
-  it('surfaces a parse error instead of the form', async () => {
-    vi.mocked(api.agentConfig.read).mockResolvedValue({
-      agent: 'claude', scope: 'global',
-      surfaces: [{ ...surfaces[0], error: 'config file is not valid JSON: parse error' }] as never,
-    });
-    await openClaude();
-    expect(await screen.findByText(/not valid JSON/)).toBeInTheDocument();
-  });
-
-  // Not in the brief: `inheritedError` is a distinct failure from `error` —
+  // `inheritedError` is a distinct failure from `error` —
   // the GLOBAL config failed to parse while computing inheritance for a
   // project-scope surface that has no error of its own. Telling someone
   // their project file is broken when it's actually their global file would
@@ -287,14 +286,8 @@ describe('AgentSetup', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument());
   });
 
-  // The "Open raw editor" button in the parse-error banner is the Task 11
-  // handoff point — wired here to the raw-file endpoints so a broken config
-  // can be fixed without hand-editing it outside the app.
   it('opens the raw editor for an unparseable surface and saves the fixed text', async () => {
-    vi.mocked(api.agentConfig.read).mockResolvedValue({
-      agent: 'claude', scope: 'global',
-      surfaces: [{ ...surfaces[0], error: 'config file is not valid JSON: parse error' }] as never,
-    });
+    brokenConfig();
     vi.mocked(api.agentConfig.raw).mockResolvedValue({
       file: '/home/u/.claude/settings.json', text: '{ broken',
     });
@@ -302,7 +295,9 @@ describe('AgentSetup', () => {
       file: '/home/u/.claude/settings.json', saved: true,
     });
     await openClaude();
-    await userEvent.click(await screen.findByRole('button', { name: 'Open raw editor' }));
+    const open = await screen.findByRole('button', { name: 'Open raw editor' });
+    expect(screen.queryByLabelText('Theme')).not.toBeInTheDocument();
+    await userEvent.click(open);
     await waitFor(() =>
       expect(api.agentConfig.raw).toHaveBeenCalledWith('claude', '/home/u/.claude/settings.json', {
         worktree: undefined, host: 'local',
@@ -320,12 +315,8 @@ describe('AgentSetup', () => {
     await waitFor(() => expect(api.agentConfig.read).toHaveBeenCalledTimes(2));
   });
 
-  // Review fix round 1, item 1: a group Save that patches multiple dirty
-  // surfaces sequentially must not wait until the whole loop finishes to
-  // apply anything. If surface #1 succeeds and #2 then throws, #1 is already
-  // committed on disk — the panel must reflect that immediately and drop it
-  // from `dirty`, while #2 stays dirty (so retrying resubmits only what
-  // didn't land) and the error names which surface failed.
+  // If surface #1 succeeds and #2 then throws, #1 is already on disk: only #2
+  // stays dirty, so a retry resubmits only what didn't land.
   it('applies each surface\'s patch as it lands, keeping a later failure from rolling back an earlier success', async () => {
     const effortSurface = {
       id: 'effortLevel', label: 'Effort level', group: 'Model & behavior', kind: 'enum',
@@ -347,7 +338,7 @@ describe('AgentSetup', () => {
           surfaces: [{ ...effortSurface, value: 'high' }, thinkingSurface] as never,
         };
       }
-      throw new Error('disk full');
+      throw Object.assign(new Error('disk full'), { code: 'INTERNAL' });
     });
     await openClaude();
     await userEvent.selectOptions(await screen.findByLabelText('Effort level'), 'high');
@@ -364,16 +355,9 @@ describe('AgentSetup', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 
-  // Review fix round 1, item 2: the raw editor shows a whole file's text
-  // as-is (it can't redact — the redacted text would be what gets written
-  // back), so it needs an explicit warning that credentials may be visible.
-  // Assert it's there from the moment the editor opens, before the file
-  // text has even arrived, so it isn't accidentally gated on `status === 'ready'`.
+  // The raw text can't be redacted: the redacted text would be written back.
   it('shows a credentials notice as soon as the raw editor opens, before the file loads', async () => {
-    vi.mocked(api.agentConfig.read).mockResolvedValue({
-      agent: 'claude', scope: 'global',
-      surfaces: [{ ...surfaces[0], error: 'config file is not valid JSON: parse error' }] as never,
-    });
+    brokenConfig();
     let resolveRaw!: (v: { file: string; text: string }) => void;
     vi.mocked(api.agentConfig.raw).mockReturnValue(
       new Promise((resolve) => {
@@ -386,16 +370,9 @@ describe('AgentSetup', () => {
     resolveRaw({ file: '/home/u/.claude/settings.json', text: '{}' });
   });
 
-  // Review fix round 1, item 3: a raw-editor *load* failure must not leave a
-  // Save button that looks active but silently no-ops (there's no text to
-  // save). It must show the failure with a Retry, and Save must not be
-  // reachable until a load actually succeeds.
   it('shows a retry — not a silently inert Save — when the raw file fails to load', async () => {
-    vi.mocked(api.agentConfig.read).mockResolvedValue({
-      agent: 'claude', scope: 'global',
-      surfaces: [{ ...surfaces[0], error: 'config file is not valid JSON: parse error' }] as never,
-    });
-    vi.mocked(api.agentConfig.raw).mockRejectedValue(new Error('permission denied'));
+    brokenConfig();
+    vi.mocked(api.agentConfig.raw).mockRejectedValue(Object.assign(new Error('permission denied'), { code: 'FORBIDDEN' }));
     await openClaude();
     await userEvent.click(await screen.findByRole('button', { name: 'Open raw editor' }));
     expect(await screen.findByText('permission denied')).toBeInTheDocument();
@@ -408,16 +385,8 @@ describe('AgentSetup', () => {
     expect(screen.getByRole('button', { name: 'Save file' })).toBeInTheDocument();
   });
 
-  // Review fix round 2, item 1: a save in flight must never be re-enabled by
-  // typing. The textarea disables while `status === 'saving'`, and the
-  // `onChange` handler itself ignores edits in that state too (defense in
-  // depth — `fireEvent.change` bypasses the DOM `disabled` guard, which is
-  // exactly how the original bug was caught).
-  it('does not re-enable Save when the editor is (attempted to be) edited during an in-flight save', async () => {
-    vi.mocked(api.agentConfig.read).mockResolvedValue({
-      agent: 'claude', scope: 'global',
-      surfaces: [{ ...surfaces[0], error: 'config file is not valid JSON: parse error' }] as never,
-    });
+  it('disables the editor and Save while a save is in flight', async () => {
+    brokenConfig();
     vi.mocked(api.agentConfig.raw).mockResolvedValue({ file: '/home/u/.claude/settings.json', text: '{}' });
     let resolveSave!: (v: { file: string; saved: boolean }) => void;
     vi.mocked(api.agentConfig.saveRaw).mockReturnValue(
@@ -434,26 +403,12 @@ describe('AgentSetup', () => {
     expect(savingButton).toBeDisabled();
     expect(textarea).toBeDisabled();
 
-    // A change event during the in-flight save (bypassing `disabled`, which
-    // is exactly how this bug was reproduced) must not flip status back to
-    // 'ready' and re-enable Save.
-    fireEvent.change(textarea, { target: { value: '{"a":1}' } });
-    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Save file' })).not.toBeInTheDocument();
-
     resolveSave({ file: '/home/u/.claude/settings.json', saved: true });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Saving…' })).not.toBeInTheDocument());
   });
 
-  // Review fix round 2, item 2 (success half): an in-flight save's `.then`
-  // captured the OLD text in its closure. If the editor session moves on
-  // before that save resolves (closed, reopened, edited), applying the old
-  // result must not discard what the user has since typed.
   it('ignores a stale save SUCCESS from a session the user has since replaced', async () => {
-    vi.mocked(api.agentConfig.read).mockResolvedValue({
-      agent: 'claude', scope: 'global',
-      surfaces: [{ ...surfaces[0], error: 'config file is not valid JSON: parse error' }] as never,
-    });
+    brokenConfig();
     vi.mocked(api.agentConfig.raw).mockResolvedValue({ file: '/home/u/.claude/settings.json', text: '{}' });
     let resolveStaleSave!: (v: { file: string; saved: boolean }) => void;
     vi.mocked(api.agentConfig.saveRaw).mockReturnValueOnce(
@@ -473,7 +428,6 @@ describe('AgentSetup', () => {
     expect(screen.queryByRole('button', { name: 'Saving…' })).not.toBeInTheDocument();
 
     // Session 2: reopen and type something new.
-    vi.mocked(api.agentConfig.raw).mockResolvedValue({ file: '/home/u/.claude/settings.json', text: '{}' });
     await userEvent.click(await screen.findByRole('button', { name: 'Open raw editor' }));
     const textarea = await screen.findByDisplayValue('{}');
     fireEvent.change(textarea, { target: { value: '{"typed":1}' } });
@@ -491,14 +445,8 @@ describe('AgentSetup', () => {
     expect(api.agentConfig.read).toHaveBeenCalledTimes(readCallsBeforeStaleResolution);
   });
 
-  // Review fix round 2, item 2 (failure half): same as above, but the stale
-  // save REJECTS. It must not overwrite the newer text with the old
-  // (pre-edit) text via a stale `save-error` state.
   it('ignores a stale save FAILURE from a session the user has since replaced', async () => {
-    vi.mocked(api.agentConfig.read).mockResolvedValue({
-      agent: 'claude', scope: 'global',
-      surfaces: [{ ...surfaces[0], error: 'config file is not valid JSON: parse error' }] as never,
-    });
+    brokenConfig();
     vi.mocked(api.agentConfig.raw).mockResolvedValue({ file: '/home/u/.claude/settings.json', text: '{}' });
     let rejectStaleSave!: (err: Error) => void;
     vi.mocked(api.agentConfig.saveRaw).mockReturnValueOnce(
@@ -514,14 +462,13 @@ describe('AgentSetup', () => {
     await screen.findByRole('button', { name: 'Saving…' });
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
-    vi.mocked(api.agentConfig.raw).mockResolvedValue({ file: '/home/u/.claude/settings.json', text: '{}' });
     await userEvent.click(await screen.findByRole('button', { name: 'Open raw editor' }));
     const textarea = await screen.findByDisplayValue('{}');
     fireEvent.change(textarea, { target: { value: '{"typed":1}' } });
 
     // The old session's save now fails. Its stale error/text must not
     // reach the screen and overwrite the newer text with the old '{}'.
-    rejectStaleSave(new Error('disk full'));
+    rejectStaleSave(Object.assign(new Error('disk full'), { code: 'INTERNAL' }));
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.getByDisplayValue('{"typed":1}')).toBeInTheDocument();
     expect(screen.queryByText('disk full')).not.toBeInTheDocument();

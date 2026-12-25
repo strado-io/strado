@@ -57,7 +57,7 @@ describe('LaunchOptions', () => {
   });
 
   it('a refusal is shown and the text is kept', async () => {
-    vi.mocked(api.agentConfig.setLaunchFlags).mockRejectedValueOnce(new Error("--print can't be used here: the tab would close at once."));
+    vi.mocked(api.agentConfig.setLaunchFlags).mockRejectedValueOnce(Object.assign(new Error("--print can't be used here: the tab would close at once."), { code: 'VALIDATION' }));
     render(<Show id="codex" label="Codex" />);
     const box = screen.getByLabelText('Codex launch flags');
     fireEvent.change(box, { target: { value: '--print' } });

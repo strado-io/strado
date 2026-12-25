@@ -6,12 +6,7 @@ import type { SurfaceProps } from './types';
 // marketplaces, the status-line config) — arbitrary JSON, edited as text and
 // staged behind the group's Save button once it parses.
 function stringify(value: unknown): string {
-  if (value === undefined) return '';
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return '';
-  }
+  return value === undefined ? '' : JSON.stringify(value, null, 2);
 }
 
 export function RawFile({ surface, onStage, onUnstage }: SurfaceProps) {
@@ -61,12 +56,7 @@ export function RawFile({ surface, onStage, onUnstage }: SurfaceProps) {
         aria-label={surface.label}
         value={text}
         readOnly={readOnly}
-        onChange={(e) => {
-          // Defense in depth alongside the `readOnly` attribute above — see
-          // MarkdownFile's identical guard.
-          if (readOnly) return;
-          onEdit(e.target.value);
-        }}
+        onChange={(e) => onEdit(e.target.value)}
         rows={6}
         className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-xs text-zinc-100 focus:border-zinc-500 focus:outline-none"
       />
