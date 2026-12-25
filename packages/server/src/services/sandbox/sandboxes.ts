@@ -85,7 +85,11 @@ export function createSandboxService(
         ['run', '--rm', '--user', '0:0', '-v', `${HOME_VOLUME}:${IMAGE_HOME}`, image, 'chown', '-R', `${ids.uid}:${ids.gid}`, IMAGE_HOME],
         2 * 60_000,
       );
-      if (chown.code !== 0) throw new Error(`sandbox home volume chown failed: ${chown.stderr.slice(-2000)}`);
+      if (chown.code !== 0) {
+        // Left behind, the volume would pass for a finished one and stay unwritable.
+        await exec(rt.bin, ['volume', 'rm', HOME_VOLUME]);
+        throw new Error(`sandbox home volume chown failed: ${chown.stderr.slice(-2000)}`);
+      }
     }
   }
 
@@ -174,11 +178,11 @@ export function createSandboxService(
      * container holding a bind mount on a deleted path is worth a line. */
     async stop(slug: string): Promise<{ ok: boolean; error: string | null }> {
       const r = await exec(rt.bin, ['stop', '-t', '10', containerName(slug)], 30_000);
-      return { ok: r.code === 0, error: r.code === 0 ? null : r.stderr.trim().split('\n').pop() ?? `exit ${r.code}` };
+      return { ok: r.code === 0, error: r.code === 0 ? null : r.stderr.trim().split('\n').pop() || `exit ${r.code}` };
     },
     async remove(slug: string): Promise<{ ok: boolean; error: string | null }> {
       const r = await exec(rt.bin, ['rm', '-f', containerName(slug)], 60_000);
-      return { ok: r.code === 0, error: r.code === 0 ? null : r.stderr.trim().split('\n').pop() ?? `exit ${r.code}` };
+      return { ok: r.code === 0, error: r.code === 0 ? null : r.stderr.trim().split('\n').pop() || `exit ${r.code}` };
     },
 
     /** Which worktree a container belongs to, from the label `create` set.

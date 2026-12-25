@@ -164,6 +164,29 @@ describe('sandbox create', () => {
     expect(calls.map((a) => a[0])).not.toContain('run');
   });
 
+  it('a failed chown takes the new HOME volume with it, so the next create tries again', async () => {
+    const { wt } = await fakeWorktree();
+    let volumeExists = false;
+    let chowns = 0;
+    const execVol: ExecFn = async (_f, args) => {
+      const ok = { code: 0, stdout: '', stderr: '' };
+      if (args[0] === 'volume' && args[1] === 'inspect') return { ...ok, code: volumeExists ? 0 : 1 };
+      if (args[0] === 'volume') volumeExists = args[1] === 'create';
+      if (args[0] === 'run') return { ...ok, code: ++chowns === 1 ? 1 : 0 };
+      return ok;
+    };
+    const docker = createSandboxService({ bin: 'docker' }, { stateDir, exec: execVol, ids: { uid: 1001, gid: 1001 } });
+    const create = () => docker.create({ worktreePath: wt, slug: 'a', image: 'img', port: null, env: {}, socketPath: null, hooksPath: null });
+    await expect(create()).rejects.toThrow('chown failed');
+    await create();
+    expect(chowns).toBe(2);
+  });
+
+  it('a removal that fails without a word still says how it exited', async () => {
+    const svc = createSandboxService({ bin: 'podman' }, { stateDir, exec: async () => ({ code: 137, stdout: '', stderr: '' }) });
+    expect(await svc.remove('a')).toEqual({ ok: false, error: 'exit 137' });
+  });
+
   it('rejects env values containing newlines or carriage returns', async () => {
     const { wt } = await fakeWorktree();
     const svc = createSandboxService({ bin: 'podman' }, { stateDir, exec });
