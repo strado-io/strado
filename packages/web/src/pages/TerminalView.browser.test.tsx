@@ -278,5 +278,19 @@ describe('browser tab closed elsewhere', () => {
     act(() => rememberBrowserTab(P, false));
     await vi.waitFor(() => expect(screen.queryByText('Browser')).not.toBeInTheDocument());
   });
+
+  it('drops Browser 2 the same way, and keeps Browser 1', async () => {
+    const P = worktree.path;
+    localStorage.setItem('strado:browser-tabs', JSON.stringify([P]));
+    localStorage.setItem('strado:browser-tab-ids', JSON.stringify({ [P]: ['2'] }));
+    render(
+      <TerminalView worktree={{ ...worktree, hasShellSession: true, shellSessions: ['1'] } as Worktree} mode="shell" onClose={() => {}} />,
+    );
+    expect(screen.getByText('Browser 2')).toBeInTheDocument();
+    const { rememberBrowserTabIds } = await import('../hooks/browserTabs');
+    act(() => rememberBrowserTabIds(P, []));
+    await vi.waitFor(() => expect(screen.queryByText('Browser 2')).not.toBeInTheDocument());
+    expect(screen.getByText('Browser')).toBeInTheDocument();
+  });
 });
 

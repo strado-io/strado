@@ -25,7 +25,13 @@ export function previewKey(path: string, id: string): string {
   return id === '1' ? path : `${path}\0browser:${id}`;
 }
 
-export const { read: readBrowserTabIds, remember: rememberBrowserTabIds } = tabIdsStore(IDS_KEY);
+const extraTabs = tabIdsStore(IDS_KEY);
+export const readBrowserTabIds = extraTabs.read;
+
+export function rememberBrowserTabIds(path: string, ids: string[]): void {
+  extraTabs.remember(path, ids);
+  window.dispatchEvent(new Event(EVENT)); // the hub closes a tab ended from Settings
+}
 
 // Last-known page title + favicon per preview key. Previews only exist while
 // their tab has been visited, so after an app restart the live page can't be
