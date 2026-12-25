@@ -18,10 +18,12 @@ export type CardAgent = {
 };
 export type CardKey = 'send' | 'steer' | 'interrupt' | 'open';
 
-/** The box input's keys while an agent is selected; null = the box's own. */
-export function agentCardKey(e: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }): CardKey | null {
-  if (e.key === 'Enter' && !e.shiftKey) return e.metaKey ? 'steer' : e.ctrlKey ? null : 'send';
-  if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'c') return 'interrupt';
-  if (e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'o') return 'open';
+/** The box input's keys while an agent is selected; null = the box's own.
+ * Off the Mac, Ctrl stands in for ⌘, and Ctrl+C with text `selected` copies it. */
+export function agentCardKey(e: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }, { mac, selected }: { mac: boolean; selected: boolean }): CardKey | null {
+  const mod = mac ? e.metaKey : e.metaKey !== e.ctrlKey;
+  if (e.key === 'Enter' && !e.shiftKey) return mod ? 'steer' : e.ctrlKey ? null : 'send';
+  if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'c') return selected && !mac ? null : 'interrupt';
+  if (mod && !(mac && e.ctrlKey) && e.key.toLowerCase() === 'o') return 'open';
   return null;
 }
