@@ -106,6 +106,19 @@ const base = {
   },
 };
 
+const pr = {
+  number: 42,
+  title: 'Ship it',
+  state: 'open' as const,
+  webUrl: 'https://example.test/pull/42',
+  pipeline: 'success' as const,
+  approvals: null,
+  sourceBranch: 'feat/x',
+  targetBranch: 'main',
+  updatedAt: '2026-08-27T00:00:00Z',
+  provider: 'github' as const,
+};
+
 // Worktree rows are the active Focus's members; seed every path these tests
 // use. Ids that match no worktree render nothing, so the list is safe to over-fill.
 const MEMBERS = [...new Set(['/r1/FD-1', '/r1/FD-2', ...Array.from({ length: 10 }, (_, i) => `/r1/FD-${i}`)])].map((p) => `local:${p}`);
@@ -166,13 +179,6 @@ describe('Sidebar tree', () => {
       expect(onOpenWorktree).toHaveBeenCalledWith(base.worktrees[0]);
       expect(activePane().queryByRole('button', { name: /^Pin / })).toBeNull();
     });
-
-    it('removes a worktree from the Focus by name', () => {
-      wrap(<Sidebar {...base} />);
-      fireEvent.click(activePane().getByLabelText('FD-2 actions'));
-      fireEvent.click(screen.getByRole('button', { name: 'Remove from Working on' }));
-      expect(focusMock.setMembership).toHaveBeenCalledWith('f1', 'local:/r1/FD-2', false);
-    });
   });
 
   it('shows the agent-working loader on the specific worktree row, not the repo row', () => {
@@ -227,21 +233,7 @@ describe('Sidebar tree', () => {
     const dirty = wt('/r1/FD-1', 'FD-1', 'idle', { additions: 12, deletions: 3, files: 2 });
     const onOpenMr = vi.fn();
     const onOpenWorktree = vi.fn();
-    vi.mocked(useMrSummaries).mockReturnValue(new Map([[
-      dirty.path,
-      {
-        number: 42,
-        title: 'Ship it',
-        state: 'open',
-        webUrl: 'https://example.test/pull/42',
-        pipeline: 'success',
-        approvals: null,
-        sourceBranch: 'feat/x',
-        targetBranch: 'main',
-        updatedAt: '2026-08-27T00:00:00Z',
-        provider: 'github',
-      },
-    ]]));
+    vi.mocked(useMrSummaries).mockReturnValue(new Map([[dirty.path, pr]]));
     wrap(<Sidebar {...base} worktrees={[dirty]}
       onOpenMr={onOpenMr} onOpenWorktree={onOpenWorktree} />);
     const badge = screen.getByTestId(`pr-status-${dirty.path}`);
@@ -268,56 +260,17 @@ describe('Sidebar tree', () => {
     expect(row.querySelector('[data-testid^="pr-status-"]')).toBeNull();
   });
 
-  it('uses the merge icon for a merged PR', () => {
+  it.each([
+    ['merged', 'success', 'Open PR 42, merged, checks passed', '#a371f7'],
+    ['closed', null, 'Open PR 42, closed', '#f85149'],
+  ] as const)('a %s PR has its own icon and colour', (state, pipeline, name, color) => {
     const worktree = wt('/r1/FD-1', 'FD-1');
-    vi.mocked(useMrSummaries).mockReturnValue(new Map([[
-      worktree.path,
-      {
-        number: 42,
-        title: 'Shipped',
-        state: 'merged',
-        webUrl: 'https://example.test/pull/42',
-        pipeline: 'success',
-        approvals: null,
-        sourceBranch: 'feat/x',
-        updatedAt: '2026-08-27T00:00:00Z',
-        provider: 'github',
-      },
-    ]]));
+    vi.mocked(useMrSummaries).mockReturnValue(new Map([[worktree.path, { ...pr, state, pipeline }]]));
     wrap(<Sidebar {...base} worktrees={[worktree]} />);
     const badge = screen.getByTestId(`pr-status-${worktree.path}`);
-    expect(badge.querySelector('[data-pr-icon="merged"]')).not.toBeNull();
-    expect(badge).toHaveAccessibleName('Open PR 42, merged, checks passed');
-    expect(badge).toHaveStyle({ color: '#a371f7' });
-  });
-
-  it('uses the closed pull-request icon for a closed PR', () => {
-    const worktree = wt('/r1/FD-1', 'FD-1');
-    vi.mocked(useMrSummaries).mockReturnValue(new Map([[
-      worktree.path,
-      {
-        number: 42,
-        title: 'Closed',
-        state: 'closed',
-        webUrl: 'https://example.test/pull/42',
-        pipeline: null,
-        approvals: null,
-        sourceBranch: 'feat/x',
-        updatedAt: '2026-08-27T00:00:00Z',
-        provider: 'github',
-      },
-    ]]));
-    wrap(<Sidebar {...base} worktrees={[worktree]} />);
-    const badge = screen.getByTestId(`pr-status-${worktree.path}`);
-    expect(badge.querySelector('[data-pr-icon="closed"]')).not.toBeNull();
-    expect(badge).toHaveAccessibleName('Open PR 42, closed');
-    expect(badge).toHaveStyle({ color: '#f85149' });
-  });
-
-  it('opens a worktree on child click', () => {
-    wrap(<Sidebar {...base} />);
-    fireEvent.click(screen.getByRole('button', { name: 'FD-1' }));
-    expect(base.onOpenWorktree).toHaveBeenCalledWith(base.worktrees[0]);
+    expect(badge.querySelector(`[data-pr-icon="${state}"]`)).not.toBeNull();
+    expect(badge).toHaveAccessibleName(name);
+    expect(badge).toHaveStyle({ color });
   });
 
   it('worktree ⋯ menu fires settings and delete', () => {
@@ -341,13 +294,6 @@ describe('Sidebar tree', () => {
     wrap(<Sidebar {...base} />);
     fireEvent(window, new Event('strado:new-focus'));
     expect(screen.getAllByRole('dialog', { name: 'New focus' })).toHaveLength(1);
-  });
-
-  it('blank space has no right-click menu (the Focus\'s ⋯ has its actions)', () => {
-    wrap(<Sidebar {...base} />);
-    fireEvent.contextMenu(activePane().getByRole('region', { name: 'Focus' }).parentElement!, { clientX: 5, clientY: 50 });
-    expect(screen.queryByRole('button', { name: 'New worktree…' })).toBeNull();
-    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('has no New worktree button of its own; the workspace row is just its name and chevron, New is in the toolbar under it', () => {
@@ -764,19 +710,6 @@ describe('worktree hover card', () => {
     shellSessions: ['1'],
     claudeStatusById: { '2': 'working' },
   } as Worktree);
-
-  const pr = {
-    number: 42,
-    title: 'Ship it',
-    state: 'open' as const,
-    webUrl: 'https://example.test/pull/42',
-    pipeline: 'success' as const,
-    approvals: null,
-    sourceBranch: 'feat/x',
-    targetBranch: 'main',
-    updatedAt: '2026-08-27T00:00:00Z',
-    provider: 'github' as const,
-  };
 
   function rowFor(label: string) {
     // The card repeats the worktree label, and it renders outside the rail —

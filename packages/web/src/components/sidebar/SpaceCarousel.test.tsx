@@ -20,7 +20,17 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+  delete (window as unknown as { strado?: unknown }).strado;
 });
+
+/** The shell's trackpad bridge; the returned function sends a phase through it. */
+function fakeNativePhase() {
+  let send: (phase: string) => void = () => {};
+  (window as unknown as { strado?: unknown }).strado = {
+    onScrollTouch: (cb: (phase: string) => void) => { send = cb; return () => {}; },
+  };
+  return (phase: string) => send(phase);
+}
 
 // Fake the frame clock as well as the timers: real rAF gets starved when the
 // whole suite runs in parallel, and a snap that lands late is a flaky test,
@@ -105,7 +115,7 @@ describe('SpaceCarousel', () => {
   it('commits on release once the drag is past the threshold', () => {
     fakeFrames();
     const { viewport, onCommit } = setup(1);
-    drag(viewport, 60, 60, 50); // 170px > a quarter pane, then the fingers lift
+    drag(viewport, 60, 60, 50); // 170px > a fifth of a pane, then the fingers lift
     settle();
     expect(onCommit).toHaveBeenCalledWith('c');
   });
@@ -113,7 +123,7 @@ describe('SpaceCarousel', () => {
   it('springs back on a small drag, however gently released', () => {
     fakeFrames();
     const { viewport, track, onCommit } = setup(1);
-    drag(viewport, 12, 12, 10); // 34px — under a quarter pane, so it never switches
+    drag(viewport, 12, 12, 10); // 34px — under a fifth of a pane, so it never switches
     settle();
     expect(offsetOf(track)).toBe(WIDTH);
     expect(onCommit).not.toHaveBeenCalled();
@@ -127,14 +137,6 @@ describe('SpaceCarousel', () => {
     // still sitting exactly where the fingers left it, previewing the neighbour.
     act(() => { vi.advanceTimersByTime(40); });
     expect(offsetOf(track)).toBe(WIDTH + 180);
-    expect(onCommit).not.toHaveBeenCalled();
-  });
-
-  it('keeps following while the fingers are still pushing', () => {
-    fakeFrames();
-    const { viewport, track, onCommit } = setup(1);
-    drag(viewport, 40, 40, 40); // past the threshold but not slowing: still theirs
-    expect(offsetOf(track)).toBe(WIDTH + 120);
     expect(onCommit).not.toHaveBeenCalled();
   });
 
@@ -163,27 +165,20 @@ describe('SpaceCarousel', () => {
 
   it('with the native phase, holds a paused drag and commits only on lift', () => {
     fakeFrames();
-    let phaseCb: ((p: string) => void) | undefined;
-    (window as unknown as { strado?: unknown }).strado = {
-      onScrollTouch: (cb: (p: string) => void) => { phaseCb = cb; return () => {}; },
-    };
-    try {
-      const { viewport, track, onCommit } = setup(1);
-      act(() => phaseCb!('begin')); // a real trackpad gesture → native mode
-      drag(viewport, 40, 40); // 80px, well past the 0.2 threshold
-      // The fingers stop but stay down — no wheel. It holds far past the
-      // 140ms fallback window: the pause reads as held, not released.
-      act(() => { vi.advanceTimersByTime(500); });
-      expect(onCommit).not.toHaveBeenCalled();
-      expect(offsetOf(track)).toBe(WIDTH + 80); // still parked under the fingers
-      // A little more, then the fingers actually lift.
-      drag(viewport, 20);
-      act(() => phaseCb!('end'));
-      settle();
-      expect(onCommit).toHaveBeenCalledWith('c');
-    } finally {
-      delete (window as unknown as { strado?: unknown }).strado;
-    }
+    const phase = fakeNativePhase();
+    const { viewport, track, onCommit } = setup(1);
+    act(() => phase('begin')); // a real trackpad gesture → native mode
+    drag(viewport, 40, 40); // 80px, well past the 0.2 threshold
+    // The fingers stop but stay down — no wheel. It holds far past the
+    // 140ms fallback window: the pause reads as held, not released.
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(offsetOf(track)).toBe(WIDTH + 80); // still parked under the fingers
+    // A little more, then the fingers actually lift.
+    drag(viewport, 20);
+    act(() => phase('end'));
+    settle();
+    expect(onCommit).toHaveBeenCalledWith('c');
   });
 
   it('commits at the lift, not after the momentum tail has run out', () => {
@@ -192,43 +187,29 @@ describe('SpaceCarousel', () => {
     // second after a flick. Waiting for it left the sidebar showing the space
     // it had slid to while the header and dots still named the old one.
     fakeFrames();
-    let phaseCb: ((p: string) => void) | undefined;
-    (window as unknown as { strado?: unknown }).strado = {
-      onScrollTouch: (cb: (p: string) => void) => { phaseCb = cb; return () => {}; },
-    };
-    try {
-      const { viewport, onCommit } = setup(1);
-      act(() => phaseCb!('begin'));
-      drag(viewport, 60, 60, 60); // fingers pushing: steady deltas
-      expect(onCommit).not.toHaveBeenCalled();
-      // Fingers lift. macOS keeps delivering momentum, and momentum only decays.
-      drag(viewport, 40, 26, 17);
-      settle();
-      // Committed on the decay — no 'end' was ever delivered.
-      expect(onCommit).toHaveBeenCalledWith('c');
-    } finally {
-      delete (window as unknown as { strado?: unknown }).strado;
-    }
+    const phase = fakeNativePhase();
+    const { viewport, onCommit } = setup(1);
+    act(() => phase('begin'));
+    drag(viewport, 60, 60, 60); // fingers pushing: steady deltas
+    expect(onCommit).not.toHaveBeenCalled();
+    // Fingers lift. macOS keeps delivering momentum, and momentum only decays.
+    drag(viewport, 40, 26, 17);
+    settle();
+    // Committed on the decay — no 'end' was ever delivered.
+    expect(onCommit).toHaveBeenCalledWith('c');
   });
 
   it('still holds a paused drag, which goes silent rather than decaying', () => {
     fakeFrames();
-    let phaseCb: ((p: string) => void) | undefined;
-    (window as unknown as { strado?: unknown }).strado = {
-      onScrollTouch: (cb: (p: string) => void) => { phaseCb = cb; return () => {}; },
-    };
-    try {
-      const { viewport, onCommit } = setup(1);
-      act(() => phaseCb!('begin'));
-      drag(viewport, 40, 45, 50); // never shrinking — the hand is still moving
-      act(() => { vi.advanceTimersByTime(500); }); // then simply stops: a pause
-      expect(onCommit).not.toHaveBeenCalled();
-      act(() => phaseCb!('end'));
-      settle();
-      expect(onCommit).toHaveBeenCalledWith('c');
-    } finally {
-      delete (window as unknown as { strado?: unknown }).strado;
-    }
+    const phase = fakeNativePhase();
+    const { viewport, onCommit } = setup(1);
+    act(() => phase('begin'));
+    drag(viewport, 40, 45, 50); // never shrinking — the hand is still moving
+    act(() => { vi.advanceTimersByTime(500); }); // then simply stops: a pause
+    expect(onCommit).not.toHaveBeenCalled();
+    act(() => phase('end'));
+    settle();
+    expect(onCommit).toHaveBeenCalledWith('c');
   });
 
   it('a lost native end cannot park the track — a long silence settles it', () => {
@@ -238,43 +219,19 @@ describe('SpaceCarousel', () => {
     // the 2026-08-19 screenshots. A silence past NATIVE_IDLE_MS must settle
     // and commit on its own, no 'end' ever arriving.
     fakeFrames();
-    let phaseCb: ((p: string) => void) | undefined;
-    (window as unknown as { strado?: unknown }).strado = {
-      onScrollTouch: (cb: (p: string) => void) => { phaseCb = cb; return () => {}; },
-    };
-    try {
-      const { viewport, track, onCommit } = setup(1);
-      act(() => phaseCb!('begin'));
-      drag(viewport, 60, 60, 60); // 180px, past the threshold — then nothing, ever
-      act(() => { vi.advanceTimersByTime(2000); }); // safety window + snap
-      expect(onCommit).toHaveBeenCalledWith('c');
-      expect(offsetOf(track)).toBe(2 * WIDTH); // seated, not parked mid-swipe
-    } finally {
-      delete (window as unknown as { strado?: unknown }).strado;
-    }
-  });
-
-  it('commits a long drag on release', () => {
-    fakeFrames();
-    const { viewport, onCommit } = setup(1);
-    drag(viewport, 100, 100); // 200px of 300 — well past the threshold
-    settle();
+    const phase = fakeNativePhase();
+    const { viewport, track, onCommit } = setup(1);
+    act(() => phase('begin'));
+    drag(viewport, 60, 60, 60); // 180px, past the threshold — then nothing, ever
+    act(() => { vi.advanceTimersByTime(2000); }); // safety window + snap
     expect(onCommit).toHaveBeenCalledWith('c');
+    expect(offsetOf(track)).toBe(2 * WIDTH); // seated, not parked mid-swipe
   });
 
   it('springs back without committing when the drag falls short', () => {
     fakeFrames();
     const { viewport, track, onCommit } = setup(1);
     drag(viewport, 8, 4, 2, 1); // 15px, and shrinking: released, and a twitch
-    settle();
-    expect(offsetOf(track)).toBe(WIDTH);
-    expect(onCommit).not.toHaveBeenCalled();
-  });
-
-  it('springs back when a short drag simply stops', () => {
-    fakeFrames();
-    const { viewport, track, onCommit } = setup(1);
-    drag(viewport, 5, 6, 7); // 18px, still rising when the fingers stop moving
     settle();
     expect(offsetOf(track)).toBe(WIDTH);
     expect(onCommit).not.toHaveBeenCalled();

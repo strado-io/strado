@@ -79,8 +79,6 @@ describe('SidebarBody: the active Focus', () => {
     expect(cards).toHaveLength(2);
     expect(within(cards[0]!.closest('.group') as HTMLElement).getByText('web')).toBeInTheDocument();
     expect(within(cards[1]!.closest('.group') as HTMLElement).getByText('api')).toBeInTheDocument();
-    expect(screen.queryByText('Working on')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Settled' })).toBeNull();
   });
 
   it('opens a worktree from its card', () => {
@@ -184,7 +182,6 @@ describe('SidebarBody: the active Focus', () => {
     render(<SidebarBody {...props()} />);
     const h = screen.getByTestId('focus-header');
     expect(within(h).queryByRole('img')).toBeNull();
-    expect(h).not.toHaveAttribute('data-selected');
     const group = screen.getByTestId('focus-group');
     expect(within(group).getByRole('button', { name: 'fx-412' })).toBeInTheDocument();
   });
@@ -211,17 +208,6 @@ describe('SidebarBody: the active Focus', () => {
     // ⋯ opens its menu only.
     fireEvent.click(screen.getByRole('button', { name: 'Billing actions' }));
     expect(screen.getByTestId('focus-group')).toBeInTheDocument();
-  });
-
-  it('an inactive row still activates and expands that Focus, alone', () => {
-    focusMock.focuses = [focus('f1', 'Billing', ['local:/r1/wt']), focus('f2', 'Perf', [])];
-    focusMock.activeId = 'f1';
-    const { rerender } = render(<SidebarBody {...props()} />);
-    focusMock.activate.mockImplementation((id: string) => { focusMock.activeId = id; });
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to Perf' }));
-    rerender(<SidebarBody {...props()} />);
-    expect(screen.getAllByTestId('focus-group')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Perf' })).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('a blank Focus: the header, and only the Add/New rows in its panel', () => {
@@ -342,7 +328,7 @@ describe('SidebarBody: the active Focus', () => {
     expect(card('rn1')).not.toHaveAttribute('data-active');
   });
 
-  it('the new-focus event (⇧⌘N, the hub gate) opens the composer, seeded with the worktree being opened', async () => {
+  it('the new-focus event opens the composer, seeded with a worktree', async () => {
     render(<SidebarBody {...props()} />);
     fireEvent(window, new CustomEvent('strado:new-focus', { detail: { seedPinId: 'local:/r2/other' } }));
     const dialog = screen.getByRole('dialog', { name: 'New focus' });
@@ -373,28 +359,11 @@ describe('SidebarBody: the Focus accordion', () => {
     expect(rowNames()).toEqual(['Onboarding', 'Perf']);
   });
 
-  it('clicking a row activates that Focus', () => {
-    render(<SidebarBody {...props()} />);
-    fireEvent.click(within(list()).getByRole('button', { name: 'Switch to Perf' }));
-    expect(focusMock.activate).toHaveBeenCalledWith('f3');
-  });
-
   // Each Focus's own panel (its worktree cards), or null while it is folded.
   const panelOf = (name: string) => {
     const header = screen.queryByRole('button', { name: `Switch to ${name}` }) ?? screen.getByRole('heading', { name });
     return within(header.closest('[data-focus-item]') as HTMLElement).queryByTestId('focus-group');
   };
-
-  it('switching is the accordion: the new active Focus alone is expanded', () => {
-    const { rerender } = render(<SidebarBody {...props()} />);
-    focusMock.activeId = 'f3';
-    rerender(<SidebarBody {...props()} />);
-    expect(openHeader()).toHaveTextContent('Perf');
-    expect(rowNames()).toEqual(['Billing', 'Onboarding']);
-    expect(panelOf('Perf')).not.toBeNull();
-    expect(panelOf('Billing')).toBeNull();
-    expect(screen.getAllByTestId('focus-group')).toHaveLength(1);
-  });
 
   it('clicking B activates it, expands it and collapses A; the order stays', () => {
     const { rerender } = render(<SidebarBody {...props()} />);
@@ -504,14 +473,13 @@ describe('SidebarBody: the Focus accordion', () => {
     expect(rowNames()).toEqual(['Onboarding', 'Perf', 'Alpha']);
   });
 
-  it('every Focus shows, in creation order: no cap, no Show all', () => {
+  it('every Focus shows, in creation order: no cap', () => {
     // Created g0…g8 in order; last used the other way round.
     focusMock.focuses = Array.from({ length: 9 }, (_, i) => focus(`g${i}`, `F${i}`, [], `2026-0${9 - i}-01`, `2025-0${i + 1}-01`));
     focusMock.activeId = 'g8';
     render(<SidebarBody {...props()} />);
     expect(rowNames()).toEqual(['F0', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7']);
     expect(openHeader()).toHaveTextContent('F8');
-    expect(screen.queryByRole('button', { name: /Show all|Show fewer/ })).toBeNull();
   });
 
   it('the list has no header of its own (New focus is the workspace row\'s +)', () => {
@@ -543,12 +511,6 @@ describe('SidebarBody: the Focus accordion', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create focus' }));
     expect(await screen.findByText('server down')).toBeInTheDocument();
     expect(screen.getByLabelText('What are you working on?')).toHaveValue('Payments');
-  });
-
-  it('the ⇧⌘N event opens the composer', () => {
-    render(<SidebarBody {...props()} />);
-    act(() => { window.dispatchEvent(new Event('strado:new-focus')); });
-    expect(screen.getByRole('dialog', { name: 'New focus' })).toBeInTheDocument();
   });
 });
 

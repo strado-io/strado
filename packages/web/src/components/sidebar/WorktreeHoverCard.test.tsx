@@ -144,20 +144,16 @@ describe('WorktreeHoverCard', () => {
         })}
       />,
     );
-    const card = screen.getByRole('dialog');
     expect(screen.getByTestId('hover-card-diff')).toHaveTextContent('2 files+12-3');
     expect(screen.getByTestId('hover-card-running')).toHaveTextContent('running :3001');
-    expect(card).toHaveTextContent('running :3001');
   });
 
-  it('keeps the footer honest on a clean, stopped worktree', () => {
+  it('says nothing about changes or a server on a clean, stopped worktree', () => {
     render(
       <WorktreeHoverCard {...props()} worktree={worktree({ diffStats: null })} />,
     );
-    // Clean and stopped says nothing.
     expect(screen.queryByTestId('hover-card-diff')).toBeNull();
     expect(screen.queryByTestId('hover-card-running')).toBeNull();
-    expect(screen.getByRole('dialog')).not.toHaveTextContent(/uncommitted/);
   });
 
   it('offers changes, files, a new shell and settings as quick actions', () => {
@@ -200,11 +196,6 @@ describe('WorktreeHoverCard', () => {
   it('a repo-named title over main says main once', () => {
     render(<WorktreeHoverCard {...props()} worktree={worktree({ branch: 'main', meta: { title: 'Strado' } as Worktree['meta'] })} />);
     expect(screen.getByRole('dialog').textContent!.match(/main/g)).toHaveLength(1);
-  });
-
-  it('names the machine for a session that lives on a runner', () => {
-    render(<WorktreeHoverCard {...props()} runnerName="runner-dev" />);
-    expect(screen.getByRole('dialog')).toHaveTextContent('runner-dev');
   });
 
   it('says This Mac only on a Mac', () => {

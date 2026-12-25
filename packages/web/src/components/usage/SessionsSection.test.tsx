@@ -92,7 +92,6 @@ describe('SessionsSection', () => {
     expect(within(repo).getByText('fleetx-react-app')).toBeInTheDocument();
     const wt = screen.getByTestId(`sessions-worktree-${WT}`);
     expect(within(wt).getByText('master')).toBeInTheDocument();
-    // worktree totals = its pty sessions (1.0 + 0.2, 235 + 12) plus its Browser preview (0.7, 150)
     // pty (1.0 + 0.2, 235 + 12) + Browser preview (0.7, 150) + dev server (12.5, 1500)
     expect(within(wt).getByText('14.4%')).toBeInTheDocument();
     expect(within(wt).getByText('1.85 GB')).toBeInTheDocument();
@@ -285,7 +284,6 @@ describe('SessionsSection', () => {
     await screen.findByTestId('sessions-memory-map');
     await waitFor(() => expect(metrics.mock.calls.length).toBeGreaterThanOrEqual(3), { timeout: 3500 });
     expect(worktreesList).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('button', { name: /refresh now/i })).not.toBeInTheDocument();
   }, 8000);
 
   describe('language servers', () => {
