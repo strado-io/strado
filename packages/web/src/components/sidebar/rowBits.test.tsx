@@ -18,8 +18,8 @@ describe('agentMark: waiting is a quiet amber dot, not a flag', () => {
 });
 
 describe('WorktreeRowItem: a flat row that tints', () => {
-  const row = (active?: boolean, extra: { waiting?: boolean } = {}) => render(
-    <WorktreeRowItem worktree={w} chips={[]} mr={null} onOpen={vi.fn()} className="extra" active={active} {...extra}>
+  const row = (active?: boolean) => render(
+    <WorktreeRowItem worktree={w} chips={[]} mr={null} onOpen={vi.fn()} className="extra" active={active}>
       <span>row</span>
     </WorktreeRowItem>,
   ).container.firstElementChild as HTMLElement;
@@ -31,16 +31,6 @@ describe('WorktreeRowItem: a flat row that tints', () => {
     expect(on).toHaveClass('bg-[rgb(var(--pane-edge)/0.12)]');
     expect(on).toHaveAttribute('data-active', 'true');
     for (const el of [off, on]) expect(el.className).not.toMatch(/glass|pane-card|(^|\s)border/);
-  });
-
-  it('a waiting card keeps its normal edge (the amber is on its agent ring)', () => {
-    const el = row(false, { waiting: true });
-    expect(el).toHaveAttribute('data-waiting', 'true');
-    expect(el.className).not.toMatch(/amber/);
-  });
-
-  it('theme colours only: no raw hex in the card classes', () => {
-    expect(row(true, { waiting: true }).className).not.toMatch(/#[0-9a-f]{3,8}/i);
   });
 
   it('without `active` it leaves the look to the caller (className only)', () => {

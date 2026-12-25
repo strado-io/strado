@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Detect } from './detect.js';
 import { createLspManager, type LspManager, type SearchFallback } from './manager.js';
 import { createLspEnabledStore } from './store.js';
@@ -88,14 +88,7 @@ async function received(): Promise<{ id?: number; method?: string; result?: unkn
   return raw.split('\n').filter(Boolean).map((l) => JSON.parse(l));
 }
 
-async function until(fn: () => Promise<boolean>, ms = 3000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (await fn()) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error('condition not met');
-}
+const until = (cond: () => boolean | Promise<boolean>, timeout = 3000) => vi.waitUntil(cond, { timeout, interval: 25 });
 
 beforeEach(async () => {
   tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'lsp-')));

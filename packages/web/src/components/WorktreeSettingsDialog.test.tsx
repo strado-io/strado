@@ -69,11 +69,6 @@ describe('WorktreeSettingsDialog', () => {
     await waitFor(() => expect(h.onSave).toHaveBeenCalledWith({ startCommand: null }));
   });
 
-  it('no env profile select: run commands (with their env file) replace profiles', () => {
-    setup();
-    expect(screen.queryByLabelText('Env profile')).toBeNull();
-  });
-
   it('edits the env map', async () => {
     const h = setup();
     fireEvent.change(screen.getByLabelText('Env value 1'), { target: { value: 'off' } });

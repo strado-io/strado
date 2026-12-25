@@ -1,10 +1,9 @@
-// Stations → what Mission Control shows: the strip's pills, the selected
-// agent's card, and the approvals waiting for a human click.
+// Stations → what Mission Control shows: the strip's pills and the selected
+// agent's card.
 import type { StationDto } from '../../api';
 import { activityLine, scopeStations, sortStations, stateOf, stateWord, type ScopedStation, type StationScope } from '../../lib/dock/stations';
 import { shortRelativeTime } from '../../lib/relativeTime';
 import type { CardAgent } from './AgentCard';
-import type { ApprovalOutcome, PendingApproval } from './ApprovalPanel';
 
 const nameOf = (s: StationDto) => s.alias || s.name;
 
@@ -27,22 +26,4 @@ export function cardAgent(s: StationDto): CardAgent {
       : activityLine(s) || null,
     calls: s.calls.map((c) => ({ id: c.id, title: c.title })),
   };
-}
-
-export const pendingApprovals = (stations: StationDto[]): PendingApproval[] =>
-  stations.flatMap((s) => (s.approvals ?? []).map((a) => ({ ...a, agentId: s.agentId, agentName: nameOf(s) })))
-    .sort((a, b) => a.createdAt - b.createdAt);
-
-/** The answer, or 'gone' when the agent's own tab answered first (409, reason gone). */
-export async function decideApproval(
-  answer: (wsId: string, id: string, decision: 'allow' | 'deny') => Promise<unknown>,
-  wsId: string, id: string, decision: 'allow' | 'deny',
-): Promise<ApprovalOutcome> {
-  try {
-    await answer(wsId, id, decision);
-    return 'ok';
-  } catch (err) {
-    if ((err as { details?: { reason?: unknown } } | null)?.details?.reason === 'gone') return 'gone';
-    throw err;
-  }
 }

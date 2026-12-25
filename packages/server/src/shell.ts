@@ -13,6 +13,11 @@ export type ShellOptions = {
   timeoutMs?: number;
 };
 
+/** One word for a POSIX shell: single-quoted, embedded quotes escaped. */
+export function shQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
 const COMMAND_PATTERN = /^[A-Za-z0-9._/-]+$/;
 
 export async function exec(

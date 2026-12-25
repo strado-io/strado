@@ -40,9 +40,8 @@ function Harness({ runner: r = runner(), initial = 'overview' as HostTab, expand
 }
 
 describe('HostDetails', () => {
-  it('Overview · Connections · Sandboxes · Logs; no breadcrumb or back button', async () => {
+  it('Overview · Connections · Sandboxes · Logs, on Overview', async () => {
     render(<Harness />);
-    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Connections', 'Sandboxes', 'Logs']);
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
     await screen.findByTestId('host-ssh');

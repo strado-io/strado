@@ -6,7 +6,7 @@
 // Spec: docs/specs/2026-10-17-jarvis-natural-language-design.md (private repo).
 import { looksSecret } from './history';
 import {
-  agentName, callStep, explain, interruptStep, runLabel, steerStep, findWorktree, worktreeLabel, focusedTarget, here, isAgentMode, messageStep, mk, openStep, placeChip, plan, resolveAgent, resolveTarget, runScript, runStep,
+  agentName, callStep, explain, interruptStep, runLabel, steerStep, findWorktree, worktreeLabel, focusedTarget, here, isAgentMode, messageStep, mk, OPEN_MODES, openStep, placeChip, plan, resolveAgent, resolveTarget, runScript, runStep,
   shellCommand, tabStep, targetChip, normaliseUrl, type Resolved,
 } from './parse';
 import { withSafety } from './safety';
@@ -45,11 +45,6 @@ export type ModelContext = {
 /** One step as the server returns it: a registry action id and the model's args. */
 export type ModelStep = { action: string; args: unknown };
 
-/** POST /api/w/:ws/jarvis/plan. A plan is only ever previewed (planFromModel → chips); an answer is shown as plain text. */
-export type ModelPlanResponse =
-  | { kind: 'plan'; steps: ModelStep[]; model: string; ms: number }
-  | { kind: 'answer'; text: string; model: string; ms: number };
-
 // ---------- scrubbing ----------
 
 // C0/C1 controls, zero-width and bidi overrides: text that could hide or
@@ -81,11 +76,6 @@ export function sendable(text: string): Sendable {
 
 const worktreeName = (ctx: ParseContext, path: string): string =>
   scrub(worktreeLabel(ctx, path)) ?? scrub(path.split('/').filter(Boolean).pop()) ?? 'worktree';
-
-/** A tab's exact model-facing name in this context (what planFromModel resolves exactly), or null. */
-export function modelTabName(ctx: ParseContext, ref: TabRef): string | null {
-  return nameIndex(ctx).find((e) => e.info.worktreePath === ref.worktreePath && e.info.mode === ref.mode && e.info.sessionId === ref.sessionId)?.name ?? null;
-}
 
 /** Every tab's unique model-facing name: plain in the current worktree,
  * `<worktree>/<name>` elsewhere. Deterministic, so the same context always
@@ -259,7 +249,6 @@ const RECAP_QUESTION_MAX = 2000;
 /** Per Focus in the model context, and agents a Focus-wide recap covers. */
 const FOCUS_MEMBERS_MAX = 30;
 const RECAP_AGENTS_MAX = 20;
-const OPEN_MODES: (AgentMode | 'shell')[] = ['shell', 'claude', 'codex', 'opencode', 'pi', 'antigravity'];
 
 const squash = (s: string): string => s.trim().replace(/\s+/g, ' ');
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -628,8 +617,6 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         } else if (!value) refuse(`${def.label} needs a value`);
         return { kind: 'ok', step: mk('settings.set', { setting, value }, { kind: 'none' }, { risk: 'layout', where: 'hub', undoable: false }, [{ arg: 'value', label: `${def.label}: ${value}`, candidates: [] }], ctx) };
       }
-      case 'agent.wait': case 'ui.state':
-        return refuse(`${action} is not available from the command box`);
       default:
         return refuse(`Unknown action "${action}"`);
     }

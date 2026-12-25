@@ -21,7 +21,7 @@ function setup(over: { popoverLift?: number } = {}) {
   };
   const barRef: { current: CommandBarHandle | null } = { current: null };
   render(<CommandPalette barRef={barRef} repos={[] as RepoConfig[]} worktrees={[] as Worktree[]} workspaces={[{ id: 'w1', name: 'Personal' }] as Workspace[]} activeWorkspaceId="w1"
-    onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} onClose={vi.fn()} jarvis={jarvis} agentKey={agentKey} onAgentChip={onAgentChip} onPopover={onPopover} popoverLift={over.popoverLift} />);
+    onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} jarvis={jarvis} agentKey={agentKey} onAgentChip={onAgentChip} onPopover={onPopover} popoverLift={over.popoverLift} />);
   const input = screen.getByLabelText('Global search') as HTMLTextAreaElement;
   act(() => { input.focus(); });
   const type = (v: string) => fireEvent.change(input, { target: { value: v } });

@@ -1,16 +1,11 @@
 // Client-side LRU of when each worktree was last opened into the hub, plus the
 // palette's ranking comparator. Keyed by absolute worktree path (unique across
 // workspaces). Purely localStorage — no server involvement.
+import { readJsonObject } from './readJsonObject';
+
 const KEY = 'strado:worktree-lru';
 
-export function readWorktreeLru(): Record<string, number> {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(KEY) || '{}');
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
+export const readWorktreeLru = () => readJsonObject<number>(KEY);
 
 export function bumpWorktreeOpened(path: string, now: number = Date.now()): void {
   try {

@@ -52,15 +52,13 @@ describe('OnboardingCard', () => {
     expect(add).toHaveBeenCalledWith('default', repo);
   });
 
-  it('lists the detected run commands (the first, the default, with its port), and never env profiles', async () => {
+  it('lists the detected run commands (the first, the default, with its port)', async () => {
     render(<OnboardingCard wsId="default" onAdded={() => {}} onOpenRepos={() => {}} />);
     fireEvent.change(screen.getByLabelText('Repo folder path'), { target: { value: '/Users/me/code/my-app' } });
     fireEvent.click(screen.getByRole('button', { name: 'Detect' }));
     const card = await screen.findByTestId('detected-repo');
     expect(card).toHaveTextContent('dev: npm run dev → port 5173');
     expect(card).toHaveTextContent('storybook: npm run storybook');
-    expect(card).not.toHaveTextContent(/env profile/i);
-    expect(screen.queryByText(/env profiles/i)).toBeNull();
   });
 
   it('shows the server error when detection fails', async () => {

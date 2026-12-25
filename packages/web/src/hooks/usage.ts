@@ -114,7 +114,7 @@ function loadAccounts(wsId: string): Promise<UsageAccount[]> {
   return request;
 }
 
-// Every mounted useQuotaAccounts, so a Refresh in one place updates them all.
+// Every mounted useQuotaAccountsState, so a Refresh in one place updates them all.
 const listeners = new Set<(wsId: string, accounts: UsageAccount[]) => void>();
 
 /** Fresh limits from the vendors (past both caches); every quota view gets them. */
@@ -135,10 +135,6 @@ export function resetQuotaCache(): void {
   accountsCache.at = 0;
   accountsCache.accounts = [];
   accountsCache.inFlight = null;
-}
-
-export function useQuotaAccounts(wsId: string) {
-  return useQuotaAccountsState(wsId).accounts;
 }
 
 /** The accounts plus whether any answer has come yet, so a view can say "loading" rather than "none". */

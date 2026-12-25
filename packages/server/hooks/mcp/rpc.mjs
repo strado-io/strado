@@ -1,6 +1,5 @@
 // Newline-delimited JSON-RPC over stdio for an MCP server: initialize,
-// tools/list, tools/call, ping. Lifted from the original strado-preview server
-// so every Strado tool family shares one loop. A tool is
+// tools/list, tools/call, ping. Every Strado tool family shares this loop. A tool is
 // { name, description, inputSchema, run(args) } where run resolves to an MCP
 // result ({ content: [{ type: 'text', text }] }). Swapping this file for the
 // official SDK later leaves the tool modules untouched.

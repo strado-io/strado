@@ -3,7 +3,7 @@ import net from 'node:net';
 import fastifyWebsocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { WebSocket } from 'ws';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TunnelClient } from '../src/client.js';
 import { buildRelayApp, staticAuth, type TunnelManager } from '../src/server.js';
 
@@ -29,17 +29,7 @@ let echoServer: net.Server;
 let echoPort = 0;
 const allowedPorts = new Set<number>();
 
-function waitFor(cond: () => boolean, ms = 5000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const start = Date.now();
-    const tick = () => {
-      if (cond()) return resolve();
-      if (Date.now() - start > ms) return reject(new Error('waitFor timeout'));
-      setTimeout(tick, 25);
-    };
-    tick();
-  });
-}
+const waitFor = (cond: () => boolean, timeout = 5000) => vi.waitUntil(cond, { timeout, interval: 25 });
 
 interface Res {
   status: number;

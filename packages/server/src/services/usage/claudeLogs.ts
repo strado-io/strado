@@ -26,15 +26,10 @@ export type ReadResult = {
  * Claude Code names a project directory after the session cwd with every
  * non-alphanumeric character replaced by a dash — the same encoding
  * `services/agentConversation.ts` relies on. It is lossy (dots, slashes and
- * underscores all collapse to '-'), so the reverse direction has to be a match
- * against known paths rather than a decode.
+ * underscores all collapse to '-'), so it cannot be decoded.
  */
 export function encodeProjectDir(absPath: string): string {
   return absPath.replace(/[^A-Za-z0-9]/g, '-');
-}
-
-export function matchProjectDir(dirName: string, knownPaths: string[]): string | null {
-  return knownPaths.find((candidate) => encodeProjectDir(candidate) === dirName) ?? null;
 }
 
 export async function claudeProjectDirs(root: string): Promise<string[]> {

@@ -117,10 +117,6 @@ export type Worktree = {
   activitySeconds?: number;
 };
 
-export type ApiError = {
-  error: { code: string; message: string; details?: unknown };
-};
-
 export type Workspace = {
   id: string;
   name: string;
@@ -215,12 +211,6 @@ export type MergeRequestChange = {
   status: 'A' | 'M' | 'D' | 'R';
   diff: string;
   truncated?: boolean;
-};
-
-export type ReviewChanges = {
-  files: MergeRequestChange[];
-  truncated: boolean;
-  total: number | null;
 };
 
 /** Which agent a usage figure came from. */
@@ -385,7 +375,6 @@ export type ConnectQuestion = {
   previousFingerprint?: string;
 };
 export type ConnectProgress = { phase: ConnectPhase } | { device: DeviceLoginPrompt } | { question: ConnectQuestion };
-export type ConnectResult = { connection: AgentConnection };
 export type HostInfo = {
   runnerId: string;
   ssh: { target: string; port: number | null; addedAt: number; lastInstallVersion: string | null } | null;
@@ -467,7 +456,6 @@ export type FileMarks = {
 export type BlameCommit = { hash: string; author: string; authorMail: string; time: number; summary: string; message: string; you: boolean };
 /** lines[i] = the commit behind line i + 1, or null (uncommitted). */
 export type FileBlame = { path: string; lines: (string | null)[]; commits: Record<string, BlameCommit> };
-export const FILES_LIMITS = { treeEntries: 2000, listFiles: 50_000, readBytes: 1024 * 1024 } as const;
 export type FileAskContext = { worktreePath: string; path: string; from: number; to: number; snippet: string };
 
 // Code navigation in the Files tab — mirrors packages/server/src/services/lsp/types.ts.
@@ -511,22 +499,3 @@ export type EditorStatus = { id: EditorId; label: string; available: boolean; li
 export type EditorsAnswer = { editors: EditorStatus[]; preferred: EditorId | null };
 /** path omitted = open the worktree folder; line/col 1-based. */
 export type OpenInEditorBody = { worktreePath: string; path?: string; line?: number; col?: number; editor?: EditorId };
-
-// A `jarvis.action` ui command: one action from the server, run by this
-// window's action engine. Mirrors the server's ui command args.
-export type JarvisCardKind = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'shell' | 'run' | 'browser';
-/** A tab an action opened or names: `tab` is its session name ("claude-1"), `worktree` the
- * worktree's name, `worktreePath` its exact path (older refs lack it). */
-export type TabCardRef = { kind: JarvisCardKind; worktree: string; worktreePath?: string; tab: string; label?: string; url?: string };
-/** The ui command the server sends this window: one action, in model args. */
-export const JARVIS_UI_OP = 'jarvis.action';
-/** `scope`: the Focus's member worktree paths; a step outside them is refused. `focusId`: the
- * action's Focus, which may not be the one the window shows. */
-export type JarvisUiActionArgs = {
-  action: string; args: Record<string, unknown>; scope: string[]; focusId: string;
-  /** Set by the server only: the action acts on exactly the tab at
-   * target.worktreePath named target.tab, never a lookup. */
-  target?: TabCardRef;
-};
-/** The ack's `result` for JARVIS_UI_OP. `askId`: agent.ask's intercom message id. */
-export type JarvisUiActionResult = { ok: boolean; text: string; card?: TabCardRef; askId?: string };

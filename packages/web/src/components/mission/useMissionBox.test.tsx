@@ -11,7 +11,6 @@ const deps = (over: Partial<MissionBoxDeps> = {}): MissionBoxDeps => ({
   wsId: 'w1',
   stations: [st()],
   selectedAgentId: 'codex-2@x',
-  onSelect: vi.fn(),
   openAgent: vi.fn(),
   message: vi.fn(async () => ({ delivered: 'queued' })),
   interrupt: vi.fn(async () => ({ ok: true })),
@@ -61,8 +60,8 @@ describe('useMissionBox', () => {
     expect(d.message).not.toHaveBeenCalled();
     expect(screen.getByTestId('agent-line-note')).toHaveTextContent("Couldn't steer: not running");
   });
-  it('an older server\'s "typed" reads as sent', async () => {
-    render(<Harness d={deps({ message: vi.fn(async () => ({ delivered: 'typed' })) })} />);
+  it('a message to an agent at rest: sent', async () => {
+    render(<Harness d={deps({ message: vi.fn(async () => ({ delivered: 'sent' })) })} />);
     await act(async () => { api.agentKey!('send', 'hi'); });
     expect(screen.getByTestId('agent-line-note')).toHaveTextContent('sent: hi');
   });

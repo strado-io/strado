@@ -141,10 +141,10 @@ function HubBridge({ path }: { path: string }) {
 }
 // Stand in for the hub so the test asserts selection, not terminal internals.
 vi.mock('./TerminalView', () => ({
-  TerminalView: ({ worktree, onClose, modalOpen, mode, sessionId, mission }: any) => (
+  TerminalView: ({ worktree, onClose, modalOpen, mode, sessionId, stations }: any) => (
     <div data-testid="inline-hub" data-modal-open={modalOpen ? 'true' : 'false'}
       data-mode={mode ?? ''} data-session={sessionId ?? ''}
-      data-stations={(mission?.stations ?? []).map((s: any) => s.agentId).join(',')}>
+      data-stations={(stations ?? []).map((s: any) => s.agentId).join(',')}>
       hub:{worktree.path}
       <button onClick={onClose}>‹ Back</button>
       <HubBridge path={worktree.path} />
@@ -162,8 +162,8 @@ afterEach(() => releaseKeyboard());
 const noop = vi.fn();
 const dashboard = () => (
   <Dashboard
-    onNewWorktree={noop} onShowLogs={noop}
-    onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
+    onNewWorktree={noop}
+    onMenu={noop} onOpenDiff={noop}
     onCloseOverlays={noop} onDeleteWorktree={noop}
     update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
   />
@@ -497,19 +497,12 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
     expect(screen.queryByRole('dialog', { name: /intercom/i })).not.toBeInTheDocument();
   });
 
-  it('one strip: the hub\'s tab bar gets the stations; no agent strip under the box', async () => {
+  it('one strip: the hub\'s tab bar gets the stations; no agent line until one is selected', async () => {
     renderDashboard();
     await openFd9FromHome();
     const hub = screen.getByTestId('inline-hub');
     await waitFor(() => expect(hub).toHaveAttribute('data-stations', 'claude-1@app'));
-    expect(screen.queryByTestId('agent-strip')).not.toBeInTheDocument();
     expect(screen.queryByTestId('selected-agent-line')).not.toBeInTheDocument();
-  });
-
-  it('the Dock has no station lights: just the worktree chip and the box', async () => {
-    renderDashboard();
-    await openFd9FromHome();
-    expect(within(screen.getByTestId('dock')).queryByRole('button', { name: /^claude-1 — / })).not.toBeInTheDocument();
   });
 
   it('"settings for Repo One" opens Settings › Projects at it; a change saves through the repos API', async () => {

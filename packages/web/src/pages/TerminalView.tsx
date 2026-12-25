@@ -44,10 +44,10 @@ import { TicketStatusSelect } from '../components/TicketStatusSelect';
 import { filePickerKey, filesSearchKey } from '../components/TerminalSearchBar';
 import { SavePromptHost, SavePromptProvided, askSaveChanges } from '../components/files/savePrompt';
 import { discardBuffer, dirtyFiles, saveAll } from '../components/files/buffers';
-import { formatActiveTime } from '../components/WorktreeRow';
+import { formatActiveTime } from '../lib/relativeTime';
 import { KnowledgeBasePanel } from '../components/KnowledgeBasePanel';
 import {
-  ArrowLeftIcon, ArrowRightIcon, BookIcon, CameraIcon, ClaudeIcon, ClockIcon,
+  MODE_ICON, ArrowLeftIcon, ArrowRightIcon, BookIcon, CameraIcon, ClaudeIcon, ClockIcon,
   CodexIcon, CopyIcon, ExternalIcon, FolderIcon, GitIcon, GlobeIcon, OpencodeIcon, PiIcon, AntigravityIcon,
   PlayIcon, PlusIcon, ReloadIcon, ScreenIcon, ShellIcon, StopIcon, TrashIcon,
 } from '../components/hub/icons';
@@ -56,7 +56,8 @@ import { TabStrip, TabTile, animateTabOut } from '../components/hub/TabStrip';
 import { stateOf as stationState } from '../lib/dock/stations';
 import { useTickets, ticketRef } from '../hooks/tickets';
 import { applyTabOrder, readActiveTab, readTabOrder, rememberActiveTab, rememberTabOrder, tabKeyOf } from '../hooks/tabOrder';
-import { agentTabStatus, shellHostedAgent } from '../hooks/agentTabStatus';
+import { AGENT_NAME, agentTabStatus, shellHostedAgent } from '../hooks/agentTabStatus';
+import { worktreeLabel } from '../components/sidebar/labels';
 import {
   dockLeaf, hasLeaf, homeOf, leafKeys, placeLeaf, pruneLeaves, readPaneLayouts, rememberPaneLayouts,
   removeLeaf, replaceLeaf, splitLeaf, withRatio, carryNames, groupName, withGroupName, type PaneDockSide, type PaneNode,
@@ -178,8 +179,6 @@ const IDLE_ICON = 'text-zinc-500';
 migrateEditorTabs();
 // An agent command may not move or split a pane the human touched this recently.
 const HUMAN_ACTIVE_MS = 5_000;
-const SHELL_HOST_ICON = { claude: ClaudeIcon, codex: CodexIcon, opencode: OpencodeIcon, pi: PiIcon, antigravity: AntigravityIcon };
-const SHELL_HOST_LABEL = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity' };
 
 // Parked: no process behind the tab, so dimmer than idle.
 const PARKED_ICON = 'text-zinc-500 opacity-40';
@@ -200,19 +199,6 @@ const isElectron = typeof window !== 'undefined' && !!window.strado;
 function sortIds(ids: Iterable<string>): string[] {
   const n = (x: string) => (/^\d+$/.test(x) ? Number(x) : Infinity);
   return [...new Set(ids)].sort((a, b) => n(a) - n(b) || a.localeCompare(b));
-}
-
-function rowLabel(w: Pick<Worktree, 'path' | 'branch' | 'meta'>): string {
-  return w.meta?.ticketId?.trim() || w.branch || w.path.split('/').pop() || w.path;
-}
-
-// Human title stored at create time is a slug; show it readably next to the
-// ticket. Empty when absent or when it just echoes the ticket id.
-function metaTitle(w: Pick<Worktree, 'meta'>): string {
-  const t = w.meta?.title?.trim();
-  if (!t) return '';
-  const pretty = t.replace(/[-_]+/g, ' ').trim();
-  return pretty && pretty !== w.meta?.ticketId?.trim() ? pretty : '';
 }
 
 // Favicon with a graceful fallback: some sites' icons 404 or sit behind auth
@@ -282,14 +268,14 @@ function groupTabs(
         claude: g.claudeStatusById, codex: g.codexStatusById,
         opencode: g.opencodeStatusById, pi: g.piStatusById, antigravity: g.antigravityStatusById,
       });
-      const Icon = hosted ? SHELL_HOST_ICON[hosted.mode] : ShellIcon;
+      const Icon = MODE_ICON[hosted?.mode ?? 'shell'];
       return {
         tab: { path: g.path, mode: 'shell' as const, id },
         label: shellNames[shellNameKey(g.path, id)] ?? runTabLabel(g, id) ?? (id === '1' ? 'Shell' : `Shell ${id}`),
         icon: <Icon className={hosted ? AGENT_ICON[hosted.status] ?? KIND_ICON[hosted.mode] : KIND_ICON.shell} />,
         // the swapped icon needs a name on hover, or a Codex-hosted shell just
         // looks like a mislabelled Codex tab
-        hint: hosted ? `${SHELL_HOST_LABEL[hosted.mode]} ${hosted.status}` : undefined,
+        hint: hosted ? `${AGENT_NAME[hosted.mode]} ${hosted.status}` : undefined,
       };
     }),
     ...remoteShells.map((rs) => ({
@@ -692,12 +678,11 @@ export function TerminalView({
   onClose,
   mode: modeProp,
   sessionId: sessionIdProp = '1',
-  onExpandSidebar,
   openSeq = 0,
   openSoft = false,
   onActiveTab,
   modalOpen = false,
-  mission,
+  stations,
 }: {
   worktree: Worktree;
   onClose: () => void;
@@ -715,14 +700,11 @@ export function TerminalView({
   openSoft?: boolean;
   /** The tab on screen changed: a place for ⌘[ / ⌘]. */
   onActiveTab?: (tab: { path: string; mode: string; id: string }) => void;
-  onExpandSidebar?: () => void;
   /** A renderer modal outside this hub is open. WebContentsViews always paint
    *  above renderer HTML, so the preview and DevTools must be detached. */
   modalOpen?: boolean;
   /** Mission Control in the tab bar: the stations (a tab wears its agent's state). */
-  mission?: {
-    stations: StationDto[];
-  };
+  stations?: StationDto[];
 }) {
   const { workspace } = useWorkspace();
   // The worktree's branch and ahead/behind, for the Git pill and the Changes pane's title.
@@ -740,10 +722,7 @@ export function TerminalView({
   const remote = worktree.remote ?? null;
   // Session and workspace ids are the RUNNER's when remote — opaque here.
   const wsId = remote ? remote.wsId : localWsId;
-  // Server-declared capabilities: a runner has no Electron embeds. A remote
-  // worktree is on a runner by definition, so never offer them for one.
   const localCaps = useCapabilities();
-  const caps = remote ? { ...localCaps, embeds: false, notifications: false } : localCaps;
   // The Browser preview is a LOCAL desktop surface (WebContentsView on the
   // forwarded 127.0.0.1 URL), so it stays available for a REMOTE worktree.
   // Keyed on the desktop's
@@ -885,7 +864,7 @@ export function TerminalView({
   const [groups, setGroups] = useState<Group[]>(() => [{
     path: worktree.path,
     repoName: '',
-    label: rowLabel(worktree),
+    label: worktreeLabel(worktree),
     // Stamp the hub's runner on its own group: groupTabs bakes it into every
     // pty tab, and sameTab() treats the runner as part of a tab's identity —
     // without it a runner-stamped `active` never matches the strip (no
@@ -1302,7 +1281,7 @@ export function TerminalView({
         setReposById(Object.fromEntries(repos.map((r) => [r.id, r])));
         rowMetaRef.current = new Map(rows.map((row) => [row.path, {
           repoName: (row.repoId && repoName.get(row.repoId)) || '',
-          label: rowLabel(row),
+          label: worktreeLabel(row),
         }]));
         rowsRef.current = new Map(rows.map((row) => [row.path, row]));
         for (const row of rows) {
@@ -3608,7 +3587,7 @@ export function TerminalView({
         : tab.mode === 'opencode' ? g?.opencodeStatus
         : tab.mode === 'pi' ? g?.piStatus : g?.antigravityStatus;
       const status = byId?.[tab.id] ?? (tab.id === '1' ? aggregate : undefined);
-      const label = SHELL_HOST_LABEL[tab.mode];
+      const label = AGENT_NAME[tab.mode];
       if (status === 'working' && !confirm(`${label} is still working. Close it anyway?`)) return;
     }
     // Its tab shrinks out of the strip and, in a split, its pane shuts as the neighbour grows.
@@ -3846,7 +3825,7 @@ export function TerminalView({
   closeTabRef.current = closeTab;
   // The station (intercom agent) behind a tab: same worktree, kind and session. A runner's shells have none here.
   const stationOfTab = (tab: Tab): StationDto | undefined =>
-    tab.remote ? undefined : mission?.stations.find((st) => st.worktreePath === tab.path && st.mode === tab.mode && st.sessionId === tab.id);
+    tab.remote ? undefined : stations?.find((st) => st.worktreePath === tab.path && st.mode === tab.mode && st.sessionId === tab.id);
 
   return (
     <SavePromptProvided.Provider value>
@@ -3877,7 +3856,7 @@ export function TerminalView({
       })()}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="app-drag flex items-center gap-2 border-b border-zinc-900 px-3 py-1.5 text-sm text-zinc-200">
-          <OpenSidebarButton onClick={onExpandSidebar} />
+          <OpenSidebarButton />
           {/* tabs scroll inside this container; the status/action controls sit
               at the row's end — one row, maximum vertical space for panes */}
           <TabStrip
@@ -3897,7 +3876,7 @@ export function TerminalView({
             onActivate={activateTab}
             onClose={(tab) => { void requestCloseTab(tab); }}
             onAdd={(r) => setAddMenu((m) => (m ? null : { x: r.left, y: r.bottom + 4 }))}
-            stateOf={mission ? (tab) => { const st = stationOfTab(tab); return st ? stationState(st) : null; } : undefined}
+            stateOf={stations ? (tab) => { const st = stationOfTab(tab); return st ? stationState(st) : null; } : undefined}
           />
           {(() => {
             // The default run command's process (the header's main Run).

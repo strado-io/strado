@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Worktree } from '../types';
 import { isRunning } from '../hooks/filters';
+import { useEscape } from '../hooks/useDismiss';
+import { worktreeLabel } from './sidebar/labels';
 import { useRendererOverlay } from '../contexts/RendererOverlay';
 
 /**
@@ -37,16 +39,10 @@ export function RunningServers({
   // A Browser tab's native view paints over the DOM: it steps aside while the list shows.
   useRendererOverlay(open && running.length > 0);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  useEscape(() => setOpen(false), { enabled: open });
 
   if (running.length === 0) return null;
 
-  const label = (w: Worktree) => w.meta?.ticketId?.trim() || w.branch || w.path.split('/').pop() || w.path;
   // What the row says to the right of the name: the port if we have one (an
   // external one falls back to its pid — a bare ":" would read as a missing
   // value), then the one thing worth knowing beyond "up": that Strado did not
@@ -74,7 +70,7 @@ export function RunningServers({
             title={w.process.proxyUrl ?? w.process.detectedUrl ?? w.path}
             className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left"
           >
-            <span className="min-w-0 flex-1 truncate font-mono text-xs text-zinc-200">{label(w)}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-zinc-200">{worktreeLabel(w)}</span>
             {where(w) && (
               <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-500">{where(w)}</span>
             )}
@@ -87,7 +83,7 @@ export function RunningServers({
           {w.process.external ? (
             <button
               onClick={() => onKillExternal(w)}
-              aria-label={`Kill external process for ${label(w)}`}
+              aria-label={`Kill external process for ${worktreeLabel(w)}`}
               title="Kill external process"
               className="shrink-0 rounded p-1 text-zinc-600 hover:bg-zinc-800 hover:text-red-300"
             >
@@ -96,7 +92,7 @@ export function RunningServers({
           ) : (
             <button
               onClick={() => onStop(w)}
-              aria-label={`Stop ${label(w)}`}
+              aria-label={`Stop ${worktreeLabel(w)}`}
               title="Stop"
               className="shrink-0 rounded p-1 text-zinc-600 hover:bg-zinc-800 hover:text-red-300"
             >

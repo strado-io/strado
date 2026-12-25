@@ -52,7 +52,6 @@ export const ALLOW: { method: string; path: string; prefix: boolean }[] = [
   { method: 'POST', path: '/api/intercom/tasks/', prefix: true },
   { method: 'POST', path: '/api/intercom/escalations', prefix: false },
   { method: 'GET', path: '/api/intercom/escalations/', prefix: true },
-  { method: 'POST', path: '/api/intercom/escalations/', prefix: true },
   // App control: spawn/place only inside the caller's own worktree (the
   // routes enforce it); state and agent status are reads. Browser tabs stay
   // host-only — /api/intercom/ui/browser is deliberately absent.

@@ -4,16 +4,16 @@
 //   node claude-agent-hook.mjs tool <port>         (PreToolUse, async)
 //   node claude-agent-hook.mjs stop <port>         (Stop, async)
 //
-// permission: asks the server and waits while the TUI shows its own dialog.
-// The box's Approve/Deny prints a decision; nothing printed leaves it to the
-// dialog. When the user answers in the tab first, Claude cancels this hook.
+// permission: tells the server the agent needs you, and holds that open while
+// the TUI shows its own dialog. Answering there makes Claude cancel this hook.
+// Nothing is ever printed: the decision is the dialog's.
 // tool/stop: report the live tool line and the turn's final words.
 // No agent token (a session not under Strado) or no server: does nothing.
 // Always exits 0: a failure here must never change what Claude does.
 
 import { jsonOrNull, readStdinPayload } from './lib/hook.mjs';
 
-/** Just under Claude's hook timeout (600s): answer before it gives up on us. */
+/** Just under Claude's hook timeout (600s). */
 const PERMISSION_WAIT_MS = 595_000;
 
 async function post(urlPath, body, timeoutMs) {
@@ -32,12 +32,7 @@ async function main() {
   if (!payload) return;
   if (mode === 'permission') {
     if (typeof payload.tool_name !== 'string') return;
-    const res = await post('/api/intercom/hook/permission', { tool_name: payload.tool_name, tool_input: payload.tool_input }, PERMISSION_WAIT_MS);
-    const behavior = res?.decision;
-    if (behavior !== 'allow' && behavior !== 'deny') return;
-    const decision = behavior === 'deny' ? { behavior, message: 'Denied from Strado.' } : { behavior };
-    process.stdout.on('error', () => {});
-    await new Promise((r) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }), r));
+    await post('/api/intercom/hook/permission', { tool_name: payload.tool_name, tool_input: payload.tool_input }, PERMISSION_WAIT_MS);
   } else if (mode === 'tool') {
     if (typeof payload.tool_name !== 'string') return;
     await post('/api/intercom/hook/activity', { phase: 'tool', tool_name: payload.tool_name, tool_input: payload.tool_input }, 1500);

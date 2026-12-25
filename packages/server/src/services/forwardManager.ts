@@ -26,7 +26,6 @@ export type Forward = {
 export type ForwardManager = {
   open(runnerId: string, remotePort: number): Promise<Forward>;
   list(runnerId?: string): Forward[];
-  get(runnerId: string, remotePort: number): Forward | undefined;
   close(runnerId: string, remotePort: number): Promise<void>;
   closeAll(): Promise<void>;
 };
@@ -183,10 +182,6 @@ export function createForwardManager(opts: ForwardManagerOptions): ForwardManage
       return [...entries.values()]
         .map((e) => e.forward)
         .filter((f) => !runnerId || f.runnerId === runnerId);
-    },
-
-    get(runnerId, remotePort) {
-      return entries.get(keyOf(runnerId, remotePort))?.forward;
     },
 
     async close(runnerId, remotePort) {

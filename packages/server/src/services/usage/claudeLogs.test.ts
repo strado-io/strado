@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { claudeProjectDirs, claudeTranscripts, encodeProjectDir, matchProjectDir, readClaudeEvents } from './claudeLogs.js';
+import { claudeProjectDirs, claudeTranscripts, encodeProjectDir, readClaudeEvents } from './claudeLogs.js';
 
 let dir = '';
 
@@ -165,13 +165,6 @@ describe('project directory mapping', () => {
     expect(encodeProjectDir('/Users/me/.strado/worktrees/app/add_usage')).toBe(
       '-Users-me--strado-worktrees-app-add-usage',
     );
-  });
-
-  it('matches an encoded directory back to a known path', () => {
-    const known = ['/Users/me/code/app', '/Users/me/.strado/worktrees/app/feature_x'];
-    expect(matchProjectDir('-Users-me--strado-worktrees-app-feature-x', known))
-      .toBe('/Users/me/.strado/worktrees/app/feature_x');
-    expect(matchProjectDir('-Users-me-elsewhere', known)).toBeNull();
   });
 
   it('lists project directories, skipping files', async () => {

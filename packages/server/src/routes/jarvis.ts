@@ -9,7 +9,7 @@ import { HUMAN } from '../services/intercomStore.js';
 import { NUDGE } from '../services/intercomPush.js';
 import { BODY_MAX, ContextItem, HUMAN_AGENT_ID, STRADO_SENDER_ID } from '../services/intercomSchema.js';
 import { launchFlagsFor } from '../services/launchFlags.js';
-import { createTabOps, keyOfRef, type CommandResult } from '../services/tabOps.js';
+import { createTabOps, keyOfRef } from '../services/tabOps.js';
 import { assertHubRequest } from './appControl.js';
 import { ACTIONS } from '../services/actions.js';
 import type { RecapAgent } from '../services/jarvisModel.js';
@@ -71,7 +71,6 @@ const TabRefBody = z.object({
 const SpawnBody = z.object({
   mode: z.enum(TAB_MODES),
   worktreePath: z.string().min(1).max(4096),
-  command: z.string().min(1).max(4096).refine((s) => !/[\r\n]/.test(s), { message: 'command must be a single line' }).optional(),
   prompt: z.string().min(1).max(8 * 1024).optional(),
   /** The spawnGuard pass of the agent that pressed the form's button; absent: the person did. */
   behalf: z.string().min(1).max(100).optional(),
@@ -209,7 +208,6 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
   app.post('/jarvis/spawn', { bodyLimit: 64 * 1024 }, async (req, reply) => {
     requireHub(app, req);
     const b = SpawnBody.parse(req.body);
-    if (b.command !== undefined && b.mode !== 'shell') throw new AppError('VALIDATION', 'command is only for a shell');
     if (b.prompt !== undefined && b.mode === 'shell') throw new AppError('VALIDATION', 'prompt is only for an agent');
     const scopeId = req.workspace!.id;
     await ops.assertWorktree(scopeId, b.worktreePath);
@@ -225,11 +223,6 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
       slot?.release();
     }
     const agent = await app.deps.agents.resolve(scopeId, spawned.execution.agentId);
-    let command: CommandResult | undefined;
-    if (b.command !== undefined) {
-      await ops.shellSettled(spawned.key);
-      command = await ops.runCommand(spawned.key, b.command);
-    }
     // The first prompt is the message of whoever pressed the button: it waits in the new agent's
     // inbox, and only the notice is typed once the harness is ready.
     if (b.prompt !== undefined) {
@@ -239,7 +232,6 @@ export async function registerJarvisScopedRoutes(app: FastifyInstance): Promise<
     reply.code(201);
     return {
       agent: { agentId: agent.agentId, alias: agent.alias, mode: agent.mode, worktreePath: agent.worktreePath, sessionId: agent.sessionId, executionId: spawned.execution.executionId },
-      ...(command ? { command } : {}),
       ...(b.prompt !== undefined ? { prompt: { status: 'queued' } } : {}),
     };
   });

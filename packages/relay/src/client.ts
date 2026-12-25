@@ -303,9 +303,6 @@ export class TunnelClient {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
   }
 
-  /** Bytes queued on the control socket above which producers are paused. */
-  static readonly WS_HIGH_WATER = WS_HIGH_WATER;
-
   private async handleHttp(req: HttpRequestMsg): Promise<void> {
     const controller = new AbortController();
     this.httpAborts.set(req.id, controller);

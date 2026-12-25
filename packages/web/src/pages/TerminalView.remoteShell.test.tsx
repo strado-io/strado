@@ -39,7 +39,6 @@ vi.mock('../hooks/useWorkspace', () => ({
 
 vi.mock('../eventStream', () => ({
   subscribeWorktrees: () => () => {},
-  subscribeLogs: () => () => {},
 }));
 
 const killSession = vi.fn().mockResolvedValue(undefined);

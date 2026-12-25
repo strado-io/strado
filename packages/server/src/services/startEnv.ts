@@ -25,17 +25,16 @@ export function parseEnvFile(text: string): Record<string, string> {
 export type StartEnvInput = {
   cwd: string;
   envFile: string | null;
-  interpolated: boolean;
   worktreeEnv: Record<string, string>;
 };
 
 /**
- * The extra environment a dev server starts with: the selected profile's
- * file when the command did not take the file itself, then the worktree's
+ * The extra environment a dev server starts with: the run command's env
+ * file (null when the command takes the file itself), then the worktree's
  * own variables on top (they are the more specific setting).
  */
-export async function resolveStartEnv({ cwd, envFile, interpolated, worktreeEnv }: StartEnvInput): Promise<Record<string, string>> {
-  if (!envFile || interpolated) return { ...worktreeEnv };
+export async function resolveStartEnv({ cwd, envFile, worktreeEnv }: StartEnvInput): Promise<Record<string, string>> {
+  if (!envFile) return { ...worktreeEnv };
   let text: string;
   try {
     text = await fsp.readFile(path.resolve(cwd, envFile), 'utf8');

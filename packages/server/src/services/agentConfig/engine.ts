@@ -118,7 +118,7 @@ export function withFileLock<T>(file: string, fn: () => Promise<T>): Promise<T> 
   return next;
 }
 
-// Symlinks are followed by policy (see targets.ts assertAllowedFile): a
+// Symlinks are followed by policy (see targets.ts resolveAllowedFile): a
 // declared config file being a symlink (dotfiles managed by chezmoi/stow/
 // yadm, say) is legitimate, and the write must land on — and preserve the
 // mode of — whatever it points to, never replace a link itself with a

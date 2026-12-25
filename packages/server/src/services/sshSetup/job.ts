@@ -3,7 +3,9 @@ import type { JobContext } from '../jobs.js';
 import { stepReporter } from '../jobSteps.js';
 import type { SpawnSpec, TerminalManager } from '../terminalManager.js';
 import { isNewer } from '../version.js';
+import { refusal, warnings as boxWarnings } from './checks.js';
 import type { SshHost } from './hosts.js';
+import { podmanInstallCommand, podmanNeeded } from './podman.js';
 import type { Destination, SshSession } from './session.js';
 import {
   SSH_SETUP_KEY_PREFIX, SSH_SETUP_STEPS,
@@ -31,10 +33,6 @@ export type SetupDeps = {
   feedVersion(): Promise<string | null>;
   probeScript: string;
   parseProbe(out: string): RemoteFacts;
-  refusal(f: RemoteFacts): string | null;
-  warnings(f: RemoteFacts): string[];
-  podmanNeeded(f: RemoteFacts): boolean;
-  podmanInstallCommand(f: RemoteFacts): string | null;
   recordHost(runnerId: string, host: SshHost): Promise<void>;
   sleep(ms: number): Promise<void>;
   pollTimeoutMs: number;
@@ -165,9 +163,9 @@ export async function runSshSetup(
     const probed = await guard(session.run(deps.probeScript, `${deps.apiUrl}\n`, undefined, 30_000));
     if (probed.code !== 0) throw fail('could not check the machine');
     const facts = deps.parseProbe(probed.stdout);
-    const refused = deps.refusal(facts);
+    const refused = refusal(facts);
     if (refused) throw fail(refused);
-    warnings.push(...deps.warnings(facts));
+    warnings.push(...boxWarnings(facts));
     const paired = facts.runner.pairedRunnerId;
     const mine = await guard(deps.cloud.listRunnerIds());
     const needsPair = !(paired && mine.includes(paired));
@@ -272,8 +270,8 @@ export async function runSshSetup(
 
     step('podman');
     let sandboxes = true;
-    if (deps.podmanNeeded(facts)) {
-      const command = deps.podmanInstallCommand(facts);
+    if (podmanNeeded(facts)) {
+      const command = podmanInstallCommand(facts);
       const yes = command !== null && await run.ask(ctx, {
         kind: 'podman',
         message: 'Sandboxes need podman 4.3 or newer on this box. Install it now? This runs with sudo.',

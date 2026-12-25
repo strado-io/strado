@@ -39,6 +39,8 @@ export type AgentLoginBundle = {
 export type SealedBundle = { v: 1; epk: string; iv: string; ct: string; tag: string; spk: string; sig: string };
 
 export type AgentName = 'claude' | 'codex' | 'opencode' | 'pi';
+/** Every agent a bundle can carry a login for. */
+export const LOGIN_AGENTS: AgentName[] = ['claude', 'codex', 'opencode', 'pi'];
 /** pending: stored on the runner, written into the home volume when its first sandbox starts. */
 export type AgentOutcome = 'written' | 'unchanged' | 'skipped' | 'pending' | 'failed';
 

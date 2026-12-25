@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { assertPathUnder } from '../paths.js';
+import { shQuote } from '../shell.js';
 import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
 import { agentSpawnInstallers, agentSpawnSpec, withAgentSpawnLock } from '../services/agentSpawn.js';
 import { prepareAntigravity } from '../services/antigravityLaunch.js';
@@ -21,10 +22,6 @@ type ClientMsg =
 function parkedNotice(hasConversation: boolean): string {
   const next = hasConversation ? 'Press any key to resume this conversation.' : 'Press any key to start Claude again.';
   return `\r\n\x1b[2m${PARK_BANNER} Parked after being idle, to free memory. ${next}\x1b[0m\r\n`;
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 const exitLine = (code: number | null) => `\r\n\x1b[2m[process exited with code ${code ?? '?'}]\x1b[0m\r\n`;
@@ -240,7 +237,7 @@ export async function registerTerminalRoutes(app: FastifyInstance) {
         : undefined;
       const flags = await launchFlagsFor(app.deps.homeStateDir, mode);
       const spec = parkedEntry?.providerSessionId
-        ? { file: defaultShell(), args: ['-l', '-c', `claude${flags} --resume ${shellQuote(parkedEntry.providerSessionId)}`] }
+        ? { file: defaultShell(), args: ['-l', '-c', `claude${flags} --resume ${shQuote(parkedEntry.providerSessionId)}`] }
         : agentSpawnSpec(mode, sessionId, target, flags, agy);
 
       const installed = agentSpawnInstallers(mode, target, (message, err) => {

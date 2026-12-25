@@ -46,14 +46,12 @@ vi.mock('./TerminalView', () => ({
 
 import { Dashboard } from './Dashboard';
 import { __resetFocuses } from '../hooks/useFocuses';
-import { showSidebarOnHome } from './dashboardTestHome';
 
 const noop = vi.fn();
 const need = { id: 'p1', kind: 'permission', title: 'run a command', agentId: 'claude-2@fix', name: 'claude-2', mode: 'claude', sessionId: '2', worktreePath: '/b/fix', worktreeName: 'fix' };
 const renderIt = () => {
-  render(<Dashboard onNewWorktree={noop} onShowLogs={noop} onMenu={noop} onOpenNote={noop} onOpenDiff={noop} onCloseOverlays={noop} onDeleteWorktree={noop}
+  render(<Dashboard onNewWorktree={noop} onMenu={noop} onOpenDiff={noop} onCloseOverlays={noop} onDeleteWorktree={noop}
     update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }} />);
-  showSidebarOnHome();
 };
 
 beforeEach(() => {

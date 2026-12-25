@@ -4,7 +4,6 @@
       "id": "my-app",
       "name": "My App",
       "path": "/Users/you/code/my-app",
-      "worktreesDir": "/Users/you/code/my-app.worktrees",
       "projectSubdir": null,
       "startCommand": "npm run dev",
       "defaultPort": 5173,

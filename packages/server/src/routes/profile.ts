@@ -7,8 +7,6 @@ import { readModelCredential, writeModelCredential, credentialSummary } from '..
 import { readRouterCredential, writeRouterCredential } from '../services/routerCredential.js';
 import { readVoiceCredential, writeVoiceCredential } from '../services/voiceCredential.js';
 import { readClaudeToken, writeClaudeToken } from '../services/agentLogins/store.js';
-import { loadSenderKey } from '../services/agentLogins/senderKey.js';
-import { fingerprintOf } from '../services/agentLogins/seal.js';
 
 const PatchBody = z.object({
   fullName: z.string().max(120).optional(),
@@ -67,12 +65,6 @@ export async function registerProfileRoutes(app: FastifyInstance) {
     await writeModelCredential(key);
     return credentialSummary(await readModelCredential());
   });
-
-  // This laptop's sender identity, for comparing with what a runner pinned.
-  // A fingerprint, not a secret; the key itself never leaves the file.
-  app.get('/api/agent-logins/sender-fingerprint', async () => ({
-    fingerprint: fingerprintOf((await loadSenderKey()).publicKey),
-  }));
 
   // The Claude setup-token remote sandboxes use instead of logging in. Same
   // rules: presence + last four only; only the local hub may set it.

@@ -53,8 +53,7 @@ export type MessageDelivery = {
 };
 const asDelivery = (v: unknown): MessageDelivery | null => {
   const d = v as { delivered?: unknown; to?: { agentId?: unknown; alias?: string | null }; answered?: { callId?: unknown; title?: unknown } } | null;
-  // An older server says 'typed' for what is now 'sent'.
-  const delivered = d?.delivered === 'typed' ? 'sent' : d?.delivered;
+  const delivered = d?.delivered;
   if (!d || (delivered !== 'sent' && delivered !== 'queued') || typeof d.to?.agentId !== 'string') return null;
   const a = d.answered;
   const answered = typeof a?.callId === 'string' && typeof a.title === 'string' ? { answered: { callId: a.callId, title: a.title } } : {};
@@ -355,11 +354,6 @@ export async function runPlan(plan: { steps: Step[] }, ports: JarvisPorts): Prom
         case 'nav.newWorktree': ports.nav.newWorktree(s.args.repoPath); break;
         case 'call.answer': await ports.server.answerCall(s.args.callId, s.args.text); break;
         case 'call.dismiss': await ports.server.dismissCall(s.args.callId); break;
-        // Agent-side tools in the shared registry; the box never runs them.
-        case 'agent.wait':
-        case 'ui.state':
-          fail('Not available from the command box');
-          break;
         default: {
           const unknown: never = s;
           fail(`Unknown action ${(unknown as Step).action}`);

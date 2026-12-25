@@ -44,19 +44,17 @@ vi.mock('../api', () => ({
 vi.mock('./TerminalView', () => ({ TerminalView: () => <div data-testid="inline-hub" /> }));
 
 import { Dashboard } from './Dashboard';
-import { showSidebarOnHome } from './dashboardTestHome';
 
 const noop = vi.fn();
 function renderDashboard() {
   const view = render(
     <Dashboard
-      onNewWorktree={noop} onShowLogs={noop}
-      onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
+      onNewWorktree={noop}
+      onMenu={noop} onOpenDiff={noop}
       onCloseOverlays={noop} onDeleteWorktree={noop}
       update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
     />,
   );
-  showSidebarOnHome();
   return view;
 }
 
@@ -133,8 +131,6 @@ describe('removed Dashboard sessions shortcut', () => {
     window.dispatchEvent(controlL);
     expect(commandL.defaultPrevented).toBe(false);
     expect(controlL.defaultPrevented).toBe(false);
-    expect(screen.queryByRole('button', { name: 'Toggle sessions' })).toBeNull();
-    expect(screen.queryByText('No open sessions')).toBeNull();
   });
 });
 

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { CodeReview, RepoConfig, Worktree } from '../types';
 import { CodeReviewsPage, paginationItems, reviewTarget } from './CodeReviewsPage';
-import { setSidebarCollapsed } from '../lib/sidebarStore';
+import { getSidebarCollapsed, setSidebarCollapsed } from '../lib/sidebarStore';
 
 // The preview pane mounts the real MrReview, which needs a workspace and the
 // provider diff endpoint.
@@ -217,15 +217,14 @@ describe('CodeReviewsPage', () => {
   });
 
   it('carries the sidebar re-open control itself when the sidebar is hidden', () => {
-    const onExpandSidebar = vi.fn();
     act(() => setSidebarCollapsed(false));
-    render(<CodeReviewsPage {...props} reviews={[review()]} onExpandSidebar={onExpandSidebar} />);
+    render(<CodeReviewsPage {...props} reviews={[review()]} />);
     expect(screen.queryByRole('button', { name: 'Open sidebar' })).not.toBeInTheDocument();
 
-    // It reads the sidebar's live state: collapsing shows it, no prop needed.
+    // It reads the sidebar's live state: collapsing shows it.
     act(() => setSidebarCollapsed(true));
     fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
-    expect(onExpandSidebar).toHaveBeenCalled();
+    expect(getSidebarCollapsed()).toBe(false);
   });
 
   it('falls back to the repository root when no branch worktree exists', () => {
@@ -269,7 +268,6 @@ describe('CodeReviewsPage', () => {
 
     expect(screen.getByRole('heading', { name: 'No matching reviews' })).toBeInTheDocument();
     expect(screen.getByText('Try a different search or repository.')).toBeInTheDocument();
-    expect(document.querySelector('[data-pr-icon="open"]')).toHaveClass('h-6', 'w-6');
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByRole('searchbox')).toHaveValue('');
     expect(onSearchChange).toHaveBeenLastCalledWith('');
@@ -277,11 +275,10 @@ describe('CodeReviewsPage', () => {
     vi.useRealTimers();
   });
 
-  it('shows every repository as a subtle identity chip', () => {
+  it('shows every repository as an identity chip', () => {
     render(<CodeReviewsPage {...props} reviews={[review()]} />);
     const chip = document.querySelector('[data-repo-chip="r1"]');
     expect(chip).toHaveAttribute('data-repo-chip', 'r1');
-    expect(chip).toHaveClass('text-zinc-400');
   });
 
   it('shows 20-row numbered pagination with a last-page shortcut', () => {

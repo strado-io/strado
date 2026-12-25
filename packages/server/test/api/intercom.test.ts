@@ -76,21 +76,18 @@ describe('intercom fail-soft', () => {
     expect(deps.intercom.sweep()).toEqual({ expired: 0, deleted: 0, turnsDeleted: 0, tasksDeleted: 0, escalationsDeleted: 0, escalationsRetargeted: 0 });
   });
 
-  it('the turn diary routes answer 503 on a disabled store', async () => {
+  it('the turn diary route answers 503 on a disabled store', async () => {
     const { token } = await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' });
     const tokenRoute = await app.inject({
       method: 'GET', url: '/api/intercom/diary?agent=claude-1@repo', headers: { authorization: `Bearer ${token}` },
     });
     expect(tokenRoute.statusCode).toBe(503);
-    const scopedRoute = await app.inject({ method: 'GET', url: '/api/w/default/intercom/diary?agent=claude-1@repo' });
-    expect(scopedRoute.statusCode).toBe(503);
   });
 });
 
 describe('intercom routes', () => {
   let tokA: string;
   let tokB: string;
-  let tokC: string;
   const auth = (t: string) => ({ authorization: `Bearer ${t}` });
 
   beforeEach(async () => {
@@ -98,7 +95,7 @@ describe('intercom routes', () => {
     await boot();
     tokA = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
     tokB = (await deps.agents.register({ key: claudeKey(repo, '2'), cwd: repo, scopeId: 'default' })).token;
-    tokC = (await deps.agents.register({ key: shellKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
+    await deps.agents.register({ key: shellKey(repo, '1'), cwd: repo, scopeId: 'default' });
   });
 
   it('GET /api/w/:ws/intercom/stations lists every tab with the calls waiting on the human', async () => {
@@ -143,7 +140,6 @@ describe('intercom routes', () => {
       { method: 'POST', url: '/api/intercom/messages', payload: { to: 'claude-2@repo', body: 'x' } },
       { method: 'POST', url: '/api/intercom/pull', payload: {} },
       { method: 'POST', url: '/api/intercom/messages/abc/ack' },
-      { method: 'GET', url: '/api/intercom/messages/abc' },
       { method: 'GET', url: '/api/intercom/peers' },
     ] as const;
     for (const c of calls) {
@@ -153,7 +149,7 @@ describe('intercom routes', () => {
     }
   });
 
-  it('send → pull → ack round trip with receipts, sender from the token only', async () => {
+  it('send → pull → ack round trip, sender from the token only', async () => {
     const seen: unknown[] = [];
     const off = deps.bus.on('intercom', (e) => seen.push(e));
     const sent = await app.inject({
@@ -177,11 +173,6 @@ describe('intercom routes', () => {
     const empty = await app.inject({ method: 'POST', url: '/api/intercom/pull', headers: auth(tokB) });   // no body at all
     expect(empty.json().messages).toEqual([]);
     expect(empty.json().batchId).toBeNull();
-
-    const byA = await app.inject({ method: 'GET', url: `/api/intercom/messages/${id}`, headers: auth(tokA) });
-    expect(byA.json().state).toBe('delivered');
-    const byC = await app.inject({ method: 'GET', url: `/api/intercom/messages/${id}`, headers: auth(tokC) });
-    expect(byC.statusCode).toBe(404);
 
     const ackByA = await app.inject({ method: 'POST', url: `/api/intercom/messages/${id}/ack`, headers: auth(tokA) });
     expect(ackByA.statusCode).toBe(404);
@@ -217,8 +208,7 @@ describe('intercom routes', () => {
     const reqId = req.json().id;
     const rep = await app.inject({ method: 'POST', url: '/api/intercom/messages', headers: auth(tokB), payload: { to: 'claude-1@repo', kind: 'reply', replyTo: reqId, body: 'yes' } });
     expect(rep.statusCode).toBe(201);
-    const receipt = await app.inject({ method: 'GET', url: `/api/intercom/messages/${reqId}`, headers: auth(tokA) });
-    expect(receipt.json().replyId).toBe(rep.json().id);
+    expect(deps.intercom.receipt('default', 'claude-1@repo', reqId).replyId).toBe(rep.json().id);
     const again = await app.inject({ method: 'POST', url: '/api/intercom/messages', headers: auth(tokB), payload: { to: 'claude-1@repo', kind: 'reply', replyTo: reqId, body: 'yes again' } });
     expect(again.statusCode).toBe(409);
   });
@@ -524,7 +514,7 @@ describe('turn diary routes', () => {
     expect((await app.inject({ method: 'GET', url: '/api/intercom/diary?agent=claude-2@repo' })).statusCode).toBe(401);
   });
 
-  it('validates the query and pages with before; the scoped route mirrors the token route', async () => {
+  it('validates the query and pages with before', async () => {
     await stop();
     await app.deps.turnDiary.settle();
     expect((await app.inject({ method: 'GET', url: '/api/intercom/diary', headers: auth(tokA) })).statusCode).toBe(400);
@@ -532,9 +522,6 @@ describe('turn diary routes', () => {
     const first = (await app.inject({ method: 'GET', url: '/api/intercom/diary?agent=claude-2@repo&limit=1', headers: auth(tokA) })).json();
     const next = (await app.inject({ method: 'GET', url: `/api/intercom/diary?agent=claude-2@repo&before=${first.turns[0].id}`, headers: auth(tokA) })).json();
     expect(next.turns).toEqual([]);
-    const scoped = await app.inject({ method: 'GET', url: '/api/w/default/intercom/diary?agent=claude-2@repo' });
-    expect(scoped.statusCode).toBe(200);
-    expect(scoped.json()).toEqual(first);
   });
 
   it('every status except closed refreshes (Codex only ever posts waiting)', async () => {
@@ -948,14 +935,12 @@ describe('tasks and escalations routes', () => {
     expect(deps.intercom.getTask('default', id).status).toBe('open');
   });
 
-  it('escalation to the human: agent creates (no message), only the human resolves, resolution lands in the inbox and on SSE', async () => {
+  it('escalation to the human: agent creates (no message), the human resolves, the resolution lands in the inbox and on SSE', async () => {
     const seen: string[] = [];
     const off = deps.bus.on('intercom', (evt) => { if (String(evt.type).startsWith('escalation.')) seen.push(evt.type); });
     const c = await app.inject({ method: 'POST', url: '/api/intercom/escalations', headers: H(tokA), payload: { title: 'db?', body: 'pg or sqlite', context: [{ kind: 'text', value: 'ctx' }] } });
     expect(c.statusCode).toBe(201);
     const id = c.json().escalation.id as string;
-    const byAgent = await app.inject({ method: 'POST', url: `/api/intercom/escalations/${id}/resolve`, headers: H(tokB), payload: { resolution: 'no' } });
-    expect(byAgent.statusCode).toBe(403);
     const own = await app.inject({ method: 'GET', url: `/api/intercom/escalations/${id}`, headers: auth(tokA) });
     expect(own.json().escalation.status).toBe('open');
     const notMine = await app.inject({ method: 'GET', url: `/api/intercom/escalations/${id}`, headers: auth(tokB) });

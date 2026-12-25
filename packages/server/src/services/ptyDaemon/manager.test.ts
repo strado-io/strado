@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,13 +29,7 @@ afterEach(() => {
 
 const shSpec = { file: '/bin/sh', args: ['-c', 'printf ready; cat'] };
 
-async function vwait(cond: () => boolean, ms = 8000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('vwait timeout');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
+const vwait = (cond: () => boolean, timeout = 8000) => vi.waitUntil(cond, { timeout, interval: 25 });
 
 describe('DaemonTerminalManager', () => {
   it('ensure spawns; snapshot/subscribe/status work like the in-process manager', async () => {

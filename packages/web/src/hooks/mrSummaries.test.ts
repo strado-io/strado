@@ -175,21 +175,6 @@ describe('useMrSummaries batching', () => {
     expect(batched).toHaveBeenLastCalledWith('ws1', ['/b']);
   });
 
-  it('keeps the last known chip when the batch call fails', async () => {
-    batched.mockResolvedValueOnce({
-      results: { '/a': { kind: 'list' as const, provider: 'github' as const, mergeRequests: [mr({ number: 3 })] } },
-    });
-    const first = renderHook(() => useMrSummaries('ws1', ['/a']));
-    await waitFor(() => expect(first.result.current.get('/a')?.number).toBe(3));
-    first.unmount();
-
-    __resetMrCacheTtlOnly();
-    batched.mockRejectedValueOnce(new Error('server down'));
-    const second = renderHook(() => useMrSummaries('ws1', ['/a']));
-    await waitFor(() => expect(batched).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(second.result.current.get('/a')?.number).toBe(3));
-  });
-
   it('maps a per-path error entry to no chip', async () => {
     batched.mockResolvedValue({
       results: { '/a': { kind: 'error' as const, message: 'GitLab at gl.test is unreachable' } },

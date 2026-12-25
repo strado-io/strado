@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { readShellNames, renameSession, renameShell, sessionNameKey, shellNameKey } from './shellNames';
+import { readShellNames, renameSession, sessionNameKey, shellNameKey } from './shellNames';
 
 describe('sessionNames (agent tabs)', () => {
   beforeEach(() => localStorage.clear());
@@ -30,21 +30,21 @@ beforeEach(() => localStorage.clear());
 
 describe('shellNames', () => {
   it('stores a rename keyed by path::id and reads it back', () => {
-    renameShell('/wt/a', '2', 'api server');
+    renameSession('/wt/a', 'shell', '2', 'api server');
     expect(readShellNames()).toEqual({ [shellNameKey('/wt/a', '2')]: 'api server' });
   });
 
   it('trims the name and clears the entry when it trims to empty', () => {
-    renameShell('/wt/a', '1', '  logs  ');
+    renameSession('/wt/a', 'shell', '1', '  logs  ');
     expect(readShellNames()[shellNameKey('/wt/a', '1')]).toBe('logs');
-    renameShell('/wt/a', '1', '   ');
+    renameSession('/wt/a', 'shell', '1', '   ');
     expect(readShellNames()).toEqual({});
   });
 
   it('keeps other entries intact when one is renamed', () => {
-    renameShell('/wt/a', '1', 'build');
-    renameShell('/wt/b', '1', 'deploy');
-    renameShell('/wt/a', '1', 'watch');
+    renameSession('/wt/a', 'shell', '1', 'build');
+    renameSession('/wt/b', 'shell', '1', 'deploy');
+    renameSession('/wt/a', 'shell', '1', 'watch');
     expect(readShellNames()).toEqual({
       [shellNameKey('/wt/a', '1')]: 'watch',
       [shellNameKey('/wt/b', '1')]: 'deploy',

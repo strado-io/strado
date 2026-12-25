@@ -5,23 +5,9 @@ import { useJobSteps } from '../hooks/jobSteps';
 import { JobSteps } from './JobSteps';
 import { TicketSourceBadge } from './TicketSourceBadge';
 import { useTickets } from '../hooks/tickets';
+import { useOutsideClick } from '../hooks/useDismiss';
 import { SearchSelect } from './SearchSelect';
 import { useOpenForm } from '../lib/openForm';
-
-
-// Most common ticket prefix across the workspace ("FD-123" → "FD") — used to
-// find the Jira project's boards without any configuration.
-export function dominantProjectKey(worktrees: Pick<Worktree, 'meta'>[]): string | null {
-  const counts = new Map<string, number>();
-  for (const w of worktrees) {
-    if ((w.meta?.ticketProvider ?? 'jira') !== 'jira') continue; // Linear keys never look like a Jira project prefix
-    const m = /^([A-Za-z]+)-\d+$/.exec(w.meta?.ticketId ?? '');
-    if (m) counts.set(m[1]!.toUpperCase(), (counts.get(m[1]!.toUpperCase()) ?? 0) + 1);
-  }
-  let best: string | null = null;
-  for (const [k, n] of counts) if (best === null || n > counts.get(best)!) best = k;
-  return best;
-}
 
 /** A repo's real default branch: the one its main worktree is on (main, master, anything). */
 export function mainBranchOf(worktrees: Worktree[], r?: RepoConfig): string | null | undefined {
@@ -184,16 +170,7 @@ export function NewWorktreeDialog({
       .finally(() => { if (mountedRef.current) setTicketsLoading(false); });
   }, [configured, ticketPickerOpen, ticketsLoaded]);
 
-  useEffect(() => {
-    if (!ticketPickerOpen) return;
-    const closeOnOutsideClick = (event: MouseEvent) => {
-      if (ticketPickerRef.current && !ticketPickerRef.current.contains(event.target as Node)) {
-        setTicketPickerOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', closeOnOutsideClick);
-    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
-  }, [ticketPickerOpen]);
+  useOutsideClick(ticketPickerRef, ticketPickerOpen, () => setTicketPickerOpen(false));
 
   const repoOptions = repos.map((r) => ({ id: r.id, name: r.name }));
   const sourceWorktree = selectedRepo?.path ?? '';

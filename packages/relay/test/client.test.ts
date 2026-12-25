@@ -4,17 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TunnelClient, resolveProxyUrl } from '../src/client.js';
 import { CLOSE_BAD_VERSION, CLOSE_SILENCE, CONNECT_TIMEOUT_MS } from '../src/protocol.js';
 
-function waitFor(cond: () => boolean, ms = 3000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const start = Date.now();
-    const tick = () => {
-      if (cond()) return resolve();
-      if (Date.now() - start > ms) return reject(new Error('waitFor timeout'));
-      setTimeout(tick, 15);
-    };
-    tick();
-  });
-}
+const waitFor = (cond: () => boolean, timeout = 3000) => vi.waitUntil(cond, { timeout, interval: 15 });
 
 describe('TunnelClient close handling', () => {
   const cleanups: Array<() => Promise<void> | void> = [];
