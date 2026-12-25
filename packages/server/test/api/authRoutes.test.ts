@@ -61,6 +61,13 @@ describe('POST /api/auth/start', () => {
     expect(res.statusCode).toBe(502);
   });
 
+  it('returns 502 when the request never gets there', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    const res = await app.inject({ method: 'POST', url: '/api/auth/start' });
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toEqual({ error: 'sign-in unavailable (could not reach Strado)' });
+  });
+
   it('mints a fresh device id when there is no license yet', async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(grant), { status: 200 }));
     await app.inject({ method: 'POST', url: '/api/auth/start' });
@@ -136,6 +143,15 @@ describe('POST /api/auth/poll', () => {
     fetchMock.mockResolvedValueOnce(new Response('boom', { status: 500 }));
     const res = await app.inject({ method: 'POST', url: '/api/auth/poll', payload: { userCode: grant.userCode } });
     expect(res.statusCode).toBe(502);
+  });
+
+  it('502s when the request never gets there, and the next poll still works', async () => {
+    await start();
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    const poll = () => app.inject({ method: 'POST', url: '/api/auth/poll', payload: { userCode: grant.userCode } });
+    expect((await poll()).statusCode).toBe(502);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'authorization_pending' }), { status: 400 }));
+    expect((await poll()).json()).toEqual({ status: 'authorization_pending' });
   });
 
   it('writes the license file and clears the pending entry on success', async () => {
