@@ -2,8 +2,6 @@
 // the laptop side (collect, seal, send) and the runner side (open, store,
 // write into the sandbox home volume), so both ends agree on one shape.
 
-/** What the laptop sends, before sealing. Only non-rotating credentials: a
- *  Claude setup-token, a Codex API key, OpenCode api-type providers. */
 /** A provider login that never rotates, so two machines can hold it at once:
  *  an api key, or an oauth entry whose refresh token is empty (OpenRouter
  *  issues a static key that way). Only these fields travel; an entry with a
@@ -12,6 +10,7 @@ export type StaticEntry =
   | { type: 'api'; key: string }
   | { type: 'oauth'; access: string; refresh: ''; expires: number };
 
+/** What the laptop sends, before sealing. Only credentials that never rotate. */
 export type AgentLoginBundle = {
   /** ms epoch, strictly increasing per runner: the runner refuses a bundle not
    *  newer than the last one it accepted, so an old bundle can't be replayed

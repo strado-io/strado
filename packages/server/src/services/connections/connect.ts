@@ -122,9 +122,13 @@ function toConnection(agent: ConnectionAgent, r: RunnerCheckResult, checkedAt: n
   return { agent, state: r.state, detail: r.detail, checkedAt, ...(r.needsTerminal !== undefined ? { needsTerminal: r.needsTerminal } : {}) };
 }
 
-async function runCheck(runnerId: string, agent: ConnectionAgent, deps: ConnectDeps, cache: ConnectionCache): Promise<AgentConnection> {
+/** Runs a runner route that ends in a check, and keeps what it found. */
+async function runCheck(
+  runnerId: string, agent: ConnectionAgent, deps: ConnectDeps, cache: ConnectionCache,
   // A real call in a container (Claude spends a tiny prompt): give it time.
-  const r = await call(deps, runnerId, agentPath(RUNNER_CONNECTION_PATHS.check, agent), CheckResult, BAD_CHECK, 'POST', 120_000);
+  path: string = RUNNER_CONNECTION_PATHS.check, timeoutMs = 120_000,
+): Promise<AgentConnection> {
+  const r = await call(deps, runnerId, agentPath(path, agent), CheckResult, BAD_CHECK, 'POST', timeoutMs);
   const c = toConnection(agent, r, deps.now());
   cache.set(runnerId, c);
   return c;
@@ -137,10 +141,7 @@ export async function checkConnection(runnerId: string, agent: ConnectionAgent, 
 
 export async function disconnectConnection(runnerId: string, agent: ConnectionAgent, deps: ConnectDeps, cache: ConnectionCache): Promise<AgentConnection> {
   await assertOnline(runnerId, deps);
-  const r = await call(deps, runnerId, agentPath(RUNNER_CONNECTION_PATHS.disconnect, agent), CheckResult, BAD_CHECK, 'POST', 60_000);
-  const c = toConnection(agent, r, deps.now());
-  cache.set(runnerId, c);
-  return c;
+  return runCheck(runnerId, agent, deps, cache, RUNNER_CONNECTION_PATHS.disconnect, 60_000);
 }
 
 export async function runConnect(

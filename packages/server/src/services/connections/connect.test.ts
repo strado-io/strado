@@ -152,17 +152,12 @@ describe('runConnect: claude', () => {
     await expect(s.go('claude')).rejects.toThrow('Claude sign-in timed out');
     const u = setup({ captureSetupToken: async () => { throw new Error(`pty said ${TOKEN}`); } });
     await expect(u.go('claude')).rejects.toThrow(/^connect failed$/);
+    expect(JSON.stringify(u.frames)).not.toContain('sk-ant');
     expect(s.cache.list('r1').find((c) => c.agent === 'claude')!.detail).toBe('Claude sign-in timed out');
     const t = setup({ hasClaudeToken: async () => { throw new TypeError(`boom ${TOKEN}`); } });
     const err = await t.go('claude').catch((e: Error) => e);
     expect((err as Error).message).toBe('connect failed');
     expect(JSON.stringify(t.cache.list('r1'))).not.toContain('sk-ant');
-  });
-
-  it('nothing secret reaches a frame', async () => {
-    const s = setup({ captureSetupToken: async ({ onPhase }) => { onPhase('saving'); void TOKEN; } });
-    await s.go('claude');
-    expect(JSON.stringify(s.frames)).not.toMatch(/sk-ant/);
   });
 });
 

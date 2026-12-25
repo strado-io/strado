@@ -168,7 +168,7 @@ describe('writeHomeVolume', () => {
     };
     await writeHomeVolume({ rt, exec, image: 'img', userArgs: [] }, { codex: { apiKey: 'k' } });
     const name = calls[0]![calls[0]!.indexOf('--name') + 1];
-    expect(name).toMatch(/^strado-vol-[0-9a-f]{12}$/);
+    expect(name).toMatch(/^strado-conn-[0-9a-f]{12}$/);
     expect(calls[1]).toEqual(['rm', '-f', name]);
   });
 

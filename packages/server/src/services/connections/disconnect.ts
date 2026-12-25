@@ -19,8 +19,6 @@ export type DisconnectDeps = {
   writeStore(next: RunnerAgentLogins): Promise<void>;
 };
 
-const FAILED = 'disconnect failed';
-
 /** A Disconnect sticks: the sync route skips listed agents. */
 const withAgent = (s: RunnerAgentLogins, agent: ConnectionAgent) => [...new Set([...(s.disconnected ?? []), agent])];
 
@@ -68,19 +66,10 @@ process.stdin.on('end', () => {
 `;
 
 export async function disconnectAgent(agent: ConnectionAgent, deps: DisconnectDeps): Promise<void> {
-  let store: RunnerAgentLogins;
-  try {
-    store = await deps.readStore();
-  } catch {
-    throw new AppError('SHELL_FAILED', FAILED);
-  }
+  const store = await deps.readStore();
 
   if (agent === 'claude') {
-    try {
-      await deps.writeStore(markChanged({ ...store, claudeToken: undefined, disconnected: withAgent(store, agent) }, [agent]));
-    } catch {
-      throw new AppError('SHELL_FAILED', FAILED);
-    }
+    await deps.writeStore(markChanged({ ...store, claudeToken: undefined, disconnected: withAgent(store, agent) }, [agent]));
     return;
   }
 
@@ -107,16 +96,12 @@ export async function disconnectAgent(agent: ConnectionAgent, deps: DisconnectDe
     } catch {
       /* ok stays false */
     }
-    if (!ok) throw new AppError('SHELL_FAILED', FAILED);
+    if (!ok) throw new AppError('SHELL_FAILED', 'disconnect failed');
   }
 
   const volume = { ...store.volume };
   delete volume[agent];
   const managed = { ...store.managed };
   if (agent === 'codex' || agent === 'opencode') delete managed[agent];
-  try {
-    await deps.writeStore(markChanged({ ...store, volume, managed, disconnected: withAgent(store, agent) }, [agent]));
-  } catch {
-    throw new AppError('SHELL_FAILED', FAILED);
-  }
+  await deps.writeStore(markChanged({ ...store, volume, managed, disconnected: withAgent(store, agent) }, [agent]));
 }

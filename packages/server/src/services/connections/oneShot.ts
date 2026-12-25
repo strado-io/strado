@@ -1,6 +1,6 @@
-// One short-lived container from the sandbox image, the way writeHomeVolume
-// runs one: same user mapping as a real sandbox, optionally on the shared HOME
-// volume. Used by the connection checks, device logins and disconnects.
+// One short-lived container from the sandbox image: same user mapping as a real
+// sandbox, optionally on the shared HOME volume. Used by the login sync, the
+// connection checks, device logins and disconnects.
 //
 // Killing a `podman run` client does not stop its container, so every run is
 // named, the command inside is wrapped in `timeout -s KILL`, and a run that
