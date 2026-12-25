@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp, buildDeps } from '../../src/app';
 import { exec } from '../../src/shell';
-import { claudeKey, shellKey } from '../../src/services/terminalManager';
+import { claudeKey, codexKey, sessionKeyFor, shellKey } from '../../src/services/terminalManager';
+import { MCP_NUDGE, NUDGE } from '../../src/services/intercomPush';
 import { ACTIONS } from '../../src/services/actions';
 import { createJarvisModel } from '../../src/services/jarvisModel';
 import { PLAN_PER_MINUTE, SECRET_PATTERN_SOURCES } from '../../src/routes/jarvis';
@@ -237,7 +238,7 @@ describe('jarvis: actions as the human', () => {
     deps.intercomPush.nudge = nudge;
     const t = Date.now();
     deps.intercom.recordTurns('default', 'claude-1@repo', 'sid', [
-      { turnIndex: 0, prompt: 'fix the login redirect', promptTruncated: false, reply: 'Fixed it.\napi_key=abc123\nTests pass.', replyTruncated: false, startedAt: t - 1000, endedAt: t - 500 },
+      { turnIndex: 0, prompt: 'fix the login redirect', promptTruncated: false, reply: 'Fixed it.\napi_key=abc123\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEA\nQyNTUxOQ==\n-----END OPENSSH PRIVATE KEY-----\nTests pass.', replyTruncated: false, startedAt: t - 1000, endedAt: t - 500 },
     ]);
     const res = await post('/jarvis/recap', { agents: ['claude-1@repo'], question: 'what has claude-1 done?' });
     expect(res.statusCode).toBe(200);
@@ -245,7 +246,7 @@ describe('jarvis: actions as the human', () => {
     const input = (recap.mock.calls[0] as unknown[])[0] as { question: string; agents: Array<{ name: string; turns: Array<{ asked: string; answered: string }> }> };
     expect(input.question).toBe('what has claude-1 done?');
     expect(input.agents[0]).toMatchObject({ name: 'claude-1@repo', turns: [{ asked: 'fix the login redirect' }] });
-    expect(input.agents[0]!.turns[0]!.answered).toBe('Fixed it.\n[hidden: looked like a secret]\nTests pass.');
+    expect(input.agents[0]!.turns[0]!.answered).toBe('Fixed it.\n[hidden: looked like a secret]\n[hidden: looked like a secret]\nTests pass.');
     expect(nudge).not.toHaveBeenCalled();
 
     // all: every agent (shells have no turns and are left out).
@@ -282,24 +283,29 @@ describe('jarvis: actions as the human', () => {
     }
   });
 
-  it("a new agent's first prompt goes through the intercom too: only the notice is typed", async () => {
-    // Stand a `cat` in for the Claude CLI.
+  it.each([
+    ['claude', NUDGE(1)],
+    // No hook brings it the block: it has to call the tool.
+    ['codex', MCP_NUDGE(1)],
+  ] as const)("a new %s's first prompt goes through the intercom too: only the notice is typed", async (mode, notice) => {
+    // Stand a `cat` in for the CLI.
     const realEnsure = deps.terminal.ensure.bind(deps.terminal);
     deps.terminal.ensure = ((key: string, cwd: string, _spec: unknown, size?: unknown) =>
       realEnsure(key, cwd, { file: 'cat', args: [] }, size as never)) as typeof deps.terminal.ensure;
     const realList = deps.agents.list.bind(deps.agents);
-    deps.agents.list = async (scopeId: string) => (await realList(scopeId)).map((a) => a.mode === 'claude' ? { ...a, live: true, lifecycle: 'idle' as const } : a);
+    deps.agents.list = async (scopeId: string) => (await realList(scopeId)).map((a) => a.mode === mode ? { ...a, live: true, lifecycle: 'idle' as const } : a);
     const nudge = vi.fn(async () => 'sent' as const);
     deps.intercomPush.nudge = nudge;
 
-    const res = await post('/jarvis/spawn', { mode: 'claude', worktreePath: repo, prompt: 'how are you' });
+    const res = await post('/jarvis/spawn', { mode, worktreePath: repo, prompt: 'how are you' });
     expect(res.statusCode).toBe(201);
     const { agent } = res.json();
-    expect(agent.agentId).toBe('claude-2@repo');
+    const id = mode === 'claude' ? '2' : '1';
+    expect(agent.agentId).toBe(`${mode}-${id}@repo`);
     await vi.waitFor(() => expect(nudge).toHaveBeenCalled(), { timeout: 5000 });
-    expect(nudge).toHaveBeenCalledWith(claudeKey(repo, '2'), expect.stringMatching(/^New intercom messages \(1\)/));
+    expect(nudge).toHaveBeenCalledWith(sessionKeyFor(mode, repo, id), notice);
     expect(nudge.mock.calls.flat().join(' ')).not.toContain('how are you');
-    const msgs = (await deps.intercom.peek('default', 'claude-2@repo', 50)) as Array<{ body: string; from: { agentId: string } }>;
+    const msgs = (await deps.intercom.peek('default', agent.agentId, 50)) as Array<{ body: string; from: { agentId: string } }>;
     expect(msgs.map((m) => [m.from.agentId, m.body])).toEqual([['human', 'how are you']]);
   }, 30_000);
 });
@@ -319,6 +325,19 @@ describe('jarvis: natural-language plan route', () => {
     const sent = (plan.mock.calls[0] as unknown as [{ context: { calls: unknown[]; tasks: unknown[] } }])[0].context;
     expect(sent.calls).toEqual([{ from: 'claude-1', title: 'Which DB', body: 'Postgres or SQLite for the cache?' }]);
     expect(sent.tasks).toEqual([{ title: 'Fix the login test', status: 'open' }, { title: 'Bump deps', status: 'claimed', by: 'claude-1' }]);
+  });
+
+  it('two agents calling with the same title each get their own question', async () => {
+    const other = (await deps.agents.register({ key: codexKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
+    for (const [t, body] of [[tok, 'Postgres or SQLite?'], [other, 'Redis or none?']]) {
+      await app.inject({ method: 'POST', url: '/api/intercom/escalations', headers: { authorization: `Bearer ${t}` }, payload: { title: 'Which DB', body } });
+    }
+    const plan = vi.fn(async () => ({ kind: 'answer' as const, text: 'ok', model: 'm', ms: 1 }));
+    deps.jarvisModel = { plan, recap: vi.fn() };
+    const calls = ['claude-1', 'main/codex-1', 'someone'].map((from) => ({ from, title: 'Which DB' }));
+    await post('/jarvis/plan', { text: 'what do they want', context: { ...ctx, calls }, thread: [] });
+    const sent = (plan.mock.calls[0] as unknown as [{ context: { calls: { body?: string }[] } }])[0].context.calls;
+    expect(sent.map((c) => c.body)).toEqual(['Postgres or SQLite?', 'Redis or none?', undefined]);
   });
 
   it('passes text, context and thread to the model and returns its result', async () => {
