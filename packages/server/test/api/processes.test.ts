@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exec } from '../../src/shell';
 import { buildApp, buildDeps } from '../../src/app';
 
@@ -128,6 +128,18 @@ describe('process routes', () => {
       lines = (await app.inject({ method: 'GET', url: logsUrl })).json().lines;
     }
     expect(lines.some((l) => l.includes('greeting=hello-from-env'))).toBe(true);
+  });
+
+  it('a second start leaves a server that is up on its port alone', async () => {
+    await fs.writeFile(path.join(worktree, 'server.js'), "require('http').createServer((q,s)=>s.end('up')).listen(process.env.PORT,'127.0.0.1');");
+    const url = `/api/w/default/worktrees/${encodeURIComponent(worktree)}`;
+    await app.inject({ method: 'POST', url: `${url}/start` });
+    await vi.waitFor(() => expect(app.deps.proc.status(worktree).status).toBe('running'), { timeout: 10_000 });
+    const second = await app.inject({ method: 'POST', url: `${url}/start` });
+    expect(second.statusCode).toBe(409);
+    expect(second.json().error.code).toBe('PROCESS_ALREADY_RUNNING');
+    expect(await (await fetch('http://127.0.0.1:9555')).text()).toBe('up');
+    expect(app.deps.proc.status(worktree).status).toBe('running');
   });
 
   it('returns PROCESS_ALREADY_RUNNING on double start', async () => {

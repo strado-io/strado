@@ -43,6 +43,10 @@ export async function registerProcessRoutes(app: FastifyInstance) {
     env: Record<string, string>;
   }) {
     const { target, repo, meta, state, run } = opts;
+    // Before freeing the port: what holds it is this very run.
+    if (app.deps.proc.isRunning(procKey(target, run))) {
+      throw new AppError('PROCESS_ALREADY_RUNNING', `process already running for ${target}`);
+    }
     // When the command ends, its tab becomes a plain login shell (no run env).
     const shell = { file: defaultShell(), args: ['-il'] };
     const base = { cwd: opts.cwd, command: defaultShell(), args: ['-ilc', run.command], env: opts.env, worktree: target, runId: run.id, name: run.name, shell };
