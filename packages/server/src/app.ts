@@ -271,7 +271,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     store: antigravityStatus,
     onTurn: (key, now) => {
       activity.touch(parseSessionKey(key).path);
-      if (now !== 'ready') intercomPush?.turnStarted(key); // clears its once-per-idle marker (see routes/piStatus.ts)
+      if (now !== 'ready') intercomPush?.turnStarted(key); // clears its once-per-idle marker (see routes/agentStatus.ts)
       const ex = now === 'started' ? null : agents.byKey(key);
       if (ex) void intercomPush?.consider(ex.scopeId, ex.agentId, 'stop');
     },
@@ -830,14 +830,12 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   await registerAgentPluginsRoutes(app, { runnerFetch });
   const { registerAgentMcpRoutes } = await import('./routes/agentMcp.js');
   await registerAgentMcpRoutes(app, { runnerFetch });
-  const { registerCodexStatusRoutes } = await import('./routes/codexStatus.js');
-  await registerCodexStatusRoutes(app);
-  const { registerOpencodeStatusRoutes } = await import('./routes/opencodeStatus.js');
-  await registerOpencodeStatusRoutes(app);
+  const { registerAgentStatusRoute } = await import('./routes/agentStatus.js');
+  await registerAgentStatusRoute(app, 'codex', deps.codexStatus);
+  await registerAgentStatusRoute(app, 'opencode', deps.opencodeStatus);
+  await registerAgentStatusRoute(app, 'pi', deps.piStatus);
   const { registerAntigravityStatusRoutes } = await import('./routes/antigravityStatus.js');
   await registerAntigravityStatusRoutes(app);
-  const { registerPiStatusRoutes } = await import('./routes/piStatus.js');
-  await registerPiStatusRoutes(app);
   const { registerPreviewTargetRoutes } = await import('./routes/previewTargets.js');
   await registerPreviewTargetRoutes(app);
   const { registerLicenseRoutes } = await import('./routes/license.js');
