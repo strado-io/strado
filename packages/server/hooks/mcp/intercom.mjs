@@ -11,9 +11,9 @@ const TIMEOUT_MS = 5000;
 const RUN_DEFAULT_TIMEOUT_MS = 15000;
 const PULL_LIMIT = 50;
 
-// Mirrors of the server's ask-timeout constants (src/services/intercomSchema.ts):
-// hooks are plain .mjs and cannot import TS, so these are kept in sync by hand.
 export const ASK_POLL_MS = 2000;
+// Mirrors the server's constant (src/services/intercomSchema.ts): hooks are
+// plain .mjs and cannot import TS, so this is kept in sync by hand.
 export const ASK_DEFAULT_TIMEOUT_MS = 120000;
 
 export class NoTab extends Error {}

@@ -1,5 +1,4 @@
 import fsp from 'node:fs/promises';
-import path from 'node:path';
 import { AppError } from '../errors.js';
 import { stateFile } from './stateFiles.js';
 

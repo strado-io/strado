@@ -11,7 +11,7 @@ import {
 } from './modelCredential.js';
 import { useTempStradoHome } from './tempStradoHome.fixture.js';
 
-const home = useTempStradoHome();
+useTempStradoHome();
 
 describe('model credential store', () => {
   it('round-trips a key and returns null when absent', async () => {

@@ -7,7 +7,6 @@ import {
   type ReviewComment, type ReviewDiscussion, type ReviewSubmission, type ReviewCommit,
   type ReviewAnchor, type LineComment,
 } from './gitlab.js';
-import { stateFile } from './stateFiles.js';
 
 // GitHub provider service. Mirrors gitlab.ts, down to its provider-neutral wire
 // types (MergeRequest/MergeRequestChange — GitHub PRs are mapped into them so
