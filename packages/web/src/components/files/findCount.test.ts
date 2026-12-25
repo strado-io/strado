@@ -12,6 +12,7 @@ describe('countMatches', () => {
     expect(countMatches(doc, q('(foo)'))).toMatchObject({ from: [13], to: [18] }); // literal parens
     expect(countMatches(doc, q('f\\w+d', { regexp: true }))).toMatchObject({ from: [8] });
     expect(countMatches(doc, q('(', { regexp: true }))).toBe('invalid');
+    expect(countMatches('a1\na2\n', q('^a', { regexp: true }))).toMatchObject({ from: [0, 3] }); // every line's start
   });
 
   it('skips empty matches and stops at the cap', () => {

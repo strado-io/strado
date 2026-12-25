@@ -18,6 +18,11 @@ describe('replaceText', () => {
   it('an invalid regex replaces nothing', () => {
     expect(replaceText('abc', { q: '(', regex: true }, 'x')).toEqual({ text: 'abc', count: 0 });
   });
+  it('works line by line, as the search does: ^ and $ on every line, no match across lines', () => {
+    expect(replaceText('import a\r\nimport b\n', { q: '^import', regex: true }, 'use')).toEqual({ text: 'use a\r\nuse b\n', count: 2 });
+    expect(replaceText('a;\r\nb;\n', { q: ';$', regex: true }, '')).toEqual({ text: 'a\r\nb\n', count: 2 });
+    expect(replaceText('a foo(\nb;\nc', { q: 'foo[^;]*', regex: true }, 'X')).toEqual({ text: 'a X\nb;\nc', count: 1 });
+  });
 });
 
 describe('replaceInFiles', () => {
