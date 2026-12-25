@@ -1,3 +1,7 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { SpawnSpec } from '../terminalManager.js';
 import { createSetupRun, runSshSetup, type SetupDeps } from './job.js';
@@ -31,6 +35,7 @@ function harness(o: {
   onlineAfter?: number;
   installCode?: number;
   refusal?: string | null;
+  restartCode?: number;
   podmanNeeded?: boolean;
   podmanCmd?: string | null;
 } = {}) {
@@ -51,6 +56,7 @@ function harness(o: {
       calls.push({ kind: 'run', what: script, stdin });
       if (script === 'PROBE') return ok('probe-out');
       if (script.includes('install-runner.sh')) { onLine?.('installing 0.1.32'); return { code: o.installCode ?? 0, stdout: '', stderr: '' }; }
+      if (script.includes('systemctl --user restart')) return { ...ok(), code: o.restartCode ?? 0 };
       return ok();
     }),
     exec: vi.fn(async (argv: string[], stdin?: string) => {
@@ -125,7 +131,6 @@ describe('runSshSetup', () => {
     expect(h.frames.some((f) => (f.data as { terminal?: { key: string } }).terminal?.key === `${SSH_SETUP_KEY_PREFIX}job1`)).toBe(true);
     const probe = h.calls.find((c) => c.what === 'PROBE')!;
     expect(probe.stdin).toBe('https://api.test\n');
-    expect(h.calls.find((c) => c.what.includes('install-runner.sh'))!.what).toBe('read api; curl -fsSL "$api/install-runner.sh" | STRADO_API_URL="$api" sh');
     const pair = h.calls.find((c) => c.what.includes(' pair '))!;
     expect(pair.what).toBe(`${BIN} pair --code - --api https://api.test --name box`);
     expect(pair.stdin).toBe(`${PAIR_CODE}\n`);
@@ -155,6 +160,47 @@ describe('runSshSetup', () => {
     await expect(h.go()).rejects.toThrow('this box is arm64; runners need x86_64');
     expect(h.calls.some((c) => c.what.includes('install-runner.sh'))).toBe(false);
     expect(h.closed()).toBe(1);
+  });
+
+  it('the install command fails when the installer cannot be downloaded, and runs it when it can', async () => {
+    const h = harness();
+    await h.go();
+    const command = h.calls.find((c) => c.what.includes('install-runner.sh'))!.what;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strado-curl-'));
+    const install = (curl: string) => {
+      fs.writeFileSync(path.join(dir, 'curl'), `#!/bin/sh\n${curl}\n`, { mode: 0o755 });
+      return spawnSync('/bin/sh', ['-c', command], { input: 'https://api.test\n', encoding: 'utf8', env: { PATH: `${dir}:/usr/bin:/bin` } });
+    };
+    try {
+      expect(install('exit 22').status).not.toBe(0);
+      expect(install(`echo 'echo "from $STRADO_API_URL"; exit 3'`)).toMatchObject({ status: 3, stdout: 'from https://api.test\n' });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('no systemd user session: setup starts the runner itself, once podman is in', async () => {
+    const h = harness({ facts: facts({ systemdUser: false }), onlineAfter: 2, podmanNeeded: true, answers: { podman: true } });
+    const res = await h.go();
+    const starts = h.calls.filter((c) => c.what.includes('nohup'));
+    expect(starts).toHaveLength(1);
+    expect(starts[0]!.what).toContain(BIN);
+    expect(h.calls.some((c) => c.what.includes('systemctl'))).toBe(false);
+    expect(res.sandboxes).toBe(true);
+  });
+
+  it('no systemd user session, runner already up: left alone; new podman needs a restart we cannot do', async () => {
+    const h = harness({ facts: facts({ systemdUser: false }), podmanNeeded: true, answers: { podman: true } });
+    const res = await h.go();
+    expect(h.calls.some((c) => c.what.includes('nohup'))).toBe(false);
+    expect(res.sandboxes).toBe(false);
+  });
+
+  it('podman installed but the runner restart failed → sandboxes false, a warning, still done', async () => {
+    const h = harness({ podmanNeeded: true, answers: { podman: true }, restartCode: 1 });
+    const res = await h.go();
+    expect(res.sandboxes).toBe(false);
+    expect(res.warnings.join(' ')).toMatch(/restart/);
   });
 
   it('same version installed → install skipped', async () => {
