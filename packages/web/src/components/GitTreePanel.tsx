@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { parseUnifiedDiff, type ParsedDiff } from '../lib/diff';
 import { buildGraph, type GraphSegment } from './commitGraph';
+import { GIT_REFRESH_EVENT } from './GitPill';
 
 type LogCommit = Awaited<ReturnType<typeof api.worktrees.git.log>>['commits'][number];
 type CommitInfo = Awaited<ReturnType<typeof api.worktrees.git.commitInfo>>;
@@ -67,10 +68,19 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
   const [query, setQuery] = useState('');
   // Server search results while a query is active; null = no active search.
   const [results, setResults] = useState<LogCommit[] | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  // Bumped when a pull, push or Refresh changed this worktree's history.
+  const [refreshSeq, setRefreshSeq] = useState(0);
+  useEffect(() => {
+    const onChange = (e: Event) => { if ((e as CustomEvent<{ path: string }>).detail?.path === worktreePath) setRefreshSeq((n) => n + 1); };
+    window.addEventListener(GIT_REFRESH_EVENT, onChange);
+    return () => window.removeEventListener(GIT_REFRESH_EVENT, onChange);
+  }, [worktreePath]);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setError(null);
     api.worktrees.git
       .log(wsId, worktreePath, 100)
       .then((r) => {
@@ -83,12 +93,13 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
     return () => {
       alive = false;
     };
-  }, [wsId, worktreePath]);
+  }, [wsId, worktreePath, refreshSeq]);
 
   useEffect(() => {
     if (!selected) return;
     let alive = true;
     setInfo(null);
+    setError(null);
     setFile(null);
     setDiff(null);
     api.worktrees.git
@@ -103,6 +114,7 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
   useEffect(() => {
     if (!selected || !file) return;
     let alive = true;
+    setError(null);
     setDiff(null);
     api.worktrees.git
       .commitDiff(wsId, worktreePath, selected, file)
@@ -124,14 +136,14 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
     const t = setTimeout(() => {
       api.worktrees.git
         .log(wsId, worktreePath, 100, q)
-        .then((r) => alive && setResults(r.commits))
-        .catch(() => alive && setResults([]));
+        .then((r) => { if (alive) { setResults(r.commits); setSearchError(null); } })
+        .catch((e) => { if (alive) { setResults([]); setSearchError(e instanceof Error ? e.message : String(e)); } });
     }, 200);
     return () => {
       alive = false;
       clearTimeout(t);
     };
-  }, [wsId, worktreePath, query]);
+  }, [wsId, worktreePath, query, refreshSeq]);
 
   // Search results lose their parent chains, so they render as a flat list
   // (dots only, no edges); the full graph returns when the query clears.
@@ -153,9 +165,9 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
-        {loading && <div className="p-3 text-xs text-zinc-600">Loading history…</div>}
+        {loading && commits.length === 0 && <div className="p-3 text-xs text-zinc-600">Loading history…</div>}
         {!loading && visible.length === 0 && (
-          <div className="p-3 text-xs text-zinc-600">{searching ? 'No matching commits' : 'No commits'}</div>
+          <div className="p-3 text-xs text-zinc-600">{!searching ? 'No commits' : searchError ? `Couldn't search: ${searchError}` : 'No matching commits'}</div>
         )}
         {visible.map((c, i) => {
           const row = searching ? null : rows[i]!;

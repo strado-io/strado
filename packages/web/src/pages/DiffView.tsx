@@ -7,7 +7,7 @@ import { api, ApiClientError } from '../api';
 import { parseUnifiedDiff, hunkPatch, type ParsedDiff, type DiffHunk, type DiffLine } from '../lib/diff';
 import { SearchSelect } from '../components/SearchSelect';
 import { GitTreePanel } from '../components/GitTreePanel';
-import { GIT_REFRESH_EVENT } from '../components/GitPill';
+import { announceGitChange, GIT_REFRESH_EVENT } from '../components/GitPill';
 import { MrReviewModal } from '../components/MrReviewModal';
 import { MrReview } from '../components/MrReview';
 import { PrStateIcon } from '../components/sidebar/prVisuals';
@@ -391,7 +391,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     setShowTree(true);
     setMrsOpen(false);
   }, [treeSeq]);
-  // The Git pill pulled, pushed or refreshed this worktree: reload what's shown.
+  // This toolbar or the Git pill pulled, pushed or refreshed this worktree: reload what's shown.
   const refreshRef = useRef<() => void>(() => {});
   refreshRef.current = () => { void refreshAll(tab); };
   useEffect(() => {
@@ -618,7 +618,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     try {
       const res = await api.worktrees.git.pull(wsId, worktree.path, remote);
       setNotice(`Pulled from ${remote}${res.output ? ` — ${res.output.split('\n')[0]}` : ''}`);
-      await refreshAll(tab);
+      announceGitChange(worktree.path);
     } catch (e) {
       setNotice(null);
       setError(errMessage(e));
@@ -1005,7 +1005,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
           />
           <button
             className="shrink-0 rounded-md px-2.5 py-1 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
-            onClick={() => void refreshAll(tab)}
+            onClick={() => announceGitChange(worktree.path)}
             title="Refresh"
             aria-label="Refresh"
           >
