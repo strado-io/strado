@@ -198,6 +198,12 @@ export async function registerAgentLoginsRunnerRoutes(
         if (old.length) unwritten[a] = Object.fromEntries(old);
         else delete unwritten[a];
       }
+      if (take('codex')) {
+        const old = [cur.volume?.codex?.apiKey, ...(cur.unwritten?.codex ?? [])]
+          .filter((k): k is string => !!k && k !== volume.codex!.apiKey);
+        if (old.length) unwritten.codex = [...new Set(old)];
+        else delete unwritten.codex;
+      }
       stored = {
         ...cur,
         lastIssuedAt: bundle.issuedAt,

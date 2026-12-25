@@ -49,7 +49,7 @@ process.stdin.on('end', () => {
     if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return done(false);
     if (agent === 'codex') {
       const byKey = cur.auth_mode ? cur.auth_mode === 'apikey' : !cur.tokens;
-      return byKey && cur.OPENAI_API_KEY === synced.apiKey ? remove() : done(true);
+      return byKey && [synced.apiKey, ...(unwritten || [])].includes(cur.OPENAI_API_KEY) ? remove() : done(true);
     }
     const next = { ...cur };
     for (const [name, entry] of [synced, unwritten].flatMap((m) => Object.entries(m || {}))) if (same(next[name], entry)) delete next[name];
@@ -76,7 +76,7 @@ export async function disconnectAgent(agent: ConnectionAgent, deps: DisconnectDe
   const synced = agent !== 'codex' ? store.volume?.[agent]?.providers ?? {}
     : store.managed?.codex ? null : store.volume?.codex ?? null;
   const drop = agent === 'opencode' ? store.managed?.opencode ?? [] : [];
-  const unwritten = agent === 'codex' ? {} : store.unwritten?.[agent] ?? {};
+  const unwritten = store.unwritten?.[agent] ?? (agent === 'codex' ? [] : {});
   const ours =
     agent === 'codex'
       ? !!(store.volume?.codex || store.managed?.codex)

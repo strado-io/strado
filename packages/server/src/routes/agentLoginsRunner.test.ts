@@ -201,6 +201,19 @@ describe('runner agent-login routes', () => {
     expect(writeVolume.mock.calls.at(-1)![1].pi).toEqual({ providers: { a: key('a4') }, prev: { a: key('a4') } });
   });
 
+  it('codex keys whose write failed are remembered until one lands', async () => {
+    const { publicKey } = await boxKey();
+    const syncCodex = (apiKey: string) => sync(seal({ codex: { apiKey } }, publicKey));
+    await syncCodex('k1');
+    for (const k of ['k2', 'k3']) {
+      writeVolume.mockRejectedValueOnce(new Error('podman down'));
+      await syncCodex(k);
+    }
+    expect((await readRunnerAgentLogins()).unwritten).toEqual({ codex: ['k2', 'k1'] });
+    await syncCodex('k3');
+    expect((await readRunnerAgentLogins()).unwritten).toBeUndefined();
+  });
+
   it('a disconnected agent is skipped by a sync: neither stored nor written', async () => {
     const { publicKey } = await boxKey();
     await writeRunnerAgentLogins({ disconnected: ['claude', 'codex'] });

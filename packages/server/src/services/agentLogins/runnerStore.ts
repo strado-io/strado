@@ -33,7 +33,7 @@ const StoreSchema = z.object({
     .optional(),
   /** Entries the volume may still hold from before a write that did not land.
    *  A Disconnect removes them, so none are kept for a disconnected agent. */
-  unwritten: z.object({ opencode: StaticProviders, pi: StaticProviders }).partial().optional(),
+  unwritten: z.object({ codex: z.array(z.string().min(1)), opencode: StaticProviders, pi: StaticProviders }).partial().optional(),
   /** Agents the user disconnected here: a sync skips them until an explicit
    *  Connect of that agent (or a device login) brings them back. */
   disconnected: z.array(z.enum(['claude', 'codex', 'opencode', 'pi'])).optional(),
