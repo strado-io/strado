@@ -15,6 +15,7 @@ import {
   type SshSetupStepId,
 } from '../types';
 import { CommandTerminal } from './CommandTerminal';
+import { useSkillEscape } from './settings/skills/skillUi';
 
 type Phase = 'form' | 'running' | 'success' | 'failed';
 
@@ -135,15 +136,8 @@ export function SetUpOverSshDialog({ onClose, onAdded, onOpenHost }: {
   }, [run.result, onAdded]);
 
   // Not dismissible while running: Escape is swallowed, the backdrop ignored.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (running) { e.preventDefault(); return; }
-      onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [running, onClose]);
+  const root = useRef<HTMLDivElement>(null);
+  useSkillEscape(root, () => { if (!running) onClose(); });
 
   // A new run (Set up or Retry) gets a fresh terminal; nothing else clears it.
   const [runSeq, setRunSeq] = useState(0);
@@ -189,7 +183,7 @@ export function SetUpOverSshDialog({ onClose, onAdded, onOpenHost }: {
   const stepIndex = run.step ? SSH_SETUP_STEPS.findIndex((s) => s.id === run.step) : -1;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget && !running) onClose(); }}>
+    <div ref={root} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget && !running) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label="Add a host over SSH" className="flex max-h-[92vh] w-[760px] max-w-full flex-col gap-3 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-900 p-5 text-sm">
         <div>
           <h2 className="text-base font-semibold text-zinc-100">Add a host over SSH</h2>

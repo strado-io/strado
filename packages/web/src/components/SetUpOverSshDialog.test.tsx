@@ -155,14 +155,19 @@ describe('SetUpOverSshDialog', () => {
   });
 
   it('cannot be dismissed while running; Cancel cancels the job', async () => {
+    // Settings, behind the dialog, closes on any Escape that reaches the window.
+    const behind = vi.fn();
+    window.addEventListener('keydown', behind);
     const { onClose } = await started();
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(ssh.cancel).toHaveBeenCalledWith('job-1'));
     expect(screen.getByRole('button', { name: 'Set up' })).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalled();
+    expect(behind).not.toHaveBeenCalled();
+    window.removeEventListener('keydown', behind);
   });
 
   it('a failure marks its step red with the reason; Retry starts a new run', async () => {
