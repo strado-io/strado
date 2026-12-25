@@ -2623,6 +2623,7 @@ export function TerminalView({
   // Opening an agent again lifts its user-closed suppression, so session
   // detection can drive the tab.
   const liftClosed = (m: AgentMode) => {
+    confirmedRef.current.delete(m); // the new session has not been seen live yet
     closedAgentsRef.current![m].delete(worktree.path);
     rememberClosedAgent(m, worktree.path, false);
   };

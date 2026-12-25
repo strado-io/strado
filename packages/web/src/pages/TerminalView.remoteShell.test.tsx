@@ -161,6 +161,27 @@ describe('a remote hub remembers and follows its tabs', () => {
     }
   });
 
+  it('keeps an agent closed and opened again when a poll from before its new session lands', async () => {
+    vi.useFakeTimers();
+    try {
+      rows({ hasClaudeSession: true, claudeSessions: ['1'] });
+      render(<TerminalView worktree={{ ...remoteWt, hasClaudeSession: true, claudeSessions: ['1'] } as Worktree} mode="shell" onClose={() => {}} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      const claude = () => document.querySelector('[data-tab-key="claude@run1:1"]');
+      fireEvent.click(screen.getByLabelText('Close Claude session'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+      expect(claude()).toBeNull();
+      fireEvent.click(screen.getByLabelText('New session'));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Claude' }));
+      expect(claude()).not.toBeNull();
+      rows({ hasClaudeSession: false, claudeSessions: [] });
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(claude()).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('has no workflow status control: this machine cannot change a runner worktree', async () => {
     localStorage.setItem('strado:hub-show-status', 'true');
     const meta = { ticketId: null, title: 'T', repoId: 'site' };
