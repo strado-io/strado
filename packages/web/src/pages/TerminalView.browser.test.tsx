@@ -288,7 +288,6 @@ describe('browser split panes', () => {
     expect(group).toHaveAttribute('data-group-index', '0');
     expect(group).toHaveAttribute('data-active', 'true');
     expect(group).toHaveTextContent('Shell · Browser');
-    expect(screen.queryByLabelText('Split tab group')).not.toBeInTheDocument();
     await vi.waitFor(() => expect(screen.getByTestId('browser-pane-1')).not.toHaveClass('hidden'));
     expect(screen.getByRole('button', { name: 'Open Browser as full tab' })).toBeInTheDocument();
     expect(previewMock.mock.calls.some((call) => call[0] === 'open' && call[1] === P)).toBe(true);

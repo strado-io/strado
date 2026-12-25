@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // TerminalView reads intercom state for the focused tab's escalation banner;
@@ -116,8 +116,6 @@ import { TerminalView } from './TerminalView';
 import type { Worktree } from '../types';
 import { readClosedAgents, rememberClosedAgent } from '../hooks/agentTabs';
 import { readBrowserUrls } from '../hooks/browserTabs';
-// Tab lookups: the strip only (a pane card's header repeats the tab's title).
-const strip = () => within(screen.getByTestId('tab-segments'));
 
 const P = '/Users/me/repo.worktrees/FD-1';
 const worktree = {
@@ -130,13 +128,14 @@ const worktree = {
 } as unknown as Worktree;
 
 // Ticks act() in short slices so the hub can re-render (adopting the tab)
-// while the command polls for it; one long act() would hold every update.
-const apply = async (cmd: Record<string, unknown>, deadline = Date.now() + 2_500) => {
-  let settled = false;
-  const pending = bridgeBox.current!.apply(cmd, deadline).finally(() => { settled = true; });
-  for (let i = 0; i < 100 && !settled; i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+// while a command waits for it; one long act() would hold every update.
+const settle = async <T,>(p: Promise<T>): Promise<T> => {
+  let done = false;
+  const pending = p.finally(() => { done = true; });
+  for (let i = 0; i < 100 && !done; i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
   return pending;
 };
+const apply = (cmd: Record<string, unknown>, deadline = Date.now() + 2_500) => settle(bridgeBox.current!.apply(cmd, deadline));
 const layouts = () => JSON.parse(localStorage.getItem('strado.paneLayout') ?? '{}')[P];
 const leaf = (key: string) => ({ kind: 'leaf', key });
 const ref = (mode: string, sessionId: string, worktreePath = P) => ({ worktreePath, mode, sessionId });
@@ -264,13 +263,6 @@ describe('TerminalView app-control bridge', () => {
 });
 
 describe('TerminalView Jarvis hub port', () => {
-  // Ticks act() while a hub promise waits for the strip (see apply above).
-  const settle = async <T,>(p: Promise<T>): Promise<T> => {
-    let done = false;
-    const q = p.finally(() => { done = true; });
-    for (let i = 0; i < 100 && !done; i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-    return q;
-  };
   const hub = () => bridgeBox.current!.jarvis!;
 
   it('exposes the strip as parse context', () => {
@@ -290,6 +282,7 @@ describe('TerminalView Jarvis hub port', () => {
   it('gives each tab a hub instance that stays put across reads and changes when its slot is closed and reopened', () => {
     render(<TerminalView worktree={worktree} mode="shell" onClose={() => {}} />);
     const instanceOf = (id: string) => hub().context().tabs.find((t) => t.sessionId === id)?.instance;
+    const one = instanceOf('1');
     const first = instanceOf('2');
     expect(first).toBeTruthy();
     expect(instanceOf('2')).toBe(first);
@@ -298,7 +291,7 @@ describe('TerminalView Jarvis hub port', () => {
     emit(['1', '2']);
     expect(instanceOf('2')).toBeTruthy();
     expect(instanceOf('2')).not.toBe(first);
-    expect(instanceOf('1')).toBe(instanceOf('1'));
+    expect(instanceOf('1')).toBe(one);
   });
 
   it('clicking or typing in the command bar (outside every pane) marks no tab and leaves the focused tab alone', () => {
