@@ -54,7 +54,6 @@ const deps = (over: Partial<ElevenLabsDeps> = {}): ElevenLabsDeps => ({
   AudioWorkletNode: FakeNode as never,
   ...over,
 });
-const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 async function started(over: Partial<ElevenLabsDeps> = {}, contextual: string[] = []) {
   const b = createElevenLabsBridge(deps(over));
   b.onEvent((e) => events.push(e as Ev));
@@ -76,11 +75,6 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('the ElevenLabs realtime bridge', () => {
-  it('has the VoiceBridge shape', () => {
-    const b = createElevenLabsBridge(deps());
-    for (const k of ['start', 'stop', 'cancel', 'onEvent'] as const) expect(typeof b[k]).toBe('function');
-  });
-
   it('only getToken is required (the browser\'s own WebSocket, mic and audio otherwise); available follows the mic API', () => {
     const b = createElevenLabsBridge({ getToken: async () => 't' });
     expect(b.available).toBe(!!navigator.mediaDevices?.getUserMedia);

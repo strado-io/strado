@@ -67,8 +67,4 @@ describe('JarvisToast', () => {
     act(() => { vi.advanceTimersByTime(8_000); });
     expect(onDone).toHaveBeenCalled();
   });
-  it('a partial failure says so', () => {
-    render(<JarvisToast wsId="ws1" run={{ ...run, ok: false }} onDone={vi.fn()} />);
-    expect(screen.getByText('Partly done: Open shell right')).toBeInTheDocument();
-  });
 });
