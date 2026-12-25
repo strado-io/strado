@@ -4,6 +4,7 @@ import { PlusIcon } from './icons';
 import { tabKeyOf } from '../../hooks/tabOrder';
 import type { NamedSessionMode } from '../../hooks/shellNames';
 import { stateWord } from '../../lib/dock/stations';
+import { reducedMotion } from '../../lib/layoutMotion';
 import { BREATHE, TAB_TONE, urgentState, type TabAgentState } from './agentTone';
 import { TabTile, TileStack, groupTitle } from './TabTile';
 
@@ -278,8 +279,6 @@ export function TabStrip<T extends StripTab>({
     </div>
   );
 }
-
-const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** A new tab grows open from nothing and fades in. */
 function animateTabIn(el: HTMLElement) {

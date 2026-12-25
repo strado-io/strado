@@ -51,7 +51,7 @@ import {
   CodexIcon, CopyIcon, ExternalIcon, FolderIcon, GitIcon, GlobeIcon, OpencodeIcon, PiIcon, AntigravityIcon,
   PlayIcon, PlusIcon, ReloadIcon, ScreenIcon, ShellIcon, StopIcon, TrashIcon,
 } from '../components/hub/icons';
-import { PROC_COLOR, type ProcState } from '../components/hub/shared';
+import { type ProcState } from '../components/hub/shared';
 import { TabStrip, TabTile, animateTabOut } from '../components/hub/TabStrip';
 import { stateOf as stationState } from '../lib/dock/stations';
 import { useTickets, ticketRef } from '../hooks/tickets';
@@ -66,11 +66,10 @@ import { PaneCard } from '../components/hub/PaneCard';
 import { FLOAT_MIN, clampFloat, nextFloatBox, readPaneFloats, rememberPaneFloats, type PaneFloat } from '../hooks/paneFloats';
 import { KIND_ICON } from '../components/hub/TabTile';
 import { PaneLayout, animatePaneOut, animatePaneZoom } from '../components/hub/PaneLayout';
-import { beginLayoutMotion, holdNativeViews, isLayoutMoving, isNativeHeld, onLayoutMotion, onLayoutSettled, onNativeHold } from '../lib/layoutMotion';
+import { beginLayoutMotion, holdNativeViews, isLayoutMoving, isNativeHeld, onLayoutMotion, onLayoutSettled, onNativeHold, reducedMotion } from '../lib/layoutMotion';
 import { OpenSurface, type NewSessionOption } from '../components/hub/OpenSurface';
 import { useHubDisplayPreferences } from '../hooks/useHubDisplayPreferences';
 import { XtermPane, type PtyTab, type RemoteTarget } from '../components/XtermPane';
-import { readRemoteShells, rememberRemoteShells, type RemoteShell } from '../hooks/remoteShells';
 import { useActivityBeacon } from '../hooks/useActivityBeacon';
 import { openInEditor as openEditor, useEditors } from '../hooks/editors';
 import { OpenInEditorButton, type OpenWith } from '../components/hub/OpenInEditorButton';
@@ -78,7 +77,7 @@ import { useIntercom } from '../contexts/IntercomContext';
 import { useUiHubBridge, type JarvisHubContext } from '../contexts/UiControlContext';
 import type { JarvisHubPort } from '../lib/jarvis/execute';
 import type { TabInfo as JTabInfo, TabRef as JTabRef } from '../lib/jarvis/types';
-import { hubKeyOf, nextBrowserId, type ParsedUiCommand, type UiPlace } from '../lib/uiCommands';
+import { hubKeyOf, nextTabId, type ParsedUiCommand, type UiPlace } from '../lib/uiCommands';
 
 const isMacPlatform = () => window.strado?.platform === 'darwin' || /Mac/i.test(navigator.platform);
 
@@ -206,15 +205,6 @@ function rowLabel(w: Pick<Worktree, 'path' | 'branch' | 'meta'>): string {
   return w.meta?.ticketId?.trim() || w.branch || w.path.split('/').pop() || w.path;
 }
 
-// Human title stored at create time is a slug; show it readably next to the
-// ticket. Empty when absent or when it just echoes the ticket id.
-function metaTitle(w: Pick<Worktree, 'meta'>): string {
-  const t = w.meta?.title?.trim();
-  if (!t) return '';
-  const pretty = t.replace(/[-_]+/g, ' ').trim();
-  return pretty && pretty !== w.meta?.ticketId?.trim() ? pretty : '';
-}
-
 // Favicon with a graceful fallback: some sites' icons 404 or sit behind auth
 // (dev environments) — a broken-image glyph looks worse than the globe.
 function FaviconIcon({ src }: { src: string }) {
@@ -235,9 +225,6 @@ function groupTabs(
   shellNames: Record<string, string> = {},
   browserMeta: Record<string, { title?: string; favicon?: string | null }> = {},
   kbTitles: Record<string, string> = {},
-  // Shells whose pty lives on a runner. They sit in this worktree's strip
-  // alongside local ones — that adjacency is the whole point of the feature.
-  remoteShells: RemoteShell[] = [],
   // The Browser preview is rendered by the LOCAL desktop (a WebContentsView
   // pointing at the forwarded 127.0.0.1 URL), not by the worktree's server, so
   // it IS available for a remote worktree.
@@ -292,14 +279,6 @@ function groupTabs(
         hint: hosted ? `${SHELL_HOST_LABEL[hosted.mode]} ${hosted.status}` : undefined,
       };
     }),
-    ...remoteShells.map((rs) => ({
-      // Labelled by machine, not "Cloud": the user picked a specific runner and
-      // the tab has to keep saying which one, because where it runs changes what
-      // it can see (its own filesystem, its own git credentials).
-      tab: { path: g.path, mode: 'shell' as const, id: rs.id, remote: rs as RemoteTarget },
-      label: rs.runnerId.replace(/-[a-z0-9]{4}$/, ''),
-      icon: <ShellIcon className={KIND_ICON.shell} />,
-    })),
     ...(browserEmbeds ? [...(g.browserOpen ? ['1'] : []), ...g.browserIds.filter((id) => id !== '1')] : []).map((id) => {
       const meta = browserMeta[previewKey(g.path, id)];
       return {
@@ -392,6 +371,18 @@ function useBoundsSync(
   }, []);
 }
 
+/** Freezes a native view's last frame, then hides it, unless `isStale` by then. */
+function captureThenHide(thumb: Promise<unknown>, hide: () => unknown, setFreeze: (src: string) => void, isStale: () => boolean) {
+  void thumb
+    .then((r) => {
+      if (typeof r === 'string' && r.startsWith('data:')) setFreeze(r);
+    })
+    .catch(() => undefined)
+    .then(() => {
+      if (!isStale()) void hide();
+    });
+}
+
 function DevtoolsDockPane({
   side,
   fraction,
@@ -436,15 +427,7 @@ function DevtoolsDockPane({
     let stale = false;
     if (suppressed) {
       // capture before hiding — a hidden pane captures black
-      void bridge
-        .devtools('thumb', targetId)
-        .then((r) => {
-          if (typeof r === 'string' && r.startsWith('data:')) setFreeze(r);
-        })
-        .catch(() => undefined)
-        .then(() => {
-          if (!stale) void bridge.devtools('hide', targetId);
-        });
+      captureThenHide(bridge.devtools('thumb', targetId), () => bridge.devtools('hide', targetId), setFreeze, () => stale);
     } else {
       setFreeze(null);
       void bridge.devtools('show', targetId, elementBounds(el));
@@ -537,15 +520,13 @@ function BrowserPreviewPane({
     img.src = src;
     void img.decode?.().catch(() => undefined);
   };
-  const showSnap = (src: string | undefined) => loadSnap(src);
   const coverRef = useRef<(on: boolean) => void>(() => undefined);
   useEffect(() => { coverRef.current(covered); }, [covered]);
   const grabSnap = () => {
     void window.strado?.preview?.('thumb', path).then((r) => {
       if (typeof r !== 'string' || !r.startsWith('data:')) return;
       browserSnaps.set(path, r);
-      if (parked.current) showSnap(r);
-      else loadSnap(r);
+      loadSnap(r);
     }, () => undefined);
   };
   useEffect(() => {
@@ -557,7 +538,7 @@ function BrowserPreviewPane({
     parked.current = parkedNow();
     const at = elementBounds(el);
     if (parked.current) {
-      showSnap(browserSnaps.get(path));
+      loadSnap(browserSnaps.get(path));
       grabSnap();
     }
     void bridge
@@ -585,15 +566,7 @@ function BrowserPreviewPane({
       // view captures black, leaving the placeholder dark instead of frozen.
       // If the overlay closed while capturing, the hide must not fire: it
       // would park the view offscreen with nothing showing until heartbeat.
-      void bridge
-        .preview('thumb', path)
-        .then((r) => {
-          if (typeof r === 'string' && r.startsWith('data:')) setFreeze(r);
-        })
-        .catch(() => undefined)
-        .then(() => {
-          if (!stale) void bridge.preview?.('hide', path);
-        });
+      captureThenHide(bridge.preview('thumb', path), () => bridge.preview?.('hide', path), setFreeze, () => stale);
     } else {
       setFreeze(null);
       if (!parked.current) void bridge.preview('open', path, { bounds: elementBounds(el) });
@@ -614,7 +587,7 @@ function BrowserPreviewPane({
       const snap = browserSnaps.get(path);
       if (!snap) return; // nothing to stand in: the live page stays, as before
       parked.current = true;
-      showSnap(snap);
+      loadSnap(snap);
       void parkPreview(path);
     };
     // Covered: a fresh snapshot first (the page is still live, so it's a
@@ -1240,17 +1213,9 @@ export function TerminalView({
   // agent/browser tabs keep their fixed labels). `renaming` holds the
   // tab being edited plus the draft text for the inline input.
   const shellNames = useShellNames();
-  // Remote shells per worktree path, restored from storage so a reopened window
-  // finds the sessions still running on the runner.
-  const [remoteShells, setRemoteShells] = useState<Record<string, RemoteShell[]>>(() => readRemoteShells());
   const [renaming, setRenaming] = useState<{ path: string; mode: NamedSessionMode; id: string; value: string } | null>(null);
   // "+" on the session-tab row: pick which session type to open.
   const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
-  // The agent-usage popover lives in the toolbar; like the menus it must
-  // detach the native Browser view, which otherwise paints over it.
-  const addMenuRef = useRef(false);
-  addMenuRef.current = addMenu !== null;
-  // "More" menu popover holding the per-worktree header controls.
   // OpenCode, Pi and Antigravity are the add-menu rows gated on the binary actually being
   // installed — the server's tool-check reports them, so the menu can grey them
   // out with a hint instead of spawning a session that just fails.
@@ -1562,7 +1527,7 @@ export function TerminalView({
       if (e.key !== 'Escape') return;
       // Esc peels popovers (the add-session menu). The hub itself is left via
       // Back / sidebar, not Esc.
-      if (addMenuRef.current) setAddMenu(null);
+      setAddMenu(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1579,7 +1544,7 @@ export function TerminalView({
   }, [groups, worktree.path]);
 
   const activeGroup = ordered.find((g) => g.path === active.path) ?? null;
-  const tabs = activeGroup ? groupTabs(activeGroup, shellNames, browserMeta, kbTitles, remoteShells[activeGroup.path] ?? [], browserEmbeds) : [];
+  const tabs = activeGroup ? groupTabs(activeGroup, shellNames, browserMeta, kbTitles, browserEmbeds) : [];
 
   // ---------- split panes (Cmd+D / Cmd+Shift+D) ----------
   const isPtyMode = (m: Tab['mode']): m is PtyTab['mode'] =>
@@ -1686,12 +1651,6 @@ export function TerminalView({
     setLayouts(worktree.path, next);
   };
 
-  // A tab already in the tiled layout restores that layout and focuses its
-  // pane. A normal/undocked tab opens full-size without destroying the layout.
-  const activateTab = (tab: Tab) => {
-    setActive(tab);
-  };
-
   // Split the focused pane, spawning a fresh session of the same mode into
   // the new half (right for row, below for col).
   const splitPaneAt = (at: Tab, dir: 'row' | 'col') => {
@@ -1704,8 +1663,6 @@ export function TerminalView({
   const splitPane = (dir: 'row' | 'col') => splitPaneAt(active, dir);
   const splitPaneRef = useRef(splitPane);
   splitPaneRef.current = splitPane;
-  const activateTabRef = useRef(activateTab);
-  activateTabRef.current = activateTab;
 
   const startDividerDrag = (e: React.PointerEvent<HTMLDivElement>, addr: number[], dir: 'row' | 'col') => {
     e.preventDefault();
@@ -1825,7 +1782,7 @@ export function TerminalView({
     const group = splitGroups.find((g) => g.layoutIndex === layoutIndex);
     if (!group || group.layoutIndex === activeLayoutIndex) return;
     const first = group.tabs[0];
-    if (first) activateTab(first.tab);
+    if (first) setActive(first.tab);
   };
   const renameGroup = (layoutIndex: number, name: string | null) => {
     const current = paneLayoutsRef.current[worktree.path] ?? [];
@@ -2035,20 +1992,11 @@ export function TerminalView({
       ? { position: 'absolute', left: rect.left, top: rect.top, width: rect.width, height: rect.height }
       : undefined;
   };
-  // Diffstat for the active worktree, shown on the Changes toggle. The hub is
-  // scoped to one worktree, so the active tab is normally this worktree — read
-  // the `worktree` prop, which Dashboard keeps fresh (its 15s poll of the
-  // worktrees list, where diffStats is computed; SSE merges preserve it). The
-  // mount-time rowsRef never gets fresh diffStats (SSE events don't carry it),
-  // so it's only the fallback for a non-own path.
-  const activeDiff =
-    (active.path === worktree.path ? worktree : rowsRef.current.get(active.path))?.diffStats ?? null;
-
   // Cmd+Right/Left: Arc-style tab switcher for the ACTIVE worktree. Hold Cmd
   // and tap arrows to cycle a card strip with live previews; releasing Cmd
   // commits the selection. Capture-phase so xterm never sees the keys.
-  const [switcher, setSwitcher] = useState<{ kind: 'tabs' | 'groups'; index: number } | null>(null);
-  const switcherRef = useRef<{ kind: 'tabs' | 'groups'; index: number } | null>(null);
+  const [switcher, setSwitcher] = useState<{ index: number } | null>(null);
+  const switcherRef = useRef<{ index: number } | null>(null);
   switcherRef.current = switcher;
   // Cmd+Tab-style LRU: the switcher lists tabs most-recently-used first, so
   // the active tab is index 0 and ONE Cmd+Right lands on the previous tab.
@@ -2059,7 +2007,7 @@ export function TerminalView({
     tabMruRef.current[active.path] = [k, ...list.filter((x) => x !== k)].slice(0, 24);
   }, [active]);
   const switcherTabs = (g: Group) => {
-    const base = groupTabs(g, shellNames, browserMeta, kbTitles, remoteShells[g.path] ?? [], browserEmbeds);
+    const base = groupTabs(g, shellNames, browserMeta, kbTitles, browserEmbeds);
     const mru = tabMruRef.current[g.path] ?? [];
     return base
       .map((t, i) => {
@@ -2075,25 +2023,24 @@ export function TerminalView({
     const commit = () => {
       const s = switcherRef.current;
       if (s) {
-        track('switcher_used', { kind: s.kind });
+        track('switcher_used', { kind: 'tabs' });
         if (activeGroup) {
           const t = switcherTabs(activeGroup)[s.index];
-          if (t) activateTabRef.current(t.tab);
+          if (t) setActive(t.tab);
         }
       }
       setSwitcher(null);
     };
     // Cmd+Arrow cycles the worktree's tabs. Cmd+Opt+Arrow is focus-group
     // cycling, handled by the dashboard (useFocusShortcut).
-    const advance = (kindWanted: 'tabs' | 'groups', dir: 1 | -1) => {
-      const kind = switcherRef.current?.kind ?? kindWanted;
+    const advance = (dir: 1 | -1) => {
       const count = activeGroup ? switcherTabs(activeGroup).length : 0;
       if (count < 2) return;
       setSwitcher((prev) => {
         const cur =
           prev?.index ??
           switcherTabs(activeGroup!).findIndex((t) => t.tab.mode === active.mode && t.tab.id === active.id);
-        return { kind, index: (Math.max(cur, 0) + dir + count) % count };
+        return { index: (Math.max(cur, 0) + dir + count) % count };
       });
     };
     commitRef.current = commit;
@@ -2178,7 +2125,7 @@ export function TerminalView({
       if (e.repeat) return;
       e.preventDefault();
       e.stopPropagation();
-      advance('tabs', e.key === 'ArrowRight' ? 1 : -1);
+      advance(e.key === 'ArrowRight' ? 1 : -1);
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key === 'Meta') commit();
@@ -2224,7 +2171,7 @@ export function TerminalView({
       const dir = combo === 'tab-next' ? 1 : combo === 'tab-prev' ? -1 : null;
       if (dir === null) return; // palette, group-* (focus groups), etc. — handled elsewhere
       rootRef.current?.focus();
-      advance('tabs', dir);
+      advance(dir);
     });
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
@@ -2269,7 +2216,7 @@ export function TerminalView({
       }
     };
     if (activeGroup) {
-      for (const t of groupTabs(activeGroup, shellNames, browserMeta, kbTitles, remoteShells[activeGroup.path] ?? [], browserEmbeds)) {
+      for (const t of groupTabs(activeGroup, shellNames, browserMeta, kbTitles, browserEmbeds)) {
         loadFor(`${t.tab.mode}:${t.tab.id}`, t.tab, activeGroup.path);
       }
     }
@@ -2488,7 +2435,7 @@ export function TerminalView({
     const card = document.querySelector<HTMLElement>(`[data-float-key="${CSS.escape(key)}"]`);
     const pill = document.querySelector<HTMLElement>(`[data-float-pill="${CSS.escape(key)}"]`);
     if (!card || !pill || typeof card.animate !== 'function'
-      || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)) return done();
+      || reducedMotion()) return done();
     // Minimized mid zoom-ease: land the box first. Left running under the
     // flight, the card slid on while its surface stayed put.
     const easing = card.getAnimations?.().filter((a) => typeof CSSTransition !== 'undefined' && a instanceof CSSTransition) ?? [];
@@ -2539,9 +2486,8 @@ export function TerminalView({
       // Back where it started: from however faded it was, up to full.
       void Promise.all(anims.map((a) => a.finished)).then(() => {
         // Played back to its start, it's as faded as when the minimize began.
-        const ops = start;
         anims.forEach((a) => a.cancel());
-        els.forEach((el, i) => { if (ops[i]! < 0.99) el.animate([{ opacity: ops[i] }, { opacity: 1 }], { duration: 140, easing: 'cubic-bezier(0.2, 0, 0, 1)' }); });
+        els.forEach((el, i) => { if (start[i]! < 0.99) el.animate([{ opacity: start[i] }, { opacity: 1 }], { duration: 140, easing: 'cubic-bezier(0.2, 0, 0, 1)' }); });
         remeasureRef.current();
         releaseHold();
       }, releaseHold);
@@ -2585,7 +2531,7 @@ export function TerminalView({
     ];
     for (const el of els) if (el) el.style.opacity = '';
     const releaseHold = () => popHoldRef.current.get(key)?.();
-    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return releaseHold();
+    if (reducedMotion()) return releaseHold();
     // All of it pivots on the card's centre, so the surface scales with the
     // card instead of drifting about its own.
     const box = els[0]?.getBoundingClientRect();
@@ -2868,7 +2814,7 @@ export function TerminalView({
       (t) => t.tab.path === active.path && t.tab.mode === active.mode && t.tab.id === active.id,
     );
     if (exists) return;
-    const fallback = tabs[0] ?? ordered.flatMap((g) => groupTabs(g, shellNames, browserMeta, kbTitles, remoteShells[g.path] ?? [], browserEmbeds))[0];
+    const fallback = tabs[0] ?? ordered.flatMap((g) => groupTabs(g, shellNames, browserMeta, kbTitles, browserEmbeds))[0];
     if (fallback) setActive(fallback.tab);
     else onCloseRef.current();
   }, [tabs, ordered, active]);
@@ -2916,7 +2862,7 @@ export function TerminalView({
 
   const addShell = () => {
     const tab = allocSession('shell');
-    if (tab) activateTab(tab);
+    if (tab) setActive(tab);
   };
 
   // The run tab: the shell session the dev server runs in. Open it (as a
@@ -2933,7 +2879,7 @@ export function TerminalView({
   };
   const openRunTab = (path: string, runId?: string, name?: string) => {
     runTabShownRef.current.add(runShownKey(path, runId ?? ''));
-    activateTab({ path, mode: 'shell', id: addRunTab(path, runId, name) });
+    setActive({ path, mode: 'shell', id: addRunTab(path, runId, name) });
   };
   addShellRef.current = addShell;
 
@@ -2945,7 +2891,7 @@ export function TerminalView({
     if (worktreePath !== worktree.path) return;
     const tab = allocSession('shell');
     if (!tab) return;
-    activateTab(tab);
+    setActive(tab);
     // A runner's shell is typed into only by the person: the command is copied for a paste there.
     if (remote) {
       navigator.clipboard?.writeText(command).catch(() => undefined);
@@ -2988,10 +2934,7 @@ export function TerminalView({
       openMode('browser');
       return;
     }
-    const ids = ['1', ...sortIds(g.browserIds)];
-    let n = 1;
-    while (ids.includes(String(n))) n++;
-    const id = String(n);
+    const id = nextTabId(g.browserOpen, g.browserIds);
     const nextIds = sortIds([...g.browserIds, id]);
     setGroups((prev) => prev.map((x) => (x.path === g.path ? { ...x, browserIds: nextIds } : x)));
     rememberBrowserTabIds(g.path, nextIds);
@@ -3012,10 +2955,7 @@ export function TerminalView({
   const addKb = (initialDocument?: string) => {
     const g = activeGroup;
     if (!g) return;
-    const used = [...(g.kbOpen ? ['1'] : []), ...g.kbIds];
-    let n = 1;
-    while (used.includes(String(n))) n++;
-    const id = String(n);
+    const id = nextTabId(g.kbOpen, g.kbIds);
     if (id === '1') {
       rememberKbTab(g.path, true);
       setGroups((prev) => prev.map((x) => (x.path === g.path ? { ...x, kbOpen: true } : x)));
@@ -3043,7 +2983,7 @@ export function TerminalView({
       return;
     }
     const tab = allocSession(m);
-    if (tab) activateTab(tab);
+    if (tab) setActive(tab);
   };
 
   // The kinds the hub can open, in the new-session (+) menu's order with its
@@ -3165,7 +3105,7 @@ export function TerminalView({
     if (remote) return;
     const back = lastNonDiffRef.current;
     if (activeRef.current.mode === 'diff' && back && tabs.some((t) => sameTab(t.tab, back))) {
-      activateTab(back);
+      setActive(back);
       return;
     }
     openMode('diff', { path: worktree.path });
@@ -3337,7 +3277,7 @@ export function TerminalView({
     if (!browserEmbeds) return null;
     const g = groupsRef.current.find((x) => x.path === worktree.path);
     if (!g) return null;
-    const id = nextBrowserId(g.browserOpen, g.browserIds);
+    const id = nextTabId(g.browserOpen, g.browserIds);
     const pk = previewKey(g.path, id);
     rememberBrowserUrl(pk, url);
     setBrowserUrl((prev) => ({ ...prev, [pk]: url }));
@@ -3404,7 +3344,6 @@ export function TerminalView({
     const ack = placeTab(tab, cmd.place ?? { split: 'tab', anchor: null, focus: false });
     return { ...ack, result: { tabId: tab.id } };
   };
-  // A runner's worktree isn't addressable by this server: no bridge.
   // ---------- Jarvis (⌘K box): the human's own layout ops ----------
   // Same primitives as agent commands, minus the human_active guard, plus a
   // snapshot for Undo and the strip as parse context.
@@ -3480,6 +3419,7 @@ export function TerminalView({
     },
   };
 
+  // A runner's worktree isn't addressable by this server: no bridge.
   const notifyUi = useUiHubBridge(remote ? null : {
     jarvis: jarvisHub,
     path: worktree.path,
@@ -3551,11 +3491,9 @@ export function TerminalView({
   // Settings → Sessions closes them by writing storage; run the normal close
   // for any tab here that storage no longer lists, so the strip updates live.
   const closeTabRef = useRef<(tab: Tab) => void>(() => {});
-  const groupsForSyncRef = useRef(groups);
-  groupsForSyncRef.current = groups;
   useEffect(() => {
     const sync = () => {
-      const g = groupsForSyncRef.current.find((x) => x.path === worktree.path);
+      const g = groupsRef.current.find((x) => x.path === worktree.path);
       if (!g) return;
       if (isElectron) {
         if (g.browserOpen && !readBrowserTabs().has(g.path)) {
@@ -3574,28 +3512,6 @@ export function TerminalView({
   }, [worktree.path]);
 
   const closeTab = (tab: Tab) => {
-    // Closing a runner shell ATTACHED to a local hub DETACHES — it never
-    // kills the pty. That session is the thing the user came for (it outlives
-    // this window on purpose). A REMOTE hub's own tabs are different: there
-    // the user is managing the runner's sessions, so close means kill (below).
-    if (tab.remote && !remote) {
-      const next = (remoteShells[tab.path] ?? []).filter(
-        (s) => !(s.runnerId === tab.remote!.runnerId && s.id === tab.id),
-      );
-      setRemoteShells((prev) => ({ ...prev, [tab.path]: next }));
-      rememberRemoteShells(tab.path, next);
-      const currentLayouts = paneLayoutsRef.current[worktree.path] ?? [];
-      const containingIndex = currentLayouts.findIndex((candidate) => hasLeaf(candidate, tabKeyOf(tab)));
-      if (containingIndex >= 0) {
-        const pruned = removeLeaf(currentLayouts[containingIndex]!, tabKeyOf(tab));
-        commitLayoutAt(containingIndex, pruned);
-        if (pruned && sameTab(active, tab)) {
-          const next = keyToTab(worktree.path, leafKeys(pruned)[0]!);
-          if (next) setActive(next);
-        }
-      }
-      return;
-    }
     // Browser / Knowledge Base / Changes / Files are client-side tabs — nothing
     // to kill server-side.
     // A run tab: its idle post-run shell ends; a live run only detaches (the
@@ -3813,7 +3729,7 @@ export function TerminalView({
             tabEl={(key, el) => { if (el) tabElsRef.current.set(key, el); else tabElsRef.current.delete(key); }}
             pointer={{ down: tabPointerDown, move: tabPointerMove, up: tabPointerUp, cancel: tabPointerCancel }}
             justDraggedRef={justDraggedRef}
-            onActivate={activateTab}
+            onActivate={setActive}
             onClose={(tab) => { void requestCloseTab(tab); }}
             onAdd={(r) => setAddMenu((m) => (m ? null : { x: r.left, y: r.bottom + 4 }))}
             stateOf={mission ? (tab) => { const st = stationOfTab(tab); return st ? stationState(st) : null; } : undefined}
@@ -3965,23 +3881,22 @@ export function TerminalView({
               </>
             );
           })()}
-          {/* Diff and the changes rail read LOCAL git state. For a worktree on a runner they would silently show
-              nothing, so they are absent rather than inert — the same rule the
-              capability flag applies to the Browser. */}
+          {/* Git without opening Changes: branch, counts, push/pull, Create PR
+              (GitPill). It reads LOCAL git state: for a worktree on a runner it
+              would silently show nothing, so it is absent rather than inert.
+              diffStats come from the prop: the Dashboard poll keeps them
+              fresh, and SSE does not carry them. */}
           {!remote && (
-            <>
-              {/* Git without opening Changes: branch, counts, push/pull, Create PR (GitPill). */}
-              <GitPill
-                wsId={wsId}
-                worktree={worktree}
-                status={gitStatus}
-                additions={activeDiff?.additions ?? 0}
-                deletions={activeDiff?.deletions ?? 0}
-                active={active.mode === 'diff'}
-                onOpenChanges={openChanges}
-                onOpenTree={() => { setDiffTreeSeq((n) => n + 1); if (active.mode !== 'diff') openChanges(); }}
-              />
-            </>
+            <GitPill
+              wsId={wsId}
+              worktree={worktree}
+              status={gitStatus}
+              additions={worktree.diffStats?.additions ?? 0}
+              deletions={worktree.diffStats?.deletions ?? 0}
+              active={active.mode === 'diff'}
+              onOpenChanges={openChanges}
+              onOpenTree={() => { setDiffTreeSeq((n) => n + 1); if (active.mode !== 'diff') openChanges(); }}
+            />
           )}
           {/* Which machine, always visible. Without it a remote hub is
               indistinguishable from a local one. */}
@@ -4070,7 +3985,7 @@ export function TerminalView({
                   <div
                     key={c.key}
                     onClick={() => {
-                      setSwitcher((prev) => (prev ? { ...prev, index: i } : prev));
+                      setSwitcher((prev) => (prev ? { index: i } : prev));
                       // state update lands before the ref-based commit runs
                       window.setTimeout(() => commitRef.current(), 0);
                     }}
@@ -4408,11 +4323,6 @@ export function TerminalView({
                           <p className="max-w-sm text-xs leading-relaxed text-zinc-600">
                             Enter a URL above, or start this worktree&apos;s dev server with Run.
                           </p>
-                        </div>
-                      )}
-                      {placed && url && !window.strado?.preview && (
-                        <div className="flex flex-1 items-center justify-center p-6 text-sm text-zinc-500">
-                          Browser preview needs the updated desktop shell — quit the app fully (Cmd+Q) and run `npm run desktop` again.
                         </div>
                       )}
                       {devtoolsMode[pk] && previewIds[pk] !== undefined && (

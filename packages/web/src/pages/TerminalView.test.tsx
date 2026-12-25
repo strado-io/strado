@@ -1,17 +1,9 @@
-import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// TerminalView reads intercom state for the focused tab's escalation banner;
-// these tests mount it without the provider, so stub a quiet, "loaded" context.
-// `intercomStub` is mutable so the banner tests below can seed one escalation.
-const intercomStub = vi.hoisted(() => ({
-  peers: [] as unknown[],
-}));
+// TerminalView reads the intercom peers; these tests mount it without the provider.
 vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: intercomStub.peers, loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
+  useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }),
 }));
 
 // --- Mock xterm so jsdom (no canvas) can run ---
@@ -87,12 +79,10 @@ const procStart = vi.fn().mockResolvedValue({});
 const procStop = vi.fn().mockResolvedValue(undefined);
 const closeRunTab = vi.fn().mockResolvedValue({ ok: true });
 const setRunCommands = vi.fn(async (_ws: string, _id: string, list: { id?: string; name: string; command: string }[]) => list.map((c) => ({ id: c.id ?? c.name, ...c })));
-const procLogs = vi.fn().mockResolvedValue({ lines: ['boot line'] });
 const wtPatch = vi.fn().mockResolvedValue({});
 const envCheck = vi.fn().mockResolvedValue([]);
 const kbFiles = vi.fn().mockResolvedValue({ files: [], truncated: false });
 const kbFile = vi.fn().mockResolvedValue({ content: '', size: 0, mtimeMs: 0 });
-const runnersList = vi.fn().mockResolvedValue({ runners: [] });
 const socketTicket = vi.fn().mockResolvedValue({
   ticket: 't'.repeat(48),
   expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
@@ -117,7 +107,6 @@ vi.mock('../api', () => ({
       stop: (...a: unknown[]) => procStop(...a),
       closeRunTab: (...a: unknown[]) => closeRunTab(...a),
       patch: (...a: unknown[]) => wtPatch(...a),
-      logs: (...a: unknown[]) => procLogs(...a),
       upload: vi.fn(),
       list: (...a: unknown[]) => worktreesList(...a),
       mergeRequests: (...a: unknown[]) => mergeRequests(...a),
@@ -131,7 +120,6 @@ vi.mock('../api', () => ({
     },
     repos: { list: (...a: unknown[]) => reposList(...a), setRunCommands: (...a: unknown[]) => (setRunCommands as (...x: unknown[]) => unknown)(...a) },
     runners: {
-      list: (...a: unknown[]) => runnersList(...a),
       socketTicket: (...a: unknown[]) => socketTicket(...a),
       rpc: (...a: unknown[]) => runnerRpc(...a),
     },
@@ -198,16 +186,13 @@ beforeEach(() => {
   closeRunTab.mockReset().mockResolvedValue({ ok: true });
   procStop.mockReset().mockResolvedValue(undefined);
   setRunCommands.mockClear();
-  procLogs.mockReset().mockResolvedValue({ lines: ['boot line'] });
   wtPatch.mockReset().mockResolvedValue({});
   envCheck.mockReset().mockResolvedValue([]);
   kbFiles.mockReset().mockResolvedValue({ files: [], truncated: false });
   kbFile.mockReset().mockResolvedValue({ content: '', size: 0, mtimeMs: 0 });
-  intercomStub.peers = [];
   sseHandler = null;
   (globalThis as any).WebSocket = FakeWS;
   (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
-  (Element.prototype as any).scrollTo = vi.fn(); // jsdom lacks scrollTo (LogPanel autoscroll)
 });
 afterEach(() => { vi.clearAllMocks(); });
 
@@ -229,74 +214,14 @@ describe('TerminalView', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
   });
 
-  // A session on a runner rendered in THIS window, beside the local tabs, with
-  // its bytes going straight to the relay. These tabs are no longer created
-  // from the "+" menu (a runner's worktrees appear in the sidebar, so a shell
-  // opened there is already remote) — they come back from storage.
-  describe('remote shells', () => {
-    const stored = {
-      runnerId: 'runner-dev-wq3p',
-      wsBase: 'wss://runner-dev-wq3p.r.strado.io',
-      wsId: 'remote-ws',
-      path: '/home/strado/repos/Hello-World',
-      id: '1',
-    };
-
-    function seedRemoteShell() {
-      localStorage.setItem('strado.remoteShells', JSON.stringify({ [worktree.path]: [stored] }));
-    }
-
-    async function attachRemoteShell() {
-      seedRemoteShell();
-      const view = render(<TerminalView worktree={worktree} onClose={() => {}} />);
-      // Like any inactive tab it holds no socket until clicked.
-      await act(async () => {
-        fireEvent.click(await screen.findByText('runner-dev'));
-      });
-      return view;
-    }
-
-    it('connects straight to the relay, with the RUNNER’s workspace and path', async () => {
-      await attachRemoteShell();
-      const url = await vi.waitFor(() => {
-        const u = lastWsUrl();
-        expect(u).toContain('runner-dev-wq3p');
-        return u;
-      });
-      // Not localhost: routing terminal bytes through the local server is the
-      // thing this design exists to avoid.
-      expect(url.startsWith('wss://runner-dev-wq3p.r.strado.io/ws/terminal?')).toBe(true);
-      expect(url).toContain(`ws=${encodeURIComponent('remote-ws')}`);
-      expect(url).toContain(`path=${encodeURIComponent('/home/strado/repos/Hello-World')}`);
-      expect(url).toContain(`ticket=${'t'.repeat(48)}`);
-    });
-
-    it('keeps a remote shell and a local shell as separate panes', async () => {
-      await attachRemoteShell();
-      await vi.waitFor(() => expect(lastWsUrl()).toContain('runner-dev-wq3p'));
-      // Both are "shell 1"; only the runner distinguishes them, so a shared
-      // pane key would silently merge two sessions on two machines.
-      fireEvent.click(screen.getByLabelText('New session'));
-      await act(async () => {
-        fireEvent.click(await screen.findByRole('menuitem', { name: 'Shell' }));
-      });
-      expect(lastWsUrl()).toContain('ws=default');
-      expect(lastWsUrl()).not.toContain('runner-dev-wq3p');
-      expect(FakeWS.instances.filter((w) => w.url.includes('runner-dev-wq3p')).length).toBe(1);
-    });
-
-    it('never offers a per-runner shell row in the new-session menu', async () => {
-      runnersList.mockResolvedValue({
-        runners: [{ runnerId: 'runner-dev-wq3p', name: 'runner-dev', online: true }],
-      });
-      render(<TerminalView worktree={worktree} onClose={() => {}} />);
-      fireEvent.click(screen.getByLabelText('New session'));
-      // The row guessed a repo on the runner (first worktree it found), which
-      // is never what the user meant. Its replacement is the sidebar.
-      expect(await screen.findByRole('menuitem', { name: 'Shell' })).toBeInTheDocument();
-      expect(screen.queryByRole('menuitem', { name: /Shell on/ })).not.toBeInTheDocument();
-      fireEvent.keyDown(window, { key: 'Escape' });
-    });
+  it('never offers a per-runner shell row in the new-session menu', async () => {
+    render(<TerminalView worktree={worktree} onClose={() => {}} />);
+    fireEvent.click(screen.getByLabelText('New session'));
+    // The row guessed a repo on the runner (first worktree it found), which
+    // is never what the user meant. Its replacement is the sidebar.
+    expect(await screen.findByRole('menuitem', { name: 'Shell' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Shell on/ })).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
   });
 
   it('shows OpenCode enabled when installed', async () => {
@@ -2184,6 +2109,7 @@ describe('TerminalView', () => {
       const url = FakeWS.instances.find((w) => w.url.includes('runner-dev-wq3p'))!.url;
       expect(url).toContain(`path=${encodeURIComponent('/home/strado/repos/strado-website')}`);
       expect(url).toContain('ws=default');
+      expect(url).toContain(`ticket=${'t'.repeat(48)}`);
     });
 
     it('names the machine, and omits controls that only read local state', async () => {
