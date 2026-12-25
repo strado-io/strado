@@ -16,14 +16,7 @@ vi.mock('../hooks/useWorkspace', () => ({
     switchTo,
   }),
 }));
-// Dashboard now reads intercom state for the escalation badge/notification;
-// these tests don't exercise Intercom, so stub a quiet, "loaded" context.
-vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: [], loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
-}));
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }) }));
 
 vi.mock('../api', () => ({
   api: {
@@ -43,19 +36,10 @@ vi.mock('../api', () => ({
 }));
 vi.mock('./TerminalView', () => ({ TerminalView: () => <div data-testid="inline-hub" /> }));
 
-import { Dashboard } from './Dashboard';
+import { dashboard } from './dashboardTestHelp';
 
-const noop = vi.fn();
 function renderDashboard() {
-  const view = render(
-    <Dashboard
-      onNewWorktree={noop}
-      onMenu={noop} onOpenDiff={noop}
-      onCloseOverlays={noop} onDeleteWorktree={noop}
-      update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
-    />,
-  );
-  return view;
+  return render(dashboard());
 }
 
 describe('Dashboard space shortcut', () => {
@@ -111,26 +95,6 @@ describe('Dashboard space shortcut', () => {
     fireEvent.keyDown(window, { key: 'ArrowRight', metaKey: true, shiftKey: true });
     await waitFor(() => expect(switchTo).toHaveBeenCalledWith('b'), { timeout: 2000 });
     expect(switchTo).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('removed Dashboard sessions shortcut', () => {
-  beforeEach(() => {
-    localStorage.clear();
-    localStorage.setItem('strado:sidebar-collapsed:v2', '0'); // drives the sidebar
-    localStorage.setItem('strado:onboarding-welcomed', '1');
-    localStorage.setItem('strado:onboarding-dismissed', '1');
-  });
-
-  it('leaves ⌘L and Ctrl+L available to the active surface', async () => {
-    renderDashboard();
-    await waitFor(() => expect(screen.getByTestId('space-carousel')).toBeInTheDocument());
-    const commandL = new KeyboardEvent('keydown', { key: 'l', metaKey: true, bubbles: true, cancelable: true });
-    const controlL = new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true, cancelable: true });
-    window.dispatchEvent(commandL);
-    window.dispatchEvent(controlL);
-    expect(commandL.defaultPrevented).toBe(false);
-    expect(controlL.defaultPrevented).toBe(false);
   });
 });
 

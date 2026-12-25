@@ -42,17 +42,12 @@ vi.mock('./TerminalView', () => ({
   TerminalView: (p: { worktree: { path: string }; mode?: string; sessionId?: string }) =>
     <div data-testid="inline-hub">{`${p.worktree.path} ${p.mode ?? '-'} ${p.sessionId ?? '-'}`}</div>,
 }));
-(globalThis as unknown as { EventSource: unknown }).EventSource = class { addEventListener() {} removeEventListener() {} close() {} };
 
-import { Dashboard } from './Dashboard';
+import { dashboard } from './dashboardTestHelp';
 import { __resetFocuses } from '../hooks/useFocuses';
 
-const noop = vi.fn();
 const need = { id: 'p1', kind: 'permission', title: 'run a command', agentId: 'claude-2@fix', name: 'claude-2', mode: 'claude', sessionId: '2', worktreePath: '/b/fix', worktreeName: 'fix' };
-const renderIt = () => {
-  render(<Dashboard onNewWorktree={noop} onMenu={noop} onOpenDiff={noop} onCloseOverlays={noop} onDeleteWorktree={noop}
-    update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }} />);
-};
+const renderIt = () => { render(dashboard()); };
 
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); __resetFocuses();

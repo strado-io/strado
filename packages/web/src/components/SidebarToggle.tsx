@@ -11,7 +11,7 @@ import { setSidebarCollapsed, useSidebarCollapsed } from '../lib/sidebarStore';
  * macOS, except in full screen, where macOS hides them (and the room for them
  * would be a blank gap).
  */
-export function useInsetTitleBar(): boolean {
+function useInsetTitleBar(): boolean {
   const bridge = typeof window !== 'undefined' ? window.strado : undefined;
   const [fullScreen, setFullScreen] = useState(() => bridge?.isFullScreen?.() ?? false);
   useEffect(() => bridge?.onFullScreen?.(setFullScreen), [bridge]);
