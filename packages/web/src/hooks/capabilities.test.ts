@@ -14,10 +14,9 @@ function mockFetch(res: { ok?: boolean; json?: unknown } | Error) {
 
 describe('fetchCapabilities', () => {
   it('reads what the server reports', async () => {
-    mockFetch({ json: { embeds: false, notifications: false, runner: true, profile: 'dev' } });
+    mockFetch({ json: { embeds: false, runner: true, profile: 'dev' } });
     await expect(fetchCapabilities()).resolves.toEqual({
       embeds: false,
-      notifications: false,
       runner: true,
       profile: 'dev',
     });
@@ -41,7 +40,6 @@ describe('fetchCapabilities', () => {
     mockFetch({ json: { embeds: false } });
     await expect(fetchCapabilities()).resolves.toEqual({
       embeds: false,
-      notifications: true,
       runner: false,
       profile: 'stable',
     });

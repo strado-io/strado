@@ -18,8 +18,6 @@ export async function registerHealthRoutes(app: FastifyInstance): Promise<void> 
     // Electron-only surfaces. `false` on a runner; the desktop shell reports
     // true for its own local server.
     embeds: process.env.STRADO_EMBEDS === '1',
-    // Headless runners have no window to raise or notify from.
-    notifications: process.env.STRADO_EMBEDS === '1',
     runner: process.env.STRADO_RUNNER === '1',
     // Which instance is this? The renderer cannot see app.isPackaged, and the
     // window title must distinguish a dev build from the installed release.
