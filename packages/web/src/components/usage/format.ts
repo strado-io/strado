@@ -1,19 +1,23 @@
 /** Number formatting shared by the usage page's cards, chart and tables. */
 
-/** `$3,798` above a dollar, `$0.42` below it, `$0` at zero. */
+/** `$3,798` from a thousand up, `$6.35` below it, `$0` at zero. */
 export function money(value: number): string {
   if (!Number.isFinite(value) || value === 0) return '$0';
   if (value < 0.01) return '<$0.01';
-  if (value < 1000) return `$${value.toFixed(2).replace(/\.00$/, '')}`;
+  const cents = value.toFixed(2);
+  if (Number(cents) < 1000) return `$${cents.replace(/\.00$/, '')}`;
   return `$${Math.round(value).toLocaleString()}`;
 }
+
+// A value this close to the next unit would round up to it ("1000K"): it takes that unit.
+const reaches = (value: number, size: number, step: number) => value >= size * (1 - 0.5 / step);
 
 /** Compact token counts: 4.2B, 15.2M, 27.8K, 940. */
 export function tokens(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0';
   const units: [number, string][] = [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
   for (const [size, suffix] of units) {
-    if (value >= size) {
+    if (reaches(value, size, 1000)) {
       const scaled = value / size;
       return `${scaled >= 100 ? Math.round(scaled) : scaled.toFixed(1).replace(/\.0$/, '')}${suffix}`;
     }
@@ -60,7 +64,7 @@ export function bytes(value: number | null): string {
   if (value === null || !Number.isFinite(value) || value <= 0) return '—';
   const units: [number, string][] = [[1024 ** 4, 'TB'], [1024 ** 3, 'GB'], [1024 ** 2, 'MB'], [1024, 'KB']];
   for (const [size, suffix] of units) {
-    if (value >= size) {
+    if (reaches(value, size, 1024)) {
       const scaled = value / size;
       return `${scaled >= 100 ? Math.round(scaled) : scaled.toFixed(1)} ${suffix}`;
     }

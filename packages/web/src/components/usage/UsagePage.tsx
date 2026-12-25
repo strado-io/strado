@@ -57,13 +57,16 @@ export function UsagePage({ wsId }: { wsId: string }) {
   const [metric, setMetric] = useState<ChartMetric>('cost');
   const [hideEmails, setHideEmails] = useState(false);
   const [machine, setMachine] = useState<MachineSample | null>(null);
+  const [machineFailed, setMachineFailed] = useState(false);
   const { summary, accounts, loading, refreshing, error, refresh } = useUsage(wsId, days);
 
   useEffect(() => {
     if (tab !== 'machine') return;
     let alive = true;
+    setMachineFailed(false);
+    // A failed refresh keeps the last sample.
     api.usage?.machine(wsId).then((sample) => { if (alive) setMachine(sample); }).catch(() => {
-      if (alive) setMachine(null);
+      if (alive) setMachineFailed(true);
     });
     return () => { alive = false; };
   }, [tab, wsId, refreshing]);
@@ -102,7 +105,12 @@ export function UsagePage({ wsId }: { wsId: string }) {
 
       {tab === 'machine' ? (
         <div className="flex flex-col gap-5 px-3 py-3">
-          <MachineResources sample={machine} />
+          {machineFailed && (
+            <p role="alert" className="rounded-md border border-red-900/60 bg-red-950/30 px-3 py-2 text-[11px] text-red-300">
+              Couldn’t read this machine’s resources.
+            </p>
+          )}
+          {(machine || !machineFailed) && <MachineResources sample={machine} />}
           <SessionsSection />
         </div>
       ) : loading && !summary ? (
@@ -184,8 +192,8 @@ export function UsagePage({ wsId }: { wsId: string }) {
                           {metric === 'cost' ? money(summary.byAgent[agent].cost) : tokens(summary.byAgent[agent].tokens)}
                         </span>
                         <span className="w-9 text-right font-mono tabular-nums text-zinc-600">
-                          {percent(summary.totals.cost > 0
-                            ? (summary.byAgent[agent].cost / summary.totals.cost) * 100
+                          {percent(summary.totals[metric] > 0
+                            ? (summary.byAgent[agent][metric] / summary.totals[metric]) * 100
                             : 0)}
                         </span>
                       </li>

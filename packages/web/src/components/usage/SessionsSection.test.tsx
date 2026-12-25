@@ -133,6 +133,25 @@ describe('SessionsSection', () => {
     await waitFor(() => expect(screen.queryByTestId(`sessions-row-${ORPHAN}\0shell`)).not.toBeInTheDocument());
   });
 
+  it('a failed worktree list never makes live sessions look left over', async () => {
+    worktreesList.mockRejectedValue(new Error('timed out'));
+    renderSection();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not read sessions: timed out');
+    expect(screen.queryByTestId('sessions-group-other')).not.toBeInTheDocument();
+  });
+
+  it('a failed Kill stays on screen while the page keeps refreshing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    kill.mockRejectedValue(new Error('down'));
+    renderSection();
+    const row = await screen.findByTestId(`sessions-row-${ORPHAN}\0shell`);
+    fireEvent.click(within(row).getByRole('button', { name: /kill/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That didn’t work. Try again.');
+    const before = metrics.mock.calls.length;
+    await waitFor(() => expect(metrics.mock.calls.length).toBeGreaterThan(before + 1), { timeout: 3500 });
+    expect(screen.getByRole('alert')).toHaveTextContent('That didn’t work. Try again.');
+  }, 8000);
+
   it('collapses a repo group', async () => {
     renderSection();
     const repo = await screen.findByTestId('sessions-group-fleetx-react-app');
@@ -167,12 +186,17 @@ describe('SessionsSection', () => {
 
   it('closing a Browser preview tears down the view and forgets the tab', async () => {
     localStorage.setItem('strado:browser-tabs', JSON.stringify([WT]));
+    localStorage.setItem('strado:browser-urls', JSON.stringify({ [WT]: 'http://localhost:5555' }));
+    localStorage.setItem('strado:browser-meta', JSON.stringify({ [WT]: { title: 'Old page' } }));
     renderSection();
     const browser = await screen.findByTestId(`sessions-row-browser:${WT}`);
     fireEvent.click(within(browser).getByRole('button', { name: /close browser/i }));
     const strado = (window as unknown as { strado: { preview: ReturnType<typeof vi.fn> } }).strado;
     await waitFor(() => expect(strado.preview).toHaveBeenCalledWith('close', WT));
     expect(JSON.parse(localStorage.getItem('strado:browser-tabs') ?? '[]')).toEqual([]);
+    // Ids are reused: a leftover page would open in the next new tab.
+    expect(JSON.parse(localStorage.getItem('strado:browser-urls')!)).toEqual({});
+    expect(JSON.parse(localStorage.getItem('strado:browser-meta')!)).toEqual({});
   });
 
   it('the memory map totals everything by kind, and a legend item filters the table to that kind', async () => {
@@ -186,6 +210,9 @@ describe('SessionsSection', () => {
     expect(screen.getByTestId(`sessions-row-${WT}`)).toBeInTheDocument(); // Claude row stays
     expect(screen.queryByTestId(`sessions-row-${WT}\0shell`)).not.toBeInTheDocument();
     expect(screen.queryByTestId('sessions-group-other')).not.toBeInTheDocument(); // no Claude there
+    // The bars draw Claude's 235 MB alone, of the repo's 2077 MB.
+    expect(screen.getByRole('progressbar', { name: 'master memory share' })).toHaveAttribute('aria-valuenow', '11');
+    expect(screen.getByRole('progressbar', { name: 'fleetx-react-app memory share' })).toHaveAttribute('aria-valuenow', '11');
   });
 
   it('sorts sessions by memory by default, and by name on request', async () => {

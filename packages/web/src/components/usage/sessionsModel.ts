@@ -65,6 +65,11 @@ function parsePreviewKey(key: string): { path: string; id: string } {
 const addKind = (acc: Partial<Record<Kind, number>>, kind: Kind, bytes: number) => {
   acc[kind] = (acc[kind] ?? 0) + bytes;
 };
+const kindsOf = (sessions: SessionRow[]) => {
+  const acc: Partial<Record<Kind, number>> = {};
+  for (const s of sessions) addKind(acc, s.mode, s.usage.rssBytes);
+  return acc;
+};
 
 function compare(sort: SortKey) {
   return (a: { label: string; usage: Usage }, b: { label: string; usage: Usage }) =>
@@ -138,13 +143,11 @@ export function groupSessions(input: {
       };
       groups.set(gid, g);
     }
-    const byKind: Partial<Record<Kind, number>> = {};
-    for (const r of rows) addKind(byKind, r.mode, r.usage.rssBytes);
     g.worktrees.push({
       path,
       label: wt ? (wt.meta?.ticketId?.trim() || wt.branch || basename(path)) : basename(path),
       usage: sum(rows.map((r) => r.usage)),
-      byKind,
+      byKind: kindsOf(rows),
       sessions: [...rows].sort(compare(input.sort)),
     });
   }
@@ -152,7 +155,7 @@ export function groupSessions(input: {
   for (const g of out) {
     g.worktrees.sort(compare(input.sort));
     g.usage = sum(g.worktrees.map((w) => w.usage));
-    for (const w of g.worktrees) for (const [k, v] of Object.entries(w.byKind)) addKind(g.byKind, k as Kind, v);
+    g.byKind = kindsOf(g.worktrees.flatMap((w) => w.sessions));
   }
   // Leftovers last whatever the sort: they are a different question.
   const cmp = compare(input.sort);
@@ -219,9 +222,11 @@ export function filterGroups(groups: Group[], kind: Kind | null, query: string):
       if (q && !gMatch && !w.label.toLowerCase().includes(q) && !w.path.toLowerCase().includes(q)) continue;
       const sessions = kind ? w.sessions.filter((s) => s.mode === kind) : w.sessions;
       if (sessions.length === 0) continue;
-      worktrees.push(kind ? { ...w, sessions, usage: sum(sessions.map((s) => s.usage)) } : w);
+      worktrees.push(kind ? { ...w, sessions, usage: sum(sessions.map((s) => s.usage)), byKind: kindsOf(sessions) } : w);
     }
-    if (worktrees.length) out.push({ ...g, worktrees, usage: kind || q ? sum(worktrees.map((w) => w.usage)) : g.usage });
+    if (worktrees.length) {
+      out.push({ ...g, worktrees, usage: sum(worktrees.map((w) => w.usage)), byKind: kindsOf(worktrees.flatMap((w) => w.sessions)) });
+    }
   }
   return out;
 }
