@@ -35,6 +35,7 @@ function make(o: { clis?: Record<string, string>; platform?: NodeJS.Platform; fa
     store: createEditorStore(() => path.join(tmp, 'editors.json')),
     platform: o.platform ?? 'darwin',
     appDirs: [apps],
+    developerDir: async () => '/Applications/Xcode.app/Contents/Developer',
     spawn: rec.spawn,
   });
   return { editors, calls: rec.calls };
