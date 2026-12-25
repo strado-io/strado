@@ -432,11 +432,11 @@ export function tabStep(ctx: ParseContext, action: 'close' | 'focus' | 'interrup
   return mk(id, {} as ActionArgs[typeof id], target, tabMeta(ctx, target, action), [targetChip(ctx, target, (n) => `${verb} ${n}`)], ctx);
 }
 
-/** Same rules as the server's normaliseUrl: a bare host is https, localhost is http, only http(s). */
+/** Same rules as the server's normaliseUrl: a bare host (with or without a port) is https, localhost is http, only http(s). */
 export function normaliseUrl(raw: string): string | null {
   const s = raw.trim();
   const local = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(s);
-  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(s) && !/^localhost:\d/i.test(s) ? s : `${local ? 'http' : 'https'}://${s}`;
+  const withScheme = /^[a-z][a-z0-9+.-]*:(?!\d+([/?#]|$))/i.test(s) ? s : `${local ? 'http' : 'https'}://${s}`;
   try {
     const u = new URL(withScheme);
     return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : null;
