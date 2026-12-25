@@ -6,8 +6,7 @@ const rc = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
 const profile = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
 const vc = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
 const ct = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
-const senderFingerprint = vi.hoisted(() => vi.fn());
-vi.mock('../../api', () => ({ api: { modelCredential: mc, routerCredential: rc, voiceCredential: vc, agentLogins: { claudeToken: ct, senderFingerprint }, profile } }));
+vi.mock('../../api', () => ({ api: { modelCredential: mc, routerCredential: rc, voiceCredential: vc, agentLogins: { claudeToken: ct }, profile } }));
 
 import { CommandBoxSection } from './CommandBoxSection';
 
@@ -21,7 +20,6 @@ beforeEach(() => {
   vc.save.mockReset();
   ct.get.mockReset().mockResolvedValue({ present: false, last4: null });
   ct.save.mockReset();
-  senderFingerprint.mockReset().mockResolvedValue({ fingerprint: '9f8e-7d6c-5b4a-3210' });
   profile.get.mockReset().mockResolvedValue({ fullName: '', callMe: '', telemetryOptOut: false, jarvisLocalOnly: false });
   profile.save.mockReset().mockImplementation(async (p: object) => ({ fullName: '', callMe: '', telemetryOptOut: false, ...p }));
 });

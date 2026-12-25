@@ -888,8 +888,6 @@ export const api = {
       save: (key: string | null) =>
         request<ModelCredentialSummary>('/api/agent-logins/claude-token', { method: 'POST', body: JSON.stringify({ key }) }),
     },
-    /** This laptop's signing-key fingerprint, to compare with the runner's "trusted laptop" log line. */
-    senderFingerprint: () => request<{ fingerprint: string }>('/api/agent-logins/sender-fingerprint'),
   },
   voice: {
     /** A short-lived ElevenLabs token for one realtime session (the key stays on the server).
