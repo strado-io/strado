@@ -17,7 +17,7 @@ const { createVoice, eachLine, resolveHelper } = require('./voice.cjs');
 // set STRADO_PROFILE=dev. See profile.cjs.
 const PROFILE = resolveProfile();
 const PORT = PROFILE.port;
-const URL = `http://127.0.0.1:${PORT}`;
+const SERVER_URL = `http://127.0.0.1:${PORT}`;
 // The Dock, menu bar and window title must say which one you are looking at.
 // setName also moves userData and logs (~/Library/.../Strado Dev), which is
 // intentional: the two instances should not share Electron state either.
@@ -60,7 +60,7 @@ async function serverAlive() {
     // every packaged install of a signed-out user, because packaged builds
     // always set STRADO_LICENSE_REQUIRED=1. Liveness must ask a question that
     // does not depend on who is asking.
-    const res = await fetch(`${URL}/api/health`, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`${SERVER_URL}/api/health`, { signal: AbortSignal.timeout(1500) });
     return res.ok;
   } catch {
     return false;
@@ -256,7 +256,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
     },
   });
-  win.loadURL(URL);
+  win.loadURL(SERVER_URL);
   // The dashboard sets document.title; keep the app name instead.
   win.on('page-title-updated', (e) => e.preventDefault());
   // Full screen hides the traffic lights: tell the renderer so it drops the
@@ -730,7 +730,7 @@ if (!gotLock) {
       const { targetInfo } = await dbg.sendCommand('Target.getTargetInfo');
       dbg.detach();
       const { path: wtPath, tabId } = parsePreviewKey(key);
-      await fetch(`${URL}/api/preview-targets`, {
+      await fetch(`${SERVER_URL}/api/preview-targets`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -746,7 +746,7 @@ if (!gotLock) {
     }
   }
   function unregisterPreviewTarget(key) {
-    fetch(`${URL}/api/preview-targets`, {
+    fetch(`${SERVER_URL}/api/preview-targets`, {
       method: 'DELETE',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(key ? parsePreviewKey(key) : {}),
