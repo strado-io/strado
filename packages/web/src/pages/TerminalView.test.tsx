@@ -776,6 +776,14 @@ describe('TerminalView', () => {
     expect(localStorage.getItem('strado.paneLayout')).toContain('claude:2');
   });
 
+  it('Cmd+D beside Claude 2 brings back a closed Claude 1', () => {
+    localStorage.setItem('strado:closed-agents', JSON.stringify({ claude: [baseWorktree.path] }));
+    render(<TerminalView worktree={{ ...baseWorktree, claudeSessions: ['2'] } as Worktree} mode="claude" sessionId="2" onClose={vi.fn()} />);
+    fireEvent.keyDown(window, { key: 'd', metaKey: true });
+    expect(screen.getAllByTestId('pane-host').map((el) => el.getAttribute('data-pane-key'))).toEqual(['claude:2', 'claude:1']);
+    expect(JSON.parse(localStorage.getItem('strado:closed-agents')!).claude).toEqual([]);
+  });
+
   it('each pane is a card whose header splits, returns to a full tab, and closes', () => {
     render(
       <TerminalView

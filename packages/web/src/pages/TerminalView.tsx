@@ -2620,17 +2620,23 @@ export function TerminalView({
     else onCloseRef.current();
   }, [tabs, active]);
 
-  // List a session this window opened, until the server reports it.
+  // List a session this window opened, until the server reports it. For agents,
+  // id 1 lives on the `open` flag rather than the lists.
   const withLocalId = (g: Group, m: PtyTab['mode'], id: string): Group =>
-    m === 'shell'
-      ? { ...g, localShellIds: sortIds([...g.localShellIds, id]) }
-      : withAgent(g, m, { localIds: sortIds([...g.agents[m].localIds, id]) });
+    m === 'shell' ? { ...g, localShellIds: sortIds([...g.localShellIds, id]) }
+    : id === '1' ? withAgent(g, m, { open: true })
+    : withAgent(g, m, { localIds: sortIds([...g.agents[m].localIds, id]) });
+  // Opening an agent again lifts its user-closed suppression, so session
+  // detection can drive the tab.
+  const liftClosed = (m: AgentMode) => {
+    closedAgentsRef.current![m].delete(worktree.path);
+    rememberClosedAgent(m, worktree.path, false);
+  };
 
   // Allocate the lowest unused session id of a mode and register it as a
   // local (not yet server-confirmed) tab. Returns the new tab; the caller
   // decides where it appears (active tab, or a fresh split pane).
   const allocSession = (m: PtyTab['mode']): Tab => {
-    // For agents, id 1 lives on the `open` flag rather than the lists.
     const ids = m === 'shell'
       ? [...group.serverShellIds, ...group.localShellIds]
       : openIds(group.agents[m].open, [...group.agents[m].serverIds, ...group.agents[m].localIds]);
@@ -2640,6 +2646,7 @@ export function TerminalView({
     // Reusing a killed remote id lifts its poll suppression — the new session
     // must be allowed to show up in runner snapshots again.
     killedRemoteRef.current.delete(remoteKillKey(group.path, m, id));
+    if (m !== 'shell' && id === '1') liftClosed(m);
     setGroup((g) => withLocalId(g, m, id));
     return { path: group.path, mode: m, id };
   };
@@ -2805,11 +2812,8 @@ export function TerminalView({
   ) => {
     const path = opts?.path ?? active.path;
     const id = m === 'diff' || m === 'files' ? '1' : opts?.id ?? '1';
-    // Re-opening an agent lifts the user-closed suppression so SSE session
-    // detection can drive the tab again.
     if (isAgentMode(m)) {
-      closedAgentsRef.current![m].delete(path);
-      rememberClosedAgent(m, path, false);
+      liftClosed(m);
       killedRemoteRef.current.delete(remoteKillKey(path, m, id));
     }
     if (m === 'diff') rememberDiffTab(path, true);
@@ -2991,14 +2995,10 @@ export function TerminalView({
   // A session the server spawned for an agent may not be in the strip yet (or
   // the user closed that agent earlier): an explicit request brings it in.
   const adoptSession = (mode: PtyTab['mode'], id: string) => {
-    const path = worktree.path;
-    if (mode !== 'shell' && id === '1') {
-      closedAgentsRef.current![mode].delete(path);
-      rememberClosedAgent(mode, path, false);
-      setGroup((g) => withAgent(g, mode, { open: true }));
-      return;
+    if (id === '1') {
+      if (mode === 'shell') return;
+      liftClosed(mode);
     }
-    if (mode === 'shell' && id === '1') return;
     setGroup((g) => withLocalId(g, mode, id));
   };
   // Beside the anchor when it is one of this worktree's tabs, else beside the
