@@ -1,14 +1,7 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// TerminalView reads intercom state for the focused tab's escalation banner;
-// these tests mount it without the provider, so stub a quiet, "loaded" context.
-vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: [], loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
-}));
+vi.mock('../contexts/IntercomContext', async () => (await import('./terminalTestKit')).intercom);
 
 // window.strado must exist BEFORE TerminalView is imported: isElectron is a
 // module-level const, and desktop-only tabs surface only with it.
@@ -28,23 +21,7 @@ vi.mock('../contexts/UiControlContext', () => ({
   useUiHubBridge: (b: typeof bridgeBox.current) => { bridgeBox.current = b; return () => undefined; },
 }));
 
-vi.mock('@xterm/xterm', () => ({
-  Terminal: class {
-    cols = 80;
-    rows = 24;
-    open = vi.fn();
-    loadAddon = vi.fn();
-    attachCustomKeyEventHandler = vi.fn();
-    focus = vi.fn();
-    dispose = vi.fn();
-    parser = { registerCsiHandler: vi.fn() };
-    registerLinkProvider = vi.fn();
-    write = vi.fn();
-    onData() {
-      return { dispose: vi.fn() };
-    }
-  },
-}));
+vi.mock('@xterm/xterm', async () => (await import('./terminalTestKit')).xterm);
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = vi.fn(); } }));
 vi.mock('@xterm/addon-unicode-graphemes', () => ({ UnicodeGraphemesAddon: class { dispose = vi.fn(); } }));
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}));
@@ -58,65 +35,13 @@ vi.mock('../eventStream', () => ({
   subscribeWorktrees: (h: (e: { type: 'worktree.updated'; data: Record<string, unknown> }) => void) => { wtStream.handlers.add(h); return () => { wtStream.handlers.delete(h); }; },
 }));
 
-vi.mock('../api', () => ({
-  ApiClientError: class extends Error {},
-  api: {
-    envCheck: vi.fn().mockResolvedValue([]),
-    kb: {
-      files: vi.fn().mockResolvedValue({ files: [], truncated: false }),
-      file: vi.fn().mockResolvedValue({ content: '', size: 0, mtimeMs: 0 }),
-    },
-    worktrees: {
-      killSession: vi.fn().mockResolvedValue(undefined),
-      sessionBusy: vi.fn().mockResolvedValue({ busy: false }),
-      start: vi.fn().mockResolvedValue({}),
-      stop: vi.fn().mockResolvedValue(undefined),
-      setEnvProfile: vi.fn().mockResolvedValue({}),
-      patch: vi.fn().mockResolvedValue({}),
-      logs: vi.fn().mockResolvedValue({ lines: [] }),
-      upload: vi.fn(),
-      list: vi.fn().mockResolvedValue([]),
-      mergeRequests: vi.fn().mockResolvedValue({ kind: 'absent' }),
-      git: {
-        changes: vi.fn().mockResolvedValue({ files: [] }),
-        branches: vi.fn().mockResolvedValue({ branches: [] }),
-        branchChanges: vi.fn().mockResolvedValue({ base: '', baseBranch: 'main', files: [] }),
-        diff: vi.fn().mockResolvedValue({ diff: '' }),
-        remotes: vi.fn().mockResolvedValue({ remotes: [] }),
-      },
-    },
-    repos: { list: vi.fn().mockResolvedValue([]) },
-    runners: {
-      list: vi.fn().mockResolvedValue({ runners: [] }),
-      socketTicket: vi.fn().mockResolvedValue({ ticket: 't'.repeat(48), expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), wsBase: '', httpBase: '' }),
-      rpc: vi.fn(),
-      forwards: {
-        open: vi.fn(),
-        list: vi.fn().mockResolvedValue({ forwards: [] }),
-        close: vi.fn().mockResolvedValue(undefined),
-      },
-    },
-    usage: { accounts: vi.fn().mockResolvedValue([]) },
-  },
-}));
-
-class FakeWS {
-  static OPEN = 1;
-  readyState = 1;
-  onopen: (() => void) | null = null;
-  onmessage: ((ev: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  send() {}
-  close = vi.fn();
-}
+vi.mock('../api', async () => (await import('./terminalTestKit')).hubApi());
 
 import { TerminalView } from './TerminalView';
+import { FakeWS } from './terminalTestKit';
 import type { Worktree } from '../types';
 import { readClosedAgents, rememberClosedAgent } from '../hooks/agentTabs';
 import { readBrowserUrls } from '../hooks/browserTabs';
-// Tab lookups: the strip only (a pane card's header repeats the tab's title).
-const strip = () => within(screen.getByTestId('tab-segments'));
 
 const P = '/Users/me/repo.worktrees/FD-1';
 const worktree = {
@@ -129,13 +54,14 @@ const worktree = {
 } as unknown as Worktree;
 
 // Ticks act() in short slices so the hub can re-render (adopting the tab)
-// while the command polls for it; one long act() would hold every update.
-const apply = async (cmd: Record<string, unknown>, deadline = Date.now() + 2_500) => {
-  let settled = false;
-  const pending = bridgeBox.current!.apply(cmd, deadline).finally(() => { settled = true; });
-  for (let i = 0; i < 100 && !settled; i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+// while a command waits for it; one long act() would hold every update.
+const settle = async <T,>(p: Promise<T>): Promise<T> => {
+  let done = false;
+  const pending = p.finally(() => { done = true; });
+  for (let i = 0; i < 100 && !done; i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
   return pending;
 };
+const apply = (cmd: Record<string, unknown>, deadline = Date.now() + 2_500) => settle(bridgeBox.current!.apply(cmd, deadline));
 const layouts = () => JSON.parse(localStorage.getItem('strado.paneLayout') ?? '{}')[P];
 const leaf = (key: string) => ({ kind: 'leaf', key });
 const ref = (mode: string, sessionId: string, worktreePath = P) => ({ worktreePath, mode, sessionId });
@@ -146,7 +72,6 @@ beforeEach(() => {
   wtStream.handlers.clear();
   (globalThis as any).WebSocket = FakeWS;
   (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
-  (Element.prototype as any).scrollTo = vi.fn();
 });
 afterEach(() => { vi.clearAllMocks(); });
 
@@ -263,13 +188,6 @@ describe('TerminalView app-control bridge', () => {
 });
 
 describe('TerminalView Jarvis hub port', () => {
-  // Ticks act() while a hub promise waits for the strip (see apply above).
-  const settle = async <T,>(p: Promise<T>): Promise<T> => {
-    let done = false;
-    const q = p.finally(() => { done = true; });
-    for (let i = 0; i < 100 && !done; i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-    return q;
-  };
   const hub = () => bridgeBox.current!.jarvis!;
 
   it('exposes the strip as parse context', () => {
@@ -289,6 +207,7 @@ describe('TerminalView Jarvis hub port', () => {
   it('gives each tab a hub instance that stays put across reads and changes when its slot is closed and reopened', () => {
     render(<TerminalView worktree={worktree} mode="shell" onClose={() => {}} />);
     const instanceOf = (id: string) => hub().context().tabs.find((t) => t.sessionId === id)?.instance;
+    const one = instanceOf('1');
     const first = instanceOf('2');
     expect(first).toBeTruthy();
     expect(instanceOf('2')).toBe(first);
@@ -297,7 +216,7 @@ describe('TerminalView Jarvis hub port', () => {
     emit(['1', '2']);
     expect(instanceOf('2')).toBeTruthy();
     expect(instanceOf('2')).not.toBe(first);
-    expect(instanceOf('1')).toBe(instanceOf('1'));
+    expect(instanceOf('1')).toBe(one);
   });
 
   it('clicking or typing in the command bar (outside every pane) marks no tab and leaves the focused tab alone', () => {
