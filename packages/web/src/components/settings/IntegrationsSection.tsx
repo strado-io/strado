@@ -6,7 +6,7 @@ import { LinearSection } from './LinearSection';
 
 export type IntegrationId = 'jira' | 'linear' | 'gitlab' | 'github';
 
-const INTEGRATIONS: { id: IntegrationId; label: string }[] = [
+export const INTEGRATIONS: { id: IntegrationId; label: string }[] = [
   { id: 'github', label: 'GitHub' },
   { id: 'gitlab', label: 'GitLab' },
   { id: 'jira', label: 'Jira' },

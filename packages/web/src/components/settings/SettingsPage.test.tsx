@@ -71,6 +71,12 @@ describe('SettingsPage', () => {
     }
   });
 
+  it('no two navigation items share an icon', () => {
+    render(<SettingsPage onClose={() => {}} onOpenFeedback={() => {}} />);
+    const icons = screen.getAllByTestId(/^settings-icon-/).map((svg) => svg.innerHTML);
+    expect(new Set(icons).size).toBe(icons.length);
+  });
+
   it('switches panes when a nav item is clicked', () => {
     render(<SettingsPage onClose={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Appearance' }));
