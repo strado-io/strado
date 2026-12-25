@@ -134,6 +134,25 @@ describe('removed Dashboard sessions shortcut', () => {
   });
 });
 
+describe('Dashboard shortcuts on a Mac', () => {
+  it('leave Ctrl+B and Ctrl+K to the terminal; ⌘B still toggles the sidebar', async () => {
+    localStorage.clear();
+    localStorage.setItem('strado:sidebar-collapsed:v2', '0');
+    localStorage.setItem('strado:onboarding-welcomed', '1');
+    (window as unknown as { strado: unknown }).strado = { platform: 'darwin' };
+    try {
+      renderDashboard();
+      await waitFor(() => expect(screen.getByTestId('space-carousel')).toBeInTheDocument());
+      // fireEvent answers false once a handler has taken the key.
+      expect(fireEvent.keyDown(window, { key: 'b', ctrlKey: true })).toBe(true);
+      expect(fireEvent.keyDown(window, { key: 'k', ctrlKey: true })).toBe(true);
+      expect(fireEvent.keyDown(window, { key: 'b', metaKey: true })).toBe(false);
+    } finally {
+      delete (window as unknown as { strado?: unknown }).strado;
+    }
+  });
+});
+
 describe('Dashboard settings shortcut (⌘,)', () => {
   beforeEach(() => {
     localStorage.clear();

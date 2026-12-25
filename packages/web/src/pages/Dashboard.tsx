@@ -53,12 +53,14 @@ import { useCodeReviews } from '../hooks/codeReviews';
 import { requestRunInShell } from '../lib/runInShell';
 import { worktreeLabel } from '../components/sidebar/labels';
 import { readJsonObject } from '../lib/readJsonObject';
+import { isMac } from '../lib/platform';
 
 type State = {
   repos: RepoConfig[];
   worktrees: Worktree[];
   loading: boolean;
-  error: string | null;
+  /** `load`: the tree could not be read, so the next good read clears it. Any other one stays until dismissed. */
+  error: { message: string; load?: boolean } | null;
 };
 
 type Action =
@@ -69,12 +71,13 @@ type Action =
   | { type: 'switch'; snap: TreeSnap | null }
   | { type: 'event'; data: Parameters<typeof worktreesReducer>[1] }
   | { type: 'patchMeta'; path: string; patch: Partial<NonNullable<Worktree['meta']>> }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string; load?: boolean }
+  | { type: 'dismissError' };
 
 function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'loaded':
-      return { ...state, repos: action.repos, worktrees: action.worktrees, loading: false };
+      return { repos: action.repos, worktrees: action.worktrees, loading: false, error: state.error?.load ? null : state.error };
     case 'switch':
       return action.snap
         ? { repos: action.snap.repos, worktrees: action.snap.worktrees, loading: false, error: null }
@@ -94,7 +97,9 @@ function reducer(state: State, action: Action): State {
         ),
       };
     case 'error':
-      return { ...state, error: action.message };
+      return { ...state, error: { message: action.message, load: action.load } };
+    case 'dismissError':
+      return { ...state, error: null };
   }
 }
 
@@ -103,6 +108,9 @@ function reducer(state: State, action: Action): State {
 // Tasks remains the initial destination; code reviews is the second
 // workspace-level view. We intentionally do not restore the old retired view
 // values from `strado:view`.
+// A failed tree load is tried again this soon.
+const LOAD_RETRY_MS = 3_000;
+
 // No hub open: the home screen.
 const INITIAL_VIEW: SidebarView = { kind: 'worktrees' };
 
@@ -363,8 +371,8 @@ export function Dashboard(props: {
   // Tickets: resolve configured providers once, then poll live ticket
   // statuses for all rows every 60s and publish to the shared store (rows
   // subscribe via useTickets).
-  const [ticketsOn, setTicketsOn] = useState(false);
-  const { providerErrors } = useTickets();
+  const { configured, providerErrors } = useTickets();
+  const ticketsOn = configured.length > 0;
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   // Settings › Projects › this one (a repo id), from a deep link.
   const [settingsProject, setSettingsProject] = useState<string | null>(null);
@@ -394,7 +402,6 @@ export function Dashboard(props: {
       .then(([providers, jira]) => {
         const configured = providers.filter((p) => p.configured).map((p) => p.provider);
         publishTickets({ configured, jiraBaseUrl: jira?.baseUrl ?? null });
-        setTicketsOn(configured.length > 0);
       })
       .catch(() => undefined);
   }, []);
@@ -520,7 +527,8 @@ export function Dashboard(props: {
   }, [wsId]);
   useEffect(() => {
     if (!stationsLoaded) return;
-    const label = (p: string) => state.worktrees.find((w) => w.path === p)?.meta?.ticketId ?? p.split('/').pop() ?? p;
+    // `||`: a main checkout's ticketId is ''.
+    const label = (p: string) => state.worktrees.find((w) => w.path === p)?.meta?.ticketId?.trim() || p.split('/').pop() || p;
     const { seen, fire } = nextSeenCalls(prevOpenCalls.current, stations, label, []);
     prevOpenCalls.current = seen;
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
@@ -545,21 +553,27 @@ export function Dashboard(props: {
   // shaking). The store declares each toggle a layout jump, so terminals fit
   // in that same frame and tell the pty at once.
 
+  // A tick late: a refused switch first comes back to this workspace, and that clears the banner.
+  const sayAfterSwitch = (message: string) => { setTimeout(() => dispatch({ type: 'error', message }), 0); };
+  const goSpace = (id: string) => {
+    Promise.resolve(switchTo(id)).catch((err: unknown) => {
+      pendingOpenRef.current = null;
+      sayAfterSwitch(`Could not switch to that workspace: ${(err as Error).message}`);
+    });
+  };
   // Collapsed, the sidebar's space chord stands down, while the shell keeps
   // intercepting the chord inside embeds and forwarding it — so this one
   // switches straight over (CollapsedSpaceShortcut, below).
   const moveSpace = (dir: -1 | 1) => {
     const i = allWorkspaces.findIndex((w) => w.id === wsId);
     const target = i === -1 ? undefined : allWorkspaces[i + dir];
-    if (!target) return;
-    Promise.resolve(switchTo(target.id)).catch((err: unknown) =>
-      dispatch({ type: 'error', message: `Could not switch to that workspace: ${(err as Error).message}` }),
-    );
+    if (target) goSpace(target.id);
   };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+      // On a Mac, Ctrl+K and Ctrl+B are the terminal's (kill line, tmux).
+      if (!(e.metaKey || (e.ctrlKey && !isMac())) || e.shiftKey || e.altKey) return;
       // ⌘B: left sidebar
       if (e.key.toLowerCase() === 'b') {
         e.preventDefault();
@@ -588,6 +602,14 @@ export function Dashboard(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+
+  // For work that ends after a request: the worktrees as they are then, not as they were at its render.
+  const worktreesRef = useRef(state.worktrees);
+  worktreesRef.current = state.worktrees;
+  const refreshRepos = async () => {
+    const repos = await api.repos.list(wsId);
+    if (wsRef.current === wsId) commitTree(repos, worktreesRef.current);
+  };
 
   // Paths currently in state — lets the SSE handler tell "update for a row I
   // have" from "a worktree I've never seen" without re-subscribing on every
@@ -668,15 +690,16 @@ export function Dashboard(props: {
     go: (p) => {
       if (p.kind === 'page') { selectView({ kind: p.page }); return; }
       if (p.kind === 'home') { selectView(INITIAL_VIEW); return; }
-      // Another Focus: leave it set to come back to this place, then switch; its restore opens it.
-      if (p.focusId && p.focusId !== focusApi.activeId) {
-        if (p.kind === 'hub') writeSelPath(p.focusId, p.path);
-        focusApi.activate(p.focusId);
-        return;
-      }
+      // No Focus remembers a runner's worktree: opening it switches to the one that holds it.
       if (p.kind === 'remote') {
         const w = remote.worktrees.find((x) => x.runnerId === p.runnerId && x.path === p.path);
         if (w) openRemoteWorktree(w);
+        return;
+      }
+      // Another Focus: leave it set to come back to this place, then switch; its restore opens it.
+      if (p.focusId && p.focusId !== focusApi.activeId) {
+        writeSelPath(p.focusId, p.path);
+        focusApi.activate(p.focusId);
         return;
       }
       const w = state.worktrees.find((x) => x.path === p.path);
@@ -780,12 +803,17 @@ export function Dashboard(props: {
 
   useEffect(() => {
     let alive = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const loadAll = async () => {
+      clearTimeout(retry);
       try {
         const [repos, worktrees] = await Promise.all([api.repos.list(wsId), api.worktrees.list(wsId)]);
         if (alive) commitTree(repos, worktrees);
       } catch (err) {
-        if (alive) dispatch({ type: 'error', message: (err as Error).message });
+        if (!alive) return;
+        dispatch({ type: 'error', message: (err as Error).message, load: true });
+        // The poll below only starts once a first load has worked.
+        retry = setTimeout(() => void loadAll(), LOAD_RETRY_MS);
       }
     };
     void loadAll();
@@ -798,6 +826,7 @@ export function Dashboard(props: {
     });
     return () => {
       alive = false;
+      clearTimeout(retry);
       unsub();
     };
   }, [wsId]);
@@ -1013,7 +1042,7 @@ export function Dashboard(props: {
       nav={{
         worktree: (path) => { const w = state.worktrees.find((x) => x.path === path); if (w) openInlineHub(w); },
         focus: (id) => focusApi.activate(id),
-        workspace: (id) => { props.onCloseOverlays(); void switchTo(id); },
+        workspace: (id) => { props.onCloseOverlays(); goSpace(id); },
         repo: (repoPath) => { const r = state.repos.find((x) => x.path === repoPath); if (r) { props.onCloseOverlays(); props.onNewWorktree(r.id); } },
         addRepo: (path) => { props.onCloseOverlays(); setAddRepoAnchor(null); setAddRepoPath(path); setShowAddRepo(true); },
         newWorktree: (repoPath) => {
@@ -1041,7 +1070,7 @@ export function Dashboard(props: {
           props.onCloseOverlays();
           setSelectedPath(null);
           pendingOpenRef.current = { wsId: fromWs, worktree: w };
-          void switchTo(fromWs);
+          goSpace(fromWs);
         } else {
           openInlineHub(w);
         }
@@ -1049,7 +1078,7 @@ export function Dashboard(props: {
       onGoRepo={(repoId) => { props.onCloseOverlays(); props.onNewWorktree(repoId); }}
       onSwitchWorkspace={(id) => {
         props.onCloseOverlays();
-        void switchTo(id);
+        goSpace(id);
       }}
     />
   );
@@ -1075,7 +1104,7 @@ export function Dashboard(props: {
           // A worktree's tabs are open: no page is current (the rail shows which worktree).
           selected={onHome || selectedRemote || selectedWorktree ? null : activeView}
           onSelect={selectView}
-          onSwitchError={(message) => dispatch({ type: 'error', message })}
+          onSwitchError={sayAfterSwitch}
           attention={attention ?? undefined}
           onOpenNeed={(ws, need) => void openAgentAnywhere(ws, need)}
           onOpenSettings={() => setSettingsSection('profile')}
@@ -1100,7 +1129,11 @@ export function Dashboard(props: {
 
       <main className="flex min-w-0 flex-1 flex-col">
         {state.error && (
-          <div className="mx-4 mt-3 rounded bg-red-900/40 px-3 py-2 text-sm text-red-200">{state.error}</div>
+          <div className="mx-4 mt-3 flex items-start gap-2 rounded bg-red-900/40 px-3 py-2 text-sm text-red-200">
+            <span className="min-w-0 flex-1">{state.error.message}</span>
+            <button type="button" aria-label="Dismiss" title="Dismiss" onClick={() => dispatch({ type: 'dismissError' })}
+              className="shrink-0 text-red-300/70 hover:text-red-100">✕</button>
+          </div>
         )}
 
         {selectedRemote ? (
@@ -1235,12 +1268,12 @@ export function Dashboard(props: {
             onAdd: () => { setAddRepoAnchor(null); setShowAddRepo(true); },
             onPatch: async (repo, patch) => {
               await api.repos.patch(wsId, repo.id, patch);
-              commitTree(await api.repos.list(wsId), state.worktrees);
+              await refreshRepos();
             },
             onSaveRunCommands: async (repo, list) => {
               try {
                 await api.repos.setRunCommands(wsId, repo.id, list);
-                commitTree(await api.repos.list(wsId), state.worktrees);
+                await refreshRepos();
               } catch (err) {
                 throw new Error(runCommandsError(err));
               }

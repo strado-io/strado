@@ -516,6 +516,29 @@ describe('Jarvis journeys (the box, end to end against fake ports)', () => {
     await waitFor(() => expect(api.repos.patch).toHaveBeenCalledWith(expect.any(String), 'r1', { defaultPort: 4100 }));
   });
 
+  it('a worktree that changes while a project setting is being saved keeps its new state', async () => {
+    const on: Record<string, (e: { data: string }) => void> = {};
+    vi.stubGlobal('EventSource', class {
+      addEventListener(type: string, cb: (e: { data: string }) => void) { on[type] = cb; }
+      removeEventListener() {}
+      close() {}
+    });
+    try {
+      const { api } = await import('../api');
+      let saved = () => {};
+      vi.mocked(api.repos.patch).mockImplementationOnce(() => new Promise((r) => { saved = () => r({} as never); }));
+      askModel.mockResolvedValueOnce(plan({ action: 'settings.open', args: { section: 'projects', project: 'Repo One' } }));
+      renderDashboard();
+      await home();
+      await say('settings for repo one');
+      fireEvent.click(await screen.findByRole('button', { name: 'patch first project' }));
+      act(() => on['worktree.updated']!({ data: JSON.stringify({ path: '/wt/master', branch: 'trunk' }) }));
+      await act(async () => saved());
+      const { worktrees } = JSON.parse(localStorage.getItem('strado:tree-by-ws')!).default as { worktrees: { path: string; branch: string }[] };
+      expect(worktrees.find((w) => w.path === '/wt/master')!.branch).toBe('trunk');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   describe('home (there is no Worktrees page)', () => {
     const hero = () => screen.queryByRole('heading', { name: 'What do you want to do?' });
     const nav = () => {
