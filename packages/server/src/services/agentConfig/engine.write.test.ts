@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, open, writeFile, readFile, chmod, stat, lstat, symlink,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { writeSurface, readSurfaces } from './engine.js';
+import { writeSurface } from './engine.js';
 import { claudeDescriptor } from './descriptors/claude.js';
 import type { AgentDescriptor } from './types.js';
 
