@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { encodeFrame, FrameDecoder, PROTOCOL_VERSION } from '@strado/ptyd/protocol';
+import { encodeFrame, FrameDecoder, PROTOCOL_VERSION, type UpgradeRuntime } from '@strado/ptyd/protocol';
 import { bootoutLaunchdJob, bootstrapLaunchdJob, launchdEnabled, writeLaunchdPlist } from './launchd.js';
 
 export interface PtyDaemonHandle {
@@ -21,7 +21,7 @@ export interface PtyDaemonHandle {
 }
 
 /** A node binary and the launcher that starts it as its own responsible process. */
-export type HelperRuntime = { node: string; launcher: string };
+export type HelperRuntime = UpgradeRuntime;
 
 interface Manifest {
   pid: number;
@@ -132,10 +132,9 @@ export function daemonExecPath(pid: number): string | null {
 }
 
 function inspectProcess(pid: number): ProcessFacts | null {
-  const execPath = psField(pid, 'comm');
-  const started = psField(pid, 'lstart');
-  const startedAt = started ? Date.parse(started) : NaN;
-  return execPath && path.isAbsolute(execPath) && Number.isFinite(startedAt) ? { execPath, startedAt } : null;
+  const execPath = daemonExecPath(pid);
+  const startedAt = processStartedAt(pid);
+  return execPath && startedAt !== null ? { execPath, startedAt } : null;
 }
 
 /**
@@ -353,13 +352,7 @@ export function installPtydRuntime(opts: {
     execPath: installNode && fs.existsSync(installedNode) ? installedNode : nodeSource,
   });
 
-  const installedMarker = (() => {
-    try {
-      return fs.readFileSync(installedVersionFile, 'utf8').trim();
-    } catch {
-      return null;
-    }
-  })();
+  const installedMarker = readTrimmed(installedVersionFile);
   const complete =
     fs.existsSync(installedScript) &&
     fs.existsSync(path.join(binDir, 'node_modules', 'node-pty', 'package.json')) &&
@@ -452,9 +445,6 @@ function sourceMarker(
   if (!sourceVersion) return null;
   try {
     const st = fs.statSync(daemonScript);
-    // Identity = version + size + mtime of the source bundle: a rebuilt
-    // bundle re-installs even when nobody bumped package.json (the common
-    // case — most ptyd changes ship without a version bump).
     let marker = `${sourceVersion}:${st.size}:${Math.floor(st.mtimeMs)}`;
     if (nodeSource) marker += `:${interpreterIdentity(nodeSource)}`;
     return marker;
@@ -511,10 +501,6 @@ export async function ensurePtyDaemon(opts: {
 
   // Install/refresh the stable daemon copy FIRST: the spawn below and any
   // later handoff self-spawn (argv[1]) must both read from a durable path.
-  // Memoized per process: reconnect loops call ensurePtyDaemon repeatedly,
-  // and once this process has installed (or validated) a copy for this
-  // stateDir+daemonScript pair, redoing the fs stat/read work on every call
-  // is pure waste — one install (or skip-check) per process is enough.
   const memoKey = `${opts.stateDir}\0${opts.daemonScript}`;
   const cached = installedOnce.get(memoKey);
   // Re-verify the cached install against the FULL completeness predicate —
@@ -540,8 +526,7 @@ export async function ensurePtyDaemon(opts: {
       const { daemonVersion, daemonPid } = await probeDaemon(socketPath, ADOPT_TIMEOUT_MS);
       // A handoff may have swapped in a successor since this manifest was
       // written — the pid we adopted no longer owns the socket. Rewrite so
-      // the manifest tracks whoever actually answers (Task 7's upgrade test
-      // depends on this: it probes the manifest after an in-place upgrade).
+      // the manifest tracks whoever actually answers.
       if (daemonPid !== -1 && daemonPid !== manifest.pid) {
         const m: Manifest = { ...manifest, pid: daemonPid, daemonVersion, startedAt: Date.now() };
         const tmp = `${manifestPath(opts.stateDir)}.tmp`;
