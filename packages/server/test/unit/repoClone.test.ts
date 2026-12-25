@@ -1,7 +1,9 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cloneRepo, defaultReposDir, parseCloneUrl } from '../../src/services/repoClone.js';
 import { exec } from '../../src/shell.js';
 
@@ -82,11 +84,21 @@ describe('cloneRepo', () => {
     // The real hazard: without GIT_TERMINAL_PROMPT=0 git blocks forever asking
     // for a username on a machine with no terminal, and the HTTP request hangs
     // until timeout with nothing to show the user.
+    // A git host of our own that wants a login: the real github.com took 10 to
+    // 28 s here, most of it in the Mac's keychain helper, and never asked.
+    const host = http.createServer((_q, r) => { r.writeHead(401, { 'WWW-Authenticate': 'Basic realm="git"' }); r.end(); });
+    await new Promise<void>((resolve) => host.listen(0, '127.0.0.1', resolve));
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
     const dest = path.join(tmp, 'nope');
-    await expect(
-      cloneRepo({ url: 'https://github.com/strado-io/definitely-not-a-real-repo-xyz.git', dest, timeoutMs: 60_000 }),
-    ).rejects.toThrow(/clone failed/);
+    try {
+      const url = `http://127.0.0.1:${(host.address() as AddressInfo).port}/o/private.git`;
+      await expect(cloneRepo({ url, dest, timeoutMs: 10_000 })).rejects.toThrow(/clone failed: .* has no credentials for/);
+    } finally {
+      vi.unstubAllEnvs();
+      host.close();
+    }
     // A failed clone must leave nothing behind, or the retry hits "already exists".
     expect(fs.existsSync(dest)).toBe(false);
-  }, 90_000);
+  }, 15_000);
 });

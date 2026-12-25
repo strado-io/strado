@@ -3,10 +3,16 @@ on:
   push: { branches: [main] }
   pull_request:
 
+# A new push to a PR replaces the run of the one before it. Every push to main
+# still gets its own full run.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # On Linux: GitHub often has no Mac free, and a job that waits 15 minutes for
   # one is cancelled, which reads as a failed test. package-mac still builds and
-  # starts the app on a Mac.
+  # starts the app on a Mac, on main.
   # In eight parts at once, about as long as the other jobs then take: the server's files run one by one (they start real
   # daemons and servers), about 12 minutes in a single job.
   test:
@@ -19,9 +25,16 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       # A user's shell can be zsh; the run-command tests use it.
-      - run: sudo apt-get update -q && sudo apt-get install -yq zsh
+      # The runner's package lists are usually fresh enough; refreshing them
+      # takes 13 s to 2 min, so only when the install without it fails.
+      - run: sudo apt-get install -yq --no-install-recommends zsh || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends zsh)
       - run: npm install
+      # The server's tests run its source and need only these two built. Part 1
+      # builds everything: the runner's tests import the built server.
       - run: npm run build
+        if: matrix.part == 1
+      - run: npm run build -w packages/ptyd && npm run build -w packages/relay
+        if: matrix.part != 1
       - run: npm run test -w packages/ptyd
         if: matrix.part == 1
       - run: npm run test -w packages/relay
@@ -50,7 +63,11 @@ jobs:
       - run: npx vitest run --pool=forks
         working-directory: packages/web
 
+  # Not on pull requests: they waited 15 minutes or more for a free Mac. A break
+  # in the Mac packaging shows on main, and release.yml builds and starts the
+  # app again before anything is published.
   package-mac:
+    if: github.event_name != 'pull_request'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
