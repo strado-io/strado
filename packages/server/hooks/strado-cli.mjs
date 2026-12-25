@@ -185,7 +185,7 @@ export async function main(argv, env = process.env, io = { out: process.stdout, 
       if (!agent || words.length === 0 || !Number.isFinite(timeoutS)) throw new CliError(2, USAGE);
       const timeoutMs = Math.min(600000, Math.max(5000, Math.round(timeoutS * 1000)));
       const body = words.join(' ');
-      const { escalation } = await call('POST', '/api/intercom/escalations', { title: body.split('\n')[0].slice(0, 200), body, to: agent, timeoutMs });
+      const { escalation } = await call('POST', '/api/intercom/escalations', { title: body.split('\n')[0].slice(0, 200) || 'question', body, to: agent, timeoutMs });
       const deadline = Date.now() + timeoutMs + ASK_POLL_MS;
       while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, ASK_POLL_MS));
