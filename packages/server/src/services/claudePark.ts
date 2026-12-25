@@ -131,7 +131,8 @@ export async function noTranscriptSince(dir: string, sinceMs: number): Promise<b
 /** Start time of a process (ms since epoch), or null if it can't be read. */
 export function processStartMs(pid: number): Promise<number | null> {
   return new Promise((resolve) => {
-    execFile('ps', ['-o', 'lstart=', '-p', String(pid)], (err, stdout) => {
+    // LC_ALL=C: Date.parse only reads the English month and day names.
+    execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C' } }, (err, stdout) => {
       const t = err ? NaN : Date.parse(stdout.trim());
       resolve(Number.isFinite(t) ? t : null);
     });
