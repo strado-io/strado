@@ -84,13 +84,11 @@ export async function detectRuntime(
   log: (line: string) => void = () => {},
 ): Promise<SandboxRuntime | null> {
   for (const bin of ['podman', 'docker'] as const) {
-    try {
-      const r = await exec(bin, ['--version']);
-      if (r.code !== 0) continue;
-      const info = await exec(bin, ['info'], 20_000);
-      if (info.code === 0) return { bin };
-      log(`${bin} is installed but cannot run containers for this user (skipping): ${info.stderr.trim().split('\n').pop() || `exit ${info.code}`}`);
-    } catch { /* treat as absent */ }
+    const r = await exec(bin, ['--version']);
+    if (r.code !== 0) continue;
+    const info = await exec(bin, ['info'], 20_000);
+    if (info.code === 0) return { bin };
+    log(`${bin} is installed but cannot run containers for this user (skipping): ${info.stderr.trim().split('\n').pop() || `exit ${info.code}`}`);
   }
   return null;
 }

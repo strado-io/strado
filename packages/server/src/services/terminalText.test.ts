@@ -18,6 +18,10 @@ describe('stripAnsi', () => {
     expect(stripAnsi(`a\x1b[99999Cb`)).toBe(`a${' '.repeat(500)}b`);   // capped
   });
 
+  it('keeps the lines of a CRLF file, which a PTY ends in CR CR LF', () => {
+    expect(stripAnsi('one\r\r\ntwo\r\r\n')).toBe('one\ntwo\n');
+  });
+
   it('turns CRLF into LF', () => {
     expect(stripAnsi('one\r\ntwo\r\n')).toBe('one\ntwo\n');
   });

@@ -14,19 +14,10 @@ export async function detectNodeModules(
   const nmPath = path.join(projectDir, 'node_modules');
   try {
     const lst = await fsp.lstat(nmPath);
-    if (lst.isSymbolicLink()) {
-      try {
-        const target = await fsp.readlink(nmPath);
-        return { status: 'symlink', source: target };
-      } catch {
-        return { status: 'symlink', source: '' };
-      }
-    }
-    if (lst.isDirectory()) {
-      return { status: 'directory' };
-    }
-    return { status: 'missing' };
+    if (lst.isSymbolicLink()) return { status: 'symlink', source: await fsp.readlink(nmPath) };
+    if (lst.isDirectory()) return { status: 'directory' };
   } catch {
-    return { status: 'missing' };
+    // Not there.
   }
+  return { status: 'missing' };
 }

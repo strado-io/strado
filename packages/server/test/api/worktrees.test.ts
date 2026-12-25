@@ -486,6 +486,13 @@ describe('PATCH + adopt', () => {
     expect(res.statusCode).toBe(404);
   });
 
+  it("answers a body Fastify itself refuses with its own 4xx, not a 500", async () => {
+    const send = (type: string, payload: string) => app.inject({ method: 'POST', url: '/api/w/default/worktrees', headers: { 'content-type': type }, payload });
+    const bad = await send('application/json', '{"half');
+    expect([bad.statusCode, bad.json().error.code]).toEqual([400, 'VALIDATION']);
+    expect((await send('text/csv', 'a,b')).statusCode).toBe(415);
+  });
+
   it('upload rejects a path-traversal target (..)', async () => {
     // Use a raw un-normalized string with .. embedded so it passes the literal
     // startsWith(worktreesDir + sep) check but resolves outside the allowed roots

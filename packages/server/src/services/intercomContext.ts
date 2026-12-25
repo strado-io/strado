@@ -1,4 +1,4 @@
-import { HOOK_CONTEXT_BUDGET } from './intercomSchema.js';
+import { HOOK_CONTEXT_BUDGET, HUMAN_AGENT_ID } from './intercomSchema.js';
 import type { MessageWithAlias } from './intercomStore.js';
 
 // What a Claude tab sees when the hook injects its inbox. Pure text rendering:
@@ -38,7 +38,7 @@ function stamp(ms: number): string {
 
 export function renderMessage(m: MessageWithAlias, index: number): string {
   const head = [
-    m.from.agentId === HUMAN_ID
+    m.from.agentId === HUMAN_AGENT_ID
       ? `[${index}] from the person using Strado (human)`
       : `[${index}] from ${defuse(m.from.agentId)}${m.from.alias ? ` (${defuse(m.from.alias)})` : ''}`,
     m.kind,
@@ -61,7 +61,9 @@ export function renderMessage(m: MessageWithAlias, index: number): string {
 
 export function renderHint(messages: MessageWithAlias[], transport: Transport): string {
   const lastRequest = [...messages].reverse().find((x) => x.kind === 'request');
-  const last = messages[messages.length - 1];
+  const last = [...messages].reverse().find((x) => x.from.agentId !== HUMAN_AGENT_ID);
+  // The server takes only a reply to a request for the person, never a plain message.
+  if (!lastRequest && !last && messages.length) return 'Nothing here needs an intercom reply. If you need a decision from the person, use the intercom_escalate tool.';
   const to = lastRequest?.from.agentId ?? last?.from.agentId ?? '<agentId>';
   const tool = lastRequest
     ? `To reply, use the intercom_send tool (to=${to} kind=reply replyTo=${lastRequest.id}) if you have it. Otherwise:`
@@ -87,11 +89,9 @@ export function renderHint(messages: MessageWithAlias[], transport: Transport): 
   ].join('\n');
 }
 
-const HUMAN_ID = 'human';
-
 function header(messages: MessageWithAlias[]): string {
   const n = messages.length;
-  const human = messages.filter((x) => x.from.agentId === HUMAN_ID).length;
+  const human = messages.filter((x) => x.from.agentId === HUMAN_AGENT_ID).length;
   const from = human === 0 ? 'from agents in this workspace' : `in this workspace, from the person using Strado${human < n ? ' and agents' : ''}`;
   return `${n} new message${n === 1 ? '' : 's'} ${from}. Read them before acting on the prompt, and mention them in your reply so the person at this tab sees they arrived.`;
 }
@@ -100,8 +100,8 @@ function header(messages: MessageWithAlias[]): string {
  * must come back through the intercom to be seen there. */
 function humanAsk(messages: MessageWithAlias[]): string[] {
   const last = [...messages].reverse().find((x) => x.kind === 'request');
-  if (!last || last.from.agentId !== HUMAN_ID) return [];
-  return [`Answer it with an intercom reply (to=${HUMAN_ID} kind=reply replyTo=${last.id}): they read it in the command box, not in this terminal.`];
+  if (!last || last.from.agentId !== HUMAN_AGENT_ID) return [];
+  return [`Answer it with an intercom reply (to=${HUMAN_AGENT_ID} kind=reply replyTo=${last.id}): they read it in the command box, not in this terminal.`];
 }
 
 /** Render the given messages in full. The caller has already chosen what fits. */

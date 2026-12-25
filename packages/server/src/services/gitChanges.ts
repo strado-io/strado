@@ -1,9 +1,9 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { exec } from '../shell.js';
+import { exec, type ShellResult } from '../shell.js';
 import { AppError } from '../errors.js';
-import { resolveSshAlias } from './gitProviders.js';
+import { parseRemoteUrl, resolveSshAlias } from './gitProviders.js';
 import { withGitAskPass } from './gitAskPass.js';
 import { githubProjectFromCloneUrl, runnerGitCredential } from './runnerGitCredential.js';
 
@@ -111,6 +111,36 @@ function parseNameStatusZ(out: string): CommitFile[] {
   return files;
 }
 
+async function applyPatch(cwd: string, patch: string, flags: string[]): Promise<void> {
+  if (!patch.trim()) throw new AppError('VALIDATION', 'empty patch');
+  const tmp = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'hunk-')), 'p.patch');
+  await fsp.writeFile(tmp, patch.endsWith('\n') ? patch : patch + '\n');
+  try {
+    await exec('git', ['apply', ...flags, '--whitespace=nowarn', tmp], { cwd });
+  } catch (err) {
+    throw new AppError('VALIDATION', `hunk no longer applies: ${(err as Error).message}`);
+  } finally {
+    await fsp.rm(path.dirname(tmp), { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** Runs git against a remote, signed in with this runner's own GitHub credential when it has one. */
+async function runWithCredential(
+  cwd: string,
+  remote: string,
+  access: 'read' | 'write',
+  args: (target: string) => string[],
+): Promise<ShellResult> {
+  const remoteUrl = (await exec('git', ['remote', 'get-url', remote], { cwd })).stdout.trim();
+  const github = githubProjectFromCloneUrl(remoteUrl);
+  const credential = github ? await runnerGitCredential('github.com', github.projectPath, access) : null;
+  const run = (env?: NodeJS.ProcessEnv) =>
+    exec('git', args(credential && github ? github.httpsUrl : remote), { cwd, timeoutMs: 120_000, ...(env ? { env } : {}) });
+  return credential
+    ? withGitAskPass({ username: credential.username, password: credential.token }, run)
+    : run();
+}
+
 async function refResolves(cwd: string, ref: string): Promise<boolean> {
   try {
     await exec('git', ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], { cwd });
@@ -155,6 +185,14 @@ async function detectBaseBranch(cwd: string): Promise<string> {
     if (await refResolves(cwd, candidate)) return candidate;
   }
   throw new AppError('NOT_FOUND', 'no base branch (origin/HEAD, master, main) found');
+}
+
+/** Where the branch left its base: the requested one, or the repo's default branch. */
+async function resolveBase(cwd: string, requested: string | undefined): Promise<{ base: string; baseBranch: string }> {
+  if (requested) await assertBaseRef(cwd, requested);
+  const baseBranch = requested || (await detectBaseBranch(cwd));
+  const base = (await exec('git', ['merge-base', 'HEAD', baseBranch], { cwd })).stdout.trim();
+  return { base, baseBranch };
 }
 
 export function createGitChangesService(): GitChangesService {
@@ -209,29 +247,22 @@ export function createGitChangesService(): GitChangesService {
       const [res, cur] = await Promise.all([
         exec(
           'git',
-          ['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'],
+          ['for-each-ref', '--format=%(refname)%09%(refname:short)', 'refs/heads', 'refs/remotes'],
           { cwd: worktreePath },
         ),
         exec('git', ['branch', '--show-current'], { cwd: worktreePath }),
       ]);
       const branches = res.stdout
         .split('\n')
-        .map((b) => b.trim())
-        .filter((b) => b && b !== 'origin/HEAD' && !b.endsWith('/HEAD'));
+        .map((line) => line.split('\t'))
+        // By full name: the short one of refs/remotes/origin/HEAD is just "origin".
+        .flatMap(([ref, short]) => (short && !ref!.endsWith('/HEAD') ? [short] : []));
       // Empty on a detached HEAD.
       return { branches, current: cur.stdout.trim() || null };
     },
 
     async listBranchChanges(worktreePath, requestedBase) {
-      let baseBranch: string;
-      if (requestedBase) {
-        await assertBaseRef(worktreePath, requestedBase);
-        baseBranch = requestedBase;
-      } else {
-        baseBranch = await detectBaseBranch(worktreePath);
-      }
-      const baseRes = await exec('git', ['merge-base', 'HEAD', baseBranch], { cwd: worktreePath });
-      const base = baseRes.stdout.trim();
+      const { base, baseBranch } = await resolveBase(worktreePath, requestedBase);
       const nameStatus = await exec('git', ['diff', '--name-status', '-z', `${base}...HEAD`], { cwd: worktreePath });
       const numstat = await exec('git', ['diff', '--numstat', '-z', `${base}...HEAD`], { cwd: worktreePath });
 
@@ -250,23 +281,8 @@ export function createGitChangesService(): GitChangesService {
         }
       }
 
-      const files: BranchFile[] = [];
-      const parts = nameStatus.stdout.split('\0').filter(Boolean);
-      for (let i = 0; i < parts.length; i++) {
-        const status = parts[i]![0]!;
-        if (status === 'R' || status === 'C') {
-          const from = parts[i + 1]!;
-          const to = parts[i + 2]!;
-          i += 2;
-          const c = counts.get(to) ?? { additions: 0, deletions: 0 };
-          files.push({ path: to, status: 'R', renamedFrom: from, ...c });
-        } else {
-          const p = parts[i + 1]!;
-          i += 1;
-          const c = counts.get(p) ?? { additions: 0, deletions: 0 };
-          files.push({ path: p, status: status === 'A' ? 'A' : status === 'D' ? 'D' : 'M', ...c });
-        }
-      }
+      const files = parseNameStatusZ(nameStatus.stdout)
+        .map((f): BranchFile => ({ ...f, ...(counts.get(f.path) ?? { additions: 0, deletions: 0 }) }));
       files.sort((a, b) => a.path.localeCompare(b.path));
       return { base, baseBranch, files };
     },
@@ -274,14 +290,7 @@ export function createGitChangesService(): GitChangesService {
     async fileDiff(worktreePath, file, scope, baseOverride) {
       assertRelativeFile(file);
       if (scope === 'branch') {
-        let baseBranch: string;
-        if (baseOverride) {
-          await assertBaseRef(worktreePath, baseOverride);
-          baseBranch = baseOverride;
-        } else {
-          baseBranch = await detectBaseBranch(worktreePath);
-        }
-        const base = (await exec('git', ['merge-base', 'HEAD', baseBranch], { cwd: worktreePath })).stdout.trim();
+        const { base } = await resolveBase(worktreePath, baseOverride);
         const res = await exec('git', ['diff', `${base}...HEAD`, '--', file], { cwd: worktreePath, env: LITERAL_PATHS });
         return { diff: res.stdout };
       }
@@ -339,7 +348,8 @@ export function createGitChangesService(): GitChangesService {
       await exec('git', ['restore', '--worktree', '--', '.'], { cwd: worktreePath }).catch((err) => {
         // `restore` fails with "pathspec did not match" when nothing is
         // tracked-and-modified; that just means there is nothing to restore.
-        if (!/did not match/i.test(String((err as Error).message))) throw err;
+        const { stderr } = ((err as AppError).details ?? {}) as { stderr?: string };
+        if (!/did not match/i.test(stderr ?? '')) throw err;
       });
       await exec('git', ['clean', '-fd'], { cwd: worktreePath });
     },
@@ -479,34 +489,13 @@ export function createGitChangesService(): GitChangesService {
     },
 
     async applyHunk(worktreePath, patch, reverse) {
-      if (!patch.trim()) throw new AppError('VALIDATION', 'empty patch');
-      const tmp = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'hunk-')), 'p.patch');
-      await fsp.writeFile(tmp, patch.endsWith('\n') ? patch : patch + '\n');
-      try {
-        const args = ['apply', '--cached', '--whitespace=nowarn'];
-        if (reverse) args.push('--reverse');
-        args.push(tmp);
-        await exec('git', args, { cwd: worktreePath });
-      } catch (err) {
-        throw new AppError('VALIDATION', `hunk no longer applies: ${(err as Error).message}`);
-      } finally {
-        await fsp.rm(path.dirname(tmp), { recursive: true, force: true }).catch(() => undefined);
-      }
+      await applyPatch(worktreePath, patch, reverse ? ['--cached', '--reverse'] : ['--cached']);
     },
 
     async discardHunk(worktreePath, patch) {
       // Reverse-apply to the working tree only — the index is untouched, so a
       // staged copy of the same lines survives the discard.
-      if (!patch.trim()) throw new AppError('VALIDATION', 'empty patch');
-      const tmp = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'hunk-')), 'p.patch');
-      await fsp.writeFile(tmp, patch.endsWith('\n') ? patch : patch + '\n');
-      try {
-        await exec('git', ['apply', '--reverse', '--whitespace=nowarn', tmp], { cwd: worktreePath });
-      } catch (err) {
-        throw new AppError('VALIDATION', `hunk no longer applies: ${(err as Error).message}`);
-      } finally {
-        await fsp.rm(path.dirname(tmp), { recursive: true, force: true }).catch(() => undefined);
-      }
+      await applyPatch(worktreePath, patch, ['--reverse']);
     },
 
     async mergeRequestUrl(worktreePath, target) {
@@ -517,24 +506,15 @@ export function createGitChangesService(): GitChangesService {
       if (sourceBranch === 'HEAD') throw new AppError('VALIDATION', 'cannot create an MR from a detached HEAD');
       const remoteUrl = (await exec('git', ['remote', 'get-url', 'origin'], { cwd: worktreePath })).stdout.trim();
 
-      // Normalize ssh/https remote to a web base URL.
-      // git@host:group/repo.git → https://host/group/repo
-      let web = remoteUrl.replace(/\.git$/, '');
-      const ssh = /^(?:ssh:\/\/)?git@([^:/]+)[:/](.+)$/.exec(web);
-      if (ssh) web = `https://${ssh[1]}/${ssh[2]}`;
-      web = web.replace(/^http:\/\//, 'https://');
-      if (!/^https:\/\//.test(web)) throw new AppError('VALIDATION', `unsupported remote url: ${remoteUrl}`);
-
-      let host = new URL(web).hostname;
+      // git@host:group/repo.git → https://host/group/repo. The user, token or
+      // ssh port of the remote never belongs in the page's address.
+      const remote = parseRemoteUrl(remoteUrl);
+      if (!remote) throw new AppError('VALIDATION', 'origin is not an address with a web page');
+      const port = remote.ssh ? '' : new URL(remoteUrl).port;
       // SSH aliases (git@github-strado:…) aren't real hostnames — resolve to
       // the actual host so the compare/MR page opens in a browser.
-      const realHost = await resolveSshAlias(host);
-      if (realHost) {
-        const u = new URL(web);
-        u.hostname = realHost;
-        web = u.toString();
-        host = realHost;
-      }
+      const host = (await resolveSshAlias(remote.host)) ?? remote.host;
+      const web = `https://${host}${port && `:${port}`}/${remote.projectPath}`;
       const src = encodeURIComponent(sourceBranch);
       const dst = encodeURIComponent(target);
       let url: string;
@@ -556,19 +536,7 @@ export function createGitChangesService(): GitChangesService {
 
     async push(worktreePath, remote) {
       await assertRemote(worktreePath, remote);
-      const remoteUrl = (await exec('git', ['remote', 'get-url', remote], { cwd: worktreePath })).stdout.trim();
-      const github = githubProjectFromCloneUrl(remoteUrl);
-      const credential = github
-        ? await runnerGitCredential('github.com', github.projectPath, 'write')
-        : null;
-      const run = (env?: NodeJS.ProcessEnv) => exec(
-        'git',
-        ['push', credential && github ? github.httpsUrl : remote, 'HEAD'],
-        { cwd: worktreePath, timeoutMs: 120_000, ...(env ? { env } : {}) },
-      );
-      const res = credential
-        ? await withGitAskPass({ username: credential.username, password: credential.token }, run)
-        : await run();
+      const res = await runWithCredential(worktreePath, remote, 'write', (target) => ['push', target, 'HEAD']);
       return { output: (res.stderr || res.stdout).trim() };
     },
 
@@ -589,19 +557,7 @@ export function createGitChangesService(): GitChangesService {
           if (!remoteBranch || remoteBranch.startsWith('-')) {
             throw new AppError('VALIDATION', `invalid pull source: ${source}`);
           }
-          const remoteUrl = (await exec('git', ['remote', 'get-url', remote], { cwd: worktreePath })).stdout.trim();
-          const github = githubProjectFromCloneUrl(remoteUrl);
-          const credential = github
-            ? await runnerGitCredential('github.com', github.projectPath, 'read')
-            : null;
-          const run = (env?: NodeJS.ProcessEnv) => exec(
-            'git',
-            ['pull', credential && github ? github.httpsUrl : remote, remoteBranch],
-            { cwd: worktreePath, timeoutMs: 120_000, ...(env ? { env } : {}) },
-          );
-          const res = credential
-            ? await withGitAskPass({ username: credential.username, password: credential.token }, run)
-            : await run();
+          const res = await runWithCredential(worktreePath, remote, 'read', (target) => ['pull', target, remoteBranch]);
           return { output: (res.stdout || res.stderr).trim() };
         }
       }

@@ -172,6 +172,23 @@ describe('readSurfaces', () => {
     expect(skills.error).toMatch(/not a directory/);
   });
 
+  it.skipIf(typeof process.getuid === 'function' && process.getuid() === 0)(
+    'reports an error, not "unset", when a config file exists but cannot be read',
+    async () => {
+      const h = await home();
+      const file = path.join(h, '.claude/settings.json');
+      await writeFile(file, '{"theme":"dark"}');
+      await chmod(file, 0o000);
+      try {
+        const theme = find(await readSurfaces(claudeDescriptor, 'global', { home: h }), 'theme');
+        expect(theme.exists).toBe(true);
+        expect(theme.error).toMatch(/could not read/);
+      } finally {
+        await chmod(file, 0o600);
+      }
+    },
+  );
+
   // Root bypasses directory permission bits entirely, so this test cannot
   // discriminate anything when run as root (some CI containers do). Skip
   // rather than leave a test that silently passes for the wrong reason.

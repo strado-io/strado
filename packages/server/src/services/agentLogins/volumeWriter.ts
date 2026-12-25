@@ -7,9 +7,7 @@
 //
 // The payload travels on stdin only — argv and `-e` show up in `ps` and in the
 // runtime's inspect output.
-import { randomBytes } from 'node:crypto';
-import type { ExecFn, SandboxRuntime } from '../sandbox/runtime.js';
-import { HOME_VOLUME } from '../sandbox/sandboxes.js';
+import { runOneShot, type OneShotDeps } from '../connections/oneShot.js';
 import { LOGIN_AGENTS, type AgentName, type AgentOutcome, type StaticEntry } from './types.js';
 
 /** prev: what this runner was last sent for the agent (the store's record of
@@ -111,7 +109,7 @@ process.stdin.on('end', () => {
 `;
 
 export async function writeHomeVolume(
-  deps: { rt: SandboxRuntime; exec: ExecFn; image: string; userArgs: string[] },
+  deps: OneShotDeps,
   payload: VolumePayload,
 ): Promise<Record<AgentName, AgentOutcome>> {
   const present = LOGIN_AGENTS.filter((a) => payload[a]);
@@ -122,38 +120,13 @@ export async function writeHomeVolume(
     return result;
   };
 
-  // Named, so a run whose client is killed at the budget can still be
-  // removed: killing `podman run` does not stop the container.
-  const name = `strado-vol-${randomBytes(6).toString('hex')}`;
-  const removeIt = async () => {
-    try {
-      await deps.exec(deps.rt.bin, ['rm', '-f', name], 15_000);
-    } catch {
-      /* best effort */
-    }
-  };
-  const args = [
-    'run', '--rm', '-i',
-    '--name', name,
-    ...deps.userArgs,
-    '-e', 'HOME=/home/node',
-    '-v', `${HOME_VOLUME}:/home/node`,
-    deps.image,
-    'node', '-e', SCRIPT,
-  ];
-  let r: { code: number; stdout: string };
-  try {
-    // 5 min: a first keep-id run of a fresh image does the same one-time
-    // layer copy-up as a sandbox create.
-    r = await deps.exec(deps.rt.bin, args, 5 * 60_000, undefined, JSON.stringify(payload));
-  } catch {
-    await removeIt();
-    return failAll();
-  }
-  if (r.code !== 0) {
-    await removeIt();
-    return failAll();
-  }
+  const r = await runOneShot(deps, {
+    volume: true,
+    cmd: ['node', '-e', SCRIPT],
+    input: JSON.stringify(payload),
+    timeoutMs: 2 * 60_000, // writing a few files; runOneShot adds the time a first start takes
+  });
+  if (r.code !== 0) return failAll();
   let reported: Partial<Record<AgentName, AgentOutcome>>;
   try {
     reported = JSON.parse(r.stdout.trim().split('\n').pop() ?? '');

@@ -215,16 +215,12 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   // session died while the server was down, and the onDropped callback must
   // have a real store to release their task claims into, or those claims
   // never get released (the sweep does not release claims, only expire rows).
-  let intercom: IntercomStore | undefined;
   const intercomFile = path.join(homeStateDir, 'intercom.sqlite');
-  try {
-    intercom = await createIntercomStore({ file: intercomFile, bus });
-  } catch (err) {
+  const intercom = await createIntercomStore({ file: intercomFile, bus }).catch((err: unknown) => {
     const reason = err instanceof Error ? err.message : String(err);
     console.error(`[intercom] disabled: could not open ${intercomFile}: ${reason}`);
-    intercom = createDisabledIntercomStore(reason);
-  }
-  const liveIntercom: IntercomStore = intercom;
+    return createDisabledIntercomStore(reason);
+  });
   // `terminal` is assigned further down; the registry reads it lazily so it
   // can be constructed first and handed to the managers.
   const agents = await createAgentRegistry({
@@ -236,12 +232,10 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     // Declared below (a const); only ever called from list(), long after boot.
     quiet: (key) => ptyActivity.quiet(key),
     onDropped: (dropped) => {
-      const store = intercom;
-      if (!store) return;
       for (const { execution, agentStillLive } of dropped) {
         try {
-          store.releaseClaimsOf(execution.executionId);
-          if (!agentStillLive) store.retargetOpenAsksTo(execution.scopeId, execution.agentId);
+          intercom.releaseClaimsOf(execution.executionId);
+          if (!agentStillLive) intercom.retargetOpenAsksTo(execution.scopeId, execution.agentId);
         } catch (err) {
           debugLog.log('intercom', `release on drop failed: ${err instanceof Error ? err.message : String(err)}`);
         }
@@ -262,8 +256,6 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   // shell filling the screen with output is real use even though it never
   // beats the hands-on-time tracker above.
   const sandboxActivity = createLastActivityTracker();
-  const sandboxLastActivity = (worktreePath: string): number | null => sandboxActivity.get(worktreePath);
-  const forgetSandboxActivity = (worktreePath: string): void => sandboxActivity.forget(worktreePath);
   const ptyActivity = createPtyActivity();
   const parked = createParkStore(path.join(homeStateDir, 'parked-sessions.json'));
   // Antigravity prints what it is doing (OSC 7501); its turns end like the others'.
@@ -398,13 +390,13 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   await agents.reconcile();
   const agentHomeDir = options.agentHomeDir ?? os.homedir();
   const turnDiary = createTurnDiary({
-    agents, agentSessions, intercom: liveIntercom, homeDir: agentHomeDir,
+    agents, agentSessions, intercom, homeDir: agentHomeDir,
     log: (message, err) => debugLog.log('intercom', `${message}: ${err instanceof Error ? err.message : String(err)}`),
   });
   const liveTerminal: TerminalManager = terminal;
   intercomPush = createIntercomPush({
     agents,
-    intercom: liveIntercom,
+    intercom,
     terminal: () => liveTerminal,
     activity: ptyActivity,
     bus,
@@ -463,7 +455,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     antigravityStatus,
     agentSessions,
     agents,
-    intercom: liveIntercom,
+    intercom,
     turnDiary,
     ptyActivity,
     agentControl: createAgentControl({
@@ -497,8 +489,8 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     sandboxSlugs,
     sandboxSocketPath,
     closeSandboxSocket,
-    sandboxLastActivity,
-    forgetSandboxActivity,
+    sandboxLastActivity: sandboxActivity.get,
+    forgetSandboxActivity: sandboxActivity.forget,
     parked,
   };
   return deps;
@@ -520,6 +512,11 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
       err instanceof ZodError
         ? new AppError('VALIDATION', 'invalid request body', err.issues)
         : err;
+    // Fastify's own refusals: malformed JSON, a body too large, an unknown content type.
+    const { statusCode = 500 } = mapped as { statusCode?: number };
+    if (!(mapped instanceof AppError) && statusCode >= 400 && statusCode < 500) {
+      return reply.code(statusCode).send(toResponse(new AppError('VALIDATION', mapped.message)));
+    }
     const status = mapped instanceof AppError ? mapped.httpStatus : 500;
     reply.code(status).send(toResponse(mapped));
   });

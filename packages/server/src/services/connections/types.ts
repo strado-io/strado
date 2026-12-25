@@ -51,6 +51,9 @@ export const CONNECTION_ROUTES = {
 
 /** Runner routes (root-level, 404 unless runner + sandbox runtime). Not reachable
  *  through /api/runners/:id/rpc (the /api/sandbox/ denylist covers them). */
+/** The check's `detail` for a stored Claude token that no longer works. */
+export const CLAUDE_TOKEN_REJECTED = 'Claude rejected the stored token';
+
 export const RUNNER_CONNECTION_PATHS = {
   check: '/api/sandbox/connections/:agent/check', // POST → RunnerCheckResult
   deviceStart: '/api/sandbox/connections/:agent/device', // POST → DeviceLoginPrompt & { loginId }

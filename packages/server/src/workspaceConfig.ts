@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import path from 'node:path';
-import { backupBeforeWrite } from './backups.js';
 import { z } from 'zod';
 import { AppError } from './errors.js';
+import { createJsonStore } from './jsonStore.js';
 
 export const WorkspaceSchema = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/, 'id must match ^[a-z0-9-]+$'),
@@ -44,8 +43,6 @@ export type WorkspaceConfigStore = {
 };
 
 export function createWorkspaceConfigStore(filePath: string): WorkspaceConfigStore {
-  let queue: Promise<void> = Promise.resolve();
-
   async function readRaw(): Promise<WorkspaceFile> {
     if (!fs.existsSync(filePath)) return { activeWorkspaceId: null, workspaces: [] };
     const raw = await fsp.readFile(filePath, 'utf8');
@@ -57,30 +54,7 @@ export function createWorkspaceConfigStore(filePath: string): WorkspaceConfigSto
     }
   }
 
-  async function write(state: WorkspaceFile): Promise<void> {
-    await backupBeforeWrite(filePath);
-    await fsp.mkdir(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify(state, null, 2));
-    await fsp.rename(tmp, filePath);
-  }
-
-  function runRead<T>(fn: (state: WorkspaceFile) => T): Promise<T> {
-    const next = queue.then(async () => fn(await readRaw()));
-    queue = next.then(() => undefined, () => undefined);
-    return next;
-  }
-
-  function runWrite<T>(fn: (state: WorkspaceFile) => Promise<{ state: WorkspaceFile; result: T }>): Promise<T> {
-    const next = queue.then(async () => {
-      const state = await readRaw();
-      const { state: nextState, result } = await fn(state);
-      await write(nextState);
-      return result;
-    });
-    queue = next.then(() => undefined, () => undefined);
-    return next;
-  }
+  const { view, run } = createJsonStore(filePath, readRaw);
 
   function ensureValidActive(state: WorkspaceFile): WorkspaceFile {
     if (state.workspaces.length === 0) return { activeWorkspaceId: null, workspaces: [] };
@@ -91,11 +65,11 @@ export function createWorkspaceConfigStore(filePath: string): WorkspaceConfigSto
   }
 
   return {
-    read: () => runRead((state) => state),
-    list: () => runRead((state) => state.workspaces),
-    get: (id) => runRead((state) => state.workspaces.find((w) => w.id === id) ?? null),
+    read: () => view((state) => state),
+    list: () => view((state) => state.workspaces),
+    get: (id) => view((state) => state.workspaces.find((w) => w.id === id) ?? null),
     add: (ws) =>
-      runWrite(async (state) => {
+      run(async (state) => {
         const parsed = WorkspaceSchema.safeParse(ws);
         if (!parsed.success) throw new AppError('VALIDATION', parsed.error.message);
         if (state.workspaces.some((w) => w.id === parsed.data.id)) {
@@ -108,7 +82,7 @@ export function createWorkspaceConfigStore(filePath: string): WorkspaceConfigSto
         return { state: nextState, result: parsed.data };
       }),
     remove: (id) =>
-      runWrite(async (state) => {
+      run(async (state) => {
         if (state.workspaces.length <= 1) {
           throw new AppError('VALIDATION', 'at least one workspace is required');
         }
@@ -119,18 +93,18 @@ export function createWorkspaceConfigStore(filePath: string): WorkspaceConfigSto
         return { state: ensureValidActive({ ...state, workspaces: next }), result: undefined };
       }),
     getActive: () =>
-      runRead((state) => {
+      view((state) => {
         const fixed = ensureValidActive(state);
         return fixed.workspaces.find((w) => w.id === fixed.activeWorkspaceId) ?? null;
       }),
     setActive: (id) =>
-      runWrite(async (state) => {
+      run(async (state) => {
         const ws = state.workspaces.find((w) => w.id === id);
         if (!ws) throw new AppError('NOT_FOUND', `workspace ${id} not found`);
         return { state: { ...state, activeWorkspaceId: id }, result: ws };
       }),
     reorder: (ids) =>
-      runWrite(async (state) => {
+      run(async (state) => {
         const wanted = new Set(ids);
         // Same length, no duplicates, same members. A list that drops an id
         // would strand that workspace's directory on disk; one that invents
