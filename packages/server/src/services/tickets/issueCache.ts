@@ -1,4 +1,4 @@
-export const ISSUE_KEY = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+export const KEY_PATTERN = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 
 // Hits are kept briefly so the 60s browser poll (possibly from several tabs)
 // doesn't hammer the provider; misses much longer — worktrees whose ticket ids
@@ -21,7 +21,7 @@ export function createIssueCache<I extends { key: string }>() {
       const issues: Record<string, I> = {};
       const missing: string[] = [];
       const unknown: string[] = [];
-      for (const k of [...new Set(keys.map((key) => key.toUpperCase()))].filter((key) => ISSUE_KEY.test(key)).slice(0, 100)) {
+      for (const k of [...new Set(keys.map((key) => key.toUpperCase()))].filter((key) => KEY_PATTERN.test(key)).slice(0, 100)) {
         const hit = cache.get(k);
         if (hit?.issue && now - hit.at < HIT_TTL_MS) issues[k] = hit.issue;
         else if (hit?.issue === null && now - hit.at < MISS_TTL_MS) missing.push(k);

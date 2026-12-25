@@ -3,9 +3,9 @@
 // in a subfolder (dashboard/), has none there, and it refuses to start. We
 // find one for it: the project's own first, then the TypeScript installed
 // globally beside the server, then npm's global root.
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { askNpm } from './detect.js';
 
 const TSSERVER = path.join('typescript', 'lib', 'tsserver.js');
 
@@ -23,7 +23,12 @@ export type TsserverLookup = {
 };
 
 export function npmGlobalRoot(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
-  return askNpm(['root', '-g'], env);
+  return new Promise((resolve) => {
+    execFile('npm', ['root', '-g'], { timeout: 5000, env }, (err, stdout) => {
+      const root = String(stdout ?? '').trim();
+      resolve(err || !root ? null : root);
+    });
+  });
 }
 
 /**

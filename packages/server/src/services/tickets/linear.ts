@@ -1,9 +1,9 @@
 import fsp from 'node:fs/promises';
 import { z } from 'zod';
-import { AppError } from '../../errors.js';
-import { createIssueCache, ISSUE_KEY } from './issueCache.js';
-import type { TicketIssue, TicketProvider, TicketSprint, TicketTransition, TicketBatchResult } from './types.js';
 import { stateFile, writePrivateFile } from '../stateFiles.js';
+import { createIssueCache, KEY_PATTERN } from './issueCache.js';
+import { AppError } from '../../errors.js';
+import type { TicketIssue, TicketProvider, TicketSprint, TicketTransition, TicketBatchResult } from './types.js';
 
 const ConfigSchema = z.object({ accessToken: z.string().min(1), workspaceName: z.string() });
 export type LinearConfig = z.infer<typeof ConfigSchema>;
@@ -154,7 +154,7 @@ export function createLinearTicketProvider(): TicketProvider {
     },
 
     getIssue: async (key) => {
-      if (!ISSUE_KEY.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
+      if (!KEY_PATTERN.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
       const cfg = await requireConfig();
       const body = await gqlRaw(cfg.accessToken, 'query($id: String!) { issue(id: $id) { ' + ISSUE_FIELDS + ' } }', { id: key.toUpperCase() })
         .catch((err: unknown) => {
@@ -206,7 +206,7 @@ export function createLinearTicketProvider(): TicketProvider {
     },
 
     getTransitions: async (key) => {
-      if (!ISSUE_KEY.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
+      if (!KEY_PATTERN.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
       const cfg = await requireConfig();
       const body = await gqlRaw(cfg.accessToken, 'query($id: String!) { issue(id: $id) { team { states(first: 50) { nodes { id name type position } } } } }', { id: key.toUpperCase() });
       type StateNode = { id: string; name: string; type: string; position: number };
@@ -217,7 +217,7 @@ export function createLinearTicketProvider(): TicketProvider {
     },
 
     doTransition: async (key, transitionId) => {
-      if (!ISSUE_KEY.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
+      if (!KEY_PATTERN.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
       if (!/^[A-Za-z0-9-]{1,64}$/.test(transitionId)) throw new AppError('VALIDATION', `invalid state id: ${transitionId}`);
       const cfg = await requireConfig();
       const body = await gqlRaw(cfg.accessToken, `mutation($id: String!, $stateId: String!) { issueUpdate(id: $id, input: { stateId: $stateId }) { success issue { ${ISSUE_FIELDS} } } }`, { id: key.toUpperCase(), stateId: transitionId });

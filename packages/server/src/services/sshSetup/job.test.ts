@@ -30,7 +30,6 @@ function harness(o: {
   pairOut?: string;
   onlineAfter?: number;
   installCode?: number;
-  installStderr?: string;
   refusal?: string | null;
   podmanNeeded?: boolean;
   podmanCmd?: string | null;
@@ -51,7 +50,7 @@ function harness(o: {
     run: vi.fn(async (script: string, stdin?: string, onLine?: (l: string) => void) => {
       calls.push({ kind: 'run', what: script, stdin });
       if (script === 'PROBE') return ok('probe-out');
-      if (script.includes('install-runner.sh')) { onLine?.('installing 0.1.32'); return { code: o.installCode ?? 0, stdout: '', stderr: o.installStderr ?? '' }; }
+      if (script.includes('install-runner.sh')) { onLine?.('installing 0.1.32'); return { code: o.installCode ?? 0, stdout: '', stderr: '' }; }
       return ok();
     }),
     exec: vi.fn(async (argv: string[], stdin?: string) => {
@@ -191,7 +190,12 @@ describe('runSshSetup', () => {
   });
 
   it("a failed install shows the installer's own reason above the fixed error", async () => {
-    const h = harness({ installCode: 1, installStderr: 'warming up\nerror: sha256 mismatch\n' });
+    const h = harness({ installCode: 1 });
+    const run = h.session.run;
+    h.session.run = async (script, ...rest) => {
+      const res = await run(script, ...rest);
+      return script.includes('install-runner.sh') ? { ...res, stderr: 'warming up\nerror: sha256 mismatch\n' } : res;
+    };
     await expect(h.go()).rejects.toThrow('install failed — see the output above');
     expect(h.run.transcript).toEqual(expect.arrayContaining(['warming up', 'error: sha256 mismatch']));
   });

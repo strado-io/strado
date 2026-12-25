@@ -23,26 +23,28 @@ export type FoundEditor = {
   available: boolean;
 };
 
+const defaultAppDirs = () => ['/Applications', path.join(os.homedir(), 'Applications')];
+
 const isDir = (p: string) => fs.stat(p).then((s) => s.isDirectory(), () => false);
 
-/** The editor's app bundle in /Applications or ~/Applications, or null. */
-export async function macAppPath(
-  spec: EditorSpec, dirs = ['/Applications', path.join(os.homedir(), 'Applications')],
-): Promise<string | null> {
+export async function findEditor(spec: EditorSpec, deps: EditorDetectDeps): Promise<FoundEditor> {
+  if (spec.id === 'system') return { spec, cli: null, app: null, available: true };
+  const cli = spec.cli ? await deps.detect.which(spec.cli) : null;
+  let app: string | null = null;
+  if (spec.macApp && (deps.platform ?? process.platform) === 'darwin') {
+    if (await macAppPath(spec, deps.appDirs)) app = spec.macApp;
+  }
+  return { spec, cli, app, available: cli !== null || app !== null };
+}
+
+/** The editor's app bundle, where macOS keeps them, or null. */
+export async function macAppPath(spec: EditorSpec, dirs = defaultAppDirs()): Promise<string | null> {
   if (!spec.macApp) return null;
   for (const dir of dirs) {
     const app = path.join(dir, `${spec.macApp}.app`);
     if (await isDir(app)) return app;
   }
   return null;
-}
-
-export async function findEditor(spec: EditorSpec, deps: EditorDetectDeps): Promise<FoundEditor> {
-  if (spec.id === 'system') return { spec, cli: null, app: null, available: true };
-  const cli = spec.cli ? await deps.detect.which(spec.cli) : null;
-  const onMac = (deps.platform ?? process.platform) === 'darwin';
-  const app = onMac && (await macAppPath(spec, deps.appDirs)) ? spec.macApp ?? null : null;
-  return { spec, cli, app, available: cli !== null || app !== null };
 }
 
 /** The label shown: 'system' is named for what it is on this OS. */

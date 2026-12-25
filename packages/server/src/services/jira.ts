@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
-import { createIssueCache, ISSUE_KEY } from './tickets/issueCache.js';
+import { createIssueCache, KEY_PATTERN } from './tickets/issueCache.js';
 import { stateFile, writePrivateFile } from './stateFiles.js';
 
 // Credentials live OUTSIDE the repo on purpose — the API token must never
@@ -221,7 +221,7 @@ type TransitionDto = {
 };
 
 export async function getTransitions(cfg: JiraConfig, key: string): Promise<JiraTransition[]> {
-  if (!ISSUE_KEY.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
+  if (!KEY_PATTERN.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
   const body = (await jiraFetch(cfg, `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`)) as {
     transitions?: TransitionDto[];
   };
@@ -241,7 +241,7 @@ export async function getTransitions(cfg: JiraConfig, key: string): Promise<Jira
 // Executes the transition, then re-reads the issue so the caller (and our
 // cache) reflect Jira's actual post-transition state rather than a guess.
 export async function doTransition(cfg: JiraConfig, key: string, transitionId: string): Promise<JiraIssue> {
-  if (!ISSUE_KEY.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
+  if (!KEY_PATTERN.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
   if (!/^\d+$/.test(transitionId)) throw new AppError('VALIDATION', `invalid transition id: ${transitionId}`);
   await jiraFetch(cfg, `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`, {
     method: 'POST',
@@ -253,7 +253,7 @@ export async function doTransition(cfg: JiraConfig, key: string, transitionId: s
 }
 
 export async function getIssue(cfg: JiraConfig, key: string): Promise<JiraIssue> {
-  if (!ISSUE_KEY.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
+  if (!KEY_PATTERN.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
   const body = (await jiraFetch(cfg, `/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary,status,assignee,priority,timetracking`)) as {
     key?: string;
     fields?: IssueFields;

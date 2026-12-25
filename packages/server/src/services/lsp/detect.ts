@@ -14,16 +14,13 @@ export type Detect = {
   dirs(): Promise<string[]>;
 };
 
-/** What npm prints for `args`, or null. */
-export function askNpm(args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
+function npmGlobalBin(): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile('npm', args, { timeout: 5000, env }, (err, stdout) => resolve((!err && String(stdout ?? '').trim()) || null));
+    execFile('npm', ['prefix', '-g'], { timeout: 5000, env: process.env }, (err, stdout) => {
+      const prefix = String(stdout ?? '').trim();
+      resolve(err || !prefix ? null : path.join(prefix, 'bin'));
+    });
   });
-}
-
-async function npmGlobalBin(): Promise<string | null> {
-  const prefix = await askNpm(['prefix', '-g'], process.env);
-  return prefix && path.join(prefix, 'bin');
 }
 
 /** "v22.1.10" → [22, 1, 10]; anything else sorts last. */
