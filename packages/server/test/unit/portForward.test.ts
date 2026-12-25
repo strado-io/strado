@@ -1,6 +1,6 @@
 import http from 'node:http';
 import net from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   forwardChannelUrl,
@@ -56,17 +56,7 @@ function connect(port: number): Promise<net.Socket> {
   });
 }
 
-function waitFor(cond: () => boolean, ms = 3000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const start = Date.now();
-    const tick = () => {
-      if (cond()) return resolve();
-      if (Date.now() - start > ms) return reject(new Error('waitFor timeout'));
-      setTimeout(tick, 10);
-    };
-    tick();
-  });
-}
+const waitFor = (cond: () => boolean, timeout = 3000) => vi.waitUntil(cond, { timeout, interval: 10 });
 
 let relay: FakeRelay | null = null;
 let listener: ForwardListener | null = null;

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -90,10 +90,4 @@ describe('DaemonClient', () => {
   }, 20000);
 });
 
-async function vwait(cond: () => boolean, ms = 5000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('vwait timeout');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
+const vwait = (cond: () => boolean, timeout = 5000) => vi.waitUntil(cond, { timeout, interval: 25 });

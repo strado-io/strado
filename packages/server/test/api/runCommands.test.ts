@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { exec } from '../../src/shell';
 import { buildApp, buildDeps } from '../../src/app';
@@ -80,11 +80,7 @@ const post = (what: string, payload?: unknown) => app.inject({ method: 'POST', u
 const status = async (runId?: string) => (await app.inject({ method: 'GET', url: url(`status${runId ? `?runId=${runId}` : ''}`) })).json();
 const putRuns = (runCommands: unknown) => app.inject({ method: 'PUT', url: '/api/w/default/repos/r/run-commands', payload: { runCommands } });
 
-async function waitFor(pred: () => boolean | Promise<boolean>, ms = 10_000) {
-  const t = Date.now();
-  while (Date.now() - t < ms) { if (await pred()) return; await new Promise((r) => setTimeout(r, 50)); }
-  throw new Error('timeout');
-}
+const waitFor = (cond: () => boolean | Promise<boolean>, timeout = 10_000) => vi.waitUntil(cond, { timeout, interval: 50 });
 
 
 describe('run commands on the repo', () => {

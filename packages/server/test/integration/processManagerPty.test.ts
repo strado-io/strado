@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEventBus } from '../../src/events/bus';
 import { createProcessManager, type ProcessManager } from '../../src/services/processManager';
 import { createTerminalManager, runKey, type TerminalManager } from '../../src/services/terminalManager';
@@ -31,14 +31,7 @@ const freePort = () => new Promise<number>((resolve) => {
   s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => resolve(p)); });
 });
 
-async function waitFor(predicate: () => boolean, timeoutMs = 8_000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (predicate()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error('timeout');
-}
+const waitFor = (cond: () => boolean, timeout = 8_000) => vi.waitUntil(cond, { timeout, interval: 50 });
 
 beforeEach(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'proc-pty-'));

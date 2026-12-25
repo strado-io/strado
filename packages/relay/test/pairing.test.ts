@@ -5,7 +5,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TunnelClient } from '../src/client.js';
 import { cloudAuth, cloudPresenceReporter } from '../src/cloudAuth.js';
 import { buildRelayApp, type TunnelManager } from '../src/server.js';
@@ -30,17 +30,7 @@ let tunnels: TunnelManager;
 let relayPort = 0;
 let client: TunnelClient;
 
-function waitFor(cond: () => boolean, ms = 5000): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const start = Date.now();
-    const tick = () => {
-      if (cond()) return resolve();
-      if (Date.now() - start > ms) return reject(new Error('waitFor timeout'));
-      setTimeout(tick, 25);
-    };
-    tick();
-  });
-}
+const waitFor = (cond: () => boolean, timeout = 5000) => vi.waitUntil(cond, { timeout, interval: 25 });
 
 function req(path: string, headers: Record<string, string> = {}): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   return new Promise((resolve, reject) => {
