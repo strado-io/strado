@@ -519,7 +519,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
    */
   app.post<{ Params: { encodedPath: string } }>('/worktrees/:encodedPath/sandbox', async (req, reply) => {
     const { repos, state } = req.workspace!.stores;
-    const target = decodeURIComponent(req.params.encodedPath);
+    const target = req.params.encodedPath;
     const sandbox = app.deps.sandbox;
     const sandboxRuntime = app.deps.sandboxRuntime;
     if (!sandbox || !sandboxRuntime) {
@@ -562,7 +562,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     '/worktrees/:encodedPath',
     async (req, reply) => {
       const { repos, state, focuses } = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const allRepos = await repos.list();
       const repo = findOwningRepo(allRepos, target, app.deps.homeStateDir);
       if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
@@ -706,7 +706,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     '/worktrees/:encodedPath/sessions/:mode/busy',
     async (req) => {
       const { repos } = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const mode = tabModeOf(req.params.mode);
       if (!mode) throw new AppError('VALIDATION', `unknown session type ${req.params.mode}`);
       const id = /^\d+$/.test(req.query.id ?? '') ? req.query.id! : '1';
@@ -726,7 +726,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     '/worktrees/:encodedPath/sessions/:mode',
     async (req, reply) => {
       const { repos } = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const mode = tabModeOf(req.params.mode);
       if (!mode) throw new AppError('VALIDATION', `unknown session type ${req.params.mode}`);
       const id = /^\d+$/.test(req.query.id ?? '') ? req.query.id! : '1';
@@ -773,7 +773,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
 
   app.patch<{ Params: { encodedPath: string } }>('/worktrees/:encodedPath', async (req) => {
     const { repos, state } = req.workspace!.stores;
-    const target = decodeURIComponent(req.params.encodedPath);
+    const target = req.params.encodedPath;
     const body = PatchBody.parse(req.body);
     const assignsMembership =
       body.workflowStatus !== undefined ||
@@ -816,7 +816,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
     '/worktrees/:encodedPath/adopt',
     async (req) => {
       const { repos, state } = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const body = AdoptBody.parse(req.body);
       const repo = await repos.get(body.repoId);
       if (!repo) throw new AppError('NOT_FOUND', `repo ${body.repoId} not found`);
@@ -847,7 +847,7 @@ export async function registerWorktreesRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { encodedPath: string } }>('/worktrees/:encodedPath/upload', { bodyLimit: 15 * 1024 * 1024 }, async (req, reply) => {
     const { repos } = req.workspace!.stores;
-    const target = decodeURIComponent(req.params.encodedPath);
+    const target = req.params.encodedPath;
     const body = UploadBody.parse(req.body);
     const repoList = await repos.list();
     const owningRepo = repoList.find(

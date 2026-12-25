@@ -26,7 +26,7 @@ const CommitDiffQuery = z.object({ hash: Hash, file: z.string().min(1) });
 export async function registerGitChangesRoutes(app: FastifyInstance) {
   async function resolveTarget(req: any): Promise<string> {
     const { repos } = req.workspace!.stores;
-    const target = decodeURIComponent(req.params.encodedPath);
+    const target = req.params.encodedPath;
     const allRepos = await repos.list();
     const repo = findOwningRepo(allRepos, target, app.deps.homeStateDir, { includeRepoRoot: true });
     if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);

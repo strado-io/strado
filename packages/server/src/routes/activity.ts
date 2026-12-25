@@ -41,7 +41,7 @@ export async function registerActivityRoutes(app: FastifyInstance) {
   // Zero a worktree's tracked time (memory + file), e.g. after a ticket is
   // re-scoped or a worktree gets reused for new work.
   app.delete<{ Params: { encodedPath: string } }>('/api/activity/:encodedPath', async (req, reply) => {
-    const target = decodeURIComponent(req.params.encodedPath);
+    const target = req.params.encodedPath;
     await assertOwned(target);
     app.deps.activity.remove(target);
     await app.deps.activity.flush();

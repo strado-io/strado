@@ -16,7 +16,7 @@ export async function registerKnowledgeBaseRoutes(app: FastifyInstance) {
   // assertPathUnder — so an :encodedPath can't be aimed outside a known repo.
   async function resolveTarget(req: any): Promise<string> {
     const { repos } = req.workspace!.stores;
-    const target = decodeURIComponent(req.params.encodedPath);
+    const target = req.params.encodedPath;
     const allRepos = await repos.list();
     const repo = findOwningRepo(allRepos as any, target, app.deps.homeStateDir, { includeRepoRoot: true });
     if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);

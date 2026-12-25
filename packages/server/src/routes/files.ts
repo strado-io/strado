@@ -48,7 +48,7 @@ const WRITE_BODY_LIMIT = FILES_LIMITS.readBytes * 6 + 64 * 1024;
 export async function registerFilesRoutes(app: FastifyInstance, lsp?: Pick<LspManager, 'fileWritten'>) {
   async function resolveTarget(req: any): Promise<string> {
     const { repos } = req.workspace!.stores;
-    const target = decodeURIComponent(req.params.encodedPath);
+    const target = req.params.encodedPath;
     const repo = findOwningRepo(await repos.list(), target, app.deps.homeStateDir, { includeRepoRoot: true });
     if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
     assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);

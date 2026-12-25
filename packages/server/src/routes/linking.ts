@@ -47,7 +47,7 @@ export async function registerLinkingRoutes(app: FastifyInstance) {
     '/worktrees/:encodedPath/link',
     async (req) => {
       const stores = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const body = LinkBody.parse(req.body);
       const { projectDir, projectSubdir } = await resolveProjectDir(stores, target, app.deps.homeStateDir);
       const source = await resolveProjectDir(stores, body.sourceWorktree, app.deps.homeStateDir);
@@ -68,7 +68,7 @@ export async function registerLinkingRoutes(app: FastifyInstance) {
     '/worktrees/:encodedPath/unlink',
     async (req, reply) => {
       const stores = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const { projectDir, projectSubdir } = await resolveProjectDir(stores, target, app.deps.homeStateDir);
       await unlinkNodeModules(projectDir);
       await stores.state.patch(target, { linkedFrom: null, linkedAt: null }).catch(() => undefined);
@@ -81,7 +81,7 @@ export async function registerLinkingRoutes(app: FastifyInstance) {
     '/worktrees/:encodedPath/relink',
     async (req) => {
       const stores = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const body = RelinkBody.parse(req.body);
       const { projectDir, projectSubdir } = await resolveProjectDir(stores, target, app.deps.homeStateDir);
       const source = await resolveProjectDir(stores, body.sourceWorktree, app.deps.homeStateDir);

@@ -31,7 +31,7 @@ const StopBody = z.object({ worktreePath: z.string().min(1).max(4096).optional()
 export async function registerLspRoutes(app: FastifyInstance, lsp: LspManager) {
   async function resolveTarget(req: any): Promise<string> {
     const { repos } = req.workspace!.stores;
-    const target = decodeURIComponent(req.params.encodedPath);
+    const target = req.params.encodedPath;
     const repo = findOwningRepo(await repos.list(), target, app.deps.homeStateDir, { includeRepoRoot: true });
     if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
     assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
