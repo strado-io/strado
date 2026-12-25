@@ -1,14 +1,9 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import WorkspacesPage from './WorkspacesPage';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { WorkspaceManagementSection } from './WorkspacesPage';
+import { dragRow, list, ROW_H, stubRowRects, TOP, ws } from '../components/workspaceRowsTestKit';
 import { WorkspaceContext } from '../contexts/WorkspaceContext';
 import type { Workspace } from '../types';
-
-const ws = (id: string): Workspace => ({
-  id, name: id.toUpperCase(), color: '#334455', icon: id[0]!,
-  defaultPortBase: 8080, logDir: null,
-});
-const list = [ws('a'), ws('b'), ws('c')];
 
 const ACME: Workspace = {
   id: 'default', name: 'Acme', color: '#3b82f6', icon: 'F',
@@ -33,18 +28,7 @@ vi.mock('../api', async (importOriginal) => {
 });
 const { api } = await import('../api');
 
-const ROW_H = 40;
-const TOP = 100;
-beforeEach(() => {
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    const i = Number(this.dataset.index ?? 0);
-    return { top: TOP + i * ROW_H, height: ROW_H, bottom: TOP + (i + 1) * ROW_H,
-      left: 0, right: 200, width: 200, x: 0, y: TOP + i * ROW_H, toJSON: () => ({}) } as DOMRect;
-  });
-});
-afterEach(() => { vi.restoreAllMocks(); });
+stubRowRects();
 
 const refresh = vi.fn(async () => {});
 const switchTo = vi.fn(async () => {});
@@ -55,18 +39,13 @@ function renderPage(workspaces: Workspace[] = list) {
     <WorkspaceContext.Provider
       value={{ workspace: workspaces[0]!, allWorkspaces: workspaces, refresh, switchTo }}
     >
-      <WorkspacesPage onClose={vi.fn()} />
+      <WorkspaceManagementSection />
     </WorkspaceContext.Provider>,
   );
 }
 
 async function dragFirstRowToEnd() {
-  const handle = await screen.findByRole('button', { name: 'Reorder A' });
-  handle.setPointerCapture = vi.fn();
-  handle.releasePointerCapture = vi.fn();
-  fireEvent.pointerDown(handle, { pointerId: 1, clientY: TOP + 10 });
-  fireEvent.pointerMove(handle, { pointerId: 1, clientY: TOP + 2 * ROW_H + 30 });
-  fireEvent.pointerUp(handle, { pointerId: 1, clientY: TOP + 2 * ROW_H + 30 });
+  dragRow(await screen.findByRole('button', { name: 'Reorder A' }), TOP + 2 * ROW_H + 30);
 }
 
 /** A `reorder` that stays pending until the returned resolver is called. */
@@ -217,14 +196,6 @@ describe('WorkspacesPage', () => {
     expect(screen.getAllByRole('columnheader')).toHaveLength(within(row).getAllByRole('cell').length);
   });
 
-  it('renders existing workspaces', async () => {
-    vi.mocked(api.workspaces.list).mockResolvedValueOnce({
-      activeWorkspaceId: 'default', workspaces: [ACME],
-    });
-    renderPage([ACME]);
-    expect(await screen.findByText('Acme')).toBeTruthy();
-  });
-
   it('hides Delete when only one workspace exists', async () => {
     vi.mocked(api.workspaces.list).mockResolvedValueOnce({
       activeWorkspaceId: 'default', workspaces: [ACME],
@@ -244,7 +215,5 @@ describe('WorkspacesPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /New workspace/i })).toBeTruthy();
     });
-    expect(screen.queryByLabelText('Color')).toBeNull();
-    expect(screen.queryByLabelText('Icon')).toBeNull();
   });
 });

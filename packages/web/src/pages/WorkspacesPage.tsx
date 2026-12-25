@@ -5,7 +5,7 @@ import { NewWorkspaceDialog } from '../components/NewWorkspaceDialog';
 import { WorkspaceRows } from '../components/WorkspaceRows';
 import { useWorkspace } from '../hooks/useWorkspace';
 
-export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }) {
+export function WorkspaceManagementSection() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
@@ -34,12 +34,6 @@ export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }
   useEffect(() => { refresh().catch(showError); }, []);
 
   async function handleDelete(w: Workspace) {
-    // A delete that lands between a drop's optimistic apply and its POST makes
-    // the order the server receives no longer a permutation: it 400s, and the
-    // revert below puts back a list still containing the workspace that was
-    // just deleted, under an error blaming the drag. The rows are already
-    // frozen while a save is in flight; the actions have to be too.
-    if (savingOrder) return;
     if (!confirm(`Delete workspace '${w.name}' (${w.id})? Removes its config + state on disk.`)) return;
     setError(null);
     try {
@@ -86,25 +80,15 @@ export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }
     <div className="text-zinc-200">
       <header className="mb-4 flex items-center justify-between">
         <h2 className="text-base font-semibold text-zinc-100">Workspaces</h2>
-        <div className="flex gap-2">
-          <button
-            onClick={() => setShowNew(true)}
-            // Same reason as Delete: a create landing mid-save turns the
-            // order being written into something the server can't apply.
-            disabled={savingOrder}
-            className="rounded-md bg-sky-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            + New workspace
-          </button>
-          {onClose && (
-            <button
-              onClick={onClose}
-              className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-900"
-            >
-              Close
-            </button>
-          )}
-        </div>
+        <button
+          onClick={() => setShowNew(true)}
+          // Same reason as Delete: a create landing mid-save turns the
+          // order being written into something the server can't apply.
+          disabled={savingOrder}
+          className="rounded-md bg-sky-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          + New workspace
+        </button>
       </header>
 
       {error && (
@@ -123,7 +107,6 @@ export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }
                 <th className="px-2 py-2"></th>
                 <th className="px-2 py-2">Name</th>
                 <th className="px-2 py-2">ID</th>
-                <th className="px-2 py-2">Port base</th>
                 <th className="px-2 py-2"></th>
               </tr>
             </thead>
@@ -132,6 +115,8 @@ export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }
               activeId={activeId}
               onReorder={handleReorder}
               onDelete={handleDelete}
+              // Also stops Delete: one landing mid-save makes the order the
+              // server receives no longer a permutation, and it refuses it.
               disabled={savingOrder}
             />
           </table>
@@ -148,21 +133,6 @@ export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }
           }}
         />
       )}
-    </div>
-  );
-}
-
-// Kept as a wrapper for callers that still need the workspace manager as a
-// standalone dialog. The primary route now embeds the section in Settings.
-export default function WorkspacesPage({ onClose }: { onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-      <div
-        className="w-full max-w-2xl rounded-lg border border-zinc-800 bg-zinc-950 p-6 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <WorkspaceManagementSection onClose={onClose} />
-      </div>
     </div>
   );
 }
