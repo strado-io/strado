@@ -79,6 +79,14 @@ export function pruneTabs(h: History, path: string, open: HubTab[]): History {
   return { stack, at };
 }
 
+/** Did restoring `to` land here? Its tab may be another by now, and a runner's
+ * worktree in another Focus opens whatever that Focus shows. */
+function isRestoreOf(to: Place, landed: Place): boolean {
+  if (to.kind === 'page' || to.kind === 'home') return placeKey(landed) === placeKey(to);
+  if (landed.kind === 'page' || landed.kind === 'home') return false;
+  return landed.path === to.path || (to.kind === 'remote' && landed.focusId === to.focusId);
+}
+
 /** Is this ⌘[ (-1) or ⌘] (1)? Ctrl off a Mac. */
 export function navKey(e: KeyboardEvent, mac: boolean): -1 | 1 | null {
   const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
@@ -100,7 +108,7 @@ export function useAppHistory(opts: {
 }): void {
   const histories = useRef(new Map<string, History>());
   // The place a step is restoring: what lands next is that step, not a new one.
-  const restoring = useRef<string | null>(null);
+  const restoring = useRef<Place | null>(null);
   const latest = useRef(opts);
   latest.current = opts;
   const key = opts.place ? placeKey(opts.place) : null;
@@ -110,10 +118,9 @@ export function useAppHistory(opts: {
     const place = opts.place;
     const scope = opts.scope;
     const t = setTimeout(() => {
-      if (restoring.current) {
-        restoring.current = null;
-        return;
-      }
+      const to = restoring.current;
+      restoring.current = null;
+      if (to && isRestoreOf(to, place)) return;
       histories.current.set(scope, record(histories.current.get(scope) ?? emptyHistory(), place));
     }, RECORD_MS);
     return () => clearTimeout(t);
@@ -127,7 +134,7 @@ export function useAppHistory(opts: {
       const next = step(histories.current.get(scope) ?? emptyHistory(), dir, valid);
       if (!next) return false;
       histories.current.set(scope, next.history);
-      restoring.current = placeKey(next.place);
+      restoring.current = next.place;
       go(next.place);
       return true;
     };
