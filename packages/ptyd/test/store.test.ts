@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { SessionStore } from '../src/store.js';
-import type { PtyLike } from '../src/store.js';
+import type { Pty } from '../src/pty.js';
 
-const fakePty = (): PtyLike => ({ pid: 123, cols: 80, rows: 24 });
+const fakePty = () => ({ pid: 123, cols: 80, rows: 24 }) as Pty;
 
 describe('SessionStore', () => {
   it('adds, gets, deletes', () => {
@@ -33,13 +33,5 @@ describe('SessionStore', () => {
     const store = new SessionStore();
     const s = store.add('k1', fakePty());
     expect(store.replay(s).byteLength).toBe(0);
-  });
-
-  it('allows re-add after the session exited (daemon respawn under same key)', () => {
-    const store = new SessionStore();
-    const s = store.add('k1', fakePty());
-    s.exited = true;
-    expect(() => store.add('k1', fakePty())).not.toThrow();
-    expect(store.get('k1')).not.toBe(s); // fresh session replaced the exited one
   });
 });

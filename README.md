@@ -135,10 +135,12 @@ repo's own scripts set it for you.
 
 The dev profile starts empty — add your repos to it once. To point a repo build
 at your real state instead (to reproduce something against real worktrees), quit
-the installed app first and run `STRADO_PROFILE=stable npm run desktop`.
+the installed app first and run
+`STRADO_PROFILE=stable npm start -w @strado/desktop`.
 
-`STRADO_HOME`, `STRADO_CONFIG_DIR`, `PORT` and `STRADO_CDP_PORT` still override
-the profile individually.
+`STRADO_HOME`, `STRADO_CONFIG_DIR`, `PORT` and `STRADO_CDP_PORT` override the
+profile individually when you start it that way. The scripts in the table clear
+the first three, so that a run inside a Strado terminal does not inherit them.
 
 **The profile comes from the npm scripts, not from detection.** Running
 `electron .` directly inside `packages/desktop` bypasses them, so
