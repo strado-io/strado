@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useUsage } from './usage';
+import { resetQuotaCache, useQuotaAccountsState, useUsage } from './usage';
 import type { UsageSummary } from '../types';
 
 const summary = (cost: number): UsageSummary => ({
@@ -119,5 +119,15 @@ describe('useUsage', () => {
 
     expect(result.current.summary).toBeNull();
     expect(result.current.loading).toBe(true);
+  });
+});
+
+describe('useQuotaAccountsState', () => {
+  it('shares one request between several mounted views', async () => {
+    resetQuotaCache();
+    const { result } = renderHook(() => [useQuotaAccountsState('ws-1'), useQuotaAccountsState('ws-1'), useQuotaAccountsState('ws-1')]);
+
+    await waitFor(() => expect(result.current.map((s) => s.accounts)).toEqual([accounts, accounts, accounts]));
+    expect(mocks.accounts).toHaveBeenCalledTimes(1);
   });
 });

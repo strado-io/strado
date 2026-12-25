@@ -8,7 +8,7 @@ import type { SidebarView } from '../Sidebar';
 import { refreshQuotaAccounts, useQuotaAccountsState } from '../../hooks/usage';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
 import { UsagePopoverBody } from '../usage/UsagePopover';
-import { ringTone } from '../usage/QuotaCircle';
+import { ringTone } from '../usage/format';
 import type { UsageAccount } from '../../types';
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
