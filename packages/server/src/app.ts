@@ -319,11 +319,15 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   };
   // Probed once, at boot: /api/capabilities advertises it and worktree
   // creation branches on it. Never installs anything — a missing binary just
-  // leaves this null, which is the desktop's normal state.
+  // leaves this null, which is the desktop's normal state. Only a runner can
+  // use it (sandboxEnabled), so only a runner asks: `docker info` holds up the
+  // boot for as long as the Docker daemon takes to answer, up to 20 s.
   //
   // Ahead of the terminal manager, which needs the runtime to route sessions
   // into containers.
-  const sandboxRuntime = await detectRuntime(undefined, (line) => debugLog.log("server", line));
+  const sandboxRuntime = process.env.STRADO_RUNNER === '1'
+    ? await detectRuntime(undefined, (line) => debugLog.log("server", line))
+    : null;
   if (sandboxRuntime && process.env.STRADO_RUNNER === "1" && process.env.STRADO_SANDBOX === "0") {
     debugLog.log("server", `sandboxing disabled by STRADO_SANDBOX=0 (${sandboxRuntime.bin} is available)`);
   }
