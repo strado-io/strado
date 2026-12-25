@@ -29,7 +29,6 @@ const optRef = (v: unknown): UiTabRef | null | undefined => (v == null ? null : 
 
 /** The hub's key for a tab (`mode:id`). */
 export const hubKeyOf = (ref: UiTabRef): string => tabKeyOf({ mode: ref.mode, id: ref.sessionId });
-export const sameRef = (a: UiTabRef, b: UiTabRef): boolean => a.worktreePath === b.worktreePath && a.mode === b.mode && a.sessionId === b.sessionId;
 
 export function parseUiCommand(cmd: UiCommand): { ok: true; cmd: ParsedUiCommand } | { ok: false; reason: string } {
   const a = cmd.args;

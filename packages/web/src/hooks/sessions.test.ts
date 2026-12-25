@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasSession, sessionChips, bySessionPriority, chipStatus, displayLabel } from './sessions';
+import { hasSession, sessionChips, chipStatus, displayLabel } from './sessions';
 import type { Worktree } from '../types';
 
 function wt(path: string, opts: Partial<Worktree> = {}): Worktree {
@@ -89,12 +89,6 @@ describe('session helpers', () => {
     ]);
     expect(chipStatus(chips[0]!)).toBeUndefined();
     expect(chipStatus(chips[2]!)).toBe('working');
-  });
-
-  it('bySessionPriority orders waiting before working before others', () => {
-    const list = [wt('/x', { claudeStatus: 'idle' }), wt('/y', { claudeStatus: 'waiting' }), wt('/z', { claudeStatus: 'working' })];
-    const sorted = [...list].sort(bySessionPriority).map((w) => w.path);
-    expect(sorted).toEqual(['/y', '/z', '/x']);
   });
 });
 

@@ -445,7 +445,6 @@ export function normaliseUrl(raw: string): string | null {
     return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : null;
   } catch { return null; }
 }
-const urlish = (s: string) => /^[a-z][a-z0-9+.-]*:/i.test(s) || /^(localhost|127\.0\.0\.1|\[::1\])\b/i.test(s) || /^[^\s/]+\.[a-z]{2,}(\/|:|$)/i.test(s);
 
 // ---------- calls and the shell line ----------
 

@@ -115,15 +115,6 @@ export function sessionChips(worktrees: Worktree[], browserTabs?: Set<string>): 
   return chips;
 }
 
-const RANK: Record<string, number> = { waiting: 0, working: 1 };
-function rank(w: Worktree): number {
-  return w.claudeStatus && w.claudeStatus in RANK ? RANK[w.claudeStatus]! : 2;
-}
-
-export function bySessionPriority(a: Worktree, b: Worktree): number {
-  return rank(a) - rank(b);
-}
-
 export function chipStatus(c: SessionChip): 'idle' | 'working' | 'waiting' | undefined {
   const mode = c.mode === 'shell' ? c.hostedAgent : c.mode;
   if (mode === 'claude') return c.claudeStatus;

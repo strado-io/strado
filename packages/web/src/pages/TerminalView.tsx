@@ -206,15 +206,6 @@ function rowLabel(w: Pick<Worktree, 'path' | 'branch' | 'meta'>): string {
   return w.meta?.ticketId?.trim() || w.branch || w.path.split('/').pop() || w.path;
 }
 
-// Human title stored at create time is a slug; show it readably next to the
-// ticket. Empty when absent or when it just echoes the ticket id.
-function metaTitle(w: Pick<Worktree, 'meta'>): string {
-  const t = w.meta?.title?.trim();
-  if (!t) return '';
-  const pretty = t.replace(/[-_]+/g, ' ').trim();
-  return pretty && pretty !== w.meta?.ticketId?.trim() ? pretty : '';
-}
-
 // Favicon with a graceful fallback: some sites' icons 404 or sit behind auth
 // (dev environments) — a broken-image glyph looks worse than the globe.
 function FaviconIcon({ src }: { src: string }) {

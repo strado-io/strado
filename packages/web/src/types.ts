@@ -117,10 +117,6 @@ export type Worktree = {
   activitySeconds?: number;
 };
 
-export type ApiError = {
-  error: { code: string; message: string; details?: unknown };
-};
-
 export type Workspace = {
   id: string;
   name: string;
@@ -215,12 +211,6 @@ export type MergeRequestChange = {
   status: 'A' | 'M' | 'D' | 'R';
   diff: string;
   truncated?: boolean;
-};
-
-export type ReviewChanges = {
-  files: MergeRequestChange[];
-  truncated: boolean;
-  total: number | null;
 };
 
 /** Which agent a usage figure came from. */
@@ -385,7 +375,6 @@ export type ConnectQuestion = {
   previousFingerprint?: string;
 };
 export type ConnectProgress = { phase: ConnectPhase } | { device: DeviceLoginPrompt } | { question: ConnectQuestion };
-export type ConnectResult = { connection: AgentConnection };
 export type HostInfo = {
   runnerId: string;
   ssh: { target: string; port: number | null; addedAt: number; lastInstallVersion: string | null } | null;
@@ -467,7 +456,6 @@ export type FileMarks = {
 export type BlameCommit = { hash: string; author: string; authorMail: string; time: number; summary: string; message: string; you: boolean };
 /** lines[i] = the commit behind line i + 1, or null (uncommitted). */
 export type FileBlame = { path: string; lines: (string | null)[]; commits: Record<string, BlameCommit> };
-export const FILES_LIMITS = { treeEntries: 2000, listFiles: 50_000, readBytes: 1024 * 1024 } as const;
 export type FileAskContext = { worktreePath: string; path: string; from: number; to: number; snippet: string };
 
 // Code navigation in the Files tab — mirrors packages/server/src/services/lsp/types.ts.

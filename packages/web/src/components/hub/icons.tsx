@@ -109,14 +109,6 @@ export function ShellIcon({ className = '', size = 14 }: { className?: string; s
   );
 }
 
-export function LogsIcon({ className = '' }: { className?: string }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M3 3h10M3 6h10M3 9h7M3 12h10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 export function ChevronDownIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className}>
