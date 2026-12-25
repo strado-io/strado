@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { INTERCOM_EVENT_TYPES, subscribeIntercom, subscribeUi, subscribeWorktrees, worktreesReducer } from './eventStream';
+import { INTERCOM_EVENT_TYPES, subscribeIntercom, subscribeJob, subscribeUi, subscribeWorktrees, worktreesReducer } from './eventStream';
 
 describe('worktreesReducer', () => {
   it('applies worktree.updated by merging fields by path', () => {
@@ -50,6 +50,26 @@ class FakeEventSource {
     for (const l of this.listeners[type] ?? []) l({ data } as MessageEvent);
   }
 }
+
+describe('subscribeJob', () => {
+  it('stops listening once the job is over, so the browser does not reconnect and replay the end', () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    try {
+      const handler = vi.fn();
+      subscribeJob('j1', handler);
+      const es = FakeEventSource.instances.at(-1)!;
+      es.emit('progress', { message: 'x' });
+      es.emitRaw('error', undefined as unknown as string); // the connection dropped: it reconnects
+      expect(es.closed).toBe(false);
+      es.emit('done', { result: 1 });
+      expect(es.closed).toBe(true);
+      expect(handler.mock.calls.map(([e]) => e.type)).toEqual(['progress', 'done']);
+    } finally {
+      vi.unstubAllGlobals();
+      FakeEventSource.instances = [];
+    }
+  });
+});
 
 describe('subscribeIntercom', () => {
   let real: typeof globalThis.EventSource;

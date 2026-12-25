@@ -78,11 +78,16 @@ export function subscribeJob(jobId: string, handler: (evt: JobEvent) => void): U
   const es = new EventSource(`/events/jobs/${jobId}`);
   const subscribe = (type: 'progress' | 'done' | 'error') => {
     const listener = (e: MessageEvent) => {
+      let data: unknown;
       try {
-        handler({ type, data: JSON.parse(e.data) });
+        data = JSON.parse(e.data);
       } catch {
-        // ignore
+        return; // EventSource's own 'error' (a dropped connection) has no data
       }
+      // The job is over: without this the browser reconnects every few
+      // seconds and replays the end each time.
+      if (type !== 'progress') es.close();
+      handler({ type, data });
     };
     es.addEventListener(type, listener as EventListener);
     return () => es.removeEventListener(type, listener as EventListener);
