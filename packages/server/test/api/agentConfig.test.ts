@@ -119,6 +119,22 @@ describe('GET /api/agent-config/agents', () => {
   });
 });
 
+it('Re-check in onboarding also updates what the settings pages call installed', async () => {
+  const installed = async (url: string) => (await app.inject({ method: 'GET', url })).json().agents.find((a: { id: string }) => a.id === 'pi').installed;
+  const pages = ['/api/agent-config/agents', '/api/agent-skills', '/api/agent-mcp'];
+  for (const page of pages) expect(await installed(page), page).toBe(false);
+  mockCheckTools.mockResolvedValue([toolStatus({ id: 'pi', found: true })]);
+  await app.inject({ method: 'GET', url: '/api/env-check?fresh=1' });
+  for (const page of pages) expect(await installed(page), page).toBe(true);
+  expect(mockCheckTools).toHaveBeenCalledTimes(2);
+});
+
+it('a probe that failed is not kept', async () => {
+  mockCheckTools.mockRejectedValueOnce(new Error('no shell'));
+  expect((await app.inject({ method: 'GET', url: '/api/agent-config/agents' })).statusCode).toBe(500);
+  expect((await app.inject({ method: 'GET', url: '/api/agent-config/agents' })).statusCode).toBe(200);
+});
+
 describe('GET /api/agent-config/:agent', () => {
   it('reads global surfaces', async () => {
     await fs.writeFile(path.join(home, '.claude/settings.json'), '{"theme":"dark"}');

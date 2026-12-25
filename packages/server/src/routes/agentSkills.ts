@@ -10,8 +10,6 @@ import { AGENTS } from '../services/skills/facts.js';
 import { createSkill, readSkill, removeSkill, saveSkill, useSkill } from '../services/skills/change.js';
 import { listSkills, type Where } from '../services/skills/list.js';
 import type { SkillsList } from '../services/skills/types.js';
-import { checkTools, type ToolStatus } from '../services/toolCheck.js';
-import { INSTALL_CHANNEL, type InstallEvent } from '../services/toolInstall.js';
 import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
 
 // Room for a text that is too long, so that change.ts can say so in words.
@@ -36,13 +34,6 @@ function stripHost(url: string): string {
 }
 
 export async function registerAgentSkillsRoutes(app: FastifyInstance, { runnerFetch }: { runnerFetch: RunnerFetch }): Promise<void> {
-  // The probe starts a login shell per tool, so it runs once; an install updates it.
-  let tools: Promise<ToolStatus[]> | null = null;
-  app.deps.bus.on(INSTALL_CHANNEL, (evt) => {
-    if ((evt as InstallEvent).type === 'done') tools = null;
-  });
-  const probe = () => tools ??= checkTools().catch((err: unknown) => { tools = null; throw err; });
-
   /** Only folders of a repo Strado knows: these routes read and write there. */
   async function whereFor(worktree: string | undefined): Promise<Where> {
     const home = app.deps.agentHomeDir;
@@ -63,7 +54,7 @@ export async function registerAgentSkillsRoutes(app: FastifyInstance, { runnerFe
   app.get<{ Querystring: Query }>('/api/agent-skills', async (req): Promise<SkillsList> => {
     if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url));
     const where = await whereFor(req.query.worktree);
-    const [found, { entries }] = await Promise.all([probe(), listSkills(where)]);
+    const [found, { entries }] = await Promise.all([app.deps.toolCache(), listSkills(where)]);
     return {
       agents: AGENTS.map((a) => ({ ...a, installed: found.find((t) => t.id === a.id)?.found ?? false })),
       skills: entries.map((e) => e.skill),

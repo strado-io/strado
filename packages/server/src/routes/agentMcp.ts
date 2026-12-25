@@ -8,8 +8,6 @@ import { AppError } from '../errors.js';
 import { createMcp, editMcp, listMcp, MCP_AGENTS, removeMcp, switchMcp } from '../services/mcpServers/index.js';
 import type { McpAgentId } from '../services/mcpServers/types.js';
 import type { RunnerFetch } from '../services/runnerFetch.js';
-import { checkTools, type ToolStatus } from '../services/toolCheck.js';
-import { INSTALL_CHANNEL, type InstallEvent } from '../services/toolInstall.js';
 import { findOwningRepo } from '../services/worktreeRoot.js';
 
 const Agent = z.enum(MCP_AGENTS as [McpAgentId, ...McpAgentId[]]);
@@ -41,9 +39,6 @@ function read<T>(schema: z.ZodType<T>, body: unknown): T {
 
 export async function registerAgentMcpRoutes(app: FastifyInstance, { runnerFetch }: { runnerFetch: RunnerFetch }): Promise<void> {
   const ctx = { get home() { return app.deps.agentHomeDir; } };
-  let tools: Promise<ToolStatus[]> | null = null;
-  app.deps.bus.on(INSTALL_CHANNEL, (evt) => { if ((evt as InstallEvent).type === 'done') tools = null; });
-  const found = async () => { tools ??= checkTools(); try { return await tools; } catch (err) { tools = null; throw err; } };
 
   async function known(worktree: string): Promise<string> {
     // `..` in it would get past a check by prefix.
@@ -57,7 +52,7 @@ export async function registerAgentMcpRoutes(app: FastifyInstance, { runnerFetch
   app.get<{ Querystring: Query }>('/api/agent-mcp', async (req) => {
     if (remote(req.query.host)) return runnerFetch.fetch(req.query.host, forwarded(req.url));
     const worktree = req.query.worktree ? await known(req.query.worktree) : undefined;
-    const all = await found();
+    const all = await app.deps.toolCache();
     return listMcp({ home: ctx.home, worktree }, (id) => all.find((t) => t.id === id)?.found ?? false);
   });
 

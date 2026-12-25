@@ -39,6 +39,7 @@ import { resolveProfile } from './profile.js';
 import { createAgentSessionRegistry, type AgentSessionRegistry } from './services/agentSessionRegistry.js';
 import { createAgentRegistry, type AgentRegistry } from './services/agentRegistry.js';
 import { createDisabledIntercomStore, createIntercomStore, INTERCOM_CHANNEL, type IntercomStore } from './services/intercomStore.js';
+import { createToolCache, type ToolCache } from './services/toolCache.js';
 import { createTurnDiary, type TurnDiary } from './services/turnDiary.js';
 import { createAntigravityReports } from './services/antigravityStatus.js';
 import { createPtyActivity, type PtyActivity } from './services/ptyActivity.js';
@@ -101,6 +102,8 @@ export type Deps = {
   // Provider-native conversation stores live under the user's home. Kept
   // separate from homeStateDir (~/.strado) and overridable in tests.
   agentHomeDir: string;
+  /** Which CLIs are installed; one probe for every page that asks. */
+  toolCache: ToolCache;
   gitChanges: GitChangesService;
   /** Language servers for the Files tab; built in buildApp unless a test injects one. */
   lsp?: LspManager;
@@ -465,6 +468,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     agents,
     intercom: liveIntercom,
     turnDiary,
+    toolCache: createToolCache(bus),
     ptyActivity,
     agentControl: createAgentControl({
       // The hub's stations refetch on it (routes/events.ts forwards `station.changed`).
