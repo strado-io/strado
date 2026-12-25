@@ -12,7 +12,12 @@ export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [savingOrder, setSavingOrder] = useState(false);
-  const { refresh: refreshSidebar } = useWorkspace();
+  const { workspace: current, refresh: refreshContext, switchTo } = useWorkspace();
+  // The dots, the swipe order and the switcher read the workspace context:
+  // pull it forward rather than waiting for a reload. Best-effort: a failure
+  // only means the sidebar catches up on its next load.
+  const refreshSidebar = () => refreshContext().catch(() => {});
+  const showError = (e: unknown) => setError((e as Error).message);
 
   async function refresh() {
     setLoading(true);
@@ -20,12 +25,13 @@ export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }
       const result = await api.workspaces.list();
       setWorkspaces(result.workspaces);
       setActiveId(result.activeWorkspaceId);
+      return result;
     } finally {
       setLoading(false);
     }
   }
 
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => { refresh().catch(showError); }, []);
 
   async function handleDelete(w: Workspace) {
     // A delete that lands between a drop's optimistic apply and its POST makes
@@ -38,13 +44,16 @@ export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }
     setError(null);
     try {
       await api.workspaces.remove(w.id);
-      await refresh();
+      const { activeWorkspaceId } = await refresh();
+      // Deleting the open workspace leaves it for the one the server fell back to.
+      if (w.id === current.id && activeWorkspaceId) await switchTo(activeWorkspaceId);
+      else await refreshSidebar();
     } catch (e) {
       if (e instanceof ApiClientError && e.code === 'WORKSPACE_HAS_RUNNING_PROCESSES') {
         const paths = (e.details as { runningPaths?: string[] })?.runningPaths ?? [];
         setError(`Stop these worktrees first:\n${paths.join('\n')}`);
       } else {
-        setError((e as Error).message);
+        showError(e);
       }
     }
   }
@@ -65,20 +74,12 @@ export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }
       // by then the server already holds the new order, so undoing it and
       // blaming the save would contradict what reopening the dialog shows.
       setWorkspaces(before);
-      setError((e as Error).message);
+      showError(e);
       setSavingOrder(false);
       return;
     }
     setSavingOrder(false);
-    // The dots and the swipe order live in the sidebar, which reads the
-    // workspace context — pull it forward rather than waiting for a reload.
-    // Best-effort: a transient failure here just means the sidebar catches
-    // up on its next load, not that anything needs to be undone.
-    try {
-      await refreshSidebar();
-    } catch {
-      /* ignored — see above */
-    }
+    await refreshSidebar();
   }
 
   return (
@@ -122,7 +123,6 @@ export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }
                 <th className="px-2 py-2"></th>
                 <th className="px-2 py-2">Name</th>
                 <th className="px-2 py-2">ID</th>
-                <th className="px-2 py-2">Editor</th>
                 <th className="px-2 py-2">Port base</th>
                 <th className="px-2 py-2"></th>
               </tr>
@@ -142,13 +142,9 @@ export function WorkspaceManagementSection({ onClose }: { onClose?: () => void }
         <NewWorkspaceDialog
           onClose={() => setShowNew(false)}
           onCreate={async (ws) => {
-            try {
-              await api.workspaces.create(ws);
-              setShowNew(false);
-              await refresh();
-            } catch (e) {
-              setError((e as Error).message);
-            }
+            await api.workspaces.create(ws); // a refusal shows in the dialog, which stays open
+            setShowNew(false);
+            await Promise.all([refresh().catch(showError), refreshSidebar()]);
           }}
         />
       )}

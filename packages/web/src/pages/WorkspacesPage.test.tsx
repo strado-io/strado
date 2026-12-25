@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkspacesPage from './WorkspacesPage';
 import { WorkspaceContext } from '../contexts/WorkspaceContext';
@@ -26,6 +26,7 @@ vi.mock('../api', async (importOriginal) => {
         list: vi.fn(async () => ({ activeWorkspaceId: 'a', workspaces: list })),
         reorder: vi.fn(async (ids: string[]) => ids.map((id) => ws(id))),
         remove: vi.fn(async () => {}),
+        create: vi.fn(async (w: Workspace) => w),
       },
     },
   };
@@ -46,11 +47,13 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 const refresh = vi.fn(async () => {});
+const switchTo = vi.fn(async () => {});
+beforeEach(() => { refresh.mockClear(); switchTo.mockClear(); });
 
 function renderPage(workspaces: Workspace[] = list) {
   render(
     <WorkspaceContext.Provider
-      value={{ workspace: workspaces[0]!, allWorkspaces: workspaces, refresh, switchTo: vi.fn() }}
+      value={{ workspace: workspaces[0]!, allWorkspaces: workspaces, refresh, switchTo }}
     >
       <WorkspacesPage onClose={vi.fn()} />
     </WorkspaceContext.Provider>,
@@ -165,6 +168,55 @@ describe('WorkspacesPage reordering', () => {
 });
 
 describe('WorkspacesPage', () => {
+  const deleteRow = async (id: string) =>
+    fireEvent.click(within(await screen.findByTestId(`ws-row-${id}`)).getByRole('button', { name: 'Delete' }));
+  const createNew = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: /\+ New workspace/ }));
+    fireEvent.change(screen.getByLabelText('ID'), { target: { value: 'd' } });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'D' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  };
+
+  it('a create and a delete reach the sidebar', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+    await deleteRow('b');
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    await createNew();
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('heading', { name: 'New workspace' })).toBeNull();
+    expect(switchTo).not.toHaveBeenCalled();
+  });
+
+  it('deleting the open workspace switches to the one the server made active', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+    await screen.findByTestId('ws-row-a');
+    vi.mocked(api.workspaces.list).mockResolvedValueOnce({ activeWorkspaceId: 'b', workspaces: [ws('b'), ws('c')] });
+    await deleteRow('a');
+    await waitFor(() => expect(switchTo).toHaveBeenCalledWith('b'));
+  });
+
+  it('a refused create says why in the dialog, which stays open', async () => {
+    vi.mocked(api.workspaces.create).mockRejectedValueOnce(new Error('workspace dir already exists'));
+    renderPage();
+    await createNew();
+    const dialog = screen.getByRole('heading', { name: 'New workspace' }).closest('form')!;
+    expect(await within(dialog).findByText('workspace dir already exists')).toBeInTheDocument();
+  });
+
+  it('a list that fails to load says so', async () => {
+    vi.mocked(api.workspaces.list).mockRejectedValueOnce(new Error('server is down'));
+    renderPage();
+    expect(await screen.findByText('server is down')).toBeInTheDocument();
+  });
+
+  it('has one header per column', async () => {
+    renderPage();
+    const row = await screen.findByTestId('ws-row-a');
+    expect(screen.getAllByRole('columnheader')).toHaveLength(within(row).getAllByRole('cell').length);
+  });
+
   it('renders existing workspaces', async () => {
     vi.mocked(api.workspaces.list).mockResolvedValueOnce({
       activeWorkspaceId: 'default', workspaces: [ACME],

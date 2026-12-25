@@ -12,10 +12,12 @@ export function NewWorkspaceDialog({
   const [name, setName] = useState('');
   const [defaultPortBase, setPortBase] = useState(8000);
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
+    setError(null);
     try {
       await onCreate({
         id,
@@ -27,6 +29,8 @@ export function NewWorkspaceDialog({
         defaultPortBase,
         logDir: null,
       });
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setSubmitting(false);
     }
@@ -59,6 +63,7 @@ export function NewWorkspaceDialog({
                    onChange={(e) => setPortBase(Number(e.target.value))} />
           </label>
         </div>
+        {error && <div role="alert" className="mt-4 whitespace-pre-wrap rounded bg-red-900/40 px-3 py-2 text-xs text-red-200">{error}</div>}
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" onClick={onClose}
                   className="rounded border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-900">
