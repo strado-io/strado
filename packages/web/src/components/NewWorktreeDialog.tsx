@@ -81,13 +81,9 @@ export function NewWorktreeDialog({
   /** Runners that can host this worktree. Empty (the default) hides the choice entirely. */
   runners?: { runnerId: string; name: string; online: boolean }[];
   onCancel: () => void;
-  /**
-   * Enqueue the work. Returning a `jobId` lets the dialog show named steps;
-   * returning nothing keeps the old spinner behaviour (other callers, tests).
-   */
-  onSubmit: (payload: CreatePayload) => void | Promise<void | { jobId?: string } | undefined>;
-  /** Called once the job finishes; the caller closes the dialog. */
-  /** The job finished; `result` is what it returned (the new worktree's `{ path }`, plus `runnerId` for a remote one). */
+  /** Enqueue the work; the dialog then shows the job's named steps. */
+  onSubmit: (payload: CreatePayload) => Promise<{ jobId: string }>;
+  /** The job finished: close the dialog. `result` is what it returned (the new worktree's `{ path }`, plus `runnerId` for a remote one). */
   onDone?: (result?: unknown) => void;
 }) {
   const initialRepo = repos.find((r) => r.id === preselectRepoId) ?? repos[0];
@@ -168,7 +164,6 @@ export function NewWorktreeDialog({
 
   useOutsideClick(ticketPickerRef, ticketPickerOpen, () => setTicketPickerOpen(false));
 
-  const repoOptions = repos.map((r) => ({ id: r.id, name: r.name }));
   const sourceWorktree = selectedRepo?.path ?? '';
   const runnerChoices = [
     { label: 'This Mac', id: '', disabled: false },
@@ -188,10 +183,6 @@ export function NewWorktreeDialog({
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
-    if (!title.trim()) {
-      setError('title required');
-      return;
-    }
     if (runnerId && !selectedRepo?.cloneUrl) {
       setError('This repository has no git remote, so a runner cannot clone it. Add an origin remote first.');
       return;
@@ -199,7 +190,7 @@ export function NewWorktreeDialog({
     setError(null);
     setCreating(true);
     try {
-      const started = await onSubmit({
+      const { jobId: id } = await onSubmit({
         repoId,
         ticketId,
         ticketProvider,
@@ -208,13 +199,6 @@ export function NewWorktreeDialog({
         sourceWorktree,
         runnerId: runnerId || undefined,
       });
-      const id = started && typeof started === 'object' ? started.jobId : undefined;
-      // No job id (a caller that does its own awaiting): keep the old
-      // spinner-until-resolved behaviour.
-      if (!id) {
-        onDone?.();
-        return;
-      }
       setJobId(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create worktree');
@@ -240,6 +224,21 @@ export function NewWorktreeDialog({
   const runnerName = runnerId
     ? runners.find((runner) => runner.runnerId === runnerId)?.name ?? runnerId
     : null;
+  // Under the form, and again under the job's steps (Create there is a retry).
+  const buttons = (
+    <>
+      <button type="button" disabled={creating} className="h-9 rounded-md px-3 text-xs text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200 disabled:opacity-50" onClick={onCancel}>Cancel</button>
+      <button type="submit" disabled={creating || !title.trim()} className="flex h-9 items-center gap-2 rounded-md bg-zinc-100 px-4 text-xs font-medium text-zinc-950 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40">
+        {creating && (
+          <svg className="h-3 w-3 animate-spin" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.3" />
+            <path d="M8 2a6 6 0 0 1 6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+        )}
+        {creating ? 'Creating…' : 'Create'}
+      </button>
+    </>
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={creating ? undefined : onCancel}>
@@ -273,7 +272,7 @@ export function NewWorktreeDialog({
                   value={repoId}
                   onChange={(e) => changeRepo(e.target.value)}
                 >
-                  {repoOptions.map((r) => (
+                  {repos.map((r) => (
                     <option key={r.id} value={r.id}>{r.name}</option>
                   ))}
                 </select>
@@ -310,10 +309,7 @@ export function NewWorktreeDialog({
               autoFocus
               className="h-40 w-full resize-none bg-transparent text-lg leading-7 text-zinc-100 outline-none placeholder:text-zinc-600"
               value={title}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                if (error === 'title required') setError(null);
-              }}
+              onChange={(e) => setTitle(e.target.value)}
               placeholder="What do you want to work on?"
             />
           </label>
@@ -420,16 +416,7 @@ export function NewWorktreeDialog({
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
-              <button type="button" disabled={creating} className="h-9 rounded-md px-3 text-xs text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200 disabled:opacity-50" onClick={onCancel}>Cancel</button>
-              <button type="submit" disabled={creating || !title.trim()} className="flex h-9 items-center gap-2 rounded-md bg-zinc-100 px-4 text-xs font-medium text-zinc-950 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40">
-                {creating && (
-                  <svg className="h-3 w-3 animate-spin" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.3" />
-                    <path d="M8 2a6 6 0 0 1 6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                  </svg>
-                )}
-                {creating ? 'Creating…' : 'Create'}
-              </button>
+              {buttons}
             </div>
           </div>
         </div>
@@ -448,16 +435,7 @@ export function NewWorktreeDialog({
               {error && <div className="mt-3 rounded-md bg-red-950/60 px-3 py-2 text-xs text-red-200">{error}</div>}
             </div>
             <div className="flex justify-end gap-2 border-t border-zinc-800 px-5 py-3">
-              <button type="button" disabled={creating} className="h-9 rounded-md px-3 text-xs text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200 disabled:opacity-50" onClick={onCancel}>Cancel</button>
-              <button type="submit" disabled={creating} className="flex h-9 items-center gap-2 rounded-md bg-zinc-100 px-4 text-xs font-medium text-zinc-950 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40">
-                {creating && (
-                  <svg className="h-3 w-3 animate-spin" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" opacity="0.3" />
-                    <path d="M8 2a6 6 0 0 1 6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                  </svg>
-                )}
-                {creating ? 'Creating…' : 'Create'}
-              </button>
+              {buttons}
             </div>
           </>
         )}
