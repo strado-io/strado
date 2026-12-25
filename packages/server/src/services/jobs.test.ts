@@ -39,7 +39,7 @@ describe('job progress snapshots', () => {
     const events: { type: string; data: unknown }[] = [];
     const unsubscribe = bus.on(`job:${job.id}`, (event) => events.push(event));
 
-    await jobs.wait(job.id);
+    expect((await jobs.wait(job.id)).status).toBe('error');
     unsubscribe();
 
     expect(events.at(-1)).toEqual({

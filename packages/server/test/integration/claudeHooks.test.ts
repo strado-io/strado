@@ -1,9 +1,12 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { installClaudeHooks, claudeHookCommand } from '../../src/services/claudeHooks';
+import { exec } from '../../src/shell';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -60,7 +63,6 @@ describe('installClaudeHooks', () => {
     await installClaudeHooks(tmp);
     const s = await readSettings();
     const cmd = s.hooks.Stop[0].hooks[0].command as string;
-    const { exec } = await import('../../src/shell');
     // exec merges process.env back in, so the variable has to be unset by name.
     const r = await exec('sh', ['-c', cmd], { cwd: tmp, env: { STRADO_CLAUDE_HOOK: undefined } });
     expect(r.stdout).toBe('');
@@ -71,7 +73,6 @@ describe('installClaudeHooks', () => {
     await installClaudeHooks(tmp);
     const s = await readSettings();
     const cmd = s.hooks.Stop[0].hooks[0].command as string;
-    const { exec } = await import('../../src/shell');
     const r = await exec('sh', ['-c', cmd], {
       cwd: tmp,
       env: { ...process.env, STRADO_CLAUDE_HOOK: path.join(tmp, 'gone', 'claude-status-hook.mjs') },
@@ -184,7 +185,6 @@ describe('installClaudeHooks', () => {
     const legacy = 'node "/gone/worktree/packages/server/hooks/claude-status-hook.mjs" idle 7899';
 
     beforeEach(async () => {
-      const { exec } = await import('../../src/shell');
       main = path.join(tmp, 'main');
       wt = path.join(tmp, 'wt');
       await fs.mkdir(main);
@@ -215,17 +215,7 @@ describe('installClaudeHooks', () => {
       const stopCmds = s.hooks.Stop.flatMap((g: any) => g.hooks.map((h: any) => h.command));
       expect(stopCmds).toEqual(['echo keep-me']);
       expect(s.hooks.UserPromptSubmit).toEqual([]);
-    });
-
-    it('does not add hooks to the main checkout', async () => {
-      await fs.mkdir(path.join(main, '.claude'));
-      await fs.writeFile(path.join(main, '.claude', 'settings.local.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: legacy }] }] } }));
-      await installClaudeHooks(wt);
-      const s = await readMain();
-      const all = JSON.stringify(s);
-      expect(all).not.toContain('claude-status-hook');
-      // Nothing new was added — main had no constant-hook entry, so it still has none.
-      expect(all).not.toContain('STRADO_CLAUDE_HOOK');
+      expect(JSON.stringify(s)).not.toContain('STRADO_CLAUDE_HOOK'); // and nothing of ours was added
     });
 
     // When the main checkout is ITSELF a Strado worktree (nested worktrees),
@@ -271,13 +261,10 @@ describe('installClaudeHooks', () => {
   });
 
   it('adds settings.local.json to the worktree git exclude (idempotently)', async () => {
-    const { exec } = await import('../../src/shell');
     await exec('git', ['init', '-q'], { cwd: tmp });
     await installClaudeHooks(tmp);
     await installClaudeHooks(tmp);
-    const fsp = await import('node:fs/promises');
-    const pathMod = await import('node:path');
-    const exclude = await fsp.readFile(pathMod.join(tmp, '.git', 'info', 'exclude'), 'utf8');
+    const exclude = await fs.readFile(path.join(tmp, '.git', 'info', 'exclude'), 'utf8');
     const matches = exclude.split('\n').filter((l) => l.trim() === '.claude/settings.local.json');
     expect(matches).toHaveLength(1);
   });
@@ -288,7 +275,6 @@ describe('claude-status-hook.mjs intercom delivery', () => {
   type Hit = { url: string; auth: string | undefined; body: any };
 
   async function fakeServer(hookReply: { status?: number; body?: unknown } = {}, socketPath?: string) {
-    const http = await import('node:http');
     const hits: Hit[] = [];
     const server = http.createServer((req, res) => {
       let data = '';
@@ -311,19 +297,17 @@ describe('claude-status-hook.mjs intercom delivery', () => {
     return { hits, port, close: () => new Promise<void>((r) => server.close(() => r())) };
   }
 
+  /** Runs the hook in `tmp`, without what the terminal this suite runs in exports. */
+  function spawnHook(args: string[], env: Record<string, string | undefined>) {
+    return spawn(process.execPath, [SCRIPT, ...args], {
+      env: { ...process.env, STRADO_SERVER_SOCKET: undefined, STRADO_SESSION_MODE: undefined, STRADO_SESSION_ID: undefined, ...env },
+      cwd: tmp,
+    });
+  }
+
   async function runHook(args: string[], payload: unknown, env: Record<string, string | undefined>) {
-    const { spawn } = await import('node:child_process');
     return new Promise<{ stdout: string; stderr: string; code: number | null }>((resolve) => {
-      const merged: Record<string, string | undefined> = {
-        ...process.env,
-        STRADO_SERVER_SOCKET: undefined,
-        STRADO_SESSION_MODE: undefined,
-        STRADO_SESSION_ID: undefined,
-        ...env,
-      };
-      const clean: Record<string, string> = {};
-      for (const [k, v] of Object.entries(merged)) if (v !== undefined) clean[k] = v;   // spawn must not see undefined values
-      const child = spawn(process.execPath, [SCRIPT, ...args], { env: clean, cwd: tmp });
+      const child = spawnHook(args, env);
       let stdout = ''; let stderr = '';
       child.stdout.on('data', (b) => (stdout += b));
       child.stderr.on('data', (b) => (stderr += b));
@@ -438,17 +422,7 @@ describe('claude-status-hook.mjs intercom delivery', () => {
   it('closed stdout pipe on the context write: no confirm, exit 0', async () => {
     const srv = await fakeServer({ body: { additionalContext: CTX, batchId: 'B4', delivered: 1, acknowledged: 0 } });
     try {
-      const { spawn } = await import('node:child_process');
-      const merged: Record<string, string | undefined> = {
-        ...process.env,
-        STRADO_SERVER_SOCKET: undefined,
-        STRADO_SESSION_MODE: undefined,
-        STRADO_SESSION_ID: undefined,
-        STRADO_AGENT_TOKEN: 'tok-1',
-      };
-      const clean: Record<string, string> = {};
-      for (const [k, v] of Object.entries(merged)) if (v !== undefined) clean[k] = v;
-      const child = spawn(process.execPath, [SCRIPT, 'working', String(srv.port)], { env: clean, cwd: tmp });
+      const child = spawnHook(['working', String(srv.port)], { STRADO_AGENT_TOKEN: 'tok-1' });
       child.stdout.destroy(); // close the read end before the hook can write its context line
       child.stdin.end(JSON.stringify(payload('UserPromptSubmit')));
       const code = await new Promise<number | null>((resolve) => child.on('close', resolve));

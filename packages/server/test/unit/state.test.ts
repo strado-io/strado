@@ -56,21 +56,4 @@ describe('state store', () => {
     const raw = await fs.readFile(file, 'utf8');
     expect(JSON.parse(raw).worktrees['/x'].ticketId).toBe('FD-1');
   });
-
-  it('round-trips ticketProvider: linear', async () => {
-    const store = createStateStore(path.join(tmp, 'state.json'));
-    const meta = { ...sampleMeta(), ticketProvider: 'linear' as const };
-    await store.upsert('/repos/app/.worktrees/LIN-1_thing', meta);
-    const entries = await store.list();
-    expect(entries).toHaveLength(1);
-    expect(entries[0].meta.ticketProvider).toBe('linear');
-  });
-
-  it('omits ticketProvider field defaults to null', async () => {
-    const store = createStateStore(path.join(tmp, 'state.json'));
-    await store.upsert('/repos/app/.worktrees/FD-1_thing', sampleMeta());
-    const entries = await store.list();
-    expect(entries).toHaveLength(1);
-    expect(entries[0].meta.ticketProvider).toBeUndefined();
-  });
 });

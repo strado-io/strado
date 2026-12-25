@@ -83,24 +83,22 @@ describe('forwardChannelUrl', () => {
 });
 
 describe('startForwardListener', () => {
+  const listen = () => startForwardListener({
+    remotePort: 3000,
+    getCredential: async () => ({ ticket: 'tkt-1', runnerOrigin: relay!.origin }),
+    idleMs: 0,
+  });
+
   it('binds loopback only', async () => {
     // 0.0.0.0 would put someone else's dev server on your local network.
     relay = await fakeRelay();
-    listener = await startForwardListener({
-      remotePort: 3000,
-      getCredential: async () => ({ ticket: 't', runnerOrigin: relay!.origin }),
-      idleMs: 0,
-    });
+    listener = await listen();
     expect(listener.bindHost).toBe('127.0.0.1');
   });
 
   it('pipes bytes both ways over one channel per connection', async () => {
     relay = await fakeRelay();
-    listener = await startForwardListener({
-      remotePort: 3000,
-      getCredential: async () => ({ ticket: 'tkt-1', runnerOrigin: relay!.origin }),
-      idleMs: 0,
-    });
+    listener = await listen();
     const socket = await connect(listener.localPort);
     const seen: Buffer[] = [];
     socket.on('data', (c) => seen.push(c));
@@ -119,11 +117,7 @@ describe('startForwardListener', () => {
 
   it('opens one channel per TCP connection, not per listener', async () => {
     relay = await fakeRelay();
-    listener = await startForwardListener({
-      remotePort: 3000,
-      getCredential: async () => ({ ticket: 't', runnerOrigin: relay!.origin }),
-      idleMs: 0,
-    });
+    listener = await listen();
     const a = await connect(listener.localPort);
     const b = await connect(listener.localPort);
     await waitFor(() => relay!.urls.length === 2);
@@ -136,11 +130,7 @@ describe('startForwardListener', () => {
     // Assets are binary far more often than not; a UTF-8 round trip would
     // silently corrupt every png and wasm file.
     relay = await fakeRelay();
-    listener = await startForwardListener({
-      remotePort: 3000,
-      getCredential: async () => ({ ticket: 't', runnerOrigin: relay!.origin }),
-      idleMs: 0,
-    });
+    listener = await listen();
     const socket = await connect(listener.localPort);
     const seen: Buffer[] = [];
     socket.on('data', (c) => seen.push(c));
@@ -199,11 +189,7 @@ describe('startForwardListener', () => {
     relay.onChannel((ws) => {
       ws.on('message', () => setTimeout(() => { ws.send(Buffer.from('one ')); ws.send(Buffer.from('two')); ws.close(1000); }, 50));
     });
-    listener = await startForwardListener({
-      remotePort: 3000,
-      getCredential: async () => ({ ticket: 't', runnerOrigin: relay!.origin }),
-      idleMs: 0,
-    });
+    listener = await listen();
     const socket = await connect(listener.localPort);
     const seen: Buffer[] = [];
     socket.on('data', (c) => seen.push(c));
@@ -239,11 +225,7 @@ describe('startForwardListener', () => {
 
   it('close() stops listening and drops live connections', async () => {
     relay = await fakeRelay();
-    const l = await startForwardListener({
-      remotePort: 3000,
-      getCredential: async () => ({ ticket: 't', runnerOrigin: relay!.origin }),
-      idleMs: 0,
-    });
+    const l = await listen();
     const socket = await connect(l.localPort);
     let closed = false;
     socket.on('close', () => {

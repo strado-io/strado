@@ -121,9 +121,9 @@ describe('claude park sweep', () => {
   it('only parks Claude tabs, never shells or other agents', async () => {
     const { tick, parked } = sweep({
       live: [{ path: '/wt', mode: 'shell', id: '1' }, { path: '/wt', mode: 'codex', id: '1' }],
+      last: { '/wt': 0 },
       now: () => 3 * HOUR,
     });
-    await tick();
     await tick();
     expect(parked).toEqual([]);
   });

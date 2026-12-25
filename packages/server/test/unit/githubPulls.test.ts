@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pullRequestsForBranch, createPullRequest, mergePullRequest } from '../../src/services/github';
 import { AuthError } from '../../src/errors';
+import { mockFetchSequence } from '../helpers/fetch';
 
 const prJson = (over: Record<string, unknown> = {}) => ({
   number: 42, title: 'Add export', state: 'open', merged_at: null,
@@ -10,15 +11,6 @@ const prJson = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function mockFetchSequence(handlers: Array<(url: string) => Response>) {
-  let i = 0;
-  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    const url = String(input);
-    return handlers[Math.min(i++, handlers.length - 1)](url);
-  });
-}
-
-beforeEach(() => vi.resetModules());
 afterEach(() => vi.restoreAllMocks());
 
 describe('pullRequestsForBranch', () => {
@@ -111,24 +103,10 @@ describe('pullRequestsForBranch', () => {
     expect(prs.map((p) => p.number)).toEqual([2, 1]);
   });
 
-  it('throws VALIDATION on 401 so routes can map it to needsAuth', async () => {
-    mockFetchSequence([() => new Response('', { status: 401 })]);
-    await expect(
-      pullRequestsForBranch('github.com', 'bad', 'octo/app', 'b', { force: true }),
-    ).rejects.toMatchObject({ code: 'VALIDATION' });
-  });
-
-  it('maps a 404 (token cannot see the repo) to VALIDATION', async () => {
-    mockFetchSequence([() => new Response('', { status: 404 })]);
-    await expect(
-      pullRequestsForBranch('github.com', 't', 'octo/app', 'b', { force: true }),
-    ).rejects.toMatchObject({ code: 'VALIDATION' });
-  });
-
   it('throws AuthError (not plain AppError) on 401 and on 404', async () => {
     mockFetchSequence([() => new Response('', { status: 401 })]);
     await expect(pullRequestsForBranch('github.com', 't', 'o/r', 'b', { force: true }))
-      .rejects.toBeInstanceOf(AuthError);
+      .rejects.toSatisfy((e) => e instanceof AuthError && e.code === 'VALIDATION');
     vi.restoreAllMocks();
     mockFetchSequence([() => new Response('', { status: 404 })]);
     await expect(pullRequestsForBranch('github.com', 't', 'o/r', 'b2', { force: true }))

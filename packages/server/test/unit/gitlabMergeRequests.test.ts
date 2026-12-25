@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthError } from '../../src/errors';
-import { mergeRequestsForBranch, createMergeRequest, mergeMergeRequest, invalidateMrCache } from '../../src/services/gitlab';
+import { mockFetchSequence } from '../helpers/fetch';
+import { mergeRequestsForBranch, createMergeRequest, mergeMergeRequest } from '../../src/services/gitlab';
 
 const mrJson = (over: Record<string, unknown> = {}) => ({
   iid: 412, title: 'T1 FE Safety', state: 'opened', web_url: 'https://gl/mr/412',
@@ -19,15 +20,6 @@ function mockGitlab(over: { list?: unknown[]; approvals?: () => Response } = {})
   });
 }
 
-function mockFetchSequence(handlers: Array<(url: string) => Response>) {
-  let i = 0;
-  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    const url = String(input);
-    return handlers[Math.min(i++, handlers.length - 1)](url);
-  });
-}
-
-beforeEach(() => vi.resetModules());
 afterEach(() => vi.restoreAllMocks());
 
 describe('mergeRequestsForBranch', () => {
@@ -41,21 +33,15 @@ describe('mergeRequestsForBranch', () => {
     expect(String(fetchMock.mock.calls[0]![0])).toContain('source_branch=FD-28207');
   });
 
-  it('maps merged state and does not fetch approvals for it', async () => {
+  it.each([
+    ['merged', 'merged', 398],
+    ['locked', 'closed', 501], // a state it does not know
+  ])('maps %s to %s and does not fetch approvals for it', async (state, want, iid) => {
     const fetchMock = mockFetchSequence([
-      () => new Response(JSON.stringify([mrJson({ iid: 398, state: 'merged', head_pipeline: null })]), { status: 200 }),
+      () => new Response(JSON.stringify([mrJson({ iid, state, head_pipeline: null })]), { status: 200 }),
     ]);
-    const [mr] = await mergeRequestsForBranch('gitlab.com', 't', 'g/p', 'b1', { force: true });
-    expect(mr).toMatchObject({ number: 398, state: 'merged', pipeline: null, approvals: null });
-    expect(fetchMock).toHaveBeenCalledTimes(1); // list only, no approvals call
-  });
-
-  it('maps an unrecognized state (locked) to closed and does not fetch approvals', async () => {
-    const fetchMock = mockFetchSequence([
-      () => new Response(JSON.stringify([mrJson({ iid: 501, state: 'locked', head_pipeline: null })]), { status: 200 }),
-    ]);
-    const [mr] = await mergeRequestsForBranch('gitlab.com', 't', 'g/p', 'b2', { force: true });
-    expect(mr).toMatchObject({ number: 501, state: 'closed', pipeline: null, approvals: null });
+    const [mr] = await mergeRequestsForBranch('gitlab.com', 't', 'g/p', state, { force: true });
+    expect(mr).toMatchObject({ number: iid, state: want, pipeline: null, approvals: null });
     expect(fetchMock).toHaveBeenCalledTimes(1); // list only, no approvals call
   });
 
@@ -82,29 +68,18 @@ describe('mergeRequestsForBranch', () => {
 });
 
 describe('createMergeRequest', () => {
-  it('POSTs the MR and maps the response', async () => {
-    mockFetchSequence([
-      (u) => {
-        expect(u).toContain('/projects/g%2Fp/merge_requests');
-        return new Response(JSON.stringify(mrJson({ iid: 500, state: 'opened' })), { status: 201 });
-      },
-    ]);
-    const mr = await createMergeRequest('gitlab.com', 't', 'g/p', {
-      sourceBranch: 'FD-28207', targetBranch: 'master', title: 'T1 FE Safety', description: 'd',
-    });
-    expect(mr).toMatchObject({ number: 500, state: 'open', sourceBranch: 'FD-28207', targetBranch: 'master' });
-  });
-
-  it('sends source/target/title/description in the body', async () => {
+  it('POSTs source/target/title/description and maps the response', async () => {
     let body: Record<string, unknown> = {};
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_u, init) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (u, init) => {
+      expect(String(u)).toContain('/projects/g%2Fp/merge_requests');
       body = JSON.parse(String(init?.body));
-      return new Response(JSON.stringify(mrJson()), { status: 201 });
+      return new Response(JSON.stringify(mrJson({ iid: 500 })), { status: 201 });
     });
-    await createMergeRequest('gitlab.com', 't', 'g/p', {
+    const mr = await createMergeRequest('gitlab.com', 't', 'g/p', {
       sourceBranch: 's', targetBranch: 'master', title: 'T', description: 'D',
     });
     expect(body).toEqual({ source_branch: 's', target_branch: 'master', title: 'T', description: 'D' });
+    expect(mr).toMatchObject({ number: 500, state: 'open', sourceBranch: 'FD-28207', targetBranch: 'master' });
   });
 
   it('maps 409 (already exists) to VALIDATION with the provider message', async () => {

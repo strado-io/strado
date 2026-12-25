@@ -23,19 +23,4 @@ describe('job queue', () => {
     const types = events.map((e) => e.type);
     expect(types).toEqual(['progress', 'progress', 'done']);
   });
-
-  it('captures errors and emits error event', async () => {
-    const bus = createEventBus();
-    const queue = createJobQueue(bus);
-    const events: Array<{ type: string; data: unknown }> = [];
-
-    const { id } = queue.start('test:fail', async () => {
-      throw new Error('boom');
-    });
-    bus.on(`job:${id}`, (evt) => events.push(evt));
-
-    const final = await queue.wait(id);
-    expect(final.status).toBe('error');
-    expect(events.at(-1)?.type).toBe('error');
-  });
 });

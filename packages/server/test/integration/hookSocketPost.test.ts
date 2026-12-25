@@ -1,65 +1,14 @@
 // All three agent hooks, run the way a sandboxed session runs them: with
 // STRADO_SERVER_SOCKET set. They must post the SAME payload to the SAME path
 // as the loopback branch, and must not touch the port at all.
-import http from 'node:http';
-import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-
-const HOOKS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../hooks');
-
-type Hit = { url: string; body: any };
+import { listenOnPort, listenOnSocket, runHook, tempDir, type Hit } from '../helpers/hooks';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
-
-function collector(hits: Hit[]): http.Server {
-  const server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => (body += c));
-    req.on('end', () => {
-      hits.push({ url: req.url ?? '', body: JSON.parse(body) });
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end('{}');
-    });
-  });
-  cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  return server;
-}
-
-/** A stand-in for the host's hook socket. */
-async function listenOnSocket(hits: Hit[]): Promise<string> {
-  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'hk-'));
-  cleanups.push(() => fsp.rm(dir, { recursive: true, force: true }));
-  const socketPath = path.join(dir, 'api.sock');
-  await new Promise<void>((resolve) => collector(hits).listen(socketPath, resolve));
-  return socketPath;
-}
-
-/** The port branch, which must stay silent when the socket is in play. */
-async function listenOnPort(hits: Hit[]): Promise<number> {
-  const server = collector(hits);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const addr = server.address();
-  if (addr === null || typeof addr === 'string') throw new Error('no port');
-  return addr.port;
-}
-
-function runHook(script: string, args: string[], env: Record<string, string>): Promise<number> {
-  return new Promise((resolve) => {
-    const child = spawn('node', [path.join(HOOKS, script), ...args], {
-      env: { ...process.env, ...env },
-      stdio: ['pipe', 'ignore', 'ignore'],
-    });
-    child.stdin.end();
-    child.on('exit', (code) => resolve(code ?? -1));
-  });
-}
 
 describe('hooks with STRADO_SERVER_SOCKET set', () => {
   it('claude-status-hook posts status over the socket, not the port', async () => {
@@ -101,9 +50,7 @@ describe('hooks with STRADO_SERVER_SOCKET set', () => {
   });
 
   it('the hooks still exit 0 when nothing is listening on the socket', async () => {
-    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'hk-'));
-    cleanups.push(() => fsp.rm(dir, { recursive: true, force: true }));
-    const dead = path.join(dir, 'api.sock'); // never created
+    const dead = path.join(await tempDir(), 'api.sock'); // never created
 
     expect(
       await runHook('claude-status-hook.mjs', ['idle', '1'], {

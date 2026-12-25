@@ -21,8 +21,6 @@ const ensureBaseImage = vi.fn(async (_rt: unknown, opts: { node: string | null }
 );
 vi.mock('../services/sandbox/image.js', () => ({
   ensureBaseImage: (rt: unknown, opts: { node: string | null }) => ensureBaseImage(rt, opts),
-  imageTag: (node: string | null) => `strado-sandbox:node${node ?? 'base'}-v3`,
-  dockerfilePath: () => '/nonexistent/Dockerfile',
 }));
 
 type CreateArgs = {
@@ -346,40 +344,17 @@ describe('POST /worktrees with a sandbox', () => {
     expect(stub.calls.stop).toEqual([]);
   });
 
-  it('rejects a sandboxEnv with more than 20 keys', async () => {
-    enable(sandboxStub());
-    const sandboxEnv = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`K${i}`, 'v']));
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/w/default/worktrees',
-      payload: {
-        repoId: 'react-app',
-        ticketId: 'FD-4',
-        title: 'too much env',
-        sourceBranch: 'main',
-        sourceWorktree: repo,
-        sandboxEnv,
-      },
-    });
-    expect(res.statusCode).toBe(400);
-    expect(stub.calls.create).toEqual([]);
-  });
-
-  it('rejects a sandboxEnv key that is not a shell-legal identifier', async () => {
-    // The keys land in an --env-file verbatim. Rejecting at the route means a
-    // 400 the caller can read, not a job that dies halfway through creation.
+  // The keys land in an --env-file verbatim. Rejecting at the route means a
+  // 400 the caller can read, not a job that dies halfway through creation.
+  it.each([
+    ['more than 20 keys', Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`K${i}`, 'v']))],
+    ['a key that is not a shell-legal identifier', { 'FOO=BAR': 'x' }],
+  ])('rejects a sandboxEnv with %s', async (_what, sandboxEnv) => {
     enable(sandboxStub());
     const res = await app.inject({
       method: 'POST',
       url: '/api/w/default/worktrees',
-      payload: {
-        repoId: 'react-app',
-        ticketId: 'FD-5',
-        title: 'bad env key',
-        sourceBranch: 'main',
-        sourceWorktree: repo,
-        sandboxEnv: { 'FOO=BAR': 'x' },
-      },
+      payload: { repoId: 'react-app', ticketId: 'FD-4', title: 'bad env', sourceBranch: 'main', sourceWorktree: repo, sandboxEnv },
     });
     expect(res.statusCode).toBe(400);
     expect(stub.calls.create).toEqual([]);
@@ -614,13 +589,7 @@ describe('POST /worktrees/:encodedPath/sandbox (rebuild)', () => {
     const failing = sandboxStub({ create: async () => { throw new Error('docker.io unreachable'); } });
     app.deps.sandbox = failing.service as never;
     app.deps.sandboxRuntime = { bin: 'podman' };
-    const created = await app.inject({
-      method: 'POST',
-      url: '/api/w/default/worktrees',
-      payload: { repoId: 'react-app', ticketId: 'FD-7', title: 'rebuild me', sourceBranch: 'main', sourceWorktree: repo },
-    });
-    expect(created.statusCode).toBe(202);
-    const first = await app.deps.jobs.wait<{ path: string }>(created.json().jobId);
+    const first = await create({ repoId: 'react-app', ticketId: 'FD-7', title: 'rebuild me', sourceBranch: 'main', sourceWorktree: repo });
     expect(first.status).toBe('error');
     const entry = await metaFor('FD-7');
     expect(entry!.meta.sandbox).toBeNull();
@@ -652,11 +621,7 @@ describe('DELETE with a sandbox whose container will not go away', () => {
     const stub = sandboxStub({ removeFails: true, label: undefined });
     app.deps.sandboxRuntime = { bin: 'podman' };
     app.deps.sandbox = stub.service as never;
-    const created = await app.inject({
-      method: 'POST', url: '/api/w/default/worktrees',
-      payload: { repoId: 'react-app', ticketId: 'FD-8', title: 'orphan', sourceBranch: 'main', sourceWorktree: repo },
-    });
-    const first = await app.deps.jobs.wait(created.json().jobId);
+    const first = await create({ repoId: 'react-app', ticketId: 'FD-8', title: 'orphan', sourceBranch: 'main', sourceWorktree: repo });
     expect(first.status).toBe('done');
     const entry = await metaFor('FD-8');
     // The container is labelled for this worktree, so delete tries to remove it.

@@ -202,14 +202,12 @@ describe('readMarkdownFile', () => {
     expect(err.code).toBe('NOT_FOUND');
   });
 
-  // Finding 3: tmpWorktree() always hands back an already-canonical path
+  // tmpWorktree() always hands back an already-canonical path
   // (fs.realpathSync in the helper), so a root comparison done without its own
   // realpath() call would never be exercised by any other test in this file.
   // Built directly in the fixture — a symlinked directory as the worktree root —
   // rather than relying on the platform's tmpdir happening to sit under a
   // symlinked ancestor (macOS /var -> /private/var; not true on every Linux box).
-  // This test must fail if readMarkdownFile ever compares `real` against `root`
-  // directly instead of `await fsp.realpath(root)`.
   it('reads successfully when the worktree root is not itself canonical', async () => {
     const parent = tmpWorktree(); // canonical, already auto-cleaned
     const actual = path.join(parent, 'real');
@@ -223,10 +221,8 @@ describe('readMarkdownFile', () => {
     expect(r.content).toBe('hi\n');
   });
 
-  // Finding 4: the other traversal test targets /etc/passwd.md, which doesn't
-  // exist, so it only proves a 403 when there's nothing on the other side. Point
-  // `../` at a sibling tmpdir that actually has content and assert both that the
-  // call is rejected AND that the rejection never carries the real content.
+  // The other traversal test targets /etc/passwd.md, which doesn't exist, so it
+  // only proves a 403 when there's nothing on the other side.
   it('rejects traversal to a sibling directory that exists, without leaking its content', async () => {
     const root = tmpWorktree();
     const sibling = tmpWorktree();
@@ -236,6 +232,6 @@ describe('readMarkdownFile', () => {
     const result = await readMarkdownFile(root, `../${siblingName}/secret.md`).catch((e) => e);
     expect(result).toBeInstanceOf(AppError);
     expect(result.code).toBe('PATH_FORBIDDEN');
-    expect(result).not.toMatchObject({ content: 'classified' });
+    expect(JSON.stringify([result.message, result.details])).not.toContain('classified');
   });
 });

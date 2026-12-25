@@ -5,14 +5,13 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { buildApp, buildDeps } from '../app.js';
 
 let tmp: string;
 let home: string;
 let agentHome: string;
 let prevHome: string | undefined;
-let prevLicense: string | undefined;
 let prevPath: string | undefined;
 let app: Awaited<ReturnType<typeof buildApp>>;
 
@@ -44,8 +43,6 @@ beforeEach(async () => {
   await fs.mkdir(agentHome, { recursive: true });
   prevHome = process.env.STRADO_HOME;
   process.env.STRADO_HOME = home;
-  prevLicense = process.env.STRADO_LICENSE_REQUIRED;
-  delete process.env.STRADO_LICENSE_REQUIRED;
   // A machine with Antigravity installed would add its real card: no agy here.
   prevPath = process.env.PATH;
   process.env.PATH = '/usr/bin:/bin';
@@ -62,8 +59,6 @@ afterEach(async () => {
   process.env.PATH = prevPath;
   if (prevHome === undefined) delete process.env.STRADO_HOME;
   else process.env.STRADO_HOME = prevHome;
-  if (prevLicense === undefined) delete process.env.STRADO_LICENSE_REQUIRED;
-  else process.env.STRADO_LICENSE_REQUIRED = prevLicense;
   await fs.rm(tmp, { recursive: true, force: true });
 });
 
@@ -173,6 +168,19 @@ describe('GET /api/w/:ws/usage/accounts', () => {
       quotaStatus: 'unavailable',
     }]);
   });
+
+  it('?fresh=1 reads again instead of answering from the cache', async () => {
+    const accounts = async (query = '') =>
+      (await app.inject({ method: 'GET', url: `/api/w/default/usage/accounts${query}` })).json().accounts;
+    expect(await accounts()).toEqual([]);
+    await fs.mkdir(path.join(agentHome, '.codex'), { recursive: true });
+    await fs.writeFile(path.join(agentHome, '.codex', 'auth.json'), JSON.stringify({ tokens: { id_token: 'h.e30.s' } }), 'utf8');
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    onTestFinished(() => void vi.restoreAllMocks());
+    expect(await accounts()).toEqual([]);
+    expect(await accounts('?fresh=1')).toMatchObject([{ agent: 'codex' }]);
+  });
 });
 
 describe('GET /api/w/:ws/usage/machine', () => {
@@ -183,10 +191,5 @@ describe('GET /api/w/:ws/usage/machine', () => {
     const body = res.json();
     expect(body.memTotalBytes).toBeGreaterThan(0);
     expect(body.cpuCount).toBeGreaterThan(0);
-  });
-  it('accepts ?fresh=1', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/w/default/usage/accounts?fresh=1' });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ accounts: [] });
   });
 });
