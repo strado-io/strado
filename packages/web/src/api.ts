@@ -91,6 +91,13 @@ function filesGet<T>(wsId: string, worktreePath: string, route: string, query: R
   return request<T>(`${wsBase(wsId)}${tail}`, init, opts);
 }
 
+/** The runner's own start/stop route for a worktree, through its rpc proxy. */
+function remoteRunUrl(runnerId: string, remoteWsId: string, p: string, action: 'start' | 'stop'): string {
+  return `/api/runners/${encodeURIComponent(runnerId)}/rpc?path=${encodeURIComponent(`/api/w/${encodeURIComponent(remoteWsId)}/worktrees/${encodeURIComponent(p)}/${action}`)}`;
+}
+/** Just over what the local server itself gives a runner for a POST. */
+const REMOTE_RUN_TIMEOUT_MS = 65_000;
+
 /** A navigation request: where the cursor is, and a way to cancel it when a newer one supersedes it. */
 export type NavAt = { path: string; line: number; col: number };
 /** A language server may take up to a minute to start before its first answer. */
@@ -1057,6 +1064,11 @@ export const api = {
         `${wsBase(wsId)}/remote-worktrees/rebuild-sandbox`,
         { method: 'POST', body: JSON.stringify(payload) },
       ),
+    /** Run a runner worktree's default run command there (as worktrees.start does here). */
+    startRun: (runnerId: string, remoteWsId: string, p: string, opts?: { force?: boolean }) =>
+      request<ProcInfo>(remoteRunUrl(runnerId, remoteWsId, p, 'start'), { method: 'POST', ...(opts?.force ? { body: JSON.stringify({ force: true }) } : {}) }, { timeoutMs: REMOTE_RUN_TIMEOUT_MS }),
+    stopRun: (runnerId: string, remoteWsId: string, p: string) =>
+      request<void>(remoteRunUrl(runnerId, remoteWsId, p, 'stop'), { method: 'POST' }, { timeoutMs: REMOTE_RUN_TIMEOUT_MS }),
     /** Kill a session that lives on a runner. */
     killRemoteSession: (wsId: string, payload: {
       runnerId: string; remoteWsId: string; path: string;

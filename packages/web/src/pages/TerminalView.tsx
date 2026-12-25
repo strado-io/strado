@@ -3980,6 +3980,18 @@ export function TerminalView({
                     setRunError((cur) => (cur?.path === path ? null : cur));
                     void (async () => {
                       try {
+                        if (remote) {
+                          // Its dev server is the runner's: this machine has never heard of the path.
+                          const start = (opts?: { force: boolean }) => api.runners.startRun(remote.runnerId, remote.wsId, path, opts);
+                          const proc = await start().catch((err: { code?: string }) => {
+                            // Through the runner only the code survives; for a start it means the busy run tab.
+                            if (err.code !== 'CONFLICT') throw err;
+                            return confirm('The run tab is running something. Stop it and run?') ? start({ force: true }) : null;
+                          });
+                          // Shown now rather than at the next poll.
+                          if (proc) setProcs((prev) => ({ ...prev, [path]: { ...prev[path], ...proc } }));
+                          return;
+                        }
                         try {
                           await (runId ? api.worktrees.start(localWsId, path, runId) : api.worktrees.start(localWsId, path));
                         } catch (err) {
@@ -3989,7 +4001,7 @@ export function TerminalView({
                           await api.worktrees.start(localWsId, path, runId, { force: true });
                         }
                         // A start runs in its run tab: bring it up once the server has made it.
-                        if (!remote) openRunTab(path, runId, cmd?.name);
+                        openRunTab(path, runId, cmd?.name);
                       } catch (err) {
                         // SSE carries the process states; a refused request has no
                         // SSE and would otherwise be a click that did nothing.
@@ -4000,7 +4012,10 @@ export function TerminalView({
                   onStop={(id) => {
                     const path = active.path;
                     setRunError((cur) => (cur?.path === path ? null : cur));
-                    (id === runEntries[0]?.id ? api.worktrees.stop(localWsId, path) : api.worktrees.stop(localWsId, path, id))
+                    (remote
+                      ? api.runners.stopRun(remote.runnerId, remote.wsId, path)
+                        .then(() => setProcs((prev) => ({ ...prev, [path]: { ...prev[path], status: 'stopped' } })))
+                      : id === runEntries[0]?.id ? api.worktrees.stop(localWsId, path) : api.worktrees.stop(localWsId, path, id))
                       .catch((err: unknown) => setRunError({ path, message: (err as Error).message || 'request failed' }));
                   }}
                   onOpenTab={(id) => openRunTab(active.path, id === runEntries[0]?.id ? undefined : id, runEntries.find((x) => x.id === id)?.name)}

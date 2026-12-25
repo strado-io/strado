@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // TerminalView reads intercom state for the focused tab's escalation banner;
@@ -45,6 +45,10 @@ vi.mock('../eventStream', () => ({
 const killSession = vi.fn().mockResolvedValue(undefined);
 const killRemoteSession = vi.fn().mockResolvedValue({ ok: true });
 const runnerRpc = vi.fn();
+const localStart = vi.fn().mockResolvedValue({});
+const localStop = vi.fn().mockResolvedValue(undefined);
+const startRun = vi.fn();
+const stopRun = vi.fn();
 vi.mock('../api', () => ({
   ApiClientError: class extends Error {},
   api: {
@@ -56,8 +60,8 @@ vi.mock('../api', () => ({
     worktrees: {
       killSession: (...a: unknown[]) => killSession(...a),
       sessionBusy: vi.fn().mockResolvedValue({ busy: false }),
-      start: vi.fn().mockResolvedValue({}),
-      stop: vi.fn().mockResolvedValue(undefined),
+      start: (...a: unknown[]) => localStart(...a),
+      stop: (...a: unknown[]) => localStop(...a),
       setEnvProfile: vi.fn().mockResolvedValue({}),
       patch: vi.fn().mockResolvedValue({}),
       logs: vi.fn().mockResolvedValue({ lines: [] }),
@@ -78,6 +82,8 @@ vi.mock('../api', () => ({
       socketTicket: vi.fn().mockResolvedValue({ ticket: 't'.repeat(48), expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), wsBase: 'wss://run1.r.strado.io', httpBase: 'https://run1.r.strado.io' }),
       rpc: (...a: unknown[]) => runnerRpc(...a),
       killRemoteSession: (...a: unknown[]) => killRemoteSession(...a),
+      startRun: (...a: unknown[]) => startRun(...a),
+      stopRun: (...a: unknown[]) => stopRun(...a),
       forwards: {
         open: vi.fn().mockResolvedValue({ runnerId: 'run1', remotePort: 3000, localPort: 51234, url: 'http://127.0.0.1:51234', startedAt: new Date(0).toISOString() }),
         list: vi.fn().mockResolvedValue({ forwards: [] }),
@@ -176,5 +182,37 @@ describe('closing a shell on a remote worktree', () => {
     releasePoll();
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByLabelText('Close Shell 2 session')).not.toBeInTheDocument();
+  });
+});
+
+describe('Run and Stop on a remote worktree', () => {
+  const open = async () => {
+    runnerRpc.mockImplementation(async (_runnerId: string, path: string) =>
+      path.includes('/repos') ? { repos: [] } : { worktrees: [staleRow] });
+    render(<TerminalView worktree={remoteWt} onClose={() => {}} />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); // the first poll
+  };
+
+  it('go to the runner, never to this machine', async () => {
+    startRun.mockResolvedValue({ status: 'running', port: 3000 });
+    stopRun.mockResolvedValue(undefined);
+    await open();
+    fireEvent.click(screen.getByLabelText('Run'));
+    expect(startRun).toHaveBeenCalledWith('run1', 'rw', remoteWt.path, undefined);
+    fireEvent.click(await screen.findByLabelText('Stop'));
+    expect(stopRun).toHaveBeenCalledWith('run1', 'rw', remoteWt.path);
+    expect(await screen.findByLabelText('Run')).toBeInTheDocument();
+    expect(localStart).not.toHaveBeenCalled();
+    expect(localStop).not.toHaveBeenCalled();
+  });
+
+  it('asks before it replaces a run tab that is busy on the runner', async () => {
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    startRun.mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'CONFLICT' })).mockResolvedValue({ status: 'starting' });
+    await open();
+    fireEvent.click(screen.getByLabelText('Run'));
+    await vi.waitFor(() => expect(startRun).toHaveBeenLastCalledWith('run1', 'rw', remoteWt.path, { force: true }));
+    expect(ask).toHaveBeenCalledOnce();
+    ask.mockRestore();
   });
 });
