@@ -550,10 +550,6 @@ export const api = {
       request<void>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/kill-external`, { method: 'POST' }),
     status: (wsId: string, p: string) =>
       request<ProcInfo>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/status`),
-    openTerminal: (wsId: string, p: string) =>
-      request<void>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/open-terminal`, { method: 'POST' }),
-    resumeClaude: (wsId: string, p: string) =>
-      request<void>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/resume-claude`, { method: 'POST' }),
     refreshGit: (wsId: string, p: string) =>
       request<{ branch: string; dirty: boolean; ahead: number; behind: number }>(
         `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/refresh-git`,

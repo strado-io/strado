@@ -113,7 +113,7 @@ any other import, then builds the dependency graph (`workspaces`, `registry`, ev
   `worktrees*` (create/delete are **202 + jobId**, progress over SSE), `git/*`
   (changes, diff, log, stage/discard down to hunk granularity, push/pull, commit),
   `merge-requests*`, `kb/*`, `link|unlink|relink` (node_modules), `start|stop|status|logs`
-  (managed dev servers), `sprints*`, `open-editor`, `open-terminal`.
+  (managed dev servers), `open-editor`.
 - **Events are SSE, not WebSocket** — five channels (`/events/worktrees`, `workspaces`,
   `sprints`, `logs/:path`, `jobs/:id`), 15s heartbeats. WebSocket is used for exactly
   one thing: the terminal.
