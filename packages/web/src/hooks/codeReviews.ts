@@ -118,6 +118,8 @@ export function useCodeReviews(wsId: string, reviewState: MergeRequest['state'] 
       });
     } catch (error) {
       if (requestId !== requestSeq.current || currentDestination(destinationRef.current) !== destination) return;
+      // Still on the old page: a later refresh must not move there by itself.
+      pageRef.current = state.page;
       setState((current) => ({
         ...current,
         loading: false,

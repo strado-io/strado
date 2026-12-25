@@ -110,6 +110,32 @@ describe('useMrSummaries', () => {
   });
 });
 
+describe('useMrSummaries after a create or merge', () => {
+  const announce = () => { invalidateMrPath('/a'); window.dispatchEvent(new Event('strado:code-reviews-changed')); };
+  const answer = (number: number) => ({ results: { '/a': { kind: 'list' as const, provider: 'github' as const, mergeRequests: [mr({ number })] } } });
+
+  it('a mounted hook refetches at once', async () => {
+    batched.mockResolvedValueOnce(answer(1)).mockResolvedValue(answer(2));
+    const { result } = renderHook(() => useMrSummaries('ws1', ['/a']));
+    await waitFor(() => expect(result.current.get('/a')?.number).toBe(1));
+    announce();
+    await waitFor(() => expect(result.current.get('/a')?.number).toBe(2));
+  });
+
+  it('an answer from before the change is not kept', async () => {
+    let old!: (r: ReturnType<typeof answer>) => void;
+    batched.mockImplementationOnce(() => new Promise((r) => { old = r; })).mockResolvedValue(answer(2));
+    const { result } = renderHook(() => useMrSummaries('ws1', ['/a']));
+    announce();
+    await waitFor(() => expect(result.current.get('/a')?.number).toBe(2));
+    old(answer(1));
+    await new Promise((r) => setTimeout(r));
+    expect(result.current.get('/a')?.number).toBe(2);
+    const later = renderHook(() => useMrSummaries('ws1', ['/a']));
+    await waitFor(() => expect(later.result.current.get('/a')?.number).toBe(2));
+  });
+});
+
 describe('useMrSummaries polling cadence', () => {
   it('serves the fresh cache instead of refetching once a minute', async () => {
     vi.useFakeTimers();

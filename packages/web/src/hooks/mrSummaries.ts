@@ -22,6 +22,7 @@ const TTL_MS = 60_000; // matches the server-side per-branch cache
 // provider calls. Poll well clear of the TTL instead: create/merge events call
 // invalidateMrPath for immediacy, so the interval only backstops those.
 const POLL_MS = 5 * 60_000;
+const MRS_CHANGED = 'strado:code-reviews-changed';
 
 type Entry = { at: number; mr: MergeRequest | null };
 const cache = new Map<string, Entry>();
@@ -38,8 +39,8 @@ export function __resetMrCacheTtlOnly() {
   for (const [k, v] of cache) cache.set(k, { ...v, at: 0 });
 }
 
-// Create/merge just changed provider state — drop this path so the next
-// poll tick refetches instead of serving up-to-60s-stale chips.
+// Create/merge just changed provider state — drop this path. The callers then
+// announce MRS_CHANGED, and every mounted hook refetches it.
 export function invalidateMrPath(path: string): void {
   cache.delete(path);
   inflight.delete(path);
@@ -80,14 +81,17 @@ function fetchSummaries(wsId: string, paths: string[]): Promise<Map<string, Merg
       call = Promise.reject(err);
     }
     for (const path of wanted) {
-      const per = call
+      const per: Promise<MergeRequest | null> = call
         .then((r) => summaryOf(r?.results?.[path]))
         // transient failure (server restarting mid-poll, host behind a VPN):
         // keep showing the last known chip instead of flickering it away
         .catch(() => cache.get(path)?.mr ?? null)
         .then((mr) => {
-          cache.set(path, { at: Date.now(), mr });
-          inflight.delete(path);
+          // Invalidated while in flight: this answer predates the change.
+          if (inflight.get(path) === per) {
+            cache.set(path, { at: Date.now(), mr });
+            inflight.delete(path);
+          }
           out.set(path, mr);
           return mr;
         });
@@ -111,16 +115,20 @@ export function useMrSummaries(
   const key = paths.join('\n'); // stable identity for the effect; paths never contain \n
 
   useEffect(() => {
-    let alive = true;
+    let newest = 0;
     const load = async () => {
+      const mine = ++newest;
       const summaries = await fetchSummaries(wsId, paths);
-      if (alive) setByPath(summaries);
+      if (mine === newest) setByPath(summaries);
     };
-    void load();
-    const timer = setInterval(() => void load(), POLL_MS);
+    const reload = () => void load();
+    reload();
+    const timer = setInterval(reload, POLL_MS);
+    window.addEventListener(MRS_CHANGED, reload);
     return () => {
-      alive = false;
+      newest = -1;
       clearInterval(timer);
+      window.removeEventListener(MRS_CHANGED, reload);
     };
     // paths is captured via `key` — a new array with the same contents must not refire
     // eslint-disable-next-line react-hooks/exhaustive-deps
