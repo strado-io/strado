@@ -1,5 +1,5 @@
 import type { ClaudeStatusStore } from './claudeStatusStore.js';
-import { parseSessionKey } from './terminalManager.js';
+import { isRunKey, parseSessionKey } from './terminalManager.js';
 
 // Antigravity says what it is doing in its own output: OSC 7501 (program
 // status), `ESC ] 7501 ; state=…:kind=…:app=antigravity ST`. It is printed by
@@ -66,6 +66,8 @@ export function createAntigravityReports(deps: {
 
   return {
     output(key, text) {
+      // agy typed into a Run terminal has no tab to report for.
+      if (isRunKey(key)) return;
       const had = rests.get(key);
       if (had === undefined && !text.includes('\x1b')) return;
       const { state, rest } = readReport((had ?? '') + text);
