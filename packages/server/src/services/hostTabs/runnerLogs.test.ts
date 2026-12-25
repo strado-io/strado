@@ -53,7 +53,7 @@ describe('journal', () => {
       [5000, 'error', 'boom'],
       [6001, 'debug', 'debug detail'],
     ]);
-    expect(page.nextSince).toBe(6001);
+    expect(page.nextSince).toBe(6000);
   });
 
   it('redacts every line on the runner', async () => {
@@ -108,6 +108,15 @@ describe('journal', () => {
     expect(calls[0]![calls[0]!.indexOf('--since') + 1]).toBe('@5');
     expect(page.lines.map((l) => l.text)).toEqual(['new']);
     expect(page.nextSince).toBe(5_001);
+  });
+
+  it('the cursor is the journal\'s own time in whole ms, so a line stamped a little early is neither repeated nor lost', async () => {
+    const lines = [entry(1000.9, 'console'), entry(1001.2, '{"level":30,"time":1000,"msg":"pino"}')];
+    const first = await readRunnerLogs({}, deps(journal(lines.slice(0, 1)).exec));
+    expect(first.nextSince).toBe(1000);
+    const second = await readRunnerLogs({ since: first.nextSince! }, deps(journal(lines).exec));
+    expect(second.lines.map((l) => l.text)).toEqual(['pino']);
+    expect((await readRunnerLogs({ since: second.nextSince! }, deps(journal(lines).exec))).lines).toEqual([]);
   });
 
   it('no new lines keeps the cursor', async () => {

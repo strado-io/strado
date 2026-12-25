@@ -28,7 +28,7 @@ const ActionParams = RunnerParams.extend({
 const LogParams = z.object({
   lines: z.coerce.number().int().min(1).max(1000).optional(),
   grep: z.string().min(1).max(200).optional(),
-  since: z.coerce.number().int().min(0).optional(),
+  since: z.coerce.number().min(0).optional(),
 }).strict();
 
 const AGENT = z.enum(['claude', 'codex', 'opencode', 'pi']);
