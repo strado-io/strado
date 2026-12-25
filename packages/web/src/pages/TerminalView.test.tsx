@@ -2075,6 +2075,17 @@ describe('TerminalView', () => {
     expect(screen.queryByText('React | FD-2')).not.toBeInTheDocument();
   });
 
+  it('a workflow status the server refuses goes back to what it was', async () => {
+    localStorage.setItem('strado:hub-show-status', 'true');
+    wtPatch.mockRejectedValue(new Error('nope'));
+    render(<TerminalView worktree={baseWorktree as Worktree} mode="shell" onClose={vi.fn()} />);
+    const select = screen.getByLabelText('Workflow status') as HTMLSelectElement;
+    const before = select.value;
+    fireEvent.change(select, { target: { value: 'in_progress' } });
+    await vi.waitFor(() => expect(select).toHaveValue(before));
+    expect(screen.getByRole('status')).toHaveTextContent('Couldn’t change the status');
+  });
+
   it('the Changes button opens the diff as a tab; Esc leaves it and the hub open', async () => {
     const onClose = vi.fn();
     gitChanges.mockResolvedValue({

@@ -776,14 +776,18 @@ export function TerminalView({
         ? readKbTabs().has(w.path)
         : (readKbTabIds()[w.path] ?? []).includes(t.id);
     }
-    if (t.mode === 'browser') return isElectron && readBrowserTabs().has(w.path);
+    if (t.mode === 'browser') {
+      return isElectron && (t.id === '1'
+        ? readBrowserTabs().has(w.path)
+        : (readBrowserTabIds()[w.path] ?? []).includes(t.id));
+    }
     if (t.mode === 'diff') return !w.remote && readDiffTabs().has(w.path);
     if (t.mode === 'files') return readFilesTabs().has(w.path);
     return false;
   };
   const [{ mode, sessionId }] = useState(() => {
     if (modeProp !== undefined) return { mode: modeProp, sessionId: sessionIdProp };
-    const saved = readActiveTab(worktree.path);
+    const saved = readActiveTab(worktree.path, worktree.remote?.runnerId);
     if (saved && savedTabAvailable(saved, worktree)) return { mode: saved.mode, sessionId: saved.id };
     // Default entry tab: a shell — never silently spawn an agent.
     return { mode: 'shell' as const, sessionId: '1' };
@@ -1004,7 +1008,7 @@ export function TerminalView({
   // reporting a start.
   const [runError, setRunError] = useState<{ path: string; message: string } | null>(null);
   // Workflow-status changes made from this panel (optimistic, per worktree).
-  const [statusSel, setStatusSel] = useState<Record<string, WorkflowStatus | null>>({});
+  const [statusSel, setStatusSel] = useState<Record<string, WorkflowStatus | null | undefined>>({});
 
   // Meta for every known worktree so SSE can add super tabs for worktrees
   // that gain sessions after mount.
@@ -2134,7 +2138,7 @@ export function TerminalView({
   // the active tab is index 0 and ONE Cmd+Right lands on the previous tab.
   const tabMruRef = useRef<Record<string, string[]>>({});
   useEffect(() => {
-    const k = `${active.mode}:${active.id}`;
+    const k = tabKeyOf(active);
     const list = tabMruRef.current[active.path] ?? [];
     tabMruRef.current[active.path] = [k, ...list.filter((x) => x !== k)].slice(0, 24);
   }, [active]);
@@ -3723,24 +3727,23 @@ export function TerminalView({
       closedAgentsRef.current![tab.mode].add(tab.path);
       rememberClosedAgent(tab.mode, tab.path, true);
     }
-    // Forget a closed Browser tab's URL (state + persisted): new tabs reuse
-    // the lowest free id, and a leftover URL would open the closed tab's page
-    // instead of a fresh one.
+    // Forget a closed Browser tab's page (URL, title, icon, history): new tabs
+    // reuse the lowest free id, and leftovers would open the closed tab's page
+    // or wear its name.
     if (tab.mode === 'browser') {
       const pk = previewKey(tab.path, tab.id);
+      const forget = <T,>(prev: Record<string, T>): Record<string, T> => {
+        if (!(pk in prev)) return prev;
+        const next = { ...prev };
+        delete next[pk];
+        return next;
+      };
       rememberBrowserUrl(pk, null);
-      setBrowserUrl((prev) => {
-        if (!(pk in prev)) return prev;
-        const next = { ...prev };
-        delete next[pk];
-        return next;
-      });
-      setBrowserDraft((prev) => {
-        if (!(pk in prev)) return prev;
-        const next = { ...prev };
-        delete next[pk];
-        return next;
-      });
+      setBrowserUrl(forget);
+      setBrowserDraft(forget);
+      setBrowserMeta(forget);
+      setBrowserLoad(forget);
+      setBwNav(forget);
     }
     // Only update session state here; the active-tab recovery effect owns the
     // transition (activate the first remaining tab, or onClose when none
@@ -3946,7 +3949,8 @@ export function TerminalView({
                     )}
                   </span>
                 )}
-                {showStatus && (row?.meta || jiraIssue) && (
+                {/* A ticket's own status changes anywhere; the worktree's is this machine's to store. */}
+                {showStatus && ((!remote && row?.meta) || jiraIssue) && (
                   <span className="ml-3 shrink-0 self-center">
                     {jiraIssue ? (
                       <TicketStatusSelect issue={jiraIssue} />
@@ -3955,11 +3959,16 @@ export function TerminalView({
                         value={
                           statusSel[active.path] === undefined
                             ? row?.meta?.workflowStatus ?? null
-                            : statusSel[active.path]!
+                            : statusSel[active.path] ?? null
                         }
                         onChange={(s) => {
-                          setStatusSel((prev) => ({ ...prev, [active.path]: s }));
-                          api.worktrees.patch(localWsId, active.path, { workflowStatus: s }).catch(() => undefined);
+                          const path = active.path;
+                          const before = statusSel[path];
+                          setStatusSel((prev) => ({ ...prev, [path]: s }));
+                          api.worktrees.patch(localWsId, path, { workflowStatus: s }).catch(() => {
+                            setStatusSel((prev) => ({ ...prev, [path]: before }));
+                            setHubHint('Couldn’t change the status. Try again.');
+                          });
                         }}
                       />
                     )}
@@ -4170,6 +4179,13 @@ export function TerminalView({
             setBwMenu(null);
             fn();
           };
+          // Says so only once it happened: with no page loaded there is nothing to clear.
+          const clear = (action: 'clear-history' | 'clear-cookies' | 'clear-data', done: string) => act(() => {
+            void window.strado?.preview?.(action, path).then(
+              (ok) => flashNote(path, ok ? done : 'Nothing to clear'),
+              () => flashNote(path, 'Couldn’t clear it'),
+            );
+          });
           const ITEM =
             'flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-xs text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100';
           return (
@@ -4224,10 +4240,7 @@ export function TerminalView({
                 <button
                   role="menuitem"
                   className={ITEM}
-                  onClick={act(() => {
-                    void window.strado?.preview?.('clear-history', path);
-                    flashNote(path, 'History cleared');
-                  })}
+                  onClick={clear('clear-history', 'History cleared')}
                 >
                   <ClockIcon className="shrink-0 text-zinc-500" />
                   <span>Clear Browsing History</span>
@@ -4235,10 +4248,7 @@ export function TerminalView({
                 <button
                   role="menuitem"
                   className={ITEM}
-                  onClick={act(() => {
-                    void window.strado?.preview?.('clear-cookies', path);
-                    flashNote(path, 'Cookies cleared');
-                  })}
+                  onClick={clear('clear-cookies', 'Cookies cleared')}
                 >
                   <TrashIcon className="shrink-0 text-zinc-500" />
                   <span>Clear Cookies</span>
@@ -4246,10 +4256,7 @@ export function TerminalView({
                 <button
                   role="menuitem"
                   className={ITEM}
-                  onClick={act(() => {
-                    void window.strado?.preview?.('clear-data', path);
-                    flashNote(path, 'Site data cleared');
-                  })}
+                  onClick={clear('clear-data', 'Site data cleared')}
                 >
                   <TrashIcon className="shrink-0 text-zinc-500" />
                   <span>Clear All Data</span>

@@ -44,16 +44,17 @@ const ACTIVE_STORE = 'strado.activeTab';
 const TAB_MODES = ['claude', 'shell', 'codex', 'opencode', 'pi', 'antigravity', 'browser', 'kb', 'diff', 'files'] as const;
 export type TabMode = (typeof TAB_MODES)[number];
 
-export function readActiveTab(path: string): { mode: TabMode; id: string } | null {
+/** `runnerId`: the runner this worktree lives on; another machine's terminal tab is not restored. */
+export function readActiveTab(path: string, runnerId?: string): { mode: TabMode; id: string } | null {
   try {
     const raw = JSON.parse(localStorage.getItem(ACTIVE_STORE) ?? '{}') as Record<string, unknown>;
     const key = raw[path];
     if (typeof key !== 'string') return null;
     const i = key.indexOf(':');
     if (i === -1) return null;
-    const mode = key.slice(0, i) as TabMode;
+    const [mode, on] = key.slice(0, i).split('@') as [TabMode, string?];
     const id = key.slice(i + 1);
-    if (!TAB_MODES.includes(mode) || !/^\d+$/.test(id)) return null;
+    if ((on !== undefined && on !== runnerId) || !TAB_MODES.includes(mode) || !/^\d+$/.test(id)) return null;
     return { mode, id };
   } catch {
     return null;

@@ -191,6 +191,47 @@ describe('browser tab close → add', () => {
   });
 });
 
+describe('browser tab identity', () => {
+  const P = worktree.path;
+  const PK2 = `${P}\0browser:2`;
+
+  it('comes back to Browser 2 when Browser 1 is closed', () => {
+    localStorage.setItem('strado:browser-tab-ids', JSON.stringify({ [P]: ['2'] }));
+    localStorage.setItem('strado.activeTab', JSON.stringify({ [P]: 'browser:2' }));
+    render(<TerminalView worktree={worktree} onClose={() => {}} />);
+    expect(document.querySelector('[data-tab-key="browser:2"]')).toHaveAttribute('data-active', 'true');
+    expect(strip().queryByText('Shell')).not.toBeInTheDocument();
+  });
+
+  it('a new tab does not wear the closed tab\'s title', async () => {
+    localStorage.setItem('strado:browser-tabs', JSON.stringify([P]));
+    localStorage.setItem('strado:browser-tab-ids', JSON.stringify({ [P]: ['2'] }));
+    localStorage.setItem('strado:browser-meta', JSON.stringify({ [PK2]: { title: 'GitHub' } }));
+    render(<TerminalView worktree={worktree} onClose={() => {}} />);
+    fireEvent.click(screen.getByLabelText('Close GitHub session'));
+    await vi.waitFor(() => expect(screen.queryByText('GitHub')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText('New session'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Browser' }));
+    expect(strip().getByText('Browser 2')).toBeInTheDocument();
+  });
+
+  it('says cookies are cleared only when they were', async () => {
+    localStorage.setItem('strado:browser-tabs', JSON.stringify([P]));
+    localStorage.setItem('strado.activeTab', JSON.stringify({ [P]: 'browser:1' }));
+    render(<TerminalView worktree={worktree} onClose={() => {}} />);
+    const clear = async (result: boolean) => {
+      previewMock.mockResolvedValueOnce(result as never);
+      fireEvent.click(screen.getByLabelText('Browser actions'));
+      await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Clear Cookies' })); });
+    };
+    await clear(false);
+    expect(screen.queryByText('Cookies cleared')).not.toBeInTheDocument();
+    expect(screen.getByText('Nothing to clear')).toBeInTheDocument();
+    await clear(true);
+    expect(screen.getByText('Cookies cleared')).toBeInTheDocument();
+  });
+});
+
 describe('browser start page', () => {
   it('does not guess localhost:3000 when the worktree has no running server', async () => {
     // Also migrate the exact fallback persisted by older Strado builds.

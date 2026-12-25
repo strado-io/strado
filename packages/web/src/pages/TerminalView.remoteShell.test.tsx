@@ -185,6 +185,40 @@ describe('closing a shell on a remote worktree', () => {
   });
 });
 
+describe('a remote hub remembers and follows its tabs', () => {
+  const rows = (row: Record<string, unknown>) => runnerRpc.mockImplementation(async (_runnerId: string, path: string) =>
+    path.includes('/repos') ? { repos: [] } : { worktrees: [{ ...staleRow, ...row }] });
+  const open = async (over: Partial<Worktree> = {}, mode?: 'shell') => {
+    render(<TerminalView worktree={{ ...remoteWt, ...over } as Worktree} mode={mode} onClose={() => {}} />);
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); // the first poll
+  };
+  const activeKey = () => document.querySelector('[data-tab-key][data-active]')?.getAttribute('data-tab-key');
+
+  it('comes back to the tab it was left on', async () => {
+    rows({ hasClaudeSession: true, claudeSessions: ['1'] });
+    localStorage.setItem('strado.activeTab', JSON.stringify({ [remoteWt.path]: 'claude@run1:1' }));
+    await open({ hasClaudeSession: true, claudeSessions: ['1'] });
+    expect(activeKey()).toBe('claude@run1:1');
+  });
+
+  it('⌘→ goes to the tab used before this one', async () => {
+    rows({ shellSessions: ['1', '2', '3'] });
+    await open({ shellSessions: ['1', '2', '3'] });
+    fireEvent.click(screen.getByText('Shell 2'));
+    fireEvent.keyDown(window, { key: 'ArrowRight', metaKey: true });
+    fireEvent.keyUp(window, { key: 'Meta' });
+    expect(activeKey()).toBe('shell@run1:1');
+  });
+
+  it('has no workflow status control: this machine cannot change a runner worktree', async () => {
+    localStorage.setItem('strado:hub-show-status', 'true');
+    const meta = { ticketId: null, title: 'T', repoId: 'site' };
+    rows({ meta });
+    await open({ meta } as unknown as Partial<Worktree>);
+    expect(screen.queryByLabelText('Workflow status')).not.toBeInTheDocument();
+  });
+});
+
 describe('Run and Stop on a remote worktree', () => {
   const open = async () => {
     runnerRpc.mockImplementation(async (_runnerId: string, path: string) =>
