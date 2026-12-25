@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiClientError, api, type KbFile } from '../api';
 import { formatBytes } from '../lib/formatBytes';
+import { saveStored } from '../lib/stored';
 import { MarkdownView } from './MarkdownView';
 import { kbInstancePath, readKbSelection, rememberKbSelection } from '../hooks/kbTabs';
 
@@ -163,16 +164,18 @@ export function KnowledgeBasePanel({
 
   const loadFile = useCallback(async (rel: string) => {
     const epoch = epochRef.current;
+    // Another file was picked since (or the panel is gone): its text is not ours to replace.
+    const stale = () => epochRef.current !== epoch || selectedRef.current !== rel;
     setError(null);
     try {
       const r = await api.kb.file(wsId, worktreePath, rel);
-      if (epochRef.current !== epoch) return;
+      if (stale()) return;
       setContent(r.content);
       contentPathRef.current = rel;
       setContentSize(r.size);
       mtimeRef.current.set(rel, r.mtimeMs);
     } catch (e) {
-      if (epochRef.current !== epoch) return;
+      if (stale()) return;
       setContent(null);
       contentPathRef.current = null;
       if (e instanceof ApiClientError && e.code === 'VALIDATION' && isFileTooLargeDetails(e.details)) {
@@ -309,7 +312,7 @@ export function KnowledgeBasePanel({
     if (next.has(dir)) next.delete(dir);
     else next.add(dir);
     setCollapsed(next);
-    localStorage.setItem(collapsedKey(instancePath), JSON.stringify([...next]));
+    saveStored(collapsedKey(instancePath), JSON.stringify([...next]));
   };
 
   // Stable identity required by MarkdownView, which memoizes its component

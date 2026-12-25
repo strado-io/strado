@@ -69,6 +69,19 @@ describe('MarkdownView', () => {
     expect(onNavigate).toHaveBeenCalledWith('docs/guide.md');
   });
 
+  it('links with spaces and non-ASCII letters reach the real file and heading', () => {
+    const onNavigate = vi.fn();
+    render(<MarkdownView currentDir="docs" onNavigate={onNavigate} content={'[doc](<./My Döc.md>) [odd](./100%.md) [jump](#über)\n\n## Über'} />);
+    fireEvent.click(screen.getByRole('link', { name: 'doc' }));
+    expect(onNavigate).toHaveBeenLastCalledWith('docs/My Döc.md');
+    fireEvent.click(screen.getByRole('link', { name: 'odd' }));
+    expect(onNavigate).toHaveBeenLastCalledWith('docs/100%.md');
+    const heading = screen.getByRole('heading', { name: 'Über' });
+    heading.scrollIntoView = vi.fn();
+    fireEvent.click(screen.getByRole('link', { name: 'jump' }));
+    expect(heading.scrollIntoView).toHaveBeenCalled();
+  });
+
   it('opens http(s) links via target=_blank instead of navigating the window in place', () => {
     // C1: a bare click on a same-window <a> has nothing intercepting it in
     // the desktop shell (no `will-navigate` handler in main.cjs), so it

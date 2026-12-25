@@ -39,6 +39,11 @@ export function resolveRelative(currentDir: string, href: string): string {
   return parts.join('/');
 }
 
+// react-markdown percent-encodes hrefs; files and heading ids are plain text.
+function decode(href: string): string {
+  try { return decodeURIComponent(href); } catch { return href; }
+}
+
 export function MarkdownView({
   content,
   currentDir,
@@ -81,7 +86,7 @@ export function MarkdownView({
               {...rest}
               onClick={(e) => {
                 e.preventDefault();
-                const id = CSS.escape(target.slice(1));
+                const id = CSS.escape(decode(target.slice(1)));
                 rootRef.current?.querySelector(`#${id}`)?.scrollIntoView({ block: 'start' });
               }}
             >
@@ -93,7 +98,7 @@ export function MarkdownView({
         // A query string or fragment can trail an internal doc link
         // (`./notes.md?x=1`); strip both before testing the extension or
         // resolving the path.
-        const path = target.split(/[#?]/)[0] ?? '';
+        const path = decode(target.split(/[#?]/)[0] ?? '');
         const hasProtocol = /^[a-z]+:/i.test(target);
         const internal = !hasProtocol && MARKDOWN_EXT.test(path);
 

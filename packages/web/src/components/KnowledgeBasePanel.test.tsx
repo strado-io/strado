@@ -102,6 +102,20 @@ describe('KnowledgeBasePanel', () => {
     await waitFor(() => expect(kbFile).toHaveBeenCalledWith('default', '/wt', 'docs/architecture.md'));
   });
 
+  it('a slow read never replaces the text of the file picked after it', async () => {
+    const reads: Record<string, { ok: (r: unknown) => void; no: (e: Error) => void }> = {};
+    kbFile.mockImplementation((_ws: unknown, _wt: unknown, rel: string) => new Promise((ok, no) => { reads[rel] = { ok, no }; }));
+    render(panel());
+    await waitFor(() => expect(reads['README.md']).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: 'plan.md' }));
+    fireEvent.click(screen.getByRole('button', { name: 'architecture.md' }));
+    await act(async () => { reads['docs/architecture.md']!.ok({ content: '# Arch', size: 6, mtimeMs: 2 }); });
+    await act(async () => { reads['README.md']!.ok({ content: '# Readme', size: 8, mtimeMs: 1 }); });
+    await act(async () => { reads['docs/specs/plan.md']!.no(new Error('late failure')); });
+    expect(screen.getByRole('heading', { name: 'Arch' })).toBeInTheDocument();
+    expect(screen.queryByText('late failure')).toBeNull();
+  });
+
   it('reloads content when switching to a file that shares the previous mtime', async () => {
     // Regression guard for a single shared mtimeRef: two files with the same
     // mtimeMs (1s-granularity filesystems, cp -p, tar -x) must not make the
