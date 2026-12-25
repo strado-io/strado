@@ -809,8 +809,7 @@ export function Dashboard(props: {
 
   // Live process/status updates arrive over SSE (subscribeWorktrees). This
   // interval only re-syncs state that SSE can't push: worktrees created/removed
-  // on disk and external-process detection. (We no longer call refreshGit per
-  // worktree — its git ahead/behind/dirty result was never rendered.)
+  // on disk and external-process detection.
   useEffect(() => {
     if (state.loading) return;
     const id = setInterval(async () => {

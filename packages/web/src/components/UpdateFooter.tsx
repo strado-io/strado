@@ -24,9 +24,7 @@ function Spinner() {
   );
 }
 
-// Compact update control that lives in the sidebar footer (above Feedback)
-// rather than the old full-width top banner. Deliberately does NOT show the
-// release notes/changelog — just the action + progress, to stay unobtrusive.
+// No release notes here on purpose: just the action and progress.
 export function UpdateFooter({
   phase, info, progress, error, mode, onUpdate, onInstall, onDismiss,
 }: UpdateFooterProps) {

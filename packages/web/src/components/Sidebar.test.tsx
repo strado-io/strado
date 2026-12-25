@@ -178,7 +178,7 @@ describe('Sidebar tree', () => {
   it('shows the agent-working loader on the specific worktree row, not the repo row', () => {
     const working = { ...wt('/r1/FD-1', 'FD-1'), claudeStatus: 'working' as const };
     wrap(<Sidebar {...base} worktrees={[working, wt('/r1/FD-2', 'FD-2')]} />);
-    // only the working worktree row spins; the repo row no longer rolls it up
+    // only the working worktree row spins
     expect(screen.getAllByRole('status', { name: 'agent working' })).toHaveLength(1);
   });
 

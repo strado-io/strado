@@ -15,8 +15,8 @@ const inputCls =
 const labelCls = 'text-xs font-medium text-zinc-300';
 const ghostBtn = 'rounded-md px-2.5 py-1.5 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200';
 
-// Everything configurable about one worktree, plus its maintenance actions —
-// this replaces the old row "⋯" menu (link/adopt/reset/delete live here now).
+// Everything configurable about one worktree, plus its maintenance actions
+// (link/adopt/reset/delete).
 export function WorktreeSettingsDialog({
   worktree,
   repo,
