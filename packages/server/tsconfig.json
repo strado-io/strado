@@ -6,7 +6,9 @@
     "types": [
       "node"
     ],
-    "declaration": true
+    "declaration": true,
+    "incremental": true,
+    "tsBuildInfoFile": "dist/.tsbuildinfo"
   },
   "include": [
     "src/**/*"
