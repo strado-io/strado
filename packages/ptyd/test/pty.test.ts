@@ -144,6 +144,8 @@ describe('adoptFromFd', () => {
   it.skipIf(process.platform === 'linux')('adoptFromFd drives a pty inherited via stdio (production topology)', async () => {
     requireDist();
     const spawned = spawnPty({ shell: SH, argv: ['-c', 'cat'], cwd: '/tmp', cols: 80, rows: 24 });
+    // node-pty starts reading a tick after the spawn; a pause before that is undone.
+    await new Promise((r) => setImmediate(r));
     spawned.pause(); // stop OUR reader consuming; the child owns the fd now
     const childScript = `
       import { adoptFromFd } from ${JSON.stringify(DIST_PTY_URL)};
@@ -169,6 +171,34 @@ describe('adoptFromFd', () => {
     spawned.kill();
     await waitFor(() => exited, 8000);
   }, 20000);
+
+  // A blocking master would hang the whole daemon, every session with it, the
+  // moment another process read the bytes first.
+  it('an adopted master never blocks, also after a resize', async () => {
+    requireDist();
+    const spawned = spawnPty({ shell: SH, argv: ['-c', 'cat'], cwd: '/tmp', cols: 80, rows: 24 });
+    spawned.pause();
+    const childScript = `
+      import fs from 'node:fs';
+      import { adoptFromFd } from ${JSON.stringify(DIST_PTY_URL)};
+      const adopted = adoptFromFd({ fd: 3, pid: Number(process.argv[2]), cols: 80, rows: 24 });
+      const read = () => { try { return fs.readSync(3, Buffer.alloc(1)); } catch (err) { return err.code; } };
+      const first = read();
+      adopted.resize(90, 30);
+      process.stdout.write(first + ' ' + read());
+      process.exit(0);
+    `;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', childScript, 'child', String(spawned.pid)], {
+      stdio: ['ignore', 'pipe', 'inherit', spawned.getMasterFd()],
+      timeout: 5000, // a read that blocks never returns
+      killSignal: 'SIGKILL',
+    });
+    const out: Buffer[] = [];
+    child.stdout!.on('data', (c) => out.push(c));
+    await new Promise<void>((r) => child.once('close', () => r()));
+    expect(Buffer.concat(out).toString()).toBe('EAGAIN EAGAIN');
+    spawned.killNow();
+  }, 15000);
 
   it('closeLocal releases the fd copy without signaling the shell', async () => {
     requireDist();

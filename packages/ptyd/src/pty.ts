@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import type net from 'node:net';
 import tty from 'node:tty';
 import childProcess from 'node:child_process';
 import * as nodePty from 'node-pty';
@@ -59,6 +60,45 @@ function escalatingKill(pid: number, sighup: () => void, isExited: () => boolean
   }, KILL_GRACE_MS);
 }
 
+type ReadHandle = { reading?: boolean; readStop?: () => number; readStart?: () => number; setBlocking?: (on: boolean) => number };
+const readHandle = (reader: net.Socket): ReadHandle | null =>
+  (reader as unknown as { _handle?: ReadHandle | null })._handle ?? null;
+
+/**
+ * Stop reading a pty master, for real. A paused stream alone leaves libuv
+ * reading: its next read is taken from the kernel and parked in the stream.
+ * During a handoff that output belongs to the successor and is lost here (on
+ * macOS even long after it: the predecessor lingers). Stop the reads at the
+ * handle, as Node does for its own buffered sockets.
+ */
+function pauseReads(reader: net.Socket): void {
+  reader.pause();
+  const handle = readHandle(reader);
+  if (handle?.reading && handle.readStop) { handle.reading = false; handle.readStop(); }
+}
+
+/**
+ * Undo pauseReads. resume() alone is not enough: the stream still counts the
+ * read we stopped as pending, so it never asks the handle for another.
+ */
+function resumeReads(reader: net.Socket): void {
+  setNonBlocking(reader); // the successor that failed was started with this fd
+  reader.resume();
+  const handle = readHandle(reader);
+  if (handle && !handle.reading && handle.readStart) { handle.reading = true; handle.readStart(); }
+}
+
+/**
+ * Put a master back in non-blocking mode. The flag lives on the description
+ * both daemons share, and starting a child with the fd (a successor, stty)
+ * clears it. A blocking master lets one session hang the whole daemon: if a
+ * predecessor (0.2.4 and older) takes the bytes between our poll and our
+ * read, that read waits until the shell prints again.
+ */
+function setNonBlocking(reader: net.Socket): void {
+  readHandle(reader)?.setBlocking?.(false);
+}
+
 export function spawnPty(meta: SessionMeta): Pty {
   validateDims(meta.cols, meta.rows);
   // Pre-flight: node-pty's "posix_spawnp failed" swallows errno. The common
@@ -82,6 +122,9 @@ export function spawnPty(meta: SessionMeta): Pty {
     // Raw bytes for fidelity — decoding happens exactly once, in the server.
     encoding: null as unknown as string,
   });
+
+  // The master's tty.ReadStream; node-pty's own pause()/resume() only wrap it.
+  const socket = (term as unknown as { _socket: net.Socket })._socket;
 
   let exited = false;
   let exitCode: number | null = null;
@@ -136,8 +179,8 @@ export function spawnPty(meta: SessionMeta): Pty {
       if (exited) { cb(exitCode); return; }
       exitCbs.push(cb);
     },
-    pause() { if (!exited) term.pause(); },
-    resume() { if (!exited) term.resume(); },
+    pause() { if (!exited) pauseReads(socket); },
+    resume() { if (!exited) resumeReads(socket); },
     getMasterFd() {
       const fd = (term as unknown as { fd?: unknown }).fd;
       if (typeof fd !== 'number' || !Number.isInteger(fd) || fd < 0) {
@@ -199,6 +242,7 @@ export function adoptFromFd(opts: AdoptOptions): Pty {
   // Nothing is opened here, so a throw out of the ReadStream constructor
   // leaks nothing of ours — the inherited descriptor stays the caller's.
   const reader = new tty.ReadStream(fd);
+  setNonBlocking(reader);
 
   const livenessTimer: NodeJS.Timeout = setInterval(() => {
     if (!isPidAlive(pid)) fireExit();
@@ -220,8 +264,7 @@ export function adoptFromFd(opts: AdoptOptions): Pty {
     fireExit();
   });
 
-  // Master fds are non-blocking (the ReadStream flips O_NONBLOCK on the
-  // shared description); a busy shell can make writes EAGAIN. Queue and
+  // Master fds are non-blocking (see setNonBlocking); a busy shell can make writes EAGAIN. Queue and
   // retry, preserving order — same approach as node-pty's CustomWriteStream.
   const writeQueue: Buffer[] = [];
   let writing = false;
@@ -266,6 +309,7 @@ export function adoptFromFd(opts: AdoptOptions): Pty {
         stdio: [fd, 'ignore', 'ignore'],
         timeout: 1000,
       });
+      setNonBlocking(reader);
       if (!res.error && res.status === 0) {
         cols = c;
         rows = r;
@@ -287,17 +331,8 @@ export function adoptFromFd(opts: AdoptOptions): Pty {
       if (exited) { cb(exitCode); return; }
       exitCbs.push(cb);
     },
-    // A paused stream alone keeps libuv reading into its buffer (up to the
-    // high-water mark): during a handoff those bytes would be read here and
-    // lost with this process. Stop the reads at the handle, as Node does for
-    // its own buffered sockets; resume() restarts them through _read.
-    pause() {
-      if (exited || disposed) return;
-      reader.pause();
-      const handle = (reader as unknown as { _handle?: { reading?: boolean; readStop?: () => number } })._handle;
-      if (handle?.reading && handle.readStop) { handle.reading = false; handle.readStop(); }
-    },
-    resume() { if (!exited && !disposed) reader.resume(); },
+    pause() { if (!exited && !disposed) pauseReads(reader); },
+    resume() { if (!exited && !disposed) resumeReads(reader); },
     getMasterFd() {
       if (disposed || exited) throw new Error('adopted pty disposed');
       return fd;
