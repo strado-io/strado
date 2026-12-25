@@ -4,13 +4,12 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
-import { assertPathUnder } from '../paths.js';
-import type { RunnerFetch } from '../services/runnerFetch.js';
+import { isRemote, stripHost, type RunnerFetch } from '../services/runnerFetch.js';
 import { AGENTS } from '../services/skills/facts.js';
 import { createSkill, readSkill, removeSkill, saveSkill, useSkill } from '../services/skills/change.js';
 import { listSkills, type Where } from '../services/skills/list.js';
 import type { SkillsList } from '../services/skills/types.js';
-import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
+import { assertOwnedByAnyWorkspace } from './ownership.js';
 
 // Room for a text that is too long, so that change.ts can say so in words.
 const bodyLimit = 8 * 1024 * 1024;
@@ -25,13 +24,6 @@ const UseBody = z.object({ on: z.boolean() });
 type Query = { host?: string; worktree?: string };
 type One = { Params: { id: string }; Querystring: Query };
 
-const isRemote = (host: string | undefined): host is string => !!host && host !== 'local';
-// The runner answers this same route itself; a `host` left in would make it forward again.
-function stripHost(url: string): string {
-  const parsed = new URL(url, 'http://internal');
-  parsed.searchParams.delete('host');
-  return `${parsed.pathname}${parsed.search}`;
-}
 
 export async function registerAgentSkillsRoutes(app: FastifyInstance, { runnerFetch }: { runnerFetch: RunnerFetch }): Promise<void> {
   /** Only folders of a repo Strado knows: these routes read and write there. */
@@ -39,16 +31,8 @@ export async function registerAgentSkillsRoutes(app: FastifyInstance, { runnerFe
     const home = app.deps.agentHomeDir;
     if (!worktree) return { home };
     if (path.resolve(worktree) !== worktree) throw new AppError('VALIDATION', 'The project folder has to be a full path.');
-    for (const ws of await app.deps.workspaces.list()) {
-      const repos = await (await app.deps.registry.get(ws.id)).repos.list();
-      const repo = findOwningRepo(repos, worktree, app.deps.homeStateDir, { includeRepoRoot: true });
-      if (!repo) continue;
-      try {
-        assertPathUnder(worktree, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
-        return { home, worktree };
-      } catch { /* another workspace may have it */ }
-    }
-    throw new AppError('NOT_FOUND', 'Strado doesn\'t know this project. Add its repository first.');
+    await assertOwnedByAnyWorkspace(app, worktree, 'Strado doesn\'t know this project. Add its repository first.');
+    return { home, worktree };
   }
 
   app.get<{ Querystring: Query }>('/api/agent-skills', async (req): Promise<SkillsList> => {

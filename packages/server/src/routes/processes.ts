@@ -1,9 +1,8 @@
-import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
+import { owningRepo } from '../services/worktreeRoot.js';
 import path from 'node:path';
 import { FastifyInstance, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
-import { assertPathUnder } from '../paths.js';
 import { evictPortListeners, findExternalProcesses } from '../services/externalProcess.js';
 import { worktreeHostname } from '../services/devProxy.js';
 import { findFreePort } from '../ports.js';
@@ -93,9 +92,7 @@ export async function registerProcessRoutes(app: FastifyInstance) {
   // The worktree's repo (checked to own it) and which run command `runId` names.
   async function runOf(req: FastifyRequest, target: string, runId: string | null) {
     const { repos, state } = req.workspace!.stores;
-    const repo = findOwningRepo(await repos.list(), target, app.deps.homeStateDir, { includeRepoRoot: true });
-    if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
-    assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
+    const repo = owningRepo(await repos.list(), target, app.deps.homeStateDir);
     const meta = await state.get(target);
     return { repo, meta, state, run: resolveRunCommand(repo, runId, meta?.startCommand ?? null) };
   }
@@ -161,11 +158,7 @@ export async function registerProcessRoutes(app: FastifyInstance) {
     async (req, reply) => {
       const { repos } = req.workspace!.stores;
       const target = req.params.encodedPath;
-      const repoList = await repos.list();
-      const repo = findOwningRepo(repoList, target, app.deps.homeStateDir, { includeRepoRoot: true });
-      if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
-      assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
-
+      const repo = owningRepo(await repos.list(), target, app.deps.homeStateDir);
       const meta = await req.workspace!.stores.state.get(target);
       const found = await findExternalProcesses(
         [{ worktreePath: target, projectSubdir: repo.projectSubdir, port: meta?.port ?? repo.defaultPort ?? null }],

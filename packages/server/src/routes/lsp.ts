@@ -4,11 +4,9 @@
 // settings POSTs are for this machine's own window only.
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { AppError } from '../errors.js';
-import { assertPathUnder } from '../paths.js';
 import type { LspManager } from '../services/lsp/manager.js';
 import { LSP_ADMIN_ROUTES, LSP_ROUTES, LSP_SERVERS, type LspServerId } from '../services/lsp/types.js';
-import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
+import { ownedTarget } from './ownership.js';
 import { assertLocalHub } from './profile.js';
 
 type Params = { encodedPath: string };
@@ -29,33 +27,24 @@ const StopBody = z.object({ worktreePath: z.string().min(1).max(4096).optional()
 
 /** Per-worktree navigation: mounted under /api/w/:ws, like the Files routes. */
 export async function registerLspRoutes(app: FastifyInstance, lsp: LspManager) {
-  async function resolveTarget(req: any): Promise<string> {
-    const { repos } = req.workspace!.stores;
-    const target = req.params.encodedPath;
-    const repo = findOwningRepo(await repos.list(), target, app.deps.homeStateDir, { includeRepoRoot: true });
-    if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
-    assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
-    return target;
-  }
-
   app.get<{ Params: Params }>(LSP_ROUTES.definition, async (req) => {
     const q = PosQuery.parse(req.query);
-    return lsp.definition(await resolveTarget(req), q.path, q.line, q.col);
+    return lsp.definition(await ownedTarget(app, req), q.path, q.line, q.col);
   });
 
   app.get<{ Params: Params }>(LSP_ROUTES.references, async (req) => {
     const q = PosQuery.parse(req.query);
-    return lsp.references(await resolveTarget(req), q.path, q.line, q.col);
+    return lsp.references(await ownedTarget(app, req), q.path, q.line, q.col);
   });
 
   app.get<{ Params: Params }>(LSP_ROUTES.hover, async (req) => {
     const q = PosQuery.parse(req.query);
-    return lsp.hover(await resolveTarget(req), q.path, q.line, q.col);
+    return lsp.hover(await ownedTarget(app, req), q.path, q.line, q.col);
   });
 
   app.get<{ Params: Params }>(LSP_ROUTES.outline, async (req) => {
     const { path } = PathQuery.parse(req.query);
-    return lsp.outline(await resolveTarget(req), path);
+    return lsp.outline(await ownedTarget(app, req), path);
   });
 }
 

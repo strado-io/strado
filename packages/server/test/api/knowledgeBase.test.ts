@@ -73,15 +73,6 @@ describe('GET /api/w/default/worktrees/:encodedPath/kb/files', () => {
     expect(paths).toContain('README.md');
     expect(paths).toContain('docs/guide.md');
     expect(paths.some((p: string) => p.includes('\\'))).toBe(false);
-  });
-
-  it('skips markdown under node_modules', async () => {
-    const res = await app.inject({
-      method: 'GET',
-      url: `/api/w/default/worktrees/${encodeURIComponent(repo)}/kb/files`,
-    });
-    expect(res.statusCode).toBe(200);
-    const paths = res.json().files.map((f: any) => f.path);
     expect(paths.some((p: string) => p.includes('node_modules'))).toBe(false);
   });
 
@@ -149,10 +140,10 @@ describe('GET /api/w/default/worktrees/:encodedPath/kb/file', () => {
     expect(wire).not.toContain(tmp);
   });
 
-  it('400s a missing file param (the ZodError path)', async () => {
+  it.each(['', '?file=', '?file=README.md&file=b.md'])('400s a missing, empty or repeated file param (%s)', async (query) => {
     const res = await app.inject({
       method: 'GET',
-      url: `/api/w/default/worktrees/${encodeURIComponent(repo)}/kb/file`,
+      url: `/api/w/default/worktrees/${encodeURIComponent(repo)}/kb/file${query}`,
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.code).toBe('VALIDATION');

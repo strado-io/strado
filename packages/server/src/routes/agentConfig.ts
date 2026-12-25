@@ -13,7 +13,7 @@ import { resolveAllowedFile, resolveTarget, allowedFiles, type ResolveCtx } from
 import { readLaunchFlags, saveLaunchFlags } from '../services/launchFlags.js';
 import { AGENT_MODES } from '../services/terminalManager.js';
 import type { AgentSummary, Scope } from '../services/agentConfig/types.js';
-import type { RunnerFetch } from '../services/runnerFetch.js';
+import { isRemote, stripHost, type RunnerFetch } from '../services/runnerFetch.js';
 
 const PatchBody = z.object({
   surfaceId: z.string().min(1),
@@ -56,21 +56,6 @@ function ctxFor(home: string, scope: Scope, worktree?: string): ResolveCtx {
     throw new AppError('VALIDATION', 'project scope requires a worktree');
   }
   return { home, worktree };
-}
-
-function isRemote(host: string | undefined): host is string {
-  return !!host && host !== 'local';
-}
-
-// Strips `host` before handing the request on to the runner it names: the
-// runner's own server answers this same route on its own filesystem, and a
-// `host` param surviving the hop would make IT try to forward again (to
-// itself, or whatever "host" happens to resolve to from its side) instead of
-// finally executing locally.
-function stripHost(url: string): string {
-  const parsed = new URL(url, 'http://internal');
-  parsed.searchParams.delete('host');
-  return `${parsed.pathname}${parsed.search}`;
 }
 
 export type AgentConfigRouteOpts = { runnerFetch: RunnerFetch };
@@ -179,17 +164,6 @@ export async function registerAgentConfigRoutes(
     }
 
     const dir = resolveTarget(target, ctx);
-    // Same allowlist the raw-file routes gate on — proof `dir` really is one
-    // of this descriptor's own declared directories for this agent, not
-    // wherever a future refactor of the lookup above happened to point.
-    const allowed = allowedFiles(descriptor, ctx);
-    if (!allowed.includes(dir)) {
-      throw new AppError('PATH_FORBIDDEN', `${dir} is not a managed skills directory`, {
-        target: dir,
-        allowedRoots: allowed,
-      });
-    }
-
     await dirDriver.remove(dir, req.params.name);
     const surfaces = await readSurfaces(descriptor, scope, ctx);
     return { agent: req.params.agent, scope, surfaces };

@@ -6,14 +6,13 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
-import { assertPathUnder } from '../paths.js';
 import { createFile, listFiles, readBlame, readFile, readMarks, readTree, writeFile } from '../services/files/files.js';
 import { FILES_LIMITS, FILES_ROUTES } from '../services/files/types.js';
 import { searchFiles } from '../services/files/search.js';
 import type { LspManager } from '../services/lsp/manager.js';
 import { LSP_ROUTES } from '../services/lsp/types.js';
+import { ownedTarget } from './ownership.js';
 import { assertLocalHub } from './profile.js';
-import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
 
 type Params = { encodedPath: string };
 
@@ -46,33 +45,24 @@ const CreateBody = z.object({
 const WRITE_BODY_LIMIT = FILES_LIMITS.readBytes * 6 + 64 * 1024;
 
 export async function registerFilesRoutes(app: FastifyInstance, lsp?: Pick<LspManager, 'fileWritten'>) {
-  async function resolveTarget(req: any): Promise<string> {
-    const { repos } = req.workspace!.stores;
-    const target = req.params.encodedPath;
-    const repo = findOwningRepo(await repos.list(), target, app.deps.homeStateDir, { includeRepoRoot: true });
-    if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
-    assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
-    return target;
-  }
-
   app.get<{ Params: Params }>(FILES_ROUTES.tree, async (req) => {
     const q = TreeQuery.parse(req.query);
-    return readTree(await resolveTarget(req), q.dir, q.ignored === '1' || q.ignored === 'true');
+    return readTree(await ownedTarget(app, req), q.dir, q.ignored === '1' || q.ignored === 'true');
   });
 
   app.get<{ Params: Params }>(FILES_ROUTES.list, async (req) => {
-    return listFiles(await resolveTarget(req));
+    return listFiles(await ownedTarget(app, req));
   });
 
   app.get<{ Params: Params }>(FILES_ROUTES.read, async (req) => {
     const { path } = PathQuery.parse(req.query);
-    return readFile(await resolveTarget(req), path);
+    return readFile(await ownedTarget(app, req), path);
   });
 
   app.post<{ Params: Params }>(FILES_ROUTES.write, { bodyLimit: WRITE_BODY_LIMIT }, async (req, reply) => {
     assertLocalHub(req.headers);
     const body = WriteBody.parse(req.body);
-    const root = await resolveTarget(req);
+    const root = await ownedTarget(app, req);
     const out = await writeFile(root, body.path, body.text, body.baseVersion, body.force ?? false);
     if (!out.ok) return reply.code(409).send(out.conflict);
     // Diagnostics and definitions follow the edit; the save never waits on it.
@@ -83,7 +73,7 @@ export async function registerFilesRoutes(app: FastifyInstance, lsp?: Pick<LspMa
   app.post<{ Params: Params }>(FILES_ROUTES.create, { bodyLimit: WRITE_BODY_LIMIT }, async (req) => {
     assertLocalHub(req.headers);
     const body = CreateBody.parse(req.body);
-    const root = await resolveTarget(req);
+    const root = await ownedTarget(app, req);
     const out = await createFile(root, body.path, body.text ?? '');
     void lsp?.fileWritten(root, out.path);
     return out;
@@ -91,12 +81,12 @@ export async function registerFilesRoutes(app: FastifyInstance, lsp?: Pick<LspMa
 
   app.get<{ Params: Params }>(FILES_ROUTES.marks, async (req) => {
     const { path } = PathQuery.parse(req.query);
-    return readMarks(await resolveTarget(req), path);
+    return readMarks(await ownedTarget(app, req), path);
   });
 
   app.get<{ Params: Params }>(FILES_ROUTES.blame, async (req) => {
     const { path } = PathQuery.parse(req.query);
-    return readBlame(await resolveTarget(req), path);
+    return readBlame(await ownedTarget(app, req), path);
   });
 
   // ⌘⇧F (and the fallback for code navigation): rg or git grep, capped.
@@ -107,6 +97,6 @@ export async function registerFilesRoutes(app: FastifyInstance, lsp?: Pick<LspMa
     // The person typed on (or left): a search nobody will read stops now.
     const ac = new AbortController();
     reply.raw.on('close', () => { if (!reply.raw.writableFinished) ac.abort(); });
-    return searchFiles(await resolveTarget(req), { q, word, case: caseSensitive, regex, ...(glob ? { glob } : {}) }, { signal: ac.signal });
+    return searchFiles(await ownedTarget(app, req), { q, word, case: caseSensitive, regex, ...(glob ? { glob } : {}) }, { signal: ac.signal });
   });
 }

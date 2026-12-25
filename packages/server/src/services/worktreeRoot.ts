@@ -6,6 +6,7 @@
 // Strado neither lists nor operates on them.
 import path from 'node:path';
 import { AppError } from '../errors.js';
+import { assertPathUnder } from '../paths.js';
 
 /**
  * The single root for all worktrees: `<home>/worktrees`.
@@ -89,4 +90,13 @@ export function findOwningRepo<T extends { id: string; path: string }>(
       (opts.includeRepoRoot && target === r.path) ||
       underAnyRoot(target, worktreeRootsFor(homeStateDir, r)),
   );
+}
+
+/** The repo that owns `target` (a worktree of it, or its own checkout), or an
+ *  error. The lookup is lexical: assertPathUnder is what refuses a `..`. */
+export function owningRepo<T extends { id: string; path: string }>(repos: T[], target: string, homeStateDir: string): T {
+  const repo = findOwningRepo(repos, target, homeStateDir, { includeRepoRoot: true });
+  if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
+  assertPathUnder(target, [repo.path, ...worktreeRootsFor(homeStateDir, repo)]);
+  return repo;
 }

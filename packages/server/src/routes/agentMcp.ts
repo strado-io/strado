@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { AppError } from '../errors.js';
 import { createMcp, editMcp, listMcp, MCP_AGENTS, removeMcp, switchMcp } from '../services/mcpServers/index.js';
 import type { McpAgentId } from '../services/mcpServers/types.js';
-import type { RunnerFetch } from '../services/runnerFetch.js';
+import { isRemote, stripHost, type RunnerFetch } from '../services/runnerFetch.js';
 import { findOwningRepo } from '../services/worktreeRoot.js';
 
 const Agent = z.enum(MCP_AGENTS as [McpAgentId, ...McpAgentId[]]);
@@ -23,13 +23,6 @@ const EditBody = z.object({ from: Agent, settings: Settings, agents: z.array(z.o
 const SwitchBody = z.object({ on: z.boolean(), from: Agent.optional() });
 
 type Query = { host?: string; worktree?: string; agents?: string };
-const remote = (host: string | undefined): host is string => !!host && host !== 'local';
-/** The runner answers this same route about its own files, so `host` stays behind. */
-function forwarded(url: string): string {
-  const u = new URL(url, 'http://internal');
-  u.searchParams.delete('host');
-  return `${u.pathname}${u.search}`;
-}
 /** zod's own message can quote what was sent, and that can be a secret. */
 function read<T>(schema: z.ZodType<T>, body: unknown): T {
   const r = schema.safeParse(body);
@@ -50,7 +43,7 @@ export async function registerAgentMcpRoutes(app: FastifyInstance, { runnerFetch
   }
 
   app.get<{ Querystring: Query }>('/api/agent-mcp', async (req) => {
-    if (remote(req.query.host)) return runnerFetch.fetch(req.query.host, forwarded(req.url));
+    if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url));
     const worktree = req.query.worktree ? await known(req.query.worktree) : undefined;
     const all = await app.deps.toolCache();
     return listMcp({ home: ctx.home, worktree }, (id) => all.find((t) => t.id === id)?.found ?? false);
@@ -58,26 +51,26 @@ export async function registerAgentMcpRoutes(app: FastifyInstance, { runnerFetch
 
   app.post<{ Querystring: Query }>('/api/agent-mcp', async (req) => {
     const body = read(NewBody, req.body);
-    if (remote(req.query.host)) return runnerFetch.fetch(req.query.host, forwarded(req.url), { method: 'POST', body });
+    if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url), { method: 'POST', body });
     return createMcp(ctx, body);
   });
 
   app.put<{ Params: { name: string }; Querystring: Query }>('/api/agent-mcp/:name', async (req) => {
     const body = read(EditBody, req.body);
-    if (remote(req.query.host)) return runnerFetch.fetch(req.query.host, forwarded(req.url), { method: 'PUT', body });
+    if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url), { method: 'PUT', body });
     return editMcp(ctx, req.params.name, body);
   });
 
   app.put<{ Params: { name: string; agent: string }; Querystring: Query }>('/api/agent-mcp/:name/agents/:agent', async (req) => {
     const agent = read(Agent, req.params.agent);
     const body = read(SwitchBody, req.body);
-    if (remote(req.query.host)) return runnerFetch.fetch(req.query.host, forwarded(req.url), { method: 'PUT', body });
+    if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url), { method: 'PUT', body });
     return switchMcp(ctx, req.params.name, agent, body.on, body.from);
   });
 
   app.delete<{ Params: { name: string }; Querystring: Query }>('/api/agent-mcp/:name', async (req) => {
     const agents = read(z.array(Agent).min(1), (req.query.agents ?? '').split(',').filter(Boolean));
-    if (remote(req.query.host)) return runnerFetch.fetch(req.query.host, forwarded(req.url), { method: 'DELETE' });
+    if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url), { method: 'DELETE' });
     return removeMcp(ctx, req.params.name, agents);
   });
 }
