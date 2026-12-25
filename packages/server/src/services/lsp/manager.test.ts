@@ -577,6 +577,15 @@ describe('typescript-language-server needs a TypeScript', () => {
   });
 });
 
+describe('a long stderr', () => {
+  it('shows no part of a secret its own limit would cut in two', async () => {
+    const m = await make(await fakeBinary('stderr-long'));
+    await m.definition(root, 'src/use.ts', 2, 14);
+    await until(async () => (await m.servers())[0]!.lastError !== undefined);
+    expect((await m.servers())[0]!.lastError).not.toContain('AAAA');
+  });
+});
+
 describe('stop one worktree', () => {
   it("stops only that worktree's instance, clears its failures, 404 when it is not running", async () => {
     const m = await make(await fakeBinary());
