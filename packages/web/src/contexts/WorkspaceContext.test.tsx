@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useContext } from 'react';
 import { WorkspaceProvider, WorkspaceContext, type WorkspaceContextValue } from './WorkspaceContext';
@@ -55,6 +55,15 @@ describe('WorkspaceProvider window title', () => {
       </WorkspaceProvider>,
     );
     await waitFor(() => expect(document.title).toBe('F Strado — Acme'));
+  });
+
+  it('a list that fails to load says so and can be tried again', async () => {
+    stubCapabilities('stable');
+    vi.mocked(api.workspaces.list).mockRejectedValueOnce(new Error('server restarting'));
+    render(<WorkspaceProvider wsId="default" onSwitchTo={() => {}}><p>inside</p></WorkspaceProvider>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('server restarting');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('inside')).toBeInTheDocument();
   });
 
   it('announces "Strado Dev" once capabilities resolve to the dev profile', async () => {

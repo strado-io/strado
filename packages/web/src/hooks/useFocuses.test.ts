@@ -135,6 +135,17 @@ describe('useFocuses', () => {
     expect(api.focuses.create).toHaveBeenCalledTimes(1);
   });
 
+  it('a failed migration is tried again on the next load', async () => {
+    localStorage.setItem('strado:pinned-worktrees-by-ws', JSON.stringify({ w1: ['local:/a'] }));
+    vi.mocked(api.focuses.list).mockResolvedValue([]);
+    vi.mocked(api.focuses.create).mockRejectedValueOnce(new Error('blip')).mockResolvedValue(f({ id: 'mig' }));
+    const { result } = renderHook(() => useFocuses('w1'));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.focuses).toEqual([]);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(result.current.active?.id).toBe('mig'));
+  });
+
   it('does not migrate when the workspace already has a focus', async () => {
     localStorage.setItem('strado:pinned-worktrees-by-ws', JSON.stringify({ w1: ['local:/a'] }));
     vi.mocked(api.focuses.list).mockResolvedValue([f({ id: 'have' })]);
