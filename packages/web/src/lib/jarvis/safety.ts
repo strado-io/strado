@@ -1,19 +1,19 @@
 // Jarvis safety: which steps need a second confirm, and the preview-time
 // binding that refuses to run a step whose target moved under it.
+import { shellCommands, type ShellCommand } from './shellLine';
 import type { ParseContext, Plan, Step, TabRef } from './types';
 
-/** One shell segment's words, with leading `sudo`, `env X=y`, `nice` etc. dropped. */
-function commandWords(segment: string): string[] {
-  const words = segment.trim().split(/\s+/).filter(Boolean);
-  while (words.length > 0 && (/^(sudo|doas|nice|nohup|time|command|exec|env)$/.test(words[0]!) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]!))) words.shift();
-  return words;
-}
+const UNCLEAR = 'can’t tell what this command would do';
 
 /** Short flags of a word list merged into one set: `-r -f` and `-rf` both give {r,f}. */
 const shortFlags = (words: string[]): Set<string> =>
   new Set(words.filter((w) => /^-[A-Za-z]+$/.test(w)).flatMap((w) => [...w.slice(1)]));
 
-type Rule = (words: string[], segment: string) => string | null;
+// git's own options that take the next word (`git -C ../api push`).
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--exec-path', '--attr-source']);
+
+/** One command's words → why it is destructive, or null. */
+type Rule = (words: string[]) => string | null;
 
 const RULES: Rule[] = [
   (w) => {
@@ -21,42 +21,123 @@ const RULES: Rule[] = [
     const f = shortFlags(w);
     const recursive = f.has('r') || f.has('R') || w.includes('--recursive');
     const force = f.has('f') || w.includes('--force');
-    return recursive && force ? 'recursive delete (rm -rf)' : null;
+    if (recursive && force) return 'recursive delete (rm -rf)';
+    return w.some((x) => x.startsWith('$')) ? UNCLEAR : null;
   },
   (w) => {
     if (w[0] !== 'git') return null;
-    const sub = w[1];
-    const f = shortFlags(w);
-    if (sub === 'push' && (w.some((x) => x.startsWith('--force')) || f.has('f') || w.slice(2).some((x) => /^\+[^\s]/.test(x)))) return 'force push';
-    if (sub === 'reset' && w.includes('--hard')) return 'hard reset (discards changes)';
-    if (sub === 'clean' && (f.has('f') || w.includes('--force'))) return 'git clean (deletes untracked files)';
-    if (sub === 'branch' && (f.has('D') || (w.includes('--delete') && w.includes('--force')))) return 'force-delete a branch';
-    if ((sub === 'checkout' && w.includes('--') && w.includes('.')) || (sub === 'restore' && w.includes('.'))) return 'discard all working-tree changes';
+    let at = 1;
+    while (w[at]?.startsWith('-')) at += GIT_VALUE_OPTIONS.has(w[at]!) ? 2 : 1;
+    const sub = w[at];
+    const args = w.slice(at + 1);
+    const f = shortFlags(args);
+    if (sub?.startsWith('$')) return UNCLEAR;
+    if (sub === 'push' && (args.some((x) => x.startsWith('--force')) || f.has('f') || args.some((x) => /^\+[^\s]/.test(x)))) return 'force push';
+    if (sub === 'reset' && args.includes('--hard')) return 'hard reset (discards changes)';
+    if (sub === 'clean' && (f.has('f') || args.includes('--force'))) return 'git clean (deletes untracked files)';
+    if (sub === 'branch' && (f.has('D') || (args.includes('--delete') && args.includes('--force')))) return 'force-delete a branch';
+    if ((sub === 'checkout' || sub === 'restore') && args.includes('.')) return 'discard all working-tree changes';
     return null;
   },
-  (_w, s) => (/\bdrop\s+(table|database|schema|index|view|keyspace)\b/i.test(s) ? 'SQL DROP' : null),
-  (w) => (['kill', 'killall', 'pkill'].includes(w[0] ?? '') ? 'kills processes' : null),
-  (w) => (/^mkfs(\.|$)/.test(w[0] ?? '') ? 'formats a disk' : null),
+  (w) => (['kill', 'killall', 'pkill'].includes(w[0]!) ? 'kills processes' : null),
+  (w) => (/^mkfs(\.|$)/.test(w[0]!) ? 'formats a disk' : null),
   (w) => (w[0] === 'dd' && w.some((x) => x.startsWith('of=')) ? 'raw disk write (dd)' : null),
   (w) => {
     if (w[0] !== 'chmod' && w[0] !== 'chown') return null;
     return shortFlags(w).has('R') || w.includes('--recursive') ? `recursive ${w[0]}` : null;
   },
   (w) => (w[0] === 'truncate' ? 'truncates a file' : null),
+  (w) => (w[0] === 'find' && w.includes('-delete') ? 'deletes every file it finds' : null),
   (w) => (w[0] === 'docker' && w.includes('prune') ? 'docker prune' : null),
-  (w) => (w[0] === 'kubectl' && w[1] === 'delete' ? 'kubectl delete' : null),
-  (_w, s) => (/>\s*\/dev\/(sd|disk|nvme|hd)/.test(s) ? 'writes to a raw disk' : null),
+  (w) => (w[0] === 'kubectl' && w.includes('delete') ? 'kubectl delete' : null),
+  // Code of another language, on the line itself.
+  (w) => {
+    if (!/^(python[\d.]*|node|bun|perl|ruby|osascript)$/.test(w[0]!)) return null;
+    const firstArg = w.findIndex((x, i) => i > 0 && !x.startsWith('-'));
+    return w.slice(1, firstArg < 0 ? undefined : firstArg).some((x) => /^(-[A-Za-z]*[ce]|-[pE]|--eval|--print)$/.test(x)) ? UNCLEAR : null;
+  },
 ];
 
-/** The first destructive pattern in a shell command line, or null. Checked
- * per `;`/`&&`/`||`/`|` segment, so `cd x && rm -rf y` is caught. */
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish']);
+// Commands whose arguments are, or hold, another command.
+const PREFIXES = new Set(['sudo', 'doas', 'env', 'nice', 'nohup', 'time', 'command', 'builtin', 'exec', 'noglob', 'nocorrect', 'xargs', 'timeout', 'gtimeout', 'stdbuf', 'setsid', 'ionice', 'caffeinate']);
+const RUNNERS = new Set([...PREFIXES, ...SHELLS, 'eval', 'source', '.', 'ssh', 'su', 'watch', 'parallel', 'find', 'fd', 'docker', 'podman', 'kubectl', 'function', 'coproc']);
+// Of those, the ones that read an argument as a shell line of its own.
+const LINE_RUNNERS = new Set([...SHELLS, 'eval', 'source', '.', 'ssh', 'su', 'watch', 'parallel', 'env']);
+const KEYWORDS = new Set(['!', '{', '}', 'if', 'then', 'elif', 'else', 'while', 'until', 'do']);
+
+const isAssignment = (w: string) => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(w);
+/** `/bin/rm` is `rm`. */
+const programOf = (word: string) => word.split('/').pop()!;
+/** The program's name is only known once the shell expands it (`$CMD`, `!!`, `{rm,-rf}`). */
+const isUnknownProgram = (word: string) => !/^\[\[?$/.test(word) && /[$*?{[!]/.test(programOf(word));
+const ruleHit = (words: string[]): string | null => {
+  const named = [programOf(words[0]!), ...words.slice(1)];
+  for (const rule of RULES) {
+    const hit = rule(named);
+    if (hit) return hit;
+  }
+  return null;
+};
+
+/** The words from the program on: keywords, `X=y` and redirections before it dropped. */
+function fromProgram(words: string[]): string[] {
+  let i = 0;
+  for (; i < words.length; i++) {
+    const w = words[i]!;
+    if (/^\d*&?[<>]+[&|]?$/.test(w)) i++; // the file is the next word
+    else if (!KEYWORDS.has(w) && !isAssignment(w) && !/^\d*&?[<>]/.test(w)) break;
+  }
+  return words.slice(i);
+}
+
+function commandRisk({ words, piped }: ShellCommand): string | null {
+  const w = fromProgram(words);
+  if (w.length === 0) return null;
+  if (isUnknownProgram(w[0]!)) return UNCLEAR;
+  const hit = ruleHit(w);
+  if (hit) return hit;
+
+  const program = programOf(w[0]!);
+  if (!RUNNERS.has(program) || (program === 'command' && /^-[vV]/.test(w[1] ?? ''))) return null;
+  let rest = w.slice(1);
+  if (program === 'find' || program === 'fd') {
+    const exec = rest.findIndex((x) => /^(-exec(dir)?|-ok(dir)?|-x|-X|--exec(-batch)?)$/.test(x));
+    if (exec < 0) return null;
+    rest = rest.slice(exec + 1);
+  }
+  if (PREFIXES.has(program)) {
+    const inner = rest.find((x) => !x.startsWith('-') && !isAssignment(x) && x !== '{}');
+    if (inner && isUnknownProgram(inner)) return UNCLEAR;
+  }
+  // Its flags may take values (`sudo -u bob rm`), so any later word can be the
+  // command: a needless confirm is better than a missed one.
+  for (let i = 0; i < rest.length; i++) {
+    const inner = ruleHit(rest.slice(i));
+    if (inner) return inner;
+  }
+  const reader = w.findIndex((x) => LINE_RUNNERS.has(programOf(x)));
+  if (reader < 0) return null;
+  const args = w.slice(reader + 1);
+  for (const arg of args) {
+    const inner = /[\s;&|$`(]/.test(arg) ? destructiveCommand(arg) : null;
+    if (inner) return inner;
+  }
+  // A shell fed its commands from a pipe or a here-string (`curl … | sh`).
+  const fed = args.some((x) => x.startsWith('<<')) || (piped && (args.includes('-s') || args.every((x) => x.startsWith('-'))));
+  return SHELLS.has(programOf(w[reader]!)) && fed ? UNCLEAR : null;
+}
+
+/** Why a shell line needs a confirm, or null: the first destructive command
+ * in it, however it is chained, wrapped or quoted, or that the line cannot be read. */
 export function destructiveCommand(command: string): string | null {
-  for (const segment of command.split(/;|&&|\|\||\|/)) {
-    const words = commandWords(segment);
-    for (const rule of RULES) {
-      const hit = rule(words, segment);
-      if (hit) return hit;
-    }
+  if (/\bdrop\s+(table|database|schema|index|view|keyspace)\b/i.test(command)) return 'SQL DROP';
+  if (/>\s*\/dev\/(sd|r?disk|nvme|hd)/.test(command)) return 'writes to a raw disk';
+  const commands = shellCommands(command);
+  if (!commands) return UNCLEAR;
+  for (const c of commands) {
+    const hit = commandRisk(c);
+    if (hit) return hit;
   }
   return null;
 }
