@@ -775,12 +775,8 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   const { registerEventRoutes } = await import('./routes/events.js');
   await registerEventRoutes(app);
 
-  // Token-scoped agent routes stay outside the prefix scope — they resolve
-  // their own scope from the bearer token, not a wsId path param.
-  const { registerAgentRoutes } = await import('./routes/agents.js');
-  await registerAgentRoutes(app);
-
-  // Intercom routes: same token model as /api/agents/me, outside the prefix.
+  // Intercom routes stay outside the prefix scope — they resolve their own
+  // scope from the agent's bearer token, not a wsId path param.
   const { registerIntercomRoutes } = await import('./routes/intercom.js');
   await registerIntercomRoutes(app);
   // App control (agent_spawn, ui_place, preview_open, ui_state) + /events/ui.

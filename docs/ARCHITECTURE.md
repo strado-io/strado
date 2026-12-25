@@ -369,8 +369,8 @@ per-workspace unique alias. `routes/terminal.ts` registers before
 `STRADO_SCOPE_ID`, `STRADO_AGENT_TOKEN` over `sessionEnv()` via `extraEnv`;
 exit releases. Executions persist in `~/.strado/agent-executions.json` (0600)
 and are reconciled against ptyd's live sessions at boot, so a server restart
-does not orphan running agents. `GET /api/agents/me` (Bearer token) is the
-first intercom route; `hooks/requireAgent.ts` is how every later one authenticates.
+does not orphan running agents. `hooks/requireAgent.ts` is how every intercom
+route authenticates the caller's Bearer token.
 The scope is the workspace. Remote runners are not yet registered.
 
 Agents talk to each other through the **Intercom** (`services/intercomStore.ts`,
