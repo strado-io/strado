@@ -129,7 +129,6 @@ export type JarvisScripts = { packageManager: 'npm' | 'pnpm' | 'yarn' | 'bun'; s
 export type JarvisRunResult = { settled: boolean; output: string; durationMs: number } | { error: string };
 export type JarvisSpawnResult = {
   agent: { agentId: string; alias: string | null; mode: UiTabRef['mode']; worktreePath: string; sessionId: string; executionId?: string };
-  command?: JarvisRunResult;
   prompt?: { status: 'queued' };
 };
 export type UiCommandAck = { applied: boolean; reason?: string; result?: Record<string, unknown> };

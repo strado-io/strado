@@ -286,8 +286,6 @@ function summarize(ctx: ParseContext, s: Step): string {
     // It runs the worktree's configured dev command, not necessarily this one.
     case 'server.start': { const r = runLabel(ctx, s.args.worktreePath, s.args.run); return r ? `Start ${r}` : 'Start dev server'; }
     case 'server.stop': { const r = runLabel(ctx, s.args.worktreePath, s.args.run); return r ? `Stop ${r}` : 'Stop dev server'; }
-    case 'agent.wait': return `Wait for ${agentName(ctx, s.args.agentId)}`;
-    case 'ui.state': return 'Show window state';
     case 'call.answer': return `Answer ${agentName(ctx, s.args.agentId)}: ${s.args.text}`;
     case 'call.dismiss': return `Dismiss ${agentName(ctx, s.args.agentId)}'s call`;
     case 'nav.addRepo': return s.args.path ? `Add repo ${s.args.path}` : 'Add a repo';
@@ -326,7 +324,7 @@ export function planKey(p: Plan): string {
       case 'tab.rename': return `tab.rename:${tab(s.target)}:${s.args.name}`;
       case 'shell.run': return `shell.run:${s.args.command}`;
       case 'browser.open': return `browser.open:${s.args.url}`;
-      case 'agent.message': case 'agent.wait': case 'agent.interrupt': case 'agent.steer': return `${s.action}:${s.args.agentId}`;
+      case 'agent.message': case 'agent.interrupt': case 'agent.steer': return `${s.action}:${s.args.agentId}`;
       // Call ids are one-off; the caller is what repeats.
       case 'call.answer': case 'call.dismiss': return `${s.action}:${s.args.agentId}`;
       case 'nav.addRepo': return 'nav.addRepo';
@@ -346,7 +344,6 @@ export function planKey(p: Plan): string {
       case 'nav.repo': return `nav.repo:${s.args.repoPath}`;
       case 'server.start': return s.args.run ? `server.start:run:${s.args.run}` : `server.start:${s.args.script ?? s.args.command}`;
       case 'server.stop': return s.args.run ? `server.stop:run:${s.args.run}` : s.action;
-      case 'ui.state': return s.action;
     }
   }).join('|');
 }

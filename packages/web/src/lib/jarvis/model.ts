@@ -618,8 +618,6 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         } else if (!value) refuse(`${def.label} needs a value`);
         return { kind: 'ok', step: mk('settings.set', { setting, value }, { kind: 'none' }, { risk: 'layout', where: 'hub', undoable: false }, [{ arg: 'value', label: `${def.label}: ${value}`, candidates: [] }], ctx) };
       }
-      case 'agent.wait': case 'ui.state':
-        return refuse(`${action} is not available from the command box`);
       default:
         return refuse(`Unknown action "${action}"`);
     }

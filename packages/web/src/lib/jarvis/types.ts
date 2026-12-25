@@ -8,7 +8,7 @@
 export type ActionId =
   | 'nav.worktree' | 'nav.focus' | 'nav.workspace' | 'nav.repo'
   | 'tab.open' | 'tab.place' | 'tab.focus' | 'tab.close' | 'tab.interrupt'
-  | 'shell.run' | 'browser.open' | 'agent.message' | 'agent.wait' | 'ui.state'
+  | 'shell.run' | 'browser.open' | 'agent.message'
   | 'server.start' | 'server.stop'
   | 'call.answer' | 'call.dismiss'
   | 'nav.newFocus' | 'settings.close'
@@ -22,7 +22,7 @@ export type ActionId =
 export const ACTION_IDS = [
   'nav.worktree', 'nav.focus', 'nav.workspace', 'nav.repo',
   'tab.open', 'tab.place', 'tab.focus', 'tab.close', 'tab.interrupt',
-  'shell.run', 'browser.open', 'agent.message', 'agent.wait', 'ui.state',
+  'shell.run', 'browser.open', 'agent.message',
   'server.start', 'server.stop',
   'call.answer', 'call.dismiss',
   'nav.addRepo', 'nav.newFocus', 'settings.close', 'nav.newWorktree',
@@ -93,9 +93,6 @@ export type ActionArgs = {
   'browser.open': { url: string; worktreePath: string; place: Place | null };
   /** Sent as the human through intercom. */
   'agent.message': { agentId: string; text: string };
-  /** MCP-side actions the box does not produce in P0; typed so a Step can carry them. */
-  'agent.wait': { agentId: string; timeoutMs?: number };
-  'ui.state': Record<string, never>;
   /** A package.json script (or a literal command) as the worktree's dev server. */
   /** `run`: one of the repo's run commands (its id, or for another worktree the
    * name as said, which the server resolves); null/absent = the default. */

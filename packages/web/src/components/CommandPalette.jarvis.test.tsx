@@ -294,16 +294,14 @@ describe('CommandPalette — Jarvis with the real parser', () => {
 describe('CommandPalette — messages to agents', () => {
   const withAgent = (): ParseContext => ({ ...ctx(), tabs: ctx().tabs.map((t) => (t.mode === 'claude' && t.sessionId === '1' ? { ...t, agentId: 'claude-1@a' } : t)) });
 
-  for (const delivered of ['sent', 'typed' /* an older server */] as const) {
-    it(`sent to an agent at rest (${delivered}): "Sent to claude-1 via intercom", and its tab comes up`, async () => {
-      const s = setup({ context: withAgent });
-      s.server.message.mockResolvedValueOnce({ delivered, to: { agentId: 'claude-1@a', alias: null } });
-      s.type('@claude-1 how are you');
-      s.key('Enter');
-      await waitFor(() => expect(s.jarvis.onRan).toHaveBeenCalledWith(expect.objectContaining({ ok: true, summary: 'Sent to claude-1 via intercom' })));
-      expect(s.hub.focus).toHaveBeenCalledWith(ref('claude', '1'));
-    });
-  }
+  it('sent to an agent at rest: "Sent to claude-1 via intercom", and its tab comes up', async () => {
+    const s = setup({ context: withAgent });
+    s.server.message.mockResolvedValueOnce({ delivered: 'sent', to: { agentId: 'claude-1@a', alias: null } });
+    s.type('@claude-1 how are you');
+    s.key('Enter');
+    await waitFor(() => expect(s.jarvis.onRan).toHaveBeenCalledWith(expect.objectContaining({ ok: true, summary: 'Sent to claude-1 via intercom' })));
+    expect(s.hub.focus).toHaveBeenCalledWith(ref('claude', '1'));
+  });
 
   it('queued for a busy agent: says so, and leaves the layout alone', async () => {
     const s = setup({ context: withAgent });
