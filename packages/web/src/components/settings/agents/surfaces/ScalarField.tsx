@@ -22,9 +22,6 @@ export function ScalarField({ surface, onStage }: SurfaceProps) {
   }, [surface.id, surface.source, surface.value, surface.inheritedValue, overridden]);
 
   function stage(next: unknown) {
-    // Defense in depth alongside each control's `disabled` attribute below —
-    // see MarkdownFile's identical guard.
-    if (readOnly) return;
     setValue(next);
     onStage?.(next);
   }

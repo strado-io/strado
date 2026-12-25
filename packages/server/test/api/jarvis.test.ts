@@ -488,6 +488,18 @@ describe('action registry contract', () => {
     expect(webIds).toEqual(ACTIONS.map((x) => x.id));
   });
 
+  it("settings.open offers every section Settings has (web SettingsPage's SettingsSection), and the box takes the same", async () => {
+    const web = path.join(__dirname, '../../../web/src');
+    const quoted = (s: string | undefined) => [...(s ?? '').matchAll(/'([A-Za-z]+)'/g)].map((m) => m[1]).sort();
+    const page = await fs.readFile(path.join(web, 'components/settings/SettingsPage.tsx'), 'utf8');
+    const union = /export type SettingsSection = ([^;]+);/.exec(page)?.[1];
+    const pageIds = [...quoted(union), 'jira', 'linear', 'gitlab', 'github'].sort(); // IntegrationId
+    const types = await fs.readFile(path.join(web, 'lib/jarvis/types.ts'), 'utf8');
+    expect(quoted(/export const SETTINGS_SECTIONS = \[([^\]]+)\]/.exec(types)?.[1])).toEqual(pageIds);
+    const open = ACTIONS.find((a) => a.id === 'settings.open') as unknown as { model: { properties: { section: { enum: string[] } } } };
+    expect([...open.model.properties.section.enum].sort()).toEqual(pageIds);
+  });
+
   it('ids are unique and well-formed', () => {
     const ids = ACTIONS.map((a) => a.id);
     expect(new Set(ids).size).toBe(ids.length);

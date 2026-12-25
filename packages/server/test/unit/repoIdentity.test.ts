@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { backfillCloneUrls } from '../../src/services/repoBackfill.js';
 import { matchRepo, portableCloneUrl, repoIdentity } from '../../src/services/repoIdentity.js';
 import { uniqueRepoId } from '../../src/services/repoDetect.js';
-import { runnerErrorMessage } from '../../src/routes/runners.js';
+import { runnerErrorMessage } from '../../src/services/runnerFetch.js';
 import { exec } from '../../src/shell.js';
 
 describe('repoIdentity', () => {

@@ -16,9 +16,10 @@ function rw(over: Partial<RemoteWorktree> = {}): RemoteWorktree {
 
 describe('remoteAsWorktree', () => {
   it('copies session state onto the worktree so the rail can read it', () => {
-    const w = remoteAsWorktree(rw({ hasClaudeSession: true, claudeStatus: 'working', shellSessions: ['1'] }));
+    const w = remoteAsWorktree(rw({ hasClaudeSession: true, claudeStatus: 'working', parkedClaudeSessions: ['2'], shellSessions: ['1'] }));
     expect(w.hasClaudeSession).toBe(true);
     expect(w.claudeStatus).toBe('working');
+    expect(w.parkedClaudeSessions).toEqual(['2']);
     expect(w.shellSessions).toEqual(['1']);
     expect(w.remote?.runnerName).toBe('runner-dev');
   });

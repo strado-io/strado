@@ -143,13 +143,8 @@ export async function registerConnectionsRunnerRoutes(
     const p = AgentParams.safeParse(req.params);
     if (!p.success) throw new AppError('VALIDATION', 'unknown agent');
     const agent = p.data.agent as (typeof CONNECTION_AGENTS)[number];
-    let d: OneShotDeps | null;
     try {
-      d = await oneShot();
-    } catch {
-      throw new AppError('SHELL_FAILED', 'disconnect failed');
-    }
-    try {
+      const d = await oneShot(); // before the lock: a first HOME volume takes a while
       await withRunnerStoreLock(() =>
         disconnect(agent, { oneShot: d, readStore: readRunnerAgentLogins, writeStore: writeRunnerAgentLogins }),
       );

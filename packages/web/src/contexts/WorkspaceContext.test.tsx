@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useContext } from 'react';
 import { WorkspaceProvider, WorkspaceContext, type WorkspaceContextValue } from './WorkspaceContext';
@@ -37,34 +37,27 @@ afterEach(() => {
 });
 
 describe('WorkspaceProvider window title', () => {
-  it('uses the plain "Strado" title when the server reports the stable profile', async () => {
+  it.each([
+    ['the stable profile', 'stable', 'F Strado — Acme'],
+    ['an older server that omits the profile', undefined, 'F Strado — Acme'],
+    ['the dev profile', 'dev', 'F Strado Dev — Acme'],
+  ] as const)('%s', async (_name, profile, title) => {
+    stubCapabilities(profile);
+    render(
+      <WorkspaceProvider wsId="default" onSwitchTo={() => {}}>
+        <div />
+      </WorkspaceProvider>,
+    );
+    await waitFor(() => expect(document.title).toBe(title));
+  });
+
+  it('a list that fails to load says so and can be tried again', async () => {
     stubCapabilities('stable');
-    render(
-      <WorkspaceProvider wsId="default" onSwitchTo={() => {}}>
-        <div />
-      </WorkspaceProvider>,
-    );
-    await waitFor(() => expect(document.title).toBe('F Strado — Acme'));
-  });
-
-  it('falls back to "Strado" when an older server omits profile entirely', async () => {
-    stubCapabilities(undefined);
-    render(
-      <WorkspaceProvider wsId="default" onSwitchTo={() => {}}>
-        <div />
-      </WorkspaceProvider>,
-    );
-    await waitFor(() => expect(document.title).toBe('F Strado — Acme'));
-  });
-
-  it('announces "Strado Dev" once capabilities resolve to the dev profile', async () => {
-    stubCapabilities('dev');
-    render(
-      <WorkspaceProvider wsId="default" onSwitchTo={() => {}}>
-        <div />
-      </WorkspaceProvider>,
-    );
-    await waitFor(() => expect(document.title).toBe('F Strado Dev — Acme'));
+    vi.mocked(api.workspaces.list).mockRejectedValueOnce(new Error('server restarting'));
+    render(<WorkspaceProvider wsId="default" onSwitchTo={() => {}}><p>inside</p></WorkspaceProvider>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('server restarting');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('inside')).toBeInTheDocument();
   });
 });
 

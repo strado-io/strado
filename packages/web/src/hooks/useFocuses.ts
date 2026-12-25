@@ -65,7 +65,8 @@ async function migrateLoose(wsId: string, focuses: Focus[]): Promise<Focus[]> {
   migrated.add(wsId);
   const ids = readLooseWorktrees(wsId);
   if (ids.length === 0 || focuses.length > 0) return focuses;
-  const created = await api.focuses.create(wsId, { name: 'Working on', members: ids });
+  const created = await api.focuses.create(wsId, { name: 'Working on', members: ids })
+    .catch((err) => { migrated.delete(wsId); throw err; }); // the next load tries again
   clearLooseWorktrees(wsId);
   writeActive(wsId, created.id);
   return [created];

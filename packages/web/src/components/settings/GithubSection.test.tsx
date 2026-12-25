@@ -61,6 +61,38 @@ describe('GithubSection', () => {
     expect(screen.getByText('strado-io')).toBeInTheDocument();
   });
 
+  it('waiting for GitHub shows a changed account, leaves the PAT form usable, and can be cancelled', async () => {
+    const status = vi.spyOn(apiModule.api.github, 'appStatus').mockResolvedValue({ installations: [installation] });
+    vi.spyOn(apiModule.api.github, 'appConnect').mockResolvedValue({ state: 'a', url: 'https://github.com/x', expiresAt: '2026-09-01T00:00:00Z' });
+    render(<GithubSection />);
+    await screen.findByText(/selected repositories/i);
+    fireEvent.change(screen.getByPlaceholderText(/personal access token/i), { target: { value: 'ghp_x' } });
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add another GitHub account' }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByRole('button', { name: 'Waiting for GitHub…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /save pat/i })).toBeEnabled();
+    status.mockResolvedValue({ installations: [{ ...installation, repositorySelection: 'all' }] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(screen.getByText(/all repositories/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Add another GitHub account' })).toBeEnabled();
+    const calls = status.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(status).toHaveBeenCalledTimes(calls);
+  });
+
+  it('a failed Remove of a PAT host says why', async () => {
+    vi.spyOn(apiModule.api.github, 'appStatus').mockResolvedValue({ installations: [] });
+    vi.spyOn(apiModule.api.github, 'config').mockResolvedValue({ hosts: ['ghe.acme.io'] });
+    vi.spyOn(apiModule.api.github, 'removeConfig').mockRejectedValue(new Error('disk full'));
+    render(<GithubSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove', hidden: true }));
+    expect(await screen.findByText('disk full')).toBeInTheDocument();
+  });
+
   it('keeps PAT configuration behind the enterprise fallback', async () => {
     vi.spyOn(apiModule.api.github, 'appStatus').mockResolvedValue({ installations: [] });
     render(<GithubSection />);

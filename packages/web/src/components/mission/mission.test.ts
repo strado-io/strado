@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { StationDto } from '../../api';
 import { cardAgent, focusWorktreesOf, missionStations } from './mission';
 
@@ -15,26 +15,14 @@ describe('mission rows', () => {
   });
   it('missionStations: scoped (Focus + needs-you from outside), in a fixed order (worktree, then tab), never by state', () => {
     const list = [st({ agentId: 'a1' }), st({ agentId: 'b1', worktreePath: '/wt/b', worktreeName: 'b' }), st({ agentId: 'b2', worktreePath: '/wt/b', worktreeName: 'b', approvals: [ap('x', 1)] }), st({ agentId: 'a2', lifecycle: 'working' })];
-    const r = missionStations(list, 'focus', ['/wt/a']);
+    const r = missionStations(list, ['/wt/a']);
     expect(r.map((s) => s.agentId)).toEqual(['a1', 'a2', 'b2']);
     expect(r[2]!.outside).toBe(true);
-    expect(missionStations(list, 'workspace', ['/wt/a'])).toHaveLength(4);
+    expect(missionStations(list, null)).toHaveLength(4);
   });
-  it('cardAgent: mode, worktree, elapsed in the state, and the activity or last result', () => {
-    vi.useFakeTimers(); vi.setSystemTime(10 * 60_000);
-    try {
-      expect(cardAgent(st({ name: 'codex-2', mode: 'codex', worktreeName: 'Strado_Mcp', lifecycle: 'working', activity: { text: 'Bash: npm test', at: 7 * 60_000 } }))).toEqual({
-        agentId: 'claude-1@app', name: 'codex-2', mode: 'codex', worktree: 'Strado_Mcp', state: 'working', word: 'working', elapsed: '3m', detail: 'Bash: npm test', calls: [],
-      });
-      expect(cardAgent(st({ lastResult: { text: 'All tests pass.', at: 8 * 60_000 } }))).toMatchObject({ state: 'idle', elapsed: '2m', detail: 'done: All tests pass.' });
-      expect(cardAgent(st())).toMatchObject({ elapsed: null, detail: null, calls: [] });
-      // Needs you because of a call: the call says why.
-      expect(cardAgent(st({ calls: [{ id: 'e1', title: 'Status: idle. Looked up mohan', body: '', createdAt: 1 }] })))
-        .toMatchObject({ state: 'needs_you', detail: 'asks: Status: idle. Looked up mohan', calls: [{ id: 'e1', title: 'Status: idle. Looked up mohan' }] });
-    } finally { vi.useRealTimers(); }
-  });
-  it('cardAgent for a shell: the running command when known, else nothing (never "done: …")', () => {
-    expect(cardAgent(st({ mode: 'shell', lifecycle: 'working', activity: { text: 'npm test', at: 1 } }))).toMatchObject({ mode: 'shell', detail: 'npm test' });
-    expect(cardAgent(st({ mode: 'shell', lifecycle: 'idle', lastResult: { text: 'ok', at: 1 } }))).toMatchObject({ mode: 'shell', state: 'idle', detail: null });
+  it('cardAgent: what its line shows, by its alias when it has one', () => {
+    expect(cardAgent(st({ alias: 'rev', lifecycle: 'working', calls: [{ id: 'e1', title: 'Which DB?', body: 'b', createdAt: 1 }] })))
+      .toEqual({ agentId: 'claude-1@app', name: 'rev', mode: 'claude', state: 'needs_you', calls: [{ id: 'e1', title: 'Which DB?' }] });
+    expect(cardAgent(st())).toMatchObject({ name: 'claude-1', state: 'idle', calls: [] });
   });
 });

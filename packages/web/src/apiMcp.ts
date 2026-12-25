@@ -1,6 +1,6 @@
 // Settings → Skills → MCP. The types are the server's own
 // (services/mcpServers/types.ts), mirrored: this package never imports the server.
-import { request } from './api';
+import { query, request, send } from './api';
 
 export type McpAgentId = 'claude' | 'codex' | 'opencode' | 'pi';
 
@@ -66,12 +66,7 @@ export type McpResult = { agent: McpAgentId; ok: boolean; error?: string; note?:
 export type McpChange = { results: McpResult[] };
 
 export type McpWhere = { host?: string; worktree?: string };
-const query = (o: Record<string, string | undefined>): string => {
-  const parts = Object.entries(o).filter(([k, v]) => v && !(k === 'host' && v === 'local')).map(([k, v]) => `${k}=${encodeURIComponent(v!)}`);
-  return parts.length ? `?${parts.join('&')}` : '';
-};
 const one = (name: string) => `/api/agent-mcp/${encodeURIComponent(name)}`;
-const send = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
 
 /** Changes are to the person's own servers, so they take a machine and no project. */
 export const mcpApi = {

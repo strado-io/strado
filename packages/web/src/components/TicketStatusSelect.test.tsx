@@ -81,6 +81,18 @@ describe('TicketStatusSelect', () => {
     expect(readTickets().issues['jira:FD-9']!.status).toBe('To Do');
   });
 
+  it('a refusal after the menu was closed opens it again with the reason', async () => {
+    let refuse!: (e: Error) => void;
+    transition.mockImplementation(() => new Promise((_r, no) => { refuse = no; }));
+    render(<TicketStatusSelect issue={ISSUE} />);
+    fireEvent.click(screen.getByLabelText('Ticket status'));
+    fireEvent.click(await screen.findByText('Close'));
+    fireEvent.click(screen.getByRole('menu', { name: 'Ticket transitions' }).parentElement!);
+    expect(screen.queryByRole('menu')).toBeNull();
+    refuse(new Error('Jira responded 400'));
+    expect(await screen.findByText(/Jira responded 400/)).toBeInTheDocument();
+  });
+
   it('shows a Linear estimate without a Jira time-tracking hint', async () => {
     transitions.mockResolvedValue([]);
     const linearIssue = {

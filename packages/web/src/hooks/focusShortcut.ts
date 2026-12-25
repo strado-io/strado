@@ -10,18 +10,16 @@ import { byCreated } from '../components/sidebar/FocusSwitcher';
 // chords over IPC (⌘digit stays with the embed).
 export const NEW_FOCUS_EVENT = 'strado:new-focus';
 
-export function useFocusShortcut({ focuses, activeId, activate, enabled = true }: {
+export function useFocusShortcut({ focuses, activeId, activate }: {
   focuses: Focus[];
   activeId: string | null;
   activate: (id: string) => void;
-  enabled?: boolean;
 }) {
   // Read through a ref: rebinding per render would drop the shell's hotkey subscription.
   const latest = useRef({ focuses, activeId, activate });
   latest.current = { focuses, activeId, activate };
 
   useEffect(() => {
-    if (!enabled) return;
     const sorted = () => [...latest.current.focuses].sort(byCreated);
     const nth = (n: number) => { const f = sorted()[n - 1]; if (f) latest.current.activate(f.id); };
     const step = (dir: -1 | 1) => {
@@ -62,5 +60,5 @@ export function useFocusShortcut({ focuses, activeId, activate, enabled = true }
       window.removeEventListener('keydown', onKeyDown, { capture: true });
       offHotkey?.();
     };
-  }, [enabled]);
+  }, []);
 }

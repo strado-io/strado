@@ -16,14 +16,17 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// Called in each test: afterEach restores every mock. `interval: 0`: no waiting between polls.
+const mockStart = ({ userCode = 'AAAA-BBBB', interval = 0 } = {}) => vi.spyOn(api.api.auth, 'start').mockResolvedValue({
+  userCode,
+  verificationUrl: `https://api.strado.io/login?user_code=${userCode}`,
+  interval,
+  expiresAt: new Date(Date.now() + 600_000).toISOString(),
+});
+
 describe('LoginPanel', () => {
   it('shows the code to confirm, and reports when signed in', async () => {
-    vi.spyOn(api.api.auth, 'start').mockResolvedValue({
-      userCode: 'WXYZ-1234',
-      verificationUrl: 'https://api.strado.io/login?user_code=WXYZ-1234',
-      interval: 0, // no waiting in tests
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-    });
+    mockStart({ userCode: 'WXYZ-1234' });
     const poll = vi
       .spyOn(api.api.auth, 'poll')
       .mockResolvedValueOnce({ status: 'authorization_pending' })
@@ -40,12 +43,7 @@ describe('LoginPanel', () => {
   });
 
   it('surfaces an expired attempt instead of polling forever', async () => {
-    vi.spyOn(api.api.auth, 'start').mockResolvedValue({
-      userCode: 'AAAA-BBBB',
-      verificationUrl: 'https://api.strado.io/login?user_code=AAAA-BBBB',
-      interval: 0,
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-    });
+    mockStart();
     vi.spyOn(api.api.auth, 'poll').mockResolvedValue({ status: 'expired' });
 
     render(<LoginPanel onSignedIn={vi.fn()} />);
@@ -55,12 +53,7 @@ describe('LoginPanel', () => {
   });
 
   it('surfaces an unrecognised poll status as an error rather than retrying forever', async () => {
-    vi.spyOn(api.api.auth, 'start').mockResolvedValue({
-      userCode: 'EEEE-FFFF',
-      verificationUrl: 'https://api.strado.io/login?user_code=EEEE-FFFF',
-      interval: 0,
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-    });
+    mockStart();
     // Cast past the known-literal union: this simulates a server that has
     // shipped a terminal status this build doesn't know about yet.
     const poll = vi
@@ -77,12 +70,7 @@ describe('LoginPanel', () => {
   });
 
   it('treats an HTTP error from poll as terminal, not a network blip to retry', async () => {
-    vi.spyOn(api.api.auth, 'start').mockResolvedValue({
-      userCode: 'GGGG-HHHH',
-      verificationUrl: 'https://api.strado.io/login?user_code=GGGG-HHHH',
-      interval: 0,
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-    });
+    mockStart();
     // request() throws ApiClientError precisely when fetch() succeeded and the
     // server answered with a non-2xx status (e.g. the local server's in-memory
     // pending map was wiped by a restart mid-poll, so userCode now 400s as
@@ -103,12 +91,7 @@ describe('LoginPanel', () => {
   });
 
   it('keeps retrying through a genuine network blip (a rejection that is not an ApiClientError)', async () => {
-    vi.spyOn(api.api.auth, 'start').mockResolvedValue({
-      userCode: 'IIII-JJJJ',
-      verificationUrl: 'https://api.strado.io/login?user_code=IIII-JJJJ',
-      interval: 0,
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-    });
+    mockStart();
     // fetch() itself failing (offline, DNS, connection refused) rejects with a
     // plain TypeError, never reaching request()'s res.ok check — this must
     // still be treated as transient.
@@ -126,12 +109,7 @@ describe('LoginPanel', () => {
   });
 
   it('does not sign in on a poll that was already in flight when the panel unmounted', async () => {
-    vi.spyOn(api.api.auth, 'start').mockResolvedValue({
-      userCode: 'KKKK-LLLL',
-      verificationUrl: 'https://api.strado.io/login?user_code=KKKK-LLLL',
-      interval: 0,
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-    });
+    mockStart();
     // Held open so the unmount lands squarely in the middle of the request.
     let land!: (r: Awaited<ReturnType<typeof api.api.auth.poll>>) => void;
     const poll = vi
@@ -156,12 +134,7 @@ describe('LoginPanel', () => {
 
   it('stops polling after unmount, instead of leaking the loop in the background', async () => {
     vi.useFakeTimers();
-    vi.spyOn(api.api.auth, 'start').mockResolvedValue({
-      userCode: 'ZZZZ-0000',
-      verificationUrl: 'https://api.strado.io/login?user_code=ZZZZ-0000',
-      interval: 1, // 1s — deterministic under fake timers, unlike interval: 0
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-    });
+    mockStart({ interval: 1 }); // 1s — deterministic under fake timers, unlike interval: 0
     const poll = vi.spyOn(api.api.auth, 'poll').mockResolvedValue({ status: 'authorization_pending' });
 
     const { unmount } = render(<LoginPanel onSignedIn={vi.fn()} />);

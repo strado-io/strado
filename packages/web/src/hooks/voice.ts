@@ -58,6 +58,11 @@ export function useVoice({ bridge, contextual, onPartial, onFinal, onCancel, onE
     else cb.current.onEmpty?.();
   };
 
+  const waitForFinal = () => {
+    clearTimer();
+    timer.current = setTimeout(() => { if (phaseRef.current === 'finishing') finish(lastPartial.current); }, VOICE_FINAL_WAIT_MS);
+  };
+
   useEffect(() => {
     if (!bridge) { setAvailable(false); return; }
     let alive = true;
@@ -76,6 +81,8 @@ export function useVoice({ bridge, contextual, onPartial, onFinal, onCancel, onE
         else cb.current.onPartial(e.text);
       }
       else if (e.type === 'level') setLevel(e.rms);
+      // Released while the engine was still connecting: it only hears the words now.
+      else if (e.type === 'ready') { if (p === 'finishing') waitForFinal(); }
       else if (e.type === 'final') finish(e.text);
       else if (e.type === 'error') {
         clearTimer();
@@ -106,8 +113,7 @@ export function useVoice({ bridge, contextual, onPartial, onFinal, onCancel, onE
     if (!bridge || phaseRef.current !== 'listening') return;
     go('finishing');
     call(() => bridge.stop());
-    clearTimer();
-    timer.current = setTimeout(() => { if (phaseRef.current === 'finishing') finish(lastPartial.current); }, VOICE_FINAL_WAIT_MS);
+    waitForFinal();
   };
   const cancel = () => {
     if (!bridge || (phaseRef.current !== 'listening' && phaseRef.current !== 'finishing')) return;

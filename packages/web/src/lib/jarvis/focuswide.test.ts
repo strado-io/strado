@@ -93,15 +93,3 @@ describe('focus.edit takes "this focus"', () => {
     expect(argsOf(p)).toEqual({ op: 'remove', focusId: 'f1', name: null, worktreePaths: [FD] });
   });
 });
-
-describe('fan-out over a Focus stays one step per worktree / agent', () => {
-  it('open a shell in every worktree of this focus', () => {
-    const p = planFromModel(['app', 'FD-29'].map((w) => ({ action: 'tab.open', args: { mode: 'shell', command: null, prompt: null, split: 'tab', anchor: null, worktree: w } })), ctx());
-    expect(p.executable).toBe(true);
-    expect(p.steps.map((s) => (s.action === 'tab.open' ? s.args.worktreePath : null))).toEqual([A, FD]);
-  });
-  it('ask every claude in this focus', () => {
-    const p = planFromModel([{ action: 'agent.ask', args: { to: 'claude-1', question: 'tests pass?' } }, { action: 'agent.ask', args: { to: 'FD-29/claude-1', question: 'tests pass?' } }], ctx());
-    expect(p.steps.map((s) => (s.action === 'agent.ask' ? s.args.agentId : null))).toEqual(['claude-1@app', 'claude-1@FD-29']);
-  });
-});

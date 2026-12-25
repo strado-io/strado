@@ -36,7 +36,7 @@ export async function registerSessionRoutes(app: FastifyInstance, lsp?: Pick<Lsp
   });
 
   app.delete<{ Params: { key: string } }>('/api/sessions/:key', async (req, reply) => {
-    const key = decodeURIComponent(req.params.key);
+    const { key } = req.params;
     const live = app.deps.terminal.liveSessions().some((s) => sessionKeyOf(s) === key);
     if (!live) throw new AppError('NOT_FOUND', 'no live session with that key');
     app.deps.terminal.kill(key);

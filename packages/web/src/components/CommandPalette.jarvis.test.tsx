@@ -1,8 +1,9 @@
 import { act, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandPalette, type JarvisPaletteProps, releaseKeyboard } from './CommandPalette';
-import type { Plan, Step, StepOf, ActionId, ParseContext, TabRef } from '../lib/jarvis/types';
+import type { Plan, Step, ParseContext, TabRef } from '../lib/jarvis/types';
 import { readHistory, rememberCommand } from '../lib/jarvis/history';
+import { navStub, P, ref, serverStub, step } from '../lib/jarvis/testKit';
 import { __resetAgentAnswers } from '../hooks/agentAnswers';
 import type { RepoConfig, Workspace, Worktree } from '../types';
 
@@ -28,25 +29,19 @@ vi.mock('../eventStream', async () => ({
   subscribeIntercom: (_ws: string, h: (evt: { type: string; data: Record<string, unknown> }) => void) => { sse.handler = h; return () => { sse.handler = null; }; },
 }));
 
-const P = '/wt/FD-1';
-const ref = (mode: TabRef['mode'], sessionId: string): TabRef => ({ worktreePath: P, mode, sessionId });
-function step<A extends ActionId>(action: A, args: StepOf<A>['args'], over: Partial<StepOf<A>> = {}): Step {
-  return { action, args, target: { kind: 'none' }, risk: 'layout', where: 'hub', undoable: true, needsConfirm: false, chips: [], ...over } as Step;
-}
-const SPLITS = [{ label: 'right', value: 'right' }, { label: 'down', value: 'down' }, { label: 'as tab', value: 'tab' }];
 const shellRight = (split = 'right'): Step => step('tab.open', { mode: 'shell', worktreePath: P, place: { split: split as 'right', anchor: { kind: 'none' }, focus: false } }, {
   where: 'server', risk: 'spawn',
-  chips: [{ arg: 'mode', label: 'Open shell', candidates: [] }, { arg: 'place.split', label: split, candidates: SPLITS }],
+  chips: [{ label: 'Open shell' }, { label: split }],
 });
 const plan = (steps: Step[], over: Partial<Plan> = {}): Plan => ({ steps, source: 'rule', summary: steps.map((s) => s.action).join(', '), executable: true, ...over });
 
 function stubParse({ text, pasted }: { text: string; pasted?: boolean }): Plan {
   const t = text.trim();
   if (t === 'shell right') return plan([shellRight()], { summary: 'Open shell right', executable: !pasted });
-  if (t === '$ rm -rf build') return plan([step('shell.run', { command: 'rm -rf build' }, { where: 'server', risk: 'destructive', undoable: false, needsConfirm: true, confirmReason: 'deletes files', target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ arg: 'command', label: 'rm -rf build', candidates: [] }] })], { source: 'prefix', summary: 'Run rm -rf build' });
+  if (t === '$ rm -rf build') return plan([step('shell.run', { command: 'rm -rf build' }, { where: 'server', risk: 'destructive', undoable: false, needsConfirm: true, confirmReason: 'deletes files', target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ label: 'rm -rf build' }] })], { source: 'prefix', summary: 'Run rm -rf build' });
   if (t === 'two') return plan([
-    step('shell.run', { command: 'ls' }, { where: 'server', risk: 'exec', undoable: false, target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ arg: 'command', label: 'run ls', candidates: [] }] }),
-    step('tab.focus', {}, { target: { kind: 'tab', ref: ref('claude', '1') }, chips: [{ arg: 'target', label: 'focus claude', candidates: [] }] }),
+    step('shell.run', { command: 'ls' }, { where: 'server', risk: 'exec', undoable: false, target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ label: 'run ls' }] }),
+    step('tab.focus', {}, { target: { kind: 'tab', ref: ref('claude', '1') }, chips: [{ label: 'focus claude' }] }),
   ], { summary: 'Run ls, then focus claude' });
   if (t === '@claude-1 how are you') return plan([step('agent.message', { agentId: 'claude-1@a', text: 'how are you' }, { where: 'server', risk: 'exec', undoable: false })], { source: 'prefix', summary: 'Ask claude-1: how are you' });
   if (t === 'ask claude-1 if the tests pass') return plan([step('agent.ask', { agentId: 'claude-1@a', question: 'do the tests pass?' }, { where: 'server', risk: 'exec', undoable: false })], { source: 'model', summary: 'Ask claude-1: do the tests pass?' });
@@ -55,21 +50,20 @@ function stubParse({ text, pasted }: { text: string; pasted?: boolean }): Plan {
     step('agent.ask', { agentId: 'claude-2@b', question: 'do your tests pass?' }, { where: 'server', risk: 'exec', undoable: false }),
   ], { source: 'model', summary: 'Ask 2 agents' });
   if (t === 'what is claude-1 doing') return plan([step('agent.recap', { agentIds: ['claude-1@a'] }, { where: 'server', risk: 'read', undoable: false })], { source: 'model', summary: 'Recap claude-1' });
-  if (t === 'make it pop') return plan([step('agent.message', { agentId: 'claude-1@a', text: 'make it pop' }, { where: 'server', risk: 'exec', undoable: false, chips: [{ arg: 'agentId', label: 'Ask claude-1', candidates: [] }] })], { source: 'fallback', summary: 'Ask claude-1: make it pop' });
+  if (t === 'make it pop') return plan([step('agent.message', { agentId: 'claude-1@a', text: 'make it pop' }, { where: 'server', risk: 'exec', undoable: false, chips: [{ label: 'Ask claude-1' }] })], { source: 'fallback', summary: 'Ask claude-1: make it pop' });
   if (t === 'close tab') {
     const t1 = { kind: 'tab' as const, ref: ref('claude', '1') };
-    const t2 = { kind: 'tab' as const, ref: ref('claude', '2') };
     return plan([step('tab.close', {}, { where: 'server', risk: 'destructive', undoable: false, target: t1,
-      chips: [{ arg: 'target', label: 'Close Claude', candidates: [{ label: 'Close Claude', value: t1 }, { label: 'Close Claude 2', value: t2 }] }] })], { summary: 'Close tab' });
+      chips: [{ label: 'Close Claude' }] })], { summary: 'Close tab' });
   }
   if (t === 'close shells') return plan([
-    step('tab.close', {}, { where: 'server', risk: 'destructive', undoable: false, needsConfirm: true, confirmReason: 'it holds unsaved work', target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ arg: 'target', label: 'Close Shell', candidates: [] }] }),
-    step('tab.close', {}, { where: 'server', risk: 'destructive', undoable: false, target: { kind: 'tab', ref: ref('shell', '2') }, chips: [{ arg: 'target', label: 'Close Shell 2', candidates: [] }] }),
+    step('tab.close', {}, { where: 'server', risk: 'destructive', undoable: false, needsConfirm: true, confirmReason: 'it holds unsaved work', target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ label: 'Close Shell' }] }),
+    step('tab.close', {}, { where: 'server', risk: 'destructive', undoable: false, target: { kind: 'tab', ref: ref('shell', '2') }, chips: [{ label: 'Close Shell 2' }] }),
   ], { summary: 'Close shells' });
-  if (t === 'stop shell') return plan([step('tab.interrupt', {}, { where: 'server', risk: 'destructive', undoable: false, target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ arg: 'target', label: 'Interrupt Shell', candidates: [] }] })], { summary: 'Interrupt Shell' });
+  if (t === 'stop shell') return plan([step('tab.interrupt', {}, { where: 'server', risk: 'destructive', undoable: false, target: { kind: 'tab', ref: ref('shell', '1') }, chips: [{ label: 'Interrupt Shell' }] })], { summary: 'Interrupt Shell' });
   if (t === 'close claude') return plan([], { summary: 'Which claude?', alternatives: [
-    plan([step('tab.close', {}, { where: 'server', risk: 'destructive', undoable: false, target: { kind: 'tab', ref: ref('claude', '1') }, chips: [{ arg: 'target', label: 'Close Claude', candidates: [] }] })], { summary: 'Close Claude' }),
-    plan([step('tab.close', {}, { where: 'server', risk: 'destructive', undoable: false, target: { kind: 'tab', ref: ref('claude', '2') }, chips: [{ arg: 'target', label: 'Close Claude 2', candidates: [] }] })], { summary: 'Close Claude 2' }),
+    plan([step('tab.close', {}, { where: 'server', risk: 'destructive', undoable: false, target: { kind: 'tab', ref: ref('claude', '1') }, chips: [{ label: 'Close Claude' }] })], { summary: 'Close Claude' }),
+    plan([step('tab.close', {}, { where: 'server', risk: 'destructive', undoable: false, target: { kind: 'tab', ref: ref('claude', '2') }, chips: [{ label: 'Close Claude 2' }] })], { summary: 'Close Claude 2' }),
   ] });
   return plan([]);
 }
@@ -83,24 +77,24 @@ const repos = [] as RepoConfig[];
 const workspaces = [{ id: 'default', name: 'Personal' }] as Workspace[];
 const wt = { path: P, repoId: 'r1', branch: 'FD-1', meta: { ticketId: 'FD-1', title: 'fix login' }, process: { status: 'idle' } } as unknown as Worktree;
 
-function setup(over: Partial<JarvisPaletteProps> = {}) {
+function setup(over: Partial<JarvisPaletteProps> = {}, dropDown = false) {
   const hub = {
     path: P, snapshot: vi.fn(() => 'SNAP'), restore: vi.fn(),
     place: vi.fn().mockResolvedValue({ ok: true }), focus: vi.fn(() => true),
     openBrowser: vi.fn(), closeLocal: vi.fn(),
   };
   const server = {
+    ...serverStub(),
     spawn: vi.fn().mockResolvedValue({ tab: ref('shell', '4') }), run: vi.fn().mockResolvedValue({ settled: true, output: '', durationMs: 1 }),
-    interrupt: vi.fn(), close: vi.fn().mockResolvedValue({ ok: true }), message: vi.fn().mockResolvedValue({}), recap: vi.fn(),
-    startServer: vi.fn(), stopServer: vi.fn(), answerCall: vi.fn(), dismissCall: vi.fn(),
+    close: vi.fn().mockResolvedValue({ ok: true }), message: vi.fn().mockResolvedValue({}),
   };
-  const nav = { worktree: vi.fn(), focus: vi.fn(), workspace: vi.fn(), repo: vi.fn(), addRepo: vi.fn(), newWorktree: vi.fn() };
+  const nav = navStub();
   const jarvis: JarvisPaletteProps = {
     wsId: 'default', parse: vi.fn(stubParse), context: vi.fn(ctx),
     ports: () => ({ hub, server, nav }), onRan: vi.fn(), onActed: vi.fn(), ...over,
   };
   render(<CommandPalette repos={repos} worktrees={[wt]} workspaces={workspaces} activeWorkspaceId="default"
-    onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} jarvis={jarvis} />);
+    onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} jarvis={jarvis} dropDown={dropDown} />);
   const input = screen.getByLabelText('Global search');
   const type = (v: string) => fireEvent.change(input, { target: { value: v } });
   const key = (k: string, mods: Record<string, boolean> = {}) => fireEvent.keyDown(input, { key: k, ...mods });
@@ -126,11 +120,15 @@ describe('CommandPalette — Jarvis', () => {
     expect(readHistory('default')).toEqual(['shell right']);
   });
 
-  it('⌘⏎ runs and keeps the box open, cleared for the next command', async () => {
-    const s = setup();
+  it('as a dialog, ⏎ runs and closes it; ⌘⏎ runs and keeps it open, cleared for the next command', async () => {
+    const s = setup({}, true);
+    s.type('shell right');
+    s.key('Enter');
+    await waitFor(() => expect(document.activeElement).not.toBe(s.input));
+    act(() => s.input.focus());
     s.type('shell right');
     s.key('Enter', { metaKey: true });
-    await waitFor(() => expect(s.jarvis.onRan).toHaveBeenCalled());
+    await waitFor(() => expect(s.jarvis.onRan).toHaveBeenCalledTimes(2));
     expect(document.activeElement).toBe(s.input);
     expect(s.input).toHaveValue('');
   });

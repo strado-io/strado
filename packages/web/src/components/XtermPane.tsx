@@ -14,6 +14,7 @@ import { runIdOfTab } from '../lib/runTab';
 import { isProgramSync, reprintHold, type ReprintHold } from '../lib/reprintHold';
 import { isLayoutJump, isLayoutMoving, onLayoutSettled } from '../lib/layoutMotion';
 import { findFileLinks } from '../lib/fileLinks';
+import { isMac } from '../lib/platform';
 import { SearchAddon } from '@xterm/addon-search';
 import { TerminalSearchBar, filePickerKey, filesSearchKey, searchKey, type SearchPort } from './TerminalSearchBar';
 import { AntigravityIcon, ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon, ShellIcon } from './hub/icons';
@@ -208,7 +209,6 @@ function answerCapabilityProbes(data: string, ws: WebSocket | null) {
 // TerminalView so a split layout can mount several at once — each pane owns
 // its session for the pane's lifetime.
 /** ⌘ is the shortcut modifier: the desktop app on macOS, or a Mac browser. */
-const isMac = () => window.strado?.platform === 'darwin' || /Mac/i.test(navigator.platform);
 
 export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenFile, knownFiles }: {
   wsId: string;

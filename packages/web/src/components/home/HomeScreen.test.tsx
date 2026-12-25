@@ -9,7 +9,7 @@ const recent = [
   { worktree: { path: '/wt/b' } as Worktree, name: 'FD-29', repo: 'Fleetx Napp', openedAt: Date.now() - 60_000 },
 ];
 function setup(over: Partial<Parameters<typeof HomeScreen>[0]> = {}) {
-  const on = { open: vi.fn(), all: vi.fn(), addRepo: vi.fn(), newWorktree: vi.fn(), waiting: vi.fn() };
+  const on = { open: vi.fn(), addRepo: vi.fn(), newWorktree: vi.fn(), waiting: vi.fn() };
   render(<HomeScreen bar={<input aria-label="the bar" />} recent={recent} waiting={0} onOpenRecent={on.open}
     onAddRepo={on.addRepo} onNewWorktree={on.newWorktree} onWaiting={on.waiting} {...over} />);
   return on;
@@ -45,8 +45,8 @@ describe('HomeScreen (Spotlight-style start)', () => {
     expect(on.newWorktree).toHaveBeenCalled();
   });
 
-  it('"⚑ N waiting" only when stations need you; it opens the Line', () => {
-    expect(setup().waiting).not.toHaveBeenCalled();
+  it('"⚑ N waiting" only when stations need you', () => {
+    setup();
     expect(screen.queryByRole('button', { name: /waiting/ })).not.toBeInTheDocument();
   });
 

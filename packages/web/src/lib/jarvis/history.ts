@@ -1,18 +1,13 @@
-// Jarvis box memory, all local to this browser (typed text never leaves the
-// machine): command history for ↑ recall, frecency to rank interpretations the
-// user keeps choosing, and a log of inputs no rule understood — the dataset
-// for growing the parser's rules by hand.
+// Jarvis box memory: command history for ↑ recall, kept in this browser only.
 
 import { pruneChips, type Chip } from '../mention/chips';
 
 const HISTORY_KEY = 'strado:jarvis-history';
-const FRECENCY_KEY = 'strado:jarvis-frecency';
-const FALLTHROUGH_KEY = 'strado:jarvis-fallthrough';
 export const HISTORY_MAX = 50;
-export const FALLTHROUGH_MAX = 200;
-const FRECENCY_MAX = 300;
-// A use counts half as much after a week.
-const HALF_LIFE_MS = 7 * 24 * 60 * 60 * 1000;
+// Earlier versions also kept what was asked and how often; nothing reads it now.
+for (const key of ['strado:jarvis-frecency', 'strado:jarvis-fallthrough']) {
+  try { localStorage.removeItem(key); } catch { /* storage blocked */ }
+}
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -29,8 +24,8 @@ function write(key: string, value: unknown): void {
 }
 
 // Text that looks like it carries a credential is never written down: history
-// and the fall-through log live in localStorage, readable by anything sharing
-// this origin, and outlive the session.
+// lives in localStorage, readable by anything sharing this origin, and
+// outlives the session.
 const SECRET_PATTERNS: RegExp[] = [
   /(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential)s?\s*[=:]/i,
   /\bauthorization\s*:/i,
@@ -86,35 +81,4 @@ export function rememberCommand(wsId: string, text: string, opts: { pasted?: boo
   const first = entry(t, !!opts.pasted, pruneChips(t, opts.chips ?? []));
   all[wsId] = [first, ...readHistoryEntries(wsId).filter((e) => e.text !== t)].map(toStored).slice(0, HISTORY_MAX);
   write(HISTORY_KEY, all);
-}
-
-type Use = { n: number; last: number };
-export function recordUse(wsId: string, key: string): void {
-  const all = read<Record<string, Record<string, Use>>>(FRECENCY_KEY, {});
-  const mine = { ...(all[wsId] ?? {}) };
-  const prev = mine[key];
-  mine[key] = { n: (prev?.n ?? 0) + 1, last: Date.now() };
-  // Keep the most recently used keys only.
-  const kept = Object.entries(mine).sort((a, b) => b[1].last - a[1].last).slice(0, FRECENCY_MAX);
-  all[wsId] = Object.fromEntries(kept);
-  write(FRECENCY_KEY, all);
-}
-
-/** Uses, decayed by how long ago the last one was; 0 for never. */
-export function frecencyScore(wsId: string, key: string): number {
-  const use = read<Record<string, Record<string, Use>>>(FRECENCY_KEY, {})[wsId]?.[key];
-  if (!use || typeof use.n !== 'number') return 0;
-  const age = Math.max(0, Date.now() - use.last);
-  return use.n * Math.pow(0.5, age / HALF_LIFE_MS);
-}
-
-export type FallthroughEntry = { text: string; at: number };
-export function readFallthrough(): FallthroughEntry[] {
-  const v = read<unknown>(FALLTHROUGH_KEY, []);
-  return Array.isArray(v) ? (v as FallthroughEntry[]) : [];
-}
-export function logFallthrough(text: string): void {
-  const t = text.trim();
-  if (!t || looksSecret(t)) return;
-  write(FALLTHROUGH_KEY, [...readFallthrough(), { text: t, at: Date.now() }].slice(-FALLTHROUGH_MAX));
 }

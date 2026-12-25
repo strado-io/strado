@@ -11,8 +11,7 @@ export function DeleteWorktreeDialog({
 }: {
   worktree: Worktree;
   onCancel: () => void;
-  /** Returning a `jobId` shows named steps; returning nothing closes as before. */
-  onConfirm: (opts: { force: boolean; deleteBranch: boolean }) => void | Promise<void | { jobId?: string } | undefined>;
+  onConfirm: (opts: { force: boolean; deleteBranch: boolean }) => Promise<{ jobId: string }>;
   /** Called once the job finishes; the caller closes the dialog. */
   onDone?: () => void;
 }) {
@@ -37,12 +36,7 @@ export function DeleteWorktreeDialog({
     setBusy(true);
     setError(null);
     try {
-      const started = await onConfirm({ force, deleteBranch });
-      const id = started && typeof started === 'object' ? started.jobId : undefined;
-      if (!id) {
-        onDone?.();
-        return;
-      }
+      const { jobId: id } = await onConfirm({ force, deleteBranch });
       setJobId(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete');

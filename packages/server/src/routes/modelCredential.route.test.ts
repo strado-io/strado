@@ -10,7 +10,6 @@ import { buildApp, buildDeps } from '../app.js';
 let tmp: string;
 let home: string;
 let prevHome: string | undefined;
-let prevLicense: string | undefined;
 let app: Awaited<ReturnType<typeof buildApp>>;
 
 beforeEach(async () => {
@@ -19,11 +18,6 @@ beforeEach(async () => {
   await fs.mkdir(home, { recursive: true });
   prevHome = process.env.STRADO_HOME;
   process.env.STRADO_HOME = home;
-  // This suite points STRADO_HOME at an unlicensed temp dir, so the license
-  // gate would 401 every request. We are testing the credential contract, not
-  // the gate — disable it for this file (restored in afterEach).
-  prevLicense = process.env.STRADO_LICENSE_REQUIRED;
-  delete process.env.STRADO_LICENSE_REQUIRED;
   const deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'state') });
   app = await buildApp(deps);
 });
@@ -32,8 +26,6 @@ afterEach(async () => {
   await app.close();
   if (prevHome === undefined) delete process.env.STRADO_HOME;
   else process.env.STRADO_HOME = prevHome;
-  if (prevLicense === undefined) delete process.env.STRADO_LICENSE_REQUIRED;
-  else process.env.STRADO_LICENSE_REQUIRED = prevLicense;
   await fs.rm(tmp, { recursive: true, force: true });
 });
 

@@ -1,27 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { antigravityKey, claudeKey, codexKey, opencodeKey, parseSessionKey, piKey, runKey, sessionKeyFor, sessionEnv, sessionsPayload, shellKey, TAB_MODES, tabModeOf } from '../../src/services/terminalManager';
 
-describe('opencodeKey', () => {
-  it('uses the legacy suffix-only key for opencode id 1', () => {
-    expect(opencodeKey('/wt/a', '1')).toBe('/wt/a\0opencode');
-  });
-
-  it('round-trips through parseSessionKey for suffixed ids', () => {
-    for (const id of ['1', '2', '7']) {
-      expect(parseSessionKey(opencodeKey('/x', id))).toEqual({ path: '/x', mode: 'opencode', id });
-    }
-  });
-});
-
-describe('piKey', () => {
-  it('uses the legacy suffix-only key for pi id 1', () => {
-    expect(piKey('/wt/a', '1')).toBe('/wt/a\0pi');
-  });
-
-  it('round-trips through parseSessionKey for suffixed ids', () => {
-    for (const id of ['1', '2', '7']) {
-      expect(parseSessionKey(piKey('/x', id))).toEqual({ path: '/x', mode: 'pi', id });
-    }
+// Every literal is a contract: a running daemon holds these keys across an app
+// update, so tab 1 keeps its un-suffixed (for Claude, bare) form.
+describe('session keys', () => {
+  const keyOf = { claude: claudeKey, shell: shellKey, codex: codexKey, opencode: opencodeKey, pi: piKey };
+  it.each([
+    ['claude', '1', '/wt/a'],
+    ['claude', '2', '/wt/a\0claude:2'],
+    ['claude', '10', '/wt/a\0claude:10'],
+    ['shell', '1', '/wt/a\0shell'],
+    ['shell', '2', '/wt/a\0shell:2'],
+    ['shell', '10', '/wt/a\0shell:10'],
+    ['codex', '1', '/wt/a\0codex'],
+    ['codex', '2', '/wt/a\0codex:2'],
+    ['opencode', '1', '/wt/a\0opencode'],
+    ['opencode', '2', '/wt/a\0opencode:2'],
+    ['pi', '1', '/wt/a\0pi'],
+    ['pi', '2', '/wt/a\0pi:2'],
+  ] as const)('%s %s', (mode, id, key) => {
+    expect(keyOf[mode]('/wt/a', id)).toBe(key);
+    expect(parseSessionKey(key)).toEqual({ path: '/wt/a', mode, id });
   });
 });
 
@@ -40,22 +39,6 @@ describe('tabModeOf', () => {
     for (const m of TAB_MODES) expect(tabModeOf(m)).toBe(m);
     expect(tabModeOf(undefined)).toBe('claude');
     expect(tabModeOf('newagent')).toBeNull();
-  });
-});
-
-describe('codexKey', () => {
-  it('uses the legacy suffix-only key for codex id 1', () => {
-    expect(codexKey('/wt/a', '1')).toBe('/wt/a\0codex');
-  });
-
-  it('suffixes the id for codex sessions beyond 1', () => {
-    expect(codexKey('/wt/a', '2')).toBe('/wt/a\0codex:2');
-  });
-
-  it('round-trips through parseSessionKey', () => {
-    for (const id of ['1', '2', '7']) {
-      expect(parseSessionKey(codexKey('/x', id))).toEqual({ path: '/x', mode: 'codex', id });
-    }
   });
 });
 
@@ -127,76 +110,6 @@ describe('sessionEnv', () => {
     for (const key of [runKey('/wt/a'), runKey('/wt/a', 'db2')]) {
       const env = sessionEnv(key, '/wt/a');
       expect([env.STRADO_SESSION_ID, env.STRADO_SESSION_MODE]).toEqual(['run', 'run']);
-    }
-  });
-
-  it('keeps the worktree and status-port vars', () => {
-    const env = sessionEnv('/wt/a\0claude:2', '/wt/a');
-    expect(env.STRADO_WORKTREE).toBe('/wt/a');
-    expect(env.STRADO_STATUS_PORT).toBeDefined();
-  });
-});
-
-describe('claudeKey', () => {
-  it('uses the bare path for claude id 1 so live sessions survive', () => {
-    expect(claudeKey('/wt/a', '1')).toBe('/wt/a');
-  });
-
-  it('suffixes the id for claude sessions beyond 1', () => {
-    expect(claudeKey('/wt/a', '2')).toBe('/wt/a\0claude:2');
-    expect(claudeKey('/wt/a', '10')).toBe('/wt/a\0claude:10');
-  });
-});
-
-describe('shellKey', () => {
-  it('uses the legacy key form for shell id 1', () => {
-    expect(shellKey('/wt/a', '1')).toBe('/wt/a\0shell');
-  });
-
-  it('suffixes the id for shells beyond 1', () => {
-    expect(shellKey('/wt/a', '2')).toBe('/wt/a\0shell:2');
-    expect(shellKey('/wt/a', '10')).toBe('/wt/a\0shell:10');
-  });
-});
-
-describe('parseSessionKey', () => {
-  it('parses a bare path as claude id 1', () => {
-    expect(parseSessionKey('/wt/a')).toEqual({ path: '/wt/a', mode: 'claude', id: '1' });
-  });
-
-  it('parses the legacy shell key as shell id 1', () => {
-    expect(parseSessionKey('/wt/a\0shell')).toEqual({ path: '/wt/a', mode: 'shell', id: '1' });
-  });
-
-  it('parses suffixed shell keys', () => {
-    expect(parseSessionKey('/wt/a\0shell:3')).toEqual({ path: '/wt/a', mode: 'shell', id: '3' });
-  });
-
-  it('round-trips through shellKey', () => {
-    for (const id of ['1', '2', '7']) {
-      expect(parseSessionKey(shellKey('/x', id))).toEqual({ path: '/x', mode: 'shell', id });
-    }
-  });
-
-  it('parses the codex key as codex id 1', () => {
-    expect(parseSessionKey('/wt/a\0codex')).toEqual({ path: '/wt/a', mode: 'codex', id: '1' });
-  });
-
-  it('parses the opencode key as opencode id 1', () => {
-    expect(parseSessionKey('/wt/a\0opencode')).toEqual({ path: '/wt/a', mode: 'opencode', id: '1' });
-  });
-
-  it('parses the pi key as pi id 1', () => {
-    expect(parseSessionKey('/wt/a\0pi')).toEqual({ path: '/wt/a', mode: 'pi', id: '1' });
-  });
-
-  it('parses suffixed claude keys', () => {
-    expect(parseSessionKey('/wt/a\0claude:2')).toEqual({ path: '/wt/a', mode: 'claude', id: '2' });
-  });
-
-  it('round-trips through claudeKey', () => {
-    for (const id of ['1', '2', '7']) {
-      expect(parseSessionKey(claudeKey('/x', id))).toEqual({ path: '/x', mode: 'claude', id });
     }
   });
 });

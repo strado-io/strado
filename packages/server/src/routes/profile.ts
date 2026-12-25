@@ -19,7 +19,7 @@ const PatchBody = z.object({
 // paste can't write a megabyte to disk.
 const ModelCredentialBody = z.object({ key: z.string().max(4096).nullable() });
 
-/** Key writes: the local hub only — never a window relayed from another machine. */
+/** Key writes: the local hub only — never a window relayed from another machine. A key spends the user's money. */
 export function assertLocalHub(headers: Record<string, string | string[] | undefined>): void {
   assertHubRequest(headers);
   if (headers[VIA_RELAY_HEADER] !== undefined) throw new AppError('FORBIDDEN', 'keys can only be set on this machine');
@@ -38,8 +38,6 @@ export async function registerProfileRoutes(app: FastifyInstance) {
   // the last four. The renderer never needs the secret back, so the route never
   // returns it.
   app.get('/api/model-credential', async () => credentialSummary(await readModelCredential()));
-  // Only the local hub may set the key (not a page on another origin, not a
-  // relayed remote window): it spends the user's money.
   // The OpenRouter key for the command box's fast decisions (Jev). Same rules:
   // presence + last four only; only the local hub may set it.
   app.get('/api/router-credential', async () => credentialSummary(await readRouterCredential()));

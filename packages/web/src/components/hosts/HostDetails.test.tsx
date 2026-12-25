@@ -73,7 +73,12 @@ describe('HostDetails', () => {
     host.mockRejectedValue(new Error('boom'));
     render(<Harness />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load host details: boom');
-    expect(screen.getByTestId('host-overview')).toHaveTextContent('v0.1.30');
+    const o = screen.getByTestId('host-overview');
+    expect(o).toHaveTextContent('v0.1.30');
+    // What wasn't read isn't guessed at.
+    expect(o).not.toHaveTextContent(/Paired with a code|Not trusted yet/);
+    fireEvent.click(screen.getByRole('tab', { name: 'Connections' }));
+    expect(screen.getByTestId('connections-tab')).toHaveAttribute('data-pin', 'undefined');
   });
 
   it('Connections opens on request, gets the runner\'s state and pin, and stays mounted across tab switches', async () => {

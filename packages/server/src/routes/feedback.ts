@@ -36,7 +36,7 @@ export async function registerFeedbackRoutes(app: FastifyInstance) {
       category: body.category,
       message: body.message,
       email: body.email,
-      appVersion: process.env.STRADO_APP_VERSION ?? undefined,
+      appVersion: process.env.STRADO_APP_VERSION,
     };
     if (body.includeDiagnostics) {
       payload.diagnostics = {
@@ -47,21 +47,17 @@ export async function registerFeedbackRoutes(app: FastifyInstance) {
       };
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
     try {
       const res = await fetch(`${apiUrl}/v1/feedback`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
-        signal: controller.signal,
+        signal: AbortSignal.timeout(5000),
       });
       if (!res.ok) throw new AppError('FEEDBACK_SEND_FAILED', `feedback service returned ${res.status}`);
     } catch (err) {
       if (err instanceof AppError) throw err;
       throw new AppError('FEEDBACK_SEND_FAILED', 'could not reach the feedback service');
-    } finally {
-      clearTimeout(timer);
     }
     return { ok: true };
   });

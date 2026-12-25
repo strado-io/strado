@@ -202,6 +202,7 @@ describe('UsagePage', () => {
 
     expect(screen.getByRole('img', { name: 'Daily tokens by agent' })).toBeInTheDocument();
     expect(screen.getByText('3.9B')).toBeInTheDocument();
+    expect(screen.getByText('93%')).toBeInTheDocument(); // its share of the tokens (94% of the cost)
   });
 
   it('invites the first agent run when the window is empty', async () => {
@@ -233,6 +234,15 @@ describe('UsagePage', () => {
     expect(screen.getByText('10 cores · load 2.00 3.00 4.00')).toBeInTheDocument();
     expect(screen.getByText('Up 4d 0h · sampled when this tab opened')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Sessions' })).toBeInTheDocument();
+  });
+
+  it('a failed machine sample says so instead of loading forever', async () => {
+    mocks.machine.mockRejectedValue(new Error('down'));
+    render(<UsagePage wsId="ws-1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Machine resources' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t read this machine’s resources.');
+    expect(screen.queryByRole('status', { name: 'Loading machine resources' })).not.toBeInTheDocument();
   });
 
   it('surfaces a failed load without hiding the page', async () => {

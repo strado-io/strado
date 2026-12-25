@@ -1,5 +1,7 @@
 import type { RepoConfig, Worktree, ProcInfo, Workspace, WorkflowStatus, MergeRequest, MergeRequestChange, ReviewDiscussion, ReviewCommit, CodeReview, CodeReviewCounts, CodeReviewRepository, MachineSample, UsageAccount, UsageSummary } from './types';
 import type { RunCommand, SessionMetrics, AgentConnection, ConnectionAgent, HostInfo, SandboxList, SandboxAction, LogPage, LogQuery, FileTreePage, FileList, FileContent, FileMarks, FileBlame, FileWriteBody, FileWriteResult, FileCreateBody, NavAnswer, HoverAnswer, OutlineAnswer, SearchQuery, SearchAnswer, LspServerId, LspServerStatus, EditorId, EditorsAnswer, OpenInEditorBody } from './types';
+import type { TicketIssue as TicketIssueDto, TicketProviderId, TicketTransition as TicketTransitionDto } from '../../server/src/services/tickets/types.js';
+import type { AgentSummary, SurfaceKind, SurfaceValue } from '../../server/src/services/agentConfig/types.js';
 
 /** Per-worktree outcome of a merge-request lookup, as the batch route reports it. */
 export type WorktreeMergeRequests =
@@ -28,7 +30,7 @@ export class ApiClientError extends Error {
 // the backstop that guarantees a socket always comes back.
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-/** Opt out with `timeoutMs: 0` for calls that are legitimately unbounded (git clone). */
+/** Opt out with `timeoutMs: 0` for calls that are legitimately unbounded (git clone, push, commit). */
 type RequestOpts = { timeoutMs?: number };
 
 export async function request<T>(url: string, init?: RequestInit, opts?: RequestOpts): Promise<T> {
@@ -105,27 +107,6 @@ const LSP_TIMEOUT_MS = 75_000;
 const at = (p: NavAt) => ({ path: p.path, line: String(p.line), col: String(p.col) });
 
 export type DetectedRepo = RepoConfig & { warnings: string[] };
-
-export type JiraIssueDto = {
-  key: string;
-  summary: string;
-  status: string;
-  category: 'new' | 'indeterminate' | 'done';
-  assignee: string | null;
-  priority: string | null;
-  estimate: string | null;
-  timeSpent: string | null;
-  remaining: string | null;
-  timeSpentSeconds: number | null;
-  remainingSeconds: number | null;
-};
-
-export type JiraTransitionDto = {
-  id: string;
-  name: string;
-  toStatus: string;
-  toCategory: JiraIssueDto['category'];
-};
 
 /** How app control names a PTY tab: structured, never a server session key.
  * An agent running inside a Shell tab is that shell (mode 'shell'). */
@@ -211,9 +192,7 @@ export type PeerDto = {
   attention?: 'trust';
 };
 
-export type TicketProviderId = 'jira' | 'linear';
-export type TicketIssueDto = JiraIssueDto & { provider: TicketProviderId; url: string };
-export type TicketTransitionDto = { id: string; name: string; toStatus: string; toCategory: 'new' | 'indeterminate' | 'done' };
+export type { TicketProviderId, TicketIssueDto, TicketTransitionDto };
 
 export type ToolStatus = {
   id: string;
@@ -232,50 +211,33 @@ export type ModelCredentialSummary = { present: boolean; last4: string | null };
 
 export type KbFile = { path: string; size: number; mtimeMs: number };
 
-// Local copy of the server's agentConfig wire shape (packages/server/src/services/agentConfig/types.ts) —
-// this package must never import from packages/server.
-export type SurfaceKind =
-  | 'mcp-list' | 'skill-list' | 'plugin-list' | 'hook-list'
-  | 'permissions' | 'kv' | 'enum' | 'toggle' | 'markdown' | 'raw';
-
-export type SurfaceValue = {
-  id: string;
-  label: string;
-  group: string;
-  kind: SurfaceKind;
-  readOnly: boolean;
-  options?: string[];
-  value: unknown;
-  inheritedValue?: unknown;
-  // Set when THIS scope's own file failed to parse.
-  error?: string;
-  // Set when the *global* file failed while computing inheritance (project
-  // scope only) — distinct from `error`. A project surface can be
-  // legitimately unset with no error of its own while the user's global
-  // config is corrupt; the UI must be able to say so separately.
-  inheritedError?: string;
-  source: 'set' | 'inherited' | 'unset';
-  file: string;
-  exists: boolean;
-};
-
-// `installed` (the agent's CLI exists) and `supported` (Strado has a
-// descriptor for it, so the panel can actually manage its config) are
-// independent — see routes/agentConfig.ts on the server, whose shape this
-// mirrors. An agent can be installed but unsupported (Codex, today).
-export type AgentSummary = { id: string; label: string; installed: boolean; supported: boolean; files: string[] };
+// `installed` (the agent's CLI exists) and `supported` (Strado can manage its
+// config) are independent: an agent can be installed but unsupported.
+export type { AgentSummary, SurfaceKind, SurfaceValue };
 export type AgentScope = 'global' | 'project';
 export type AgentReadOpts = { scope: AgentScope; worktree?: string; host?: string };
 
-// Built manually (not via URLSearchParams) so a worktree path with a space
-// encodes to %20 — the same as the encodeURIComponent path segments and
-// query params used elsewhere in this file — rather than URLSearchParams'
-// '+', which would round-trip differently from its sibling functions below.
-function agentQuery(opts: AgentReadOpts): string {
-  const parts = [`scope=${encodeURIComponent(opts.scope)}`];
-  if (opts.worktree) parts.push(`worktree=${encodeURIComponent(opts.worktree)}`);
-  if (opts.host && opts.host !== 'local') parts.push(`host=${encodeURIComponent(opts.host)}`);
-  return parts.join('&');
+/** `?a=1&b=2`: absent keys are left out, and so is a host of 'local' (this machine).
+ * Not URLSearchParams: a space must be %20, as in the path segments, not its '+'. */
+export const query = (o: Record<string, string | undefined>): string => {
+  const parts = Object.entries(o).filter(([k, v]) => v && !(k === 'host' && v === 'local')).map(([k, v]) => `${k}=${encodeURIComponent(v!)}`);
+  return parts.length ? `?${parts.join('&')}` : '';
+};
+export const send = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
+
+/** A saved key: the GET only ever discloses presence and the last four. */
+const credential = (url: string) => ({
+  get: () => request<ModelCredentialSummary>(url),
+  save: (key: string | null) => request<ModelCredentialSummary>(url, send('POST', { key })),
+});
+
+/** A call about a worktree's reviews: 204 is a host without any, `needsAuth` a
+ * provider to connect first; otherwise what `ok` makes of the answer. */
+async function reviewCall<R, T>(url: string, init: RequestInit | undefined, ok: (r: R) => T) {
+  const r = await request<(R & { needsAuth?: boolean; provider?: 'gitlab' | 'github' }) | undefined>(url, init);
+  if (!r) return { kind: 'absent' as const };
+  if (r.needsAuth) return { kind: 'needsAuth' as const, provider: r.provider ?? ('gitlab' as const) };
+  return ok(r);
 }
 
 export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity';
@@ -582,92 +544,40 @@ export const api = {
         `${wsBase(wsId)}/merge-requests/batch`,
         { method: 'POST', body: JSON.stringify({ paths }) },
       ),
-    mergeRequestChanges: async (wsId: string, p: string, iid: number) => {
-      const r = await request<{ needsAuth?: boolean; provider?: 'gitlab' | 'github'; files?: MergeRequestChange[]; truncated?: boolean; total?: number | null } | undefined>(
-        `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/changes`,
-      );
-      if (!r) return { kind: 'absent' as const };
-      if (r.needsAuth) return { kind: 'needsAuth' as const, provider: r.provider ?? ('gitlab' as const) };
-      return {
-        kind: 'list' as const,
-        files: r.files ?? [],
-        truncated: r.truncated ?? false,
-        total: r.total ?? null,
-      };
-    },
-    mergeRequestDiscussion: async (wsId: string, p: string, iid: number) => {
-      const r = await request<{ needsAuth?: boolean; provider?: 'gitlab' | 'github'; discussion?: ReviewDiscussion } | undefined>(
-        `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/discussion`,
-      );
-      if (!r) return { kind: 'absent' as const };
-      if (r.needsAuth) return { kind: 'needsAuth' as const, provider: r.provider ?? ('gitlab' as const) };
-      return {
-        kind: 'discussion' as const,
-        discussion: r.discussion ?? { description: null, comments: [], anchor: null },
-      };
-    },
-    commitChanges: async (wsId: string, p: string, sha: string) => {
-      const r = await request<{ needsAuth?: boolean; provider?: 'gitlab' | 'github'; files?: MergeRequestChange[] } | undefined>(
-        `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/commits/${encodeURIComponent(sha)}/changes`,
-      );
-      if (!r) return { kind: 'absent' as const };
-      if (r.needsAuth) return { kind: 'needsAuth' as const, provider: r.provider ?? ('gitlab' as const) };
-      return { kind: 'list' as const, files: r.files ?? [] };
-    },
-    mergeRequestCommits: async (wsId: string, p: string, iid: number) => {
-      const r = await request<{ needsAuth?: boolean; provider?: 'gitlab' | 'github'; commits?: ReviewCommit[] } | undefined>(
-        `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/commits`,
-      );
-      if (!r) return { kind: 'absent' as const };
-      if (r.needsAuth) return { kind: 'needsAuth' as const, provider: r.provider ?? ('gitlab' as const) };
-      return { kind: 'list' as const, commits: r.commits ?? [] };
-    },
-    postMergeRequestLineComment: async (
+    mergeRequestChanges: (wsId: string, p: string, iid: number) =>
+      reviewCall(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/changes`, undefined,
+        (r: { files?: MergeRequestChange[]; truncated?: boolean; total?: number | null }) => ({ kind: 'list' as const, files: r.files ?? [], truncated: r.truncated ?? false, total: r.total ?? null })),
+    mergeRequestDiscussion: (wsId: string, p: string, iid: number) =>
+      reviewCall(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/discussion`, undefined,
+        (r: { discussion?: ReviewDiscussion }) => ({ kind: 'discussion' as const, discussion: r.discussion ?? { description: null, comments: [], anchor: null } })),
+    commitChanges: (wsId: string, p: string, sha: string) =>
+      reviewCall(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/commits/${encodeURIComponent(sha)}/changes`, undefined,
+        (r: { files?: MergeRequestChange[] }) => ({ kind: 'list' as const, files: r.files ?? [] })),
+    mergeRequestCommits: (wsId: string, p: string, iid: number) =>
+      reviewCall(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/commits`, undefined,
+        (r: { commits?: ReviewCommit[] }) => ({ kind: 'list' as const, commits: r.commits ?? [] })),
+    postMergeRequestLineComment: (
       wsId: string,
       p: string,
       iid: number,
       input: { body: string; path: string; oldPath?: string; line: number; side: 'new' | 'old' },
-    ) => {
-      const r = await request<{ needsAuth?: boolean; provider?: 'gitlab' | 'github'; posted?: boolean } | undefined>(
-        `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/line-comment`,
-        { method: 'POST', body: JSON.stringify(input) },
-      );
-      if (!r) return { kind: 'absent' as const };
-      if (r.needsAuth) return { kind: 'needsAuth' as const, provider: r.provider ?? ('gitlab' as const) };
-      return { kind: 'posted' as const };
-    },
-    postMergeRequestReview: async (
+    ) =>
+      reviewCall(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/line-comment`, { method: 'POST', body: JSON.stringify(input) },
+        () => ({ kind: 'posted' as const })),
+    postMergeRequestReview: (
       wsId: string,
       p: string,
       iid: number,
       input: { body: string; event: 'comment' | 'approve' | 'request-changes' },
-    ) => {
-      const r = await request<{ needsAuth?: boolean; provider?: 'gitlab' | 'github'; posted?: boolean } | undefined>(
-        `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/review`,
-        { method: 'POST', body: JSON.stringify(input) },
-      );
-      if (!r) return { kind: 'absent' as const };
-      if (r.needsAuth) return { kind: 'needsAuth' as const, provider: r.provider ?? ('gitlab' as const) };
-      return { kind: 'posted' as const };
-    },
-    createMergeRequest: async (wsId: string, p: string, body: { target: string; title: string; description?: string }) => {
-      const r = await request<{ needsAuth?: boolean; provider?: 'gitlab' | 'github'; mergeRequest?: MergeRequest } | undefined>(
-        `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests`,
-        { method: 'POST', body: JSON.stringify(body) },
-      );
-      if (!r) return { kind: 'absent' as const };
-      if (r.needsAuth) return { kind: 'needsAuth' as const, provider: r.provider ?? ('gitlab' as const) };
-      return { kind: 'created' as const, mergeRequest: r.mergeRequest! };
-    },
-    mergeMergeRequest: async (wsId: string, p: string, iid: number) => {
-      const r = await request<{ needsAuth?: boolean; provider?: 'gitlab' | 'github'; mergeRequest?: MergeRequest } | undefined>(
-        `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/merge`,
-        { method: 'POST' },
-      );
-      if (!r) return { kind: 'absent' as const };
-      if (r.needsAuth) return { kind: 'needsAuth' as const, provider: r.provider ?? ('gitlab' as const) };
-      return { kind: 'merged' as const, mergeRequest: r.mergeRequest! };
-    },
+    ) =>
+      reviewCall(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/review`, { method: 'POST', body: JSON.stringify(input) },
+        () => ({ kind: 'posted' as const })),
+    createMergeRequest: (wsId: string, p: string, body: { target: string; title: string; description?: string }) =>
+      reviewCall(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests`, { method: 'POST', body: JSON.stringify(body) },
+        (r: { mergeRequest?: MergeRequest }) => ({ kind: 'created' as const, mergeRequest: r.mergeRequest! })),
+    mergeMergeRequest: (wsId: string, p: string, iid: number) =>
+      reviewCall(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests/${iid}/merge`, { method: 'POST' },
+        (r: { mergeRequest?: MergeRequest }) => ({ kind: 'merged' as const, mergeRequest: r.mergeRequest! })),
     git: {
       changes: (wsId: string, p: string) =>
         request<{ files: { path: string; status: 'A' | 'M' | 'D' | 'R' | 'U'; staged: 'none' | 'partial' | 'full'; untracked: boolean; renamedFrom?: string }[] }>(
@@ -705,10 +615,11 @@ export const api = {
         ),
       remotes: (wsId: string, p: string) =>
         request<{ remotes: string[] }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/remotes`),
+      // Hooks and slow networks take minutes, and git goes on after a client gives up: no deadline here.
       push: (wsId: string, p: string, remote: string) =>
-        request<{ output: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/push`, { method: 'POST', body: JSON.stringify({ remote }) }),
+        request<{ output: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/push`, { method: 'POST', body: JSON.stringify({ remote }) }, { timeoutMs: 0 }),
       pull: (wsId: string, p: string, source: string) =>
-        request<{ output: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/pull`, { method: 'POST', body: JSON.stringify({ source }) }),
+        request<{ output: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/pull`, { method: 'POST', body: JSON.stringify({ source }) }, { timeoutMs: 0 }),
       log: (wsId: string, p: string, limit = 100, q?: string) =>
         request<{
           head: string | null;
@@ -729,7 +640,7 @@ export const api = {
           `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/commit-diff?hash=${encodeURIComponent(hash)}&file=${encodeURIComponent(file)}`,
         ),
       commit: (wsId: string, p: string, message: string) =>
-        request<{ head: string; summary: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/commit`, { method: 'POST', body: JSON.stringify({ message }) }),
+        request<{ head: string; summary: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/commit`, { method: 'POST', body: JSON.stringify({ message }) }, { timeoutMs: 0 }),
     },
   },
   /** The Files tab: a worktree's folders and files. Pass `remote` for a
@@ -838,63 +749,42 @@ export const api = {
   agentConfig: {
     agents: (host?: string) =>
       request<{ agents: AgentSummary[] }>(
-        `/api/agent-config/agents${host && host !== 'local' ? `?host=${encodeURIComponent(host)}` : ''}`,
+        `/api/agent-config/agents${query({ host })}`,
       ),
     read: (agent: string, opts: AgentReadOpts) =>
       request<{ agent: string; scope: AgentScope; surfaces: SurfaceValue[] }>(
-        `/api/agent-config/${encodeURIComponent(agent)}?${agentQuery(opts)}`,
+        `/api/agent-config/${encodeURIComponent(agent)}${query({ scope: opts.scope, worktree: opts.worktree, host: opts.host })}`,
       ),
     patch: (agent: string, body: { surfaceId: string; scope: AgentScope; worktree?: string; value: unknown }, host?: string) =>
       request<{ agent: string; scope: AgentScope; surfaces: SurfaceValue[] }>(
-        `/api/agent-config/${encodeURIComponent(agent)}${host && host !== 'local' ? `?host=${encodeURIComponent(host)}` : ''}`,
+        `/api/agent-config/${encodeURIComponent(agent)}${query({ host })}`,
         { method: 'PATCH', body: JSON.stringify(body) },
       ),
     raw: (agent: string, file: string, opts: { worktree?: string; host?: string } = {}) =>
       request<{ file: string; text: string }>(
-        `/api/agent-config/${encodeURIComponent(agent)}/raw?file=${encodeURIComponent(file)}` +
-          (opts.worktree ? `&worktree=${encodeURIComponent(opts.worktree)}` : '') +
-          (opts.host && opts.host !== 'local' ? `&host=${encodeURIComponent(opts.host)}` : ''),
+        `/api/agent-config/${encodeURIComponent(agent)}/raw${query({ file, worktree: opts.worktree, host: opts.host })}`,
       ),
     saveRaw: (agent: string, file: string, text: string, opts: { worktree?: string; host?: string } = {}) =>
       request<{ file: string; saved: boolean }>(
-        `/api/agent-config/${encodeURIComponent(agent)}/raw` +
-          (opts.host && opts.host !== 'local' ? `?host=${encodeURIComponent(opts.host)}` : ''),
+        `/api/agent-config/${encodeURIComponent(agent)}/raw${query({ worktree: opts.worktree, host: opts.host })}`,
         { method: 'PUT', body: JSON.stringify({ file, text }) },
       ),
-    launchFlags: (host?: string) => request<{ flags: LaunchFlags }>(`/api/agent-config/launch-flags${host && host !== 'local' ? `?host=${encodeURIComponent(host)}` : ''}`),
+    launchFlags: (host?: string) => request<{ flags: LaunchFlags }>(`/api/agent-config/launch-flags${query({ host })}`),
     setLaunchFlags: (agent: AgentMode, flags: string, host?: string) =>
-      request<{ flags: LaunchFlags }>(`/api/agent-config/launch-flags/${agent}${host && host !== 'local' ? `?host=${encodeURIComponent(host)}` : ''}`, { method: 'PUT', body: JSON.stringify({ flags }) }),
+      request<{ flags: LaunchFlags }>(`/api/agent-config/launch-flags/${agent}${query({ host })}`, { method: 'PUT', body: JSON.stringify({ flags }) }),
   },
   // The model API key runs on runners. The GET only ever discloses presence and
   // the last four — the server never returns the key itself.
-  modelCredential: {
-    get: () => request<ModelCredentialSummary>('/api/model-credential'),
-    save: (key: string | null) =>
-      request<ModelCredentialSummary>('/api/model-credential', { method: 'POST', body: JSON.stringify({ key }) }),
-  },
+  modelCredential: credential('/api/model-credential'),
   // The optional OpenRouter key for Jev, the fast path for navigation commands.
   // Same contract: the GET discloses presence and the last four only.
-  routerCredential: {
-    get: () => request<ModelCredentialSummary>('/api/router-credential'),
-    save: (key: string | null) =>
-      request<ModelCredentialSummary>('/api/router-credential', { method: 'POST', body: JSON.stringify({ key }) }),
-  },
+  routerCredential: credential('/api/router-credential'),
   // The optional ElevenLabs key for voice (Scribe v2 Realtime). Same contract:
   // presence and the last four only.
-  voiceCredential: {
-    get: () => request<ModelCredentialSummary>('/api/voice-credential'),
-    save: (key: string | null) =>
-      request<ModelCredentialSummary>('/api/voice-credential', { method: 'POST', body: JSON.stringify({ key }) }),
-  },
+  voiceCredential: credential('/api/voice-credential'),
   // The Claude token (`claude setup-token`) that remote sandboxes use instead of
   // logging in. Same contract as the keys above: presence and the last four only.
-  agentLogins: {
-    claudeToken: {
-      get: () => request<ModelCredentialSummary>('/api/agent-logins/claude-token'),
-      save: (key: string | null) =>
-        request<ModelCredentialSummary>('/api/agent-logins/claude-token', { method: 'POST', body: JSON.stringify({ key }) }),
-    },
-  },
+  agentLogins: { claudeToken: credential('/api/agent-logins/claude-token') },
   voice: {
     /** A short-lived ElevenLabs token for one realtime session (the key stays on the server).
      * Fails with code no_key (404), local_only (403), bad_key (401) or upstream (502). */
@@ -976,15 +866,10 @@ export const api = {
      * Anything pointing a browser at a remote worktree must use `localPort`.
      */
     forwards: {
-      list: () => request<{ forwards: Forward[] }>('/api/runners/forwards'),
       open: (runnerId: string, remotePort: number) =>
         request<Forward>(`/api/runners/${encodeURIComponent(runnerId)}/forwards`, {
           method: 'POST',
           body: JSON.stringify({ remotePort }),
-        }),
-      close: (runnerId: string, remotePort: number) =>
-        request<void>(`/api/runners/${encodeURIComponent(runnerId)}/forwards/${remotePort}`, {
-          method: 'DELETE',
         }),
     },
     // Credential for a DIRECT socket to the relay. Reusable until it expires,
@@ -1071,14 +956,14 @@ export const api = {
     signout: () => request<void>('/api/auth/signout', { method: 'POST' }),
   },
 
-  // Sign-in gate. `get`/`save`/`clear`/`verify` all talk to the LOCAL server
-  // (which persists ~/.strado/license.json); `verify` is what makes the
-  // server call the strado-api cloud on the app's behalf and stamp the
-  // result, rather than the renderer heartbeating the cloud directly.
+  // Sign-in gate. Both calls talk to the LOCAL server (which persists
+  // ~/.strado/license.json); `verify` is what makes the server call the
+  // strado-api cloud on the app's behalf and stamp the result, rather than the
+  // renderer heartbeating the cloud directly.
   license: {
     // `status` mirrors the enforcement hook's own licenseState() check — 'stale'
-    // means the grace window (Task 6) has run out without a confirmed
-    // heartbeat, which the UI must show, not silently 401 its way through.
+    // means the grace window has run out without a confirmed heartbeat, which
+    // the UI must show, not silently 401 its way through.
     get: () =>
       request<{
         required: boolean;
@@ -1087,22 +972,9 @@ export const api = {
         license: StoredLicense | null;
         status: 'ok' | 'none' | 'stale';
       }>('/api/license'),
-    clear: () => request<void>('/api/license', { method: 'DELETE' }),
-    // The heartbeat, routed through the LOCAL server (Task 7's endpoint) so it
-    // can stamp lastVerifiedAt and clear a revoked license itself.
+    // The heartbeat, routed through the LOCAL server so it can stamp
+    // lastVerifiedAt and clear a revoked license itself.
     verify: () => request<{ ok: boolean; reason?: string }>('/api/license/verify', { method: 'POST' }),
-    // No longer called: LicenseGate routes the heartbeat through `verify`
-    // above so the local server learns the outcome. Left in place pending a
-    // decision on whether anything else still wants a direct-to-cloud check.
-    heartbeat: async (apiUrl: string, token: string) => {
-      const res = await fetch(`${apiUrl}/v1/heartbeat`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ token }),
-      });
-      if (!res.ok) throw new Error(`heartbeat failed (${res.status})`);
-      return (await res.json()) as { ok: boolean; revoked?: boolean };
-    },
   },
 
   // Settings → Organization. Every call goes through the LOCAL server, which
@@ -1168,7 +1040,6 @@ export type RunnerRow = {
   runnerVersion: string | null;
 };
 
-/** Reachability of one runner while listing remote worktrees. */
 /**
  * A live port forward: 127.0.0.1:<localPort> here → <remotePort> on the runner.
  *
@@ -1185,6 +1056,7 @@ export type Forward = {
   startedAt: string;
 };
 
+/** Reachability of one runner while listing remote worktrees. */
 export type RunnerStatus = {
   runnerId: string;
   name: string;

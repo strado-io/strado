@@ -8,14 +8,7 @@ vi.mock('../hooks/useWorkspace', () => ({
     switchTo: vi.fn(),
   }),
 }));
-// Dashboard now reads intercom state for the escalation badge/notification;
-// these tests don't exercise Intercom, so stub a quiet, "loaded" context.
-vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: [], loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
-}));
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }) }));
 vi.mock('../api', () => ({
   api: {
     repos: { list: vi.fn().mockImplementation(() => new Promise(() => {})) },
@@ -35,18 +28,10 @@ vi.mock('./TerminalView', () => ({
   ),
 }));
 
-import { Dashboard } from './Dashboard';
+import { dashboard } from './dashboardTestHelp';
 
-const noop = vi.fn();
 function renderDashboard() {
-  return render(
-    <Dashboard
-      onNewWorktree={noop}
-      onMenu={noop} onOpenDiff={noop}
-      onCloseOverlays={noop} onDeleteWorktree={noop}
-      update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
-    />,
-  );
+  return render(dashboard());
 }
 
 describe('Dashboard SWR seed', () => {

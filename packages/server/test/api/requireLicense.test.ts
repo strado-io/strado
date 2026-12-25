@@ -5,8 +5,10 @@ import path from 'node:path';
 import { buildApp, buildDeps } from '../../src/app.js';
 
 let tmp: string;
+const apps: Awaited<ReturnType<typeof buildApp>>[] = [];
 
 function writeValidLicense(extra: Record<string, unknown> = {}) {
+  fs.mkdirSync(process.env.STRADO_HOME!, { recursive: true });
   fs.writeFileSync(
     path.join(process.env.STRADO_HOME!, 'license.json'),
     JSON.stringify({ token: 'a'.repeat(64), name: 'K', deviceId: 'device-0001', email: 'k@example.com', ...extra }),
@@ -15,7 +17,9 @@ function writeValidLicense(extra: Record<string, unknown> = {}) {
 
 async function makeApp() {
   const deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-  return buildApp(deps);
+  const app = await buildApp(deps);
+  apps.push(app);
+  return app;
 }
 
 describe('license enforcement', () => {
@@ -25,7 +29,8 @@ describe('license enforcement', () => {
     process.env.STRADO_HOME = path.join(tmp, 'strado-home');
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    for (const app of apps.splice(0)) await app.close();
     delete process.env.STRADO_LICENSE_REQUIRED;
     delete process.env.STRADO_HOME;
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -37,7 +42,6 @@ describe('license enforcement', () => {
     const res = await app.inject({ method: 'GET', url: '/api/w/default/repos' });
     expect(res.statusCode).toBe(401);
     expect(res.json()).toMatchObject({ error: 'not_licensed' });
-    await app.close();
   });
 
   it('refuses the same route spelled with escapes', async () => {
@@ -53,7 +57,6 @@ describe('license enforcement', () => {
     const app = await makeApp();
     const res = await app.inject({ method: 'GET', url: '/events/worktrees' });
     expect(res.statusCode).toBe(401);
-    await app.close();
   });
 
   // /ws/terminal is a live shell into the user's worktrees — the single
@@ -65,7 +68,6 @@ describe('license enforcement', () => {
     const app = await makeApp();
     const res = await app.inject({ method: 'GET', url: '/ws/terminal?path=%2Ftmp&mode=shell' });
     expect(res.statusCode).toBe(401);
-    await app.close();
   });
 
   it('still serves the routes needed to sign in', async () => {
@@ -79,25 +81,20 @@ describe('license enforcement', () => {
     }
     const start = await app.inject({ method: 'POST', url: '/api/auth/start' });
     expect(start.statusCode).not.toBe(401);
-    await app.close();
   });
 
   it('serves everything once a license is present', async () => {
-    fs.mkdirSync(process.env.STRADO_HOME!, { recursive: true });
     writeValidLicense();
     const app = await makeApp();
     const res = await app.inject({ method: 'GET', url: '/api/w/default/repos' });
     expect(res.statusCode).not.toBe(401);
-    await app.close();
   });
 
   it('refuses when the license is stale past the grace window', async () => {
-    fs.mkdirSync(process.env.STRADO_HOME!, { recursive: true });
     writeValidLicense({ lastVerifiedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString() });
     const app = await makeApp();
     const res = await app.inject({ method: 'GET', url: '/api/w/default/repos' });
     expect(res.statusCode).toBe(401);
-    await app.close();
   });
 
   it('enforces nothing when the gate is off, so developing Strado needs no login', async () => {
@@ -105,12 +102,10 @@ describe('license enforcement', () => {
     const app = await makeApp();
     const res = await app.inject({ method: 'GET', url: '/api/w/default/repos' });
     expect(res.statusCode).not.toBe(401);
-    await app.close();
   });
 
   describe('POST /api/license/verify', () => {
     it('stamps the license when the cloud confirms the device', async () => {
-      fs.mkdirSync(process.env.STRADO_HOME!, { recursive: true });
       writeValidLicense();
       const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
       vi.stubGlobal('fetch', fetchMock);
@@ -119,11 +114,9 @@ describe('license enforcement', () => {
       expect(res.json()).toMatchObject({ ok: true });
       const saved = JSON.parse(fs.readFileSync(path.join(process.env.STRADO_HOME!, 'license.json'), 'utf8'));
       expect(saved.lastVerifiedAt).toBeTruthy();
-      await app.close();
     });
 
     it('clears the license when the cloud says the device is revoked', async () => {
-      fs.mkdirSync(process.env.STRADO_HOME!, { recursive: true });
       writeValidLicense();
       vi.stubGlobal(
         'fetch',
@@ -133,12 +126,10 @@ describe('license enforcement', () => {
       const res = await app.inject({ method: 'POST', url: '/api/license/verify' });
       expect(res.json()).toMatchObject({ ok: false, reason: 'revoked' });
       expect(fs.existsSync(path.join(process.env.STRADO_HOME!, 'license.json'))).toBe(false);
-      await app.close();
     });
 
     it('leaves the license alone when the cloud is unreachable', async () => {
       // Offline is not revoked. Clearing here would log people out on a plane.
-      fs.mkdirSync(process.env.STRADO_HOME!, { recursive: true });
       writeValidLicense();
       vi.stubGlobal(
         'fetch',
@@ -150,7 +141,6 @@ describe('license enforcement', () => {
       const res = await app.inject({ method: 'POST', url: '/api/license/verify' });
       expect(res.json()).toMatchObject({ ok: false, reason: 'unreachable' });
       expect(fs.existsSync(path.join(process.env.STRADO_HOME!, 'license.json'))).toBe(true);
-      await app.close();
     });
 
     // A bare { ok: false } with no `revoked` flag is what the cloud answers
@@ -162,7 +152,6 @@ describe('license enforcement', () => {
     // the license must be left exactly as it is, so the existing grace window
     // keeps counting down and the install locks itself out within it.
     it('neither stamps nor clears on a bare ok:false with no revoked flag', async () => {
-      fs.mkdirSync(process.env.STRADO_HOME!, { recursive: true });
       const before = new Date(Date.now() - 60_000).toISOString();
       writeValidLicense({ lastVerifiedAt: before });
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: false }), { status: 200 })));
@@ -171,8 +160,21 @@ describe('license enforcement', () => {
       expect(res.json()).toMatchObject({ ok: false, reason: 'unconfirmed' });
       const saved = JSON.parse(fs.readFileSync(path.join(process.env.STRADO_HOME!, 'license.json'), 'utf8'));
       expect(saved.lastVerifiedAt).toBe(before);
-      await app.close();
     });
+  });
+
+  // PUT /api/license used to write license.json from the client's body, with no
+  // cloud call. The path is open to a signed-out client, so a route added back
+  // here would let one mint itself a license.
+  it('PUT /api/license does not exist', async () => {
+    const app = await makeApp();
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/license',
+      payload: { token: 'a'.repeat(64), name: 'K', deviceId: 'device-abcdefgh', email: 'a@b.com' },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(fs.existsSync(path.join(process.env.STRADO_HOME!, 'license.json'))).toBe(false);
   });
 
   // GET /api/license is on the OPEN_PATHS allow-list, so it must answer this
@@ -184,34 +186,27 @@ describe('license enforcement', () => {
       const app = await makeApp();
       const res = await app.inject({ method: 'GET', url: '/api/license' });
       expect(res.json()).toMatchObject({ status: 'none', license: null });
-      await app.close();
     });
 
     it('reports ok for a freshly verified license', async () => {
-      fs.mkdirSync(process.env.STRADO_HOME!, { recursive: true });
       writeValidLicense({ lastVerifiedAt: new Date().toISOString() });
       const app = await makeApp();
       const res = await app.inject({ method: 'GET', url: '/api/license' });
       expect(res.json()).toMatchObject({ status: 'ok' });
-      await app.close();
     });
 
     it('reports ok for a license that predates lastVerifiedAt (no field yet)', async () => {
-      fs.mkdirSync(process.env.STRADO_HOME!, { recursive: true });
       writeValidLicense();
       const app = await makeApp();
       const res = await app.inject({ method: 'GET', url: '/api/license' });
       expect(res.json()).toMatchObject({ status: 'ok' });
-      await app.close();
     });
 
     it('reports stale once the grace window has run out', async () => {
-      fs.mkdirSync(process.env.STRADO_HOME!, { recursive: true });
       writeValidLicense({ lastVerifiedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString() });
       const app = await makeApp();
       const res = await app.inject({ method: 'GET', url: '/api/license' });
       expect(res.json()).toMatchObject({ status: 'stale' });
-      await app.close();
     });
   });
 });

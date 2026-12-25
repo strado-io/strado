@@ -11,6 +11,11 @@ describe('money', () => {
     expect(money(12)).toBe('$12');
   });
 
+  it('groups an amount that rounds up to a thousand', () => {
+    expect(money(999.999)).toBe('$1,000');
+    expect(money(999.99)).toBe('$999.99');
+  });
+
   it('marks a non-zero amount too small to show', () => {
     expect(money(0.004)).toBe('<$0.01');
     expect(money(0)).toBe('$0');
@@ -35,6 +40,12 @@ describe('tokens', () => {
 
   it('drops the decimal once three digits fit', () => {
     expect(tokens(975_200_000)).toBe('975M');
+  });
+
+  it('moves up a unit when rounding reaches it', () => {
+    expect(tokens(999_600)).toBe('1M');
+    expect(tokens(999_400)).toBe('999K');
+    expect(tokens(999_700_000)).toBe('1B');
   });
 
   it('reads zero for nothing', () => {
@@ -88,6 +99,11 @@ describe('bytes', () => {
   it('scales to GB and TB', () => {
     expect(bytes(4.1 * 1024 ** 3)).toBe('4.1 GB');
     expect(bytes(2 * 1024 ** 4)).toBe('2.0 TB');
+  });
+
+  it('moves up a unit when rounding reaches it', () => {
+    expect(bytes(1023.8 * 1024 ** 2)).toBe('1.0 GB');
+    expect(bytes(1023 * 1024 ** 2)).toBe('1023 MB');
   });
 
   it('shows a dash when the figure is unknown', () => {

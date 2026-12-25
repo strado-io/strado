@@ -11,38 +11,24 @@ function readPreference(key: string): boolean {
   return localStorage.getItem(key) === 'true';
 }
 
-export function useHubDisplayPreferences() {
-  const [showTime, setShowTimeState] = useState(() => readPreference(SHOW_TIME_KEY));
-  const [showStatus, setShowStatusState] = useState(() => readPreference(SHOW_STATUS_KEY));
-  const [showDock, setShowDockState] = useState(() => readPreference(SHOW_DOCK_KEY));
-
+function usePreference(key: string): [boolean, (value: boolean) => void] {
+  const [on, setOn] = useState(() => readPreference(key));
   useEffect(() => {
-    const sync = () => {
-      setShowTimeState(readPreference(SHOW_TIME_KEY));
-      setShowStatusState(readPreference(SHOW_STATUS_KEY));
-      setShowDockState(readPreference(SHOW_DOCK_KEY));
-    };
+    const sync = () => setOn(readPreference(key));
     window.addEventListener(CHANGE_EVENT, sync);
     return () => window.removeEventListener(CHANGE_EVENT, sync);
-  }, []);
-
-  const setShowTime = useCallback((value: boolean) => {
-    localStorage.setItem(SHOW_TIME_KEY, String(value));
-    setShowTimeState(value);
+  }, [key]);
+  const set = useCallback((value: boolean) => {
+    localStorage.setItem(key, String(value));
     window.dispatchEvent(new Event(CHANGE_EVENT));
-  }, []);
+  }, [key]);
+  return [on, set];
+}
 
-  const setShowStatus = useCallback((value: boolean) => {
-    localStorage.setItem(SHOW_STATUS_KEY, String(value));
-    setShowStatusState(value);
-    window.dispatchEvent(new Event(CHANGE_EVENT));
-  }, []);
-
-  const setShowDock = useCallback((value: boolean) => {
-    localStorage.setItem(SHOW_DOCK_KEY, String(value));
-    setShowDockState(value);
-    window.dispatchEvent(new Event(CHANGE_EVENT));
-  }, []);
+export function useHubDisplayPreferences() {
+  const [showTime, setShowTime] = usePreference(SHOW_TIME_KEY);
+  const [showStatus, setShowStatus] = usePreference(SHOW_STATUS_KEY);
+  const [showDock, setShowDock] = usePreference(SHOW_DOCK_KEY);
 
   return { showTime, setShowTime, showStatus, setShowStatus, showDock, setShowDock };
 }

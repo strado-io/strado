@@ -19,19 +19,17 @@ import { useStations } from '../hooks/stations';
 import type { TabRef as JarvisTabRef } from '../lib/jarvis/types';
 import { nextSeenCalls } from '../hooks/callNotifications';
 import { playDoneBeep } from '../lib/beep';
-import type { MergeRequest, RepoConfig, Worktree, WorkflowStatus } from '../types';
+import type { MergeRequest, RepoConfig, Worktree } from '../types';
 import { OnboardingCard } from '../components/OnboardingCard';
 import { AddRepoDialog, type AddRepoAnchor } from '../components/AddRepoDialog';
 import { Sidebar, type SidebarView } from '../components/Sidebar';
 import type { UpdateFooterProps } from '../components/UpdateFooter';
 import { publishTickets, providerLabel, useTickets } from '../hooks/tickets';
-import { isRunning } from '../hooks/filters';
 import { RunningServers } from '../components/RunningServers';
 import { getSidebarCollapsed, loadSidebarCollapsed, setSidebarCollapsed, useSidebarCollapsed } from '../lib/sidebarStore';
 import { useAppHistory, type Place } from '../lib/navHistory';
 import { OnboardingWelcome } from '../components/OnboardingWelcome';
 import { SettingsPage, type SettingsSection } from '../components/settings/SettingsPage';
-import type { HostTab } from '../components/hosts/HostDetails';
 import { setAppearance } from '../hooks/useAppearance';
 import { useHubDisplayPreferences } from '../hooks/useHubDisplayPreferences';
 import type { JarvisAppPort } from '../lib/jarvis/execute';
@@ -53,12 +51,14 @@ import { useCodeReviews } from '../hooks/codeReviews';
 import { requestRunInShell } from '../lib/runInShell';
 import { worktreeLabel } from '../components/sidebar/labels';
 import { readJsonObject } from '../lib/readJsonObject';
+import { isMac } from '../lib/platform';
 
 type State = {
   repos: RepoConfig[];
   worktrees: Worktree[];
   loading: boolean;
-  error: string | null;
+  /** `load`: the tree could not be read, so the next good read clears it. Any other one stays until dismissed. */
+  error: { message: string; load?: boolean } | null;
 };
 
 type Action =
@@ -69,16 +69,19 @@ type Action =
   | { type: 'switch'; snap: TreeSnap | null }
   | { type: 'event'; data: Parameters<typeof worktreesReducer>[1] }
   | { type: 'patchMeta'; path: string; patch: Partial<NonNullable<Worktree['meta']>> }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string; load?: boolean }
+  | { type: 'dismissError' };
+
+const treeState = (snap: TreeSnap | null): State => ({
+  repos: snap?.repos ?? [], worktrees: snap?.worktrees ?? [], loading: !snap, error: null,
+});
 
 function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'loaded':
-      return { ...state, repos: action.repos, worktrees: action.worktrees, loading: false };
+      return { repos: action.repos, worktrees: action.worktrees, loading: false, error: state.error?.load ? null : state.error };
     case 'switch':
-      return action.snap
-        ? { repos: action.snap.repos, worktrees: action.snap.worktrees, loading: false, error: null }
-        : { repos: [], worktrees: [], loading: true, error: null };
+      return treeState(action.snap);
     case 'event':
       return { ...state, worktrees: worktreesReducer(state.worktrees, action.data) };
     case 'patchMeta':
@@ -94,15 +97,22 @@ function reducer(state: State, action: Action): State {
         ),
       };
     case 'error':
-      return { ...state, error: action.message };
+      return { ...state, error: { message: action.message, load: action.load } };
+    case 'dismissError':
+      return { ...state, error: null };
   }
 }
 
-// v2: the Dock build starts with the sidebar hidden, whatever an older build stored.
+/** A desktop notification, if the person allows them; a click also brings this window forward. */
+function notify({ title, body }: { title: string; body?: string }, onClick: () => void): void {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  const notification = new Notification(title, body ? { body } : undefined);
+  notification.onclick = () => { window.focus(); onClick(); };
+}
 
-// Tasks remains the initial destination; code reviews is the second
-// workspace-level view. We intentionally do not restore the old retired view
-// values from `strado:view`.
+// A failed tree load is tried again this soon.
+const LOAD_RETRY_MS = 3_000;
+
 // No hub open: the home screen.
 const INITIAL_VIEW: SidebarView = { kind: 'worktrees' };
 
@@ -181,6 +191,7 @@ export function remoteAsWorktree(w: RemoteWorktree): Worktree {
     },
     hasClaudeSession: w.hasClaudeSession, claudeStatus: w.claudeStatus,
     claudeStatusById: w.claudeStatusById, claudeSessions: w.claudeSessions,
+    parkedClaudeSessions: w.parkedClaudeSessions,
     hasCodexSession: w.hasCodexSession, codexStatus: w.codexStatus,
     codexStatusById: w.codexStatusById, codexSessions: w.codexSessions,
     hasOpencodeSession: w.hasOpencodeSession, opencodeStatus: w.opencodeStatus,
@@ -222,12 +233,7 @@ export function Dashboard(props: {
   // writing, so stale responses are dropped instead of clobbering the new tree.
   const wsRef = useRef(wsId);
   wsRef.current = wsId;
-  const [state, dispatch] = useReducer(reducer, wsId, (id): State => {
-    const snap = cachedTree(id);
-    return snap
-      ? { repos: snap.repos, worktrees: snap.worktrees, loading: false, error: null }
-      : { repos: [], worktrees: [], loading: true, error: null };
-  });
+  const [state, dispatch] = useReducer(reducer, wsId, (id) => treeState(cachedTree(id)));
   // Dispatch 'loaded' AND refresh the SWR cache together, so the next switch to
   // this workspace paints from a current snapshot.
   const commitTree = useCallback((repos: RepoConfig[], worktrees: Worktree[]) => {
@@ -363,13 +369,11 @@ export function Dashboard(props: {
   // Tickets: resolve configured providers once, then poll live ticket
   // statuses for all rows every 60s and publish to the shared store (rows
   // subscribe via useTickets).
-  const [ticketsOn, setTicketsOn] = useState(false);
-  const { providerErrors } = useTickets();
+  const { configured, providerErrors } = useTickets();
+  const ticketsOn = configured.length > 0;
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   // Settings › Projects › this one (a repo id), from a deep link.
   const [settingsProject, setSettingsProject] = useState<string | null>(null);
-  // A runner's host page to open inside Settings → Runners, from a deep link.
-  const [settingsHost, setSettingsHost] = useState<{ runnerId: string; tab?: HostTab } | undefined>(undefined);
   // Bumped when the command box changes a setting while Settings is open: the
   // page remounts and reads the new value.
   const [settingsNonce, setSettingsNonce] = useState(0);
@@ -394,17 +398,14 @@ export function Dashboard(props: {
       .then(([providers, jira]) => {
         const configured = providers.filter((p) => p.configured).map((p) => p.provider);
         publishTickets({ configured, jiraBaseUrl: jira?.baseUrl ?? null });
-        setTicketsOn(configured.length > 0);
       })
       .catch(() => undefined);
   }, []);
   useEffect(() => { refreshTicketProviders(); }, [refreshTicketProviders]);
   useEffect(() => {
     const open = (e: Event) => {
-      const detail = (e as CustomEvent<{ section?: 'gitlab' | 'github' | 'runners'; runnerId?: string; tab?: HostTab }>).detail;
-      const section = detail?.section ?? 'gitlab';
-      setSettingsHost(section === 'runners' && detail?.runnerId ? { runnerId: detail.runnerId, tab: detail.tab } : undefined);
-      setSettingsSection(section);
+      const detail = (e as CustomEvent<{ section?: 'gitlab' | 'github' }>).detail;
+      setSettingsSection(detail?.section ?? 'gitlab');
       setSettingsNonce((n) => n + 1);
     };
     window.addEventListener('strado:open-settings', open);
@@ -452,21 +453,14 @@ export function Dashboard(props: {
     for (const r of state.repos) repoNames[r.id] = r.name;
     const toFire = computeClaudeNotifications(prevClaude.current, state.worktrees, repoNames);
     prevClaude.current = snapshotStatuses(state.worktrees);
-    const canNotify = typeof Notification !== 'undefined' && Notification.permission === 'granted';
     for (const n of toFire) {
       // Chime when Claude finishes — but not at the user's face: skip it when
       // they're already looking at that worktree's hub in a focused window.
       const watching = document.hasFocus() && selectedPathRef.current === n.path;
       if (n.kind === 'finished' && !watching) playDoneBeep();
-      if (!canNotify) continue;
       const worktree = state.worktrees.find((w) => w.path === n.path);
-      const notification = new Notification(n.title, n.body ? { body: n.body } : undefined);
-      notification.onclick = () => {
-        window.focus();
-        // land on the exact session tab the notification came from
-        // A retargeted ask from an exited asker has no tab: the drawer only.
-        if (worktree && n.mode && n.sessionId) openInlineHub(worktree, n.mode, n.sessionId);
-      };
+      // land on the exact session tab the notification came from
+      notify(n, () => { if (worktree) openInlineHub(worktree, n.mode, n.sessionId); });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.worktrees]);
@@ -500,11 +494,7 @@ export function Dashboard(props: {
     const alerts = attentionAlerts(prevAttention.current, attention, wsId);
     prevAttention.current = attention;
     if (alerts.some((a) => a.kind === 'finished')) playDoneBeep();
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    for (const a of alerts) {
-      const notification = new Notification(a.title, a.body ? { body: a.body } : undefined);
-      notification.onclick = () => { window.focus(); void openAgentAnywhereRef.current(a.wsId, a.target); };
-    }
+    for (const a of alerts) notify(a, () => void openAgentAnywhereRef.current(a.wsId, a.target));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attention]);
 
@@ -520,19 +510,17 @@ export function Dashboard(props: {
   }, [wsId]);
   useEffect(() => {
     if (!stationsLoaded) return;
-    const label = (p: string) => state.worktrees.find((w) => w.path === p)?.meta?.ticketId ?? p.split('/').pop() ?? p;
+    // `||`: a main checkout's ticketId is ''.
+    const label = (p: string) => state.worktrees.find((w) => w.path === p)?.meta?.ticketId?.trim() || p.split('/').pop() || p;
     const { seen, fire } = nextSeenCalls(prevOpenCalls.current, stations, label, []);
     prevOpenCalls.current = seen;
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     for (const n of fire) {
       const worktree = state.worktrees.find((w) => w.path === n.path);
-      const notification = new Notification(n.title, n.body ? { body: n.body } : undefined);
-      notification.onclick = () => {
-        window.focus();
+      notify(n, () => {
         // Its tab, as before, and its pill in the strip: the box is ready for the reply.
         if (worktree && n.mode && n.sessionId) openInlineHub(worktree, n.mode as typeof selectedMode, n.sessionId);
         if (n.agentId) selectAgentRef.current(n.agentId);
-      };
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stations, stationsLoaded]);
@@ -545,21 +533,27 @@ export function Dashboard(props: {
   // shaking). The store declares each toggle a layout jump, so terminals fit
   // in that same frame and tell the pty at once.
 
+  // A tick late: a refused switch first comes back to this workspace, and that clears the banner.
+  const sayAfterSwitch = (message: string) => { setTimeout(() => dispatch({ type: 'error', message }), 0); };
+  const goSpace = (id: string) => {
+    Promise.resolve(switchTo(id)).catch((err: unknown) => {
+      pendingOpenRef.current = null;
+      sayAfterSwitch(`Could not switch to that workspace: ${(err as Error).message}`);
+    });
+  };
   // Collapsed, the sidebar's space chord stands down, while the shell keeps
   // intercepting the chord inside embeds and forwarding it — so this one
   // switches straight over (CollapsedSpaceShortcut, below).
   const moveSpace = (dir: -1 | 1) => {
     const i = allWorkspaces.findIndex((w) => w.id === wsId);
     const target = i === -1 ? undefined : allWorkspaces[i + dir];
-    if (!target) return;
-    Promise.resolve(switchTo(target.id)).catch((err: unknown) =>
-      dispatch({ type: 'error', message: `Could not switch to that workspace: ${(err as Error).message}` }),
-    );
+    if (target) goSpace(target.id);
   };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+      // On a Mac, Ctrl+K and Ctrl+B are the terminal's (kill line, tmux).
+      if (!(e.metaKey || (e.ctrlKey && !isMac())) || e.shiftKey || e.altKey) return;
       // ⌘B: left sidebar
       if (e.key.toLowerCase() === 'b') {
         e.preventDefault();
@@ -589,13 +583,20 @@ export function Dashboard(props: {
   }, []);
 
 
-  // Paths currently in state — lets the SSE handler tell "update for a row I
-  // have" from "a worktree I've never seen" without re-subscribing on every
-  // state change.
-  const knownPathsRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    knownPathsRef.current = new Set(state.worktrees.map((w) => w.path));
-  }, [state.worktrees]);
+  // For what runs outside a render (a request ending, an SSE event): the worktrees as they are by then.
+  const worktreesRef = useRef(state.worktrees);
+  worktreesRef.current = state.worktrees;
+  const reloadTree = async () => {
+    const [repos, worktrees] = await Promise.all([api.repos.list(wsId), api.worktrees.list(wsId)]);
+    // A reload in flight across a workspace switch resolves with the OLD
+    // workspace's tree; dispatching it would repaint the new sidebar with
+    // the old repos until the next revalidation. Drop it instead.
+    if (wsRef.current === wsId) commitTree(repos, worktrees);
+  };
+  const refreshRepos = async () => {
+    const repos = await api.repos.list(wsId);
+    if (wsRef.current === wsId) commitTree(repos, worktreesRef.current);
+  };
 
   // Runner worktrees, fetched separately from the local list on purpose: this
   // one crosses the network, so it must never sit in front of the local
@@ -630,12 +631,12 @@ export function Dashboard(props: {
   const jarvisLastActed = useRef<JarvisTabRef | null>(null);
   useFocusShortcut({ focuses: focusApi.focuses, activeId: focusApi.activeId, activate: focusApi.activate });
   const viewKey = focusApi.active?.id ?? looseView(wsId);
+  const openPin = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
   // Assigned every render so the open callbacks above see the current Focus.
   enterFocusRef.current = (pinId) => {
     if (!focusApi.loaded) return false;
     const holder = focusHolding(wsId, pinId);
-    const shown = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
-    openingRef.current = pinId === shown ? null : pinId;
+    openingRef.current = pinId === openPin ? null : pinId;
     // This open is the view's: its restore (below) must not replace it.
     restoredForRef.current = holder?.id ?? looseView(wsId);
     if ((holder?.id ?? null) !== (focusApi.active?.id ?? null)) focusApi.activate(holder?.id ?? null);
@@ -668,15 +669,16 @@ export function Dashboard(props: {
     go: (p) => {
       if (p.kind === 'page') { selectView({ kind: p.page }); return; }
       if (p.kind === 'home') { selectView(INITIAL_VIEW); return; }
-      // Another Focus: leave it set to come back to this place, then switch; its restore opens it.
-      if (p.focusId && p.focusId !== focusApi.activeId) {
-        if (p.kind === 'hub') writeSelPath(p.focusId, p.path);
-        focusApi.activate(p.focusId);
-        return;
-      }
+      // No Focus remembers a runner's worktree: opening it switches to the one that holds it.
       if (p.kind === 'remote') {
         const w = remote.worktrees.find((x) => x.runnerId === p.runnerId && x.path === p.path);
         if (w) openRemoteWorktree(w);
+        return;
+      }
+      // Another Focus: leave it set to come back to this place, then switch; its restore opens it.
+      if (p.focusId && p.focusId !== focusApi.activeId) {
+        writeSelPath(p.focusId, p.path);
+        focusApi.activate(p.focusId);
         return;
       }
       const w = state.worktrees.find((x) => x.path === p.path);
@@ -703,7 +705,7 @@ export function Dashboard(props: {
   // its hub: the active Focus follows it instead.
   useEffect(() => {
     if (!focusApi.loaded) return;
-    const pin = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
+    const pin = openPin;
     const switched = focusSettledRef.current;
     focusSettledRef.current = true;
     // An open is under way: this render's selection is still the old one.
@@ -780,12 +782,17 @@ export function Dashboard(props: {
 
   useEffect(() => {
     let alive = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const loadAll = async () => {
+      clearTimeout(retry);
       try {
         const [repos, worktrees] = await Promise.all([api.repos.list(wsId), api.worktrees.list(wsId)]);
         if (alive) commitTree(repos, worktrees);
       } catch (err) {
-        if (alive) dispatch({ type: 'error', message: (err as Error).message });
+        if (!alive) return;
+        dispatch({ type: 'error', message: (err as Error).message, load: true });
+        // The poll below only starts once a first load has worked.
+        retry = setTimeout(() => void loadAll(), LOAD_RETRY_MS);
       }
     };
     void loadAll();
@@ -794,10 +801,11 @@ export function Dashboard(props: {
       // A partial event can't build a full row, so the reducer drops events
       // for unknown paths — which is exactly what worktree CREATION emits.
       // Refetch so new worktrees appear without waiting for the 15s poll.
-      if (!evt.data.removed && !knownPathsRef.current.has(evt.data.path)) void loadAll();
+      if (!evt.data.removed && !worktreesRef.current.some((w) => w.path === evt.data.path)) void loadAll();
     });
     return () => {
       alive = false;
+      clearTimeout(retry);
       unsub();
     };
   }, [wsId]);
@@ -807,23 +815,13 @@ export function Dashboard(props: {
   // on disk and external-process detection.
   useEffect(() => {
     if (state.loading) return;
-    const id = setInterval(async () => {
-      try {
-        const [repos, worktrees] = await Promise.all([api.repos.list(wsId), api.worktrees.list(wsId)]);
-        // A tick in flight across a workspace switch resolves with the OLD
-        // workspace's tree; dispatching it would repaint the new sidebar with
-        // the old repos until the next revalidation. Drop it instead.
-        if (wsRef.current === wsId) commitTree(repos, worktrees);
-      } catch {
-        // ignore transient failures
-      }
-    }, 15_000);
+    const id = setInterval(() => { reloadTree().catch(() => { /* ignore transient failures */ }); }, 15_000);
     return () => clearInterval(id);
   }, [state.loading, wsId]);
 
   const selectedWorktree = selectedPath ? state.worktrees.find((w) => w.path === selectedPath) ?? null : null;
+  const hubWorktree = selectedRemote ? remoteAsWorktree(selectedRemote) : selectedWorktree;
 
-  // ---------- the Dock ----------
   // ---------- Mission Control: the agent strip and the box's selected agent ----------
   // The strip shows the open Focus's agents (plus any outside one that needs you); no Focus: the workspace's.
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
@@ -833,7 +831,7 @@ export function Dashboard(props: {
   // The bar's mission stack height: its popover opens above all of it (the strip stays visible).
   const [stackHeight, setStackHeight] = useState(0);
   const missionScoped = useMemo(
-    () => missionStations(stations, 'focus', focusWorktreesOf(focusApi.active ?? null)),
+    () => missionStations(stations, focusWorktreesOf(focusApi.active ?? null)),
     [stations, focusApi.active],
   );
   // Selecting = the agent's @chip at the start of the box (the box reports it back).
@@ -858,7 +856,7 @@ export function Dashboard(props: {
     openAgent: (id) => openAgentRef.current?.(id),
     message: (id, text) => missionServer.message(id, text),
     interrupt: (id) => api.intercom.interrupt(wsId, id),
-    recap: missionServer.recap ? (ids) => missionServer.recap!(ids) : undefined,
+    recap: (ids) => missionServer.recap(ids),
     dismissCall: (ws, id) => api.intercom.escalations.dismiss(ws, id),
     answerCall: (ws, id, text) => api.intercom.escalations.resolve(ws, id, text),
     shell: {
@@ -873,7 +871,7 @@ export function Dashboard(props: {
     ? <div data-testid="selected-agent-line" className="min-w-0 px-2 py-0.5">{missionBox.line}</div>
     : null;
   // In the bar it reports its height, so the popover opens above it (home's popover opens below the box).
-  const missionStack = (inBar: boolean) => <MissionStack onHeight={inBar ? setStackHeight : undefined} approvals={null} strip={agentStrip} />;
+  const missionStack = (inBar: boolean) => <MissionStack onHeight={inBar ? setStackHeight : undefined} strip={agentStrip} />;
   // The chip names the project too: "master" alone doesn't say which repo.
   const repoNameOf = (id: string | null | undefined) => (id ? state.repos.find((r) => r.id === id)?.name ?? null : null);
   const dockWorktree = selectedRemote
@@ -882,7 +880,6 @@ export function Dashboard(props: {
       ? { repo: repoNameOf(selectedWorktree.repoId), name: worktreeLabel(selectedWorktree), branch: selectedWorktree.branch ?? null }
       : null;
 
-  // The rail spans machines: local worktrees plus every runner's, mapped to the
   const handleStop = async (w: Worktree) => {
     try {
       await api.worktrees.stop(wsId, w.path);
@@ -960,7 +957,7 @@ export function Dashboard(props: {
       // Settings open: show the new value there.
       if (settingsOpenRef.current) setSettingsNonce((n) => n + 1);
     },
-    closeSettings: () => { setSettingsSection(null); setSettingsHost(undefined); setSettingsProject(null); },
+    closeSettings: () => { setSettingsSection(null); setSettingsProject(null); },
     newFocus: (name, worktreePaths) => {
       setSettingsSection(null);
       const pinIds = state.worktrees.filter((w) => worktreePaths.includes(w.path)).map(localPinId);
@@ -1013,7 +1010,7 @@ export function Dashboard(props: {
       nav={{
         worktree: (path) => { const w = state.worktrees.find((x) => x.path === path); if (w) openInlineHub(w); },
         focus: (id) => focusApi.activate(id),
-        workspace: (id) => { props.onCloseOverlays(); void switchTo(id); },
+        workspace: (id) => { props.onCloseOverlays(); goSpace(id); },
         repo: (repoPath) => { const r = state.repos.find((x) => x.path === repoPath); if (r) { props.onCloseOverlays(); props.onNewWorktree(r.id); } },
         addRepo: (path) => { props.onCloseOverlays(); setAddRepoAnchor(null); setAddRepoPath(path); setShowAddRepo(true); },
         newWorktree: (repoPath) => {
@@ -1041,7 +1038,7 @@ export function Dashboard(props: {
           props.onCloseOverlays();
           setSelectedPath(null);
           pendingOpenRef.current = { wsId: fromWs, worktree: w };
-          void switchTo(fromWs);
+          goSpace(fromWs);
         } else {
           openInlineHub(w);
         }
@@ -1049,7 +1046,7 @@ export function Dashboard(props: {
       onGoRepo={(repoId) => { props.onCloseOverlays(); props.onNewWorktree(repoId); }}
       onSwitchWorkspace={(id) => {
         props.onCloseOverlays();
-        void switchTo(id);
+        goSpace(id);
       }}
     />
   );
@@ -1061,77 +1058,64 @@ export function Dashboard(props: {
       {/* Settings is a modal over the app, which stays in view behind it. */}
       <div className="flex min-w-0 flex-1" aria-hidden={settingsSection ? true : undefined}>
       <CollapsedSpaceShortcut move={moveSpace} />
-      <div className="contents">
-        <LiveSidebar
-          repos={state.repos}
-          worktrees={state.worktrees}
-          remoteWorktrees={remote.worktrees}
-          runnerStatuses={remote.runners}
-          remoteLoading={remoteLoading}
-          onDeleteRemoteWorktree={(w) => props.onDeleteRemoteWorktree?.(w)}
-          onRebuildSandbox={(w) => props.onRebuildSandbox?.(w)}
-          onOpenRemoteWorktree={openRemoteWorktree}
-          // Home is no page: nothing in the page row is current there.
-          // A worktree's tabs are open: no page is current (the rail shows which worktree).
-          selected={onHome || selectedRemote || selectedWorktree ? null : activeView}
-          onSelect={selectView}
-          onSwitchError={(message) => dispatch({ type: 'error', message })}
-          attention={attention ?? undefined}
-          onOpenNeed={(ws, need) => void openAgentAnywhere(ws, need)}
-          onOpenSettings={() => setSettingsSection('profile')}
-          running={runningServers}
-          onCollapse={() => setSidebarCollapsed(true)}
-          onAddRepo={(anchor) => {
-            setAddRepoAnchor(anchor ?? null);
-            setShowAddRepo(true);
-          }}
-          onOpenWorktree={(w, mode, sessionId) => openInlineHub(w, mode, sessionId)}
-          onOpenMr={props.onOpenMr}
-          onOpenDiff={props.onOpenDiff}
-          activeWorktreePath={selectedRemote?.path ?? selectedPath}
-          onNewWorktree={(ticket) => props.onNewWorktree(undefined, ticket)}
-          onNewWorktreeIn={(repoId) => props.onNewWorktree(repoId, undefined, true)}
-          onWorktreeSettings={(w) => props.onMenu(w)}
-          onProjectSettings={(repoId) => { setSettingsProject(repoId); setSettingsSection('projects'); setSettingsNonce((n) => n + 1); }}
-          onDeleteWorktree={(w) => props.onDeleteWorktree(w)}
-          update={props.update}
-        />
-        </div>
+      <LiveSidebar
+        repos={state.repos}
+        worktrees={state.worktrees}
+        remoteWorktrees={remote.worktrees}
+        runnerStatuses={remote.runners}
+        remoteLoading={remoteLoading}
+        onDeleteRemoteWorktree={(w) => props.onDeleteRemoteWorktree?.(w)}
+        onRebuildSandbox={(w) => props.onRebuildSandbox?.(w)}
+        onOpenRemoteWorktree={openRemoteWorktree}
+        // Home is no page: nothing in the page row is current there.
+        // A worktree's tabs are open: no page is current (the rail shows which worktree).
+        selected={onHome || selectedRemote || selectedWorktree ? null : activeView}
+        onSelect={selectView}
+        onSwitchError={sayAfterSwitch}
+        attention={attention ?? undefined}
+        onOpenNeed={(ws, need) => void openAgentAnywhere(ws, need)}
+        onOpenSettings={() => setSettingsSection('profile')}
+        running={runningServers}
+        onCollapse={() => setSidebarCollapsed(true)}
+        onAddRepo={(anchor) => {
+          setAddRepoAnchor(anchor ?? null);
+          setShowAddRepo(true);
+        }}
+        onOpenWorktree={(w, mode, sessionId) => openInlineHub(w, mode, sessionId)}
+        onOpenMr={props.onOpenMr}
+        onOpenDiff={props.onOpenDiff}
+        activePinId={openPin}
+        onNewWorktree={(ticket) => props.onNewWorktree(undefined, ticket)}
+        onNewWorktreeIn={(repoId) => props.onNewWorktree(repoId, undefined, true)}
+        onWorktreeSettings={(w) => props.onMenu(w)}
+        onProjectSettings={(repoId) => { setSettingsProject(repoId); setSettingsSection('projects'); setSettingsNonce((n) => n + 1); }}
+        onDeleteWorktree={(w) => props.onDeleteWorktree(w)}
+        update={props.update}
+      />
 
       <main className="flex min-w-0 flex-1 flex-col">
         {state.error && (
-          <div className="mx-4 mt-3 rounded bg-red-900/40 px-3 py-2 text-sm text-red-200">{state.error}</div>
+          <div className="mx-4 mt-3 flex items-start gap-2 rounded bg-red-900/40 px-3 py-2 text-sm text-red-200">
+            <span className="min-w-0 flex-1">{state.error.message}</span>
+            <button type="button" aria-label="Dismiss" title="Dismiss" onClick={() => dispatch({ type: 'dismissError' })}
+              className="shrink-0 text-red-300/70 hover:text-red-100">✕</button>
+          </div>
         )}
 
-        {selectedRemote ? (
+        {hubWorktree ? (
           <div className="min-h-0 flex-1">
-            {/* The SAME hub as a local worktree — one surface, one set of
-                habits. TerminalView reads `remote` and sources its session list
+            {/* The SAME hub for a local worktree and a runner's — one surface, one set
+                of habits. TerminalView reads `remote` and sources its session list
                 from that runner instead of this machine. */}
             <TerminalView
-              key={`${selectedRemote.runnerId}:${selectedRemote.path}`}
-              worktree={remoteAsWorktree(selectedRemote)}
+              key={selectedRemote ? `${selectedRemote.runnerId}:${selectedRemote.path}` : hubWorktree.path}
+              worktree={hubWorktree}
               mode={selectedMode}
               sessionId={selectedSessionId}
               openSeq={openSeq}
               openSoft={openSoft}
               onActiveTab={setHubTab}
-              onClose={() => setSelectedRemote(null)}
-              modalOpen={modalOpen}
-              stations={stations}
-            />
-          </div>
-        ) : selectedWorktree ? (
-          <div className="min-h-0 flex-1">
-            <TerminalView
-              key={selectedWorktree.path}
-              worktree={selectedWorktree}
-              mode={selectedMode}
-              sessionId={selectedSessionId}
-              openSeq={openSeq}
-              openSoft={openSoft}
-              onActiveTab={setHubTab}
-              onClose={() => setSelectedPath(null)}
+              onClose={() => (selectedRemote ? setSelectedRemote(null) : setSelectedPath(null))}
               modalOpen={modalOpen}
               stations={stations}
             />
@@ -1171,10 +1155,7 @@ export function Dashboard(props: {
             ) : state.repos.length === 0 ? (
               <OnboardingCard
                 wsId={wsId}
-                onAdded={async () => {
-                  const [repos, worktrees] = await Promise.all([api.repos.list(wsId), api.worktrees.list(wsId)]);
-                  commitTree(repos, worktrees);
-                }}
+                onAdded={reloadTree}
                 onOpenRepos={() => {
                   setAddRepoAnchor(null);
                   setShowAddRepo(true);
@@ -1227,7 +1208,6 @@ export function Dashboard(props: {
         <SettingsPage
           key={`${settingsSection}:${settingsNonce}`}
           section={settingsSection}
-          host={settingsSection === 'runners' ? settingsHost : undefined}
           project={settingsSection === 'projects' ? settingsProject : null}
           projects={{
             repos: state.repos,
@@ -1235,25 +1215,24 @@ export function Dashboard(props: {
             onAdd: () => { setAddRepoAnchor(null); setShowAddRepo(true); },
             onPatch: async (repo, patch) => {
               await api.repos.patch(wsId, repo.id, patch);
-              commitTree(await api.repos.list(wsId), state.worktrees);
+              await refreshRepos();
             },
             onSaveRunCommands: async (repo, list) => {
               try {
                 await api.repos.setRunCommands(wsId, repo.id, list);
-                commitTree(await api.repos.list(wsId), state.worktrees);
+                await refreshRepos();
               } catch (err) {
                 throw new Error(runCommandsError(err));
               }
             },
             onRemove: async (repo) => {
               await api.repos.remove(wsId, repo.id);
-              const [repos, worktrees] = await Promise.all([api.repos.list(wsId), api.worktrees.list(wsId)]);
-              commitTree(repos, worktrees);
+              await reloadTree();
             },
             onDeleteWorktree: (w) => props.onDeleteWorktree(w),
           }}
           bottomInset={showDock}
-          onClose={() => { setSettingsSection(null); setSettingsHost(undefined); setSettingsProject(null); }}
+          onClose={() => { setSettingsSection(null); setSettingsProject(null); }}
           onJiraConnected={() => {
             track('jira_connected');
             refreshTicketProviders();
@@ -1290,10 +1269,7 @@ export function Dashboard(props: {
         <AddRepoDialog
           anchor={addRepoAnchor}
           initialPath={addRepoPath}
-          onAdded={async () => {
-            const [repos, worktrees] = await Promise.all([api.repos.list(wsId), api.worktrees.list(wsId)]);
-            commitTree(repos, worktrees);
-          }}
+          onAdded={reloadTree}
           onClose={() => {
             setShowAddRepo(false);
             setAddRepoAnchor(null);

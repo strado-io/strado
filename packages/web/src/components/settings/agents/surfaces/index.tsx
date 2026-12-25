@@ -9,8 +9,6 @@ import { MarkdownFile } from './MarkdownFile';
 import { RawFile } from './RawFile';
 import type { SurfaceProps } from './types';
 
-export type { SurfaceProps } from './types';
-
 /** The kinds with a widget here. Skills and plugins have their own tabs. */
 export type ShownKind = Exclude<SurfaceKind, 'skill-list' | 'plugin-list'>;
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StationDto } from '../../api';
-import { activityLine, lightOf, scopeStations, sortStations, stateOf, stateWord, statusText, type StationState } from './stations';
+import { lightOf, scopeStations, sortStations, stateOf } from './stations';
 
 const st = (over: Partial<StationDto> = {}): StationDto => ({
   agentId: 'claude-1@app', alias: null, name: 'claude-1', mode: 'claude', worktreePath: '/wt/a', worktreeName: 'a', sessionId: '1',
@@ -8,7 +8,7 @@ const st = (over: Partial<StationDto> = {}): StationDto => ({
 });
 const call = { id: 'e1', title: 'Which DB?', body: '', createdAt: 1 };
 
-describe('lightOf / statusText', () => {
+describe('lightOf', () => {
   it('a call to you outranks everything; offline next; then working; else idle', () => {
     expect(lightOf(st({ calls: [call], lifecycle: 'working' }))).toBe('calling');
     expect(lightOf(st({ calls: [call], live: false }))).toBe('calling');
@@ -17,19 +17,12 @@ describe('lightOf / statusText', () => {
     expect(lightOf(st({ lifecycle: 'needs_input', needsYou: true }))).toBe('calling'); // a permission prompt is a call too
     expect(lightOf(st({ lifecycle: 'starting' }))).toBe('idle');
   });
-
-  it('plain words, no jargon', () => {
-    expect(statusText('calling')).toBe('calling you');
-    expect(statusText('working')).toBe('working');
-    expect(statusText('idle')).toBe('idle');
-    expect(statusText('offline')).toBe('offline');
-  });
 });
 
-// Mission Control: one state per station, its live line, the order and the scope.
+// Mission Control: one state per station, the order and the scope.
 const approval = { id: 'a1', kind: 'command' as const, title: 'Run npm test', detail: 'npm test', createdAt: 1 };
 
-describe('stateOf / stateWord', () => {
+describe('stateOf', () => {
   it('needs you (a call, a pending approval, or the server says so) outranks offline and working', () => {
     expect(stateOf(st({ calls: [call], live: false }))).toBe('needs_you');
     expect(stateOf(st({ approvals: [approval], lifecycle: 'working' }))).toBe('needs_you');
@@ -38,29 +31,6 @@ describe('stateOf / stateWord', () => {
     expect(stateOf(st({ lifecycle: 'working' }))).toBe('working');
     expect(stateOf(st({ lifecycle: 'starting' }))).toBe('idle');
     expect(stateOf(st({ approvals: [] }))).toBe('idle');
-  });
-  it('plain words', () => {
-    expect(['needs_you', 'working', 'idle', 'offline'].map((s) => stateWord(s as StationState)))
-      .toEqual(['needs you', 'working', 'idle', 'offline']);
-  });
-});
-
-describe('activityLine', () => {
-  const result = { text: 'All 12 tests pass.\nI also fixed the lint.', at: 2 };
-  it('while working: the live tool line', () => {
-    expect(activityLine(st({ lifecycle: 'working', activity: { text: 'Bash: npm test', at: 1 }, lastResult: result }))).toBe('Bash: npm test');
-  });
-  it('working with no tool line yet: nothing (not the last turn\'s result)', () => {
-    expect(activityLine(st({ lifecycle: 'working', activity: null, lastResult: result }))).toBe('');
-  });
-  it('otherwise: "done:" and the first line of the last result', () => {
-    expect(activityLine(st({ lastResult: result, activity: { text: 'Edit: a.ts', at: 1 } }))).toBe('done: All 12 tests pass.');
-    expect(activityLine(st({ lastResult: { text: '\n\n  Shipped.  \nmore', at: 1 } }))).toBe('done: Shipped.');
-  });
-  it('nothing known (or an older server without the fields): empty', () => {
-    expect(activityLine(st())).toBe('');
-    expect(activityLine(st({ activity: null, lastResult: null }))).toBe('');
-    expect(activityLine(st({ lastResult: { text: '   ', at: 1 } }))).toBe('');
   });
 });
 
@@ -92,20 +62,17 @@ describe('scopeStations', () => {
   const c1 = st({ agentId: 'c1', worktreePath: '/wt/c', worktreeName: 'c', calls: [call] });
   const all = [a1, b1, b2, c1];
 
-  it('focus scope: the Focus\'s worktrees, plus anyone outside it who needs you, flagged outside', () => {
-    const r = scopeStations(all, { scope: 'focus', focusWorktrees: ['/wt/a'] });
+  it('the Focus\'s worktrees, plus anyone outside it who needs you, flagged outside', () => {
+    const r = scopeStations(all, ['/wt/a']);
     expect(r.map((s) => s.agentId)).toEqual(['a1', 'b2', 'c1']);
     expect(r.map((s) => s.outside ?? false)).toEqual([false, true, true]);
     expect(r[1]).toMatchObject({ outside: true, worktreeName: 'b' });
   });
   it('a needs-you station inside the Focus is not flagged', () => {
-    expect(scopeStations(all, { scope: 'focus', focusWorktrees: ['/wt/b'] }).map((s) => [s.agentId, s.outside ?? false]))
+    expect(scopeStations(all, ['/wt/b']).map((s) => [s.agentId, s.outside ?? false]))
       .toEqual([['b1', false], ['b2', false], ['c1', true]]);
   });
-  it('workspace scope, or no active Focus: everything, nothing flagged', () => {
-    for (const r of [scopeStations(all, { scope: 'workspace', focusWorktrees: ['/wt/a'] }), scopeStations(all, { scope: 'focus', focusWorktrees: null })]) {
-      expect(r.map((s) => s.agentId)).toEqual(['a1', 'b1', 'b2', 'c1']);
-      expect(r.some((s) => s.outside)).toBe(false);
-    }
+  it('no active Focus: everything, nothing flagged', () => {
+    expect(scopeStations(all, null)).toEqual(all);
   });
 });

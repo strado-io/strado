@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { MergeRequest, Worktree } from '../../types';
 import type { SessionChip } from '../../hooks/sessions';
 import { WorktreeHoverCard, useHoverCard, type HoverCardMode } from './WorktreeHoverCard';
@@ -37,14 +37,8 @@ export function useRowHoverCard() {
  * card. The card is a preview; once a control takes over — a menu, a modal —
  * it has to go, and a modal's backdrop means no pointer event will do it later.
  */
-const RowHoverCardContext = createContext<{ close: () => void } | null>(null);
-
-const noop = () => {};
-
-export function useRowHoverCardDismiss(): () => void {
-  const ctx = useContext(RowHoverCardContext);
-  return ctx?.close ?? noop;
-}
+const RowHoverCardContext = createContext<() => void>(() => {});
+export const useRowHoverCardDismiss = () => useContext(RowHoverCardContext);
 
 export type WorktreeRowItemProps = {
   worktree: Worktree;
@@ -84,7 +78,6 @@ export function WorktreeRowItem({
   const look = active === undefined ? ''
     : `rounded-md transition-colors ${active ? 'bg-[rgb(var(--pane-edge)/0.12)]' : 'hover:bg-[rgb(var(--pane-edge)/0.05)]'} `;
   const hover = useRowHoverCard();
-  const dismiss = useMemo(() => ({ close: hover.close }), [hover.close]);
   // The card floats over the hub, where a native Browser view would otherwise
   // paint straight over it; the hub parks that view while the card is up.
   useRendererOverlay(hover.open);
@@ -93,7 +86,7 @@ export function WorktreeRowItem({
       onClickCapture={onPick ? (e) => { if (e.metaKey || e.ctrlKey) { e.preventDefault(); e.stopPropagation(); hover.close(); onPick(); } } : undefined}
       {...drag} onDragStart={drag ? (e) => { hover.close(); drag.onDragStart(e); } : undefined} {...drop?.props}
       onContextMenu={onContextMenu ? (e) => { hover.close(); onContextMenu(e); } : undefined}>
-      <RowHoverCardContext.Provider value={dismiss}>{children}</RowHoverCardContext.Provider>
+      <RowHoverCardContext.Provider value={hover.close}>{children}</RowHoverCardContext.Provider>
       {hover.open && hover.rects && (
         <WorktreeHoverCard
           worktree={worktree}

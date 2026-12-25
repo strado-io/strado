@@ -50,7 +50,7 @@ export function draftProblem(d: McpDraft, taken: string[], adding: boolean): str
   else if (!d.url.hidden && !/^(https?|wss?):\/\/\S+$|^\$\{\w+/.test(d.url.text.trim())) return 'the address must start with https:// or http://';
   const what = d.kind === 'local' ? 'variable' : 'header';
   const all = d.kind === 'local' ? d.env : d.headers;
-  if (all.some((p) => !p.name.trim() && p.value.text)) return `a ${what} has a value but no name`;
+  if (all.some((p) => !p.name.trim() && (p.value.text || p.value.hidden))) return `a ${what} has a value but no name`;
   const names = all.map((p) => p.name.trim()).filter(Boolean);
   if (new Set(names).size < names.length) return `two ${what}s have the same name`;
   return adding && !d.agents.length ? 'it needs at least one agent' : null;

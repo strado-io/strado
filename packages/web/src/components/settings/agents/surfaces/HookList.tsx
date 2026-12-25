@@ -1,11 +1,5 @@
-import { effectiveValue, emptyToUndefined, InheritedBadge, isLocked, useOverride } from './common';
+import { asObject, effectiveValue, emptyToUndefined, InheritedBadge, isLocked, useOverride } from './common';
 import type { SurfaceProps } from './types';
-
-// `services/claudeHooks.ts` installs Strado's own idle/status hook into
-// `.claude/settings.local.json` under this marker. Editing it from this
-// panel would fight the code that installs it, so it renders read-only with
-// a badge instead of controls — regardless of the surface's own `readOnly`.
-const STRADO_HOOK_MARKER = 'claude-status-hook.mjs';
 
 // As the person's file has it: only a `command` hook has a command, and nothing
 // checked the shape before it got here.
@@ -14,10 +8,6 @@ type HookGroup = { matcher?: string; hooks?: HookEntry[] };
 type HooksValue = Record<string, HookGroup[]>;
 
 const list = <T,>(v: T[] | undefined): T[] => (Array.isArray(v) ? v : []);
-
-function normalize(value: unknown): HooksValue {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as HooksValue) : {};
-}
 
 /** What the hook runs, as one line. */
 function hookText(hook: HookEntry | null): string {
@@ -34,7 +24,7 @@ export function HookList({ surface, onChange }: SurfaceProps) {
   const [overridden, activate] = useOverride(surface);
   const locked = isLocked(surface, overridden);
   const readOnly = surface.readOnly || locked;
-  const value = normalize(effectiveValue(surface, overridden));
+  const value = asObject<HooksValue>(effectiveValue(surface, overridden));
   const events = Object.entries(value);
 
   function removeHook(event: string, groupIndex: number, hookIndex: number) {
@@ -75,7 +65,6 @@ export function HookList({ surface, onChange }: SurfaceProps) {
               )}
               {list(group?.hooks).map((hook, hi) => {
                 const text = hookText(hook);
-                const managed = text.includes(STRADO_HOOK_MARKER);
                 return (
                   <div
                     key={hi}
@@ -89,21 +78,15 @@ export function HookList({ surface, onChange }: SurfaceProps) {
                         {text}
                       </pre>
                     </details>
-                    {managed ? (
-                      <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
-                        managed by Strado
-                      </span>
-                    ) : (
-                      !readOnly && (
-                        <button
-                          type="button"
-                          aria-label={`Remove hook ${text}`}
-                          onClick={() => removeHook(event, gi, hi)}
-                          className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-zinc-400 hover:border-red-800 hover:text-red-300"
-                        >
-                          Remove
-                        </button>
-                      )
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        aria-label={`Remove hook ${text}`}
+                        onClick={() => removeHook(event, gi, hi)}
+                        className="shrink-0 rounded border border-zinc-700 px-2 py-1 text-zinc-400 hover:border-red-800 hover:text-red-300"
+                      >
+                        Remove
+                      </button>
                     )}
                   </div>
                 );

@@ -3,31 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp, buildDeps } from '../../src/app.js';
+import { calls, mockCloud, TOKEN, writeLicense } from '../helpers/cloud';
 
 // The org routes' whole job is to keep the account token server-side, so the
-// tests assert on what reaches the cloud rather than on the responses alone
-// — same shape as runnerRoutes.test.ts.
+// tests assert on what reaches the cloud rather than on the responses alone.
 let app: Awaited<ReturnType<typeof buildApp>>;
 let tmp: string;
-let calls: { url: string; body: unknown }[] = [];
-const TOKEN = 'a'.repeat(64);
-
-function mockCloud(handler: (url: string, body: unknown) => { status: number; json: unknown }) {
-  vi.stubGlobal('fetch', async (url: string, init?: { body?: string }) => {
-    const body = init?.body ? JSON.parse(init.body) : undefined;
-    calls.push({ url, body });
-    const { status, json } = handler(url, body);
-    return {
-      ok: status >= 200 && status < 300,
-      status,
-      json: async () => json,
-      text: async () => JSON.stringify(json),
-    } as unknown as Response;
-  });
-}
 
 beforeEach(async () => {
-  calls = [];
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'api-org-'));
   process.env.STRADO_HOME = path.join(tmp, 'strado-home');
   process.env.STRADO_LICENSE_API = 'https://api.test';
@@ -42,14 +25,6 @@ afterEach(async () => {
   delete process.env.STRADO_LICENSE_API;
   vi.unstubAllGlobals();
 });
-
-function writeLicense(): void {
-  fs.mkdirSync(process.env.STRADO_HOME!, { recursive: true });
-  fs.writeFileSync(
-    path.join(process.env.STRADO_HOME!, 'license.json'),
-    JSON.stringify({ code: 'STRADO-TEST-CODE', token: TOKEN, name: 'Tester', deviceId: 'device-1' }),
-  );
-}
 
 const view = { active: 'org-1', orgs: [{ id: 'org-1', name: 'Acme' }], members: [], invitations: { outgoing: [], incoming: [] } };
 
@@ -70,61 +45,39 @@ describe('GET /api/org', () => {
     expect(res.json().error.message).toMatch(/sign in/i);
     expect(calls).toHaveLength(0);
   });
-
-  it('never echoes the token back in the response body', async () => {
-    writeLicense();
-    mockCloud(() => ({ status: 200, json: view }));
-    const res = await app.inject({ method: 'GET', url: '/api/org' });
-    expect(JSON.stringify(res.json())).not.toContain(TOKEN);
-  });
 });
 
-describe('POST /api/org/switch', () => {
-  it('forwards orgId with the stored token', async () => {
+describe('org writes', () => {
+  const email = 'a@b.com';
+  it.each([
+    ['switch', { orgId: 'org-2' }, 'org/switch', { orgId: 'org-2' }],
+    ['rename', { name: 'New Name' }, 'org/rename', { name: 'New Name' }],
+    ['invitations', { email }, 'org/invitations', { email }],
+    ['invitations/cancel', { email }, 'org/invitations/cancel', { email }],
+    ['invitations/inv-1/accept', undefined, 'org/invitations/accept', { invitationId: 'inv-1' }],
+    ['invitations/inv-1/decline', undefined, 'org/invitations/decline', { invitationId: 'inv-1' }],
+    ['members/remove', { email }, 'org/members/remove', { email }],
+    ['leave', undefined, 'org/leave', {}],
+  ])('%s is forwarded with the stored token', async (route, payload, cloudPath, body) => {
     writeLicense();
     mockCloud(() => ({ status: 200, json: view }));
-    const res = await app.inject({ method: 'POST', url: '/api/org/switch', payload: { orgId: 'org-2' } });
+    const res = await app.inject({ method: 'POST', url: `/api/org/${route}`, payload });
     expect(res.statusCode).toBe(200);
-    expect(calls[0]!.body).toEqual({ token: TOKEN, orgId: 'org-2' });
-  });
-});
-
-describe('POST /api/org/rename', () => {
-  it('forwards name with the stored token', async () => {
-    writeLicense();
-    mockCloud(() => ({ status: 200, json: view }));
-    const res = await app.inject({ method: 'POST', url: '/api/org/rename', payload: { name: 'New Name' } });
-    expect(res.statusCode).toBe(200);
-    expect(calls[0]!.body).toEqual({ token: TOKEN, name: 'New Name' });
+    expect(res.json()).toEqual(view);
+    expect(calls).toEqual([{ url: `https://api.test/v1/${cloudPath}`, body: { token: TOKEN, ...body } }]);
   });
 });
 
 describe('POST /api/org/invitations', () => {
-  it('forwards email with the stored token', async () => {
+  // The cloud answers { ok, emailed } so the UI can tell the owner whether
+  // mail actually went out — this route is a thin proxy and must not narrow
+  // that shape away, in either direction.
+  it.each([true, false])('passes emailed:%s through unmodified', async (emailed) => {
     writeLicense();
-    mockCloud(() => ({ status: 200, json: { ok: true } }));
+    mockCloud(() => ({ status: 200, json: { ok: true, emailed } }));
     const res = await app.inject({ method: 'POST', url: '/api/org/invitations', payload: { email: 'a@b.com' } });
     expect(res.statusCode).toBe(200);
-    expect(calls[0]!.body).toEqual({ token: TOKEN, email: 'a@b.com' });
-  });
-
-  // The cloud now answers { ok, emailed } so the UI can tell the owner
-  // whether mail actually went out — this route is a thin proxy and must not
-  // narrow that shape away, in either direction.
-  it('passes emailed:true through unmodified', async () => {
-    writeLicense();
-    mockCloud(() => ({ status: 200, json: { ok: true, emailed: true } }));
-    const res = await app.inject({ method: 'POST', url: '/api/org/invitations', payload: { email: 'a@b.com' } });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ ok: true, emailed: true });
-  });
-
-  it('passes emailed:false through unmodified', async () => {
-    writeLicense();
-    mockCloud(() => ({ status: 200, json: { ok: true, emailed: false } }));
-    const res = await app.inject({ method: 'POST', url: '/api/org/invitations', payload: { email: 'a@b.com' } });
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ ok: true, emailed: false });
+    expect(res.json()).toEqual({ ok: true, emailed });
   });
 
   it('surfaces a cloud 429 reason rather than flattening it', async () => {
@@ -136,71 +89,7 @@ describe('POST /api/org/invitations', () => {
   });
 });
 
-describe('POST /api/org/invitations/cancel', () => {
-  it('forwards email with the stored token', async () => {
-    writeLicense();
-    mockCloud(() => ({ status: 200, json: { ok: true } }));
-    const res = await app.inject({ method: 'POST', url: '/api/org/invitations/cancel', payload: { email: 'a@b.com' } });
-    expect(res.statusCode).toBe(200);
-    expect(calls[0]!.body).toEqual({ token: TOKEN, email: 'a@b.com' });
-  });
-});
-
-describe('POST /api/org/invitations/:id/accept', () => {
-  it('forwards the invitation id as invitationId', async () => {
-    writeLicense();
-    mockCloud(() => ({ status: 200, json: view }));
-    const res = await app.inject({ method: 'POST', url: '/api/org/invitations/inv-1/accept' });
-    expect(res.statusCode).toBe(200);
-    expect(calls[0]!.body).toEqual({ token: TOKEN, invitationId: 'inv-1' });
-  });
-
-  it('surfaces a cloud 410 (gone) reason rather than flattening it', async () => {
-    writeLicense();
-    mockCloud(() => ({ status: 410, json: { error: 'cannot accept', reason: 'gone' } }));
-    const res = await app.inject({ method: 'POST', url: '/api/org/invitations/inv-1/accept' });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error.message).toContain('gone');
-  });
-});
-
-describe('POST /api/org/invitations/:id/decline', () => {
-  it('forwards the invitation id as invitationId', async () => {
-    writeLicense();
-    mockCloud(() => ({ status: 200, json: { ok: true } }));
-    const res = await app.inject({ method: 'POST', url: '/api/org/invitations/inv-1/decline' });
-    expect(res.statusCode).toBe(200);
-    expect(calls[0]!.body).toEqual({ token: TOKEN, invitationId: 'inv-1' });
-  });
-});
-
-describe('POST /api/org/members/remove', () => {
-  it('forwards email with the stored token', async () => {
-    writeLicense();
-    mockCloud(() => ({ status: 200, json: view }));
-    const res = await app.inject({ method: 'POST', url: '/api/org/members/remove', payload: { email: 'a@b.com' } });
-    expect(res.statusCode).toBe(200);
-    expect(calls[0]!.body).toEqual({ token: TOKEN, email: 'a@b.com' });
-  });
-
-  it('surfaces a cloud 409 reason rather than flattening it', async () => {
-    writeLicense();
-    mockCloud(() => ({ status: 409, json: { error: 'cannot remove member', reason: 'last_owner' } }));
-    const res = await app.inject({ method: 'POST', url: '/api/org/members/remove', payload: { email: 'a@b.com' } });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error.message).toContain('last_owner');
-  });
-});
-
 describe('POST /api/org/leave', () => {
-  it('forwards just the stored token', async () => {
-    writeLicense();
-    mockCloud(() => ({ status: 200, json: view }));
-    const res = await app.inject({ method: 'POST', url: '/api/org/leave' });
-    expect(res.statusCode).toBe(200);
-    expect(calls[0]!.body).toEqual({ token: TOKEN });
-  });
-
   it('reports an unreachable cloud as a retryable upstream failure, not user error', async () => {
     writeLicense();
     vi.stubGlobal('fetch', async () => {

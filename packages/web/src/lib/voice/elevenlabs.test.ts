@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createElevenLabsBridge, ELEVENLABS_FINAL_WAIT_MS, type ElevenLabsDeps } from './elevenlabs';
+import { createElevenLabsBridge, ELEVENLABS_COMMIT_SETTLE_MS, ELEVENLABS_FINAL_WAIT_MS, type ElevenLabsDeps } from './elevenlabs';
 
 type Ev = { type: string; [k: string]: unknown };
 
@@ -54,7 +54,6 @@ const deps = (over: Partial<ElevenLabsDeps> = {}): ElevenLabsDeps => ({
   AudioWorkletNode: FakeNode as never,
   ...over,
 });
-const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 async function started(over: Partial<ElevenLabsDeps> = {}, contextual: string[] = []) {
   const b = createElevenLabsBridge(deps(over));
   b.onEvent((e) => events.push(e as Ev));
@@ -76,11 +75,6 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('the ElevenLabs realtime bridge', () => {
-  it('has the VoiceBridge shape', () => {
-    const b = createElevenLabsBridge(deps());
-    for (const k of ['start', 'stop', 'cancel', 'onEvent'] as const) expect(typeof b[k]).toBe('function');
-  });
-
   it('only getToken is required (the browser\'s own WebSocket, mic and audio otherwise); available follows the mic API', () => {
     const b = createElevenLabsBridge({ getToken: async () => 't' });
     expect(b.available).toBe(!!navigator.mediaDevices?.getUserMedia);
@@ -178,11 +172,55 @@ describe('the ElevenLabs realtime bridge', () => {
     expect(atob(last.audio_base_64 as string).length).toBe(1600);
     expect(events.some((e) => e.type === 'final')).toBe(false);
     ws.serve({ message_type: 'committed_transcript', text: 'and run the tests.' });
+    vi.advanceTimersByTime(ELEVENLABS_COMMIT_SETTLE_MS);
     expect(events.filter((e) => e.type === 'final')).toEqual([{ type: 'final', text: 'Open a shell. and run the tests.' }]);
     expect(ws.closed).toBe(true);
     expect(tracks.every((t) => t.stopped)).toBe(true);
     expect(FakeCtx.last!.closed).toBe(true);
     expect(FakeNode.last!.disconnected).toBe(true);
+  });
+
+  it('released before session_started: what was said goes out once the session starts, committed, and becomes the final', async () => {
+    const b = await started();
+    const ws = FakeWS.last!;
+    FakeNode.last!.feed(tone(0.3, 250));
+    void b.stop();
+    expect(events.some((e) => e.type === 'final')).toBe(false);
+    ws.serve({ message_type: 'session_started' });
+    expect(ws.sent.map((c) => c.commit)).toEqual([false, false, true]);
+    expect(ws.sent.reduce((n, c) => n + atob(c.audio_base_64 as string).length, 0)).toBe(250 * 16 * 2);
+    vi.advanceTimersByTime(ELEVENLABS_FINAL_WAIT_MS - 10); // the wait starts over: the words are only now on their way
+    expect(events.some((e) => e.type === 'final')).toBe(false);
+    ws.serve({ message_type: 'committed_transcript', text: 'Close it.' });
+    vi.advanceTimersByTime(ELEVENLABS_COMMIT_SETTLE_MS);
+    expect(events.filter((e) => e.type === 'final')).toEqual([{ type: 'final', text: 'Close it.' }]);
+  });
+
+  it('released before session_started, and it never comes: an empty final after the wait; with nothing recorded, at once', async () => {
+    const b = await started();
+    FakeNode.last!.feed(tone(0.3));
+    void b.stop();
+    vi.advanceTimersByTime(ELEVENLABS_FINAL_WAIT_MS);
+    expect(events.filter((e) => e.type === 'final')).toEqual([{ type: 'final', text: '' }]);
+    events = [];
+    const b2 = await started();
+    void b2.stop();
+    expect(events.filter((e) => e.type === 'final')).toEqual([{ type: 'final', text: '' }]);
+  });
+
+  it('a commit for an earlier pause, still on its way at release, is not taken as the last one', async () => {
+    const b = await started();
+    const ws = FakeWS.last!; ws.serve({ message_type: 'session_started' });
+    ws.serve({ message_type: 'partial_transcript', text: 'open a shell' });
+    void b.stop();
+    ws.serve({ message_type: 'committed_transcript', text: 'Open a shell.' });
+    vi.advanceTimersByTime(ELEVENLABS_COMMIT_SETTLE_MS - 10);
+    ws.serve({ message_type: 'partial_transcript', text: 'and run' }); // more words are coming: wait for their commit
+    vi.advanceTimersByTime(ELEVENLABS_COMMIT_SETTLE_MS + 10);
+    expect(events.some((e) => e.type === 'final')).toBe(false);
+    ws.serve({ message_type: 'committed_transcript', text: 'And run tests.' });
+    vi.advanceTimersByTime(ELEVENLABS_COMMIT_SETTLE_MS);
+    expect(events.filter((e) => e.type === 'final')).toEqual([{ type: 'final', text: 'Open a shell. And run tests.' }]);
   });
 
   it('stop with no commit back in time: "final" with the last partial after the wait', async () => {

@@ -2,6 +2,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LicenseGate } from './LicenseGate';
 import { api } from '../api';
+import { initTelemetry } from '../telemetry';
+
+vi.mock('../telemetry', () => ({ initTelemetry: vi.fn(), track: vi.fn() }));
 
 // Mocked once at module scope; each test sets the resolved values it needs on
 // these same mock functions rather than re-mocking the module.
@@ -54,6 +57,14 @@ describe('LicenseGate', () => {
     // The heartbeat now goes through the local server (Task 7's endpoint), not
     // straight to the cloud, so the local server can stamp lastVerifiedAt.
     await waitFor(() => expect(api.license.verify).toHaveBeenCalled());
+  });
+
+  it('sends no usage counts when the opt-out could not be read', async () => {
+    vi.mocked(api.license.get).mockResolvedValue({ required: true, apiUrl: 'https://api.test', telemetry: true, license: activeLicense, status: 'ok' });
+    vi.mocked(api.license.verify).mockResolvedValue({ ok: true });
+    vi.mocked(api.profile.get).mockRejectedValueOnce(new Error('down'));
+    render(<LicenseGate><div>app</div></LicenseGate>);
+    await waitFor(() => expect(initTelemetry).toHaveBeenCalledWith(expect.objectContaining({ enabled: false })));
   });
 
   it('offers sign-in and no invite-code box', async () => {

@@ -83,7 +83,7 @@ export function SkillView({ skill, agents, where, moved, created, onChanged, onR
       latest.current.changes++;
       setFile({ base: d.text, rev: d.rev, files: d.files });
       setText((now) => (now === sent ? d.text : now));
-      setConflict(false); setMine(null); setSaved(true);
+      setConflict(false); setSaved(true);
       // Settings closed meanwhile: the effect that clears it is gone.
       if (!live.current && skillDrafts.get(draftKey(where, skill.id))?.text === sent) skillDrafts.delete(draftKey(where, skill.id));
       onChanged(skill.id, d.skill, true);
@@ -232,7 +232,7 @@ export function SkillView({ skill, agents, where, moved, created, onChanged, onR
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" disabled={text === file.base} aria-disabled={busy !== null || conflict || undefined} onClick={() => { if (!conflict) void save(); }}
                   className={`${PRIMARY} aria-disabled:opacity-40`}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
-                <span role="status" className="text-xs text-zinc-500">{saved && !dirty ? 'Saved' : dirty ? 'Unsaved changes' : ''}</span>
+                <span role="status" className="text-xs text-zinc-500">{saved && text === file.base ? 'Saved' : dirty ? 'Unsaved changes' : ''}</span>
               </div>
             )}
             {saveError && <Note tone="bad" alert>{saveError}</Note>}

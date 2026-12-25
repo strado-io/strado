@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandPalette, type CommandBarHandle, type JarvisPaletteProps, releaseKeyboard } from './CommandPalette';
-import type { ActionId, ParseContext, Plan, Step, StepOf, TabRef } from '../lib/jarvis/types';
+import type { ParseContext, Plan, TabRef } from '../lib/jarvis/types';
 import type { ModelResult } from '../lib/jarvis/modelClient';
 import type { RepoConfig, Workspace, Worktree } from '../types';
 import type { StationDto } from '../api';
+import { fakeVoice, navStub, P, plan, ref, serverStub, step } from '../lib/jarvis/testKit';
 import { readHistoryEntries, rememberCommand } from '../lib/jarvis/history';
 
 afterEach(() => releaseKeyboard());
@@ -14,12 +15,6 @@ vi.mock('../api', async () => {
   return { ...actual, api: { ...actual.api, worktrees: { ...actual.api.worktrees, list: vi.fn().mockResolvedValue([]) } } };
 });
 
-const P = '/wt/FD-1';
-const ref = (mode: TabRef['mode'], sessionId: string): TabRef => ({ worktreePath: P, mode, sessionId });
-function step<A extends ActionId>(action: A, args: StepOf<A>['args'], over: Partial<StepOf<A>> = {}): Step {
-  return { action, args, target: { kind: 'none' }, risk: 'layout', where: 'hub', undoable: true, needsConfirm: false, chips: [], ...over } as Step;
-}
-const plan = (steps: Step[], over: Partial<Plan> = {}): Plan => ({ steps, source: 'rule', summary: 's', executable: true, ...over });
 function stubParse({ text }: { text: string }): Plan {
   const t = text.trim();
   if (t === 'focus claude' || t === 'focus claude for @{claude-2@app}') return plan([step('tab.focus', {}, { target: { kind: 'tab', ref: ref('claude', '1') } })], { summary: 'Focus Claude' });
@@ -27,17 +22,6 @@ function stubParse({ text }: { text: string }): Plan {
   if (t === 'what is claude-1 doing') return plan([step('agent.recap', { agentIds: ['claude-1@a'] }, { where: 'server', risk: 'read', undoable: false })], { summary: 'Recap claude-1' });
   if (t === 'run ls') return plan([step('shell.run', { command: 'ls' }, { where: 'server', risk: 'exec', undoable: false, target: { kind: 'tab', ref: ref('shell', '1') } })], { summary: 'Run ls' });
   return plan([], { source: 'fallback', executable: false });
-}
-
-/** The desktop shell's speech bridge, faked: tests emit its events. */
-function fakeVoice() {
-  let listener: ((e: StradoVoiceEvent) => void) | null = null;
-  const bridge = {
-    available: true,
-    start: vi.fn(async (_names: string[]) => {}), stop: vi.fn(async () => {}), cancel: vi.fn(async () => {}),
-    onEvent: (cb: (e: StradoVoiceEvent) => void) => { listener = cb; return () => { listener = null; }; },
-  };
-  return { bridge, emit: (e: StradoVoiceEvent) => act(() => { listener?.(e); }) };
 }
 
 type Deferred = { resolve: (r: ModelResult) => void; text: string; thread: unknown[]; ctx: ParseContext };
@@ -51,15 +35,14 @@ function setup(opts: { model?: boolean; toPlan?: () => Plan; stations?: StationD
     path: P, snapshot: vi.fn(() => 'SNAP'), restore: vi.fn(), place: vi.fn().mockResolvedValue({ ok: true }),
     focus: vi.fn((r: TabRef) => { focused = r; return true; }), openBrowser: vi.fn(), closeLocal: vi.fn(),
   };
-  const server = { spawn: vi.fn(), run: vi.fn().mockResolvedValue({ settled: true, output: '', durationMs: 1 }), interrupt: vi.fn(), close: vi.fn(), message: vi.fn(), startServer: vi.fn(), stopServer: vi.fn(), answerCall: vi.fn(), dismissCall: vi.fn(),
-    recap: vi.fn().mockResolvedValue({ text: 'claude-1 is fixing the login test.' }) };
+  const server = { ...serverStub(), run: vi.fn().mockResolvedValue({ settled: true, output: '', durationMs: 1 }), recap: vi.fn().mockResolvedValue({ text: 'claude-1 is fixing the login test.' }) };
   const ctx = vi.fn((): ParseContext => ({
     tabs: [{ ...ref('shell', '1'), label: 'Shell', busy: false }, { ...ref('claude', '1'), label: 'Claude', busy: false }],
     focused, lastActedOn: null, currentWorktree: where.worktree, worktrees: [], focuses: [], packageScripts: {}, peers: [],
   }));
   const jarvis: JarvisPaletteProps = {
     wsId: 'default', parse: vi.fn(stubParse), context: ctx,
-    ports: () => ({ hub, server, nav: { worktree: vi.fn(), focus: vi.fn(), workspace: vi.fn(), repo: vi.fn(), addRepo: vi.fn(), newWorktree: vi.fn() } }),
+    ports: () => ({ hub, server, nav: navStub() }),
     onRan: vi.fn(), onActed: vi.fn(),
     ...(opts.model ? { model: {
       status: 'ready' as const,
@@ -88,6 +71,15 @@ function setup(opts: { model?: boolean; toPlan?: () => Plan; stations?: StationD
   const key = (k: string, mods: Record<string, boolean> = {}) => fireEvent.keyDown(input, { key: k, ...mods });
   return { input, shellPane, claudePane, type, key, hub, server, ctx, asks, jarvis, view, barRef, where };
 }
+
+const space = (el: Element, over: Record<string, unknown> = {}) => fireEvent.keyDown(el, { key: ' ', code: 'Space', ...over });
+/** Hold ⌥Space, say `words`, let go. `partial: false`: only the final comes. */
+const talk = (v: ReturnType<typeof fakeVoice>, s: ReturnType<typeof setup>, words: string, partial = true) => {
+  space(s.shellPane, { altKey: true });
+  if (partial) v.emit({ type: 'partial', text: words });
+  fireEvent.keyUp(window, { key: ' ', code: 'Space', altKey: true });
+  v.emit({ type: 'final', text: words });
+};
 
 beforeEach(() => localStorage.clear());
 afterEach(() => { vi.useRealTimers(); });
@@ -154,8 +146,8 @@ describe('CommandPalette: talk to Strado (push-to-talk)', () => {
     const v = fakeVoice();
     const s = setup({ voice: v.bridge });
     s.shellPane.focus();
-    fireEvent.keyDown(s.shellPane, { key: ' ', code: 'Space', altKey: true });
-    fireEvent.keyDown(s.shellPane, { key: ' ', code: 'Space', altKey: true, repeat: true }); // auto-repeat is ignored
+    expect(space(s.shellPane, { altKey: true })).toBe(false); // the terminal never gets it
+    space(s.shellPane, { altKey: true, repeat: true }); // auto-repeat is ignored
     expect(v.bridge.start).toHaveBeenCalledTimes(1);
     expect(v.bridge.start.mock.calls[0]![0]).toEqual(expect.arrayContaining(['Shell', 'Claude'])); // the names it may hear
     expect(document.activeElement).toBe(s.input);
@@ -168,6 +160,9 @@ describe('CommandPalette: talk to Strado (push-to-talk)', () => {
     fireEvent.keyUp(window, { key: ' ', code: 'Space', altKey: true });
     expect(v.bridge.stop).toHaveBeenCalled();
     v.emit({ type: 'final', text: 'run ls' });
+    expect(document.activeElement).toBe(s.input);
+    expect(s.input.selectionStart).toBe('run ls'.length);
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     expect(s.server.run).not.toHaveBeenCalled(); // waits for ⏎
     s.key('Enter');
     await waitFor(() => expect(s.server.run).toHaveBeenCalledWith(ref('shell', '1'), 'ls'));
@@ -220,8 +215,6 @@ describe('CommandPalette: talk to Strado (push-to-talk)', () => {
   });
 
   describe('Space outside the box is never ours (Claude Code\'s own hold-Space dictation needs it)', () => {
-    const space = (el: Element, over: Record<string, unknown> = {}) => fireEvent.keyDown(el, { key: ' ', code: 'Space', ...over });
-
     it('held in a terminal: every Space (repeats included) reaches it, and nothing starts listening', () => {
       vi.useFakeTimers();
       const v = fakeVoice();
@@ -245,21 +238,9 @@ describe('CommandPalette: talk to Strado (push-to-talk)', () => {
       expect(fireEvent.keyUp(document.body, { key: ' ', code: 'Space' })).toBe(true);
       expect(v.bridge.start).not.toHaveBeenCalled();
     });
-
-    it('⌥Space still talks from anywhere, a terminal included', () => {
-      const v = fakeVoice();
-      const s = setup({ voice: v.bridge });
-      s.shellPane.focus();
-      expect(fireEvent.keyDown(s.shellPane, { key: ' ', code: 'Space', altKey: true })).toBe(false);
-      expect(v.bridge.start).toHaveBeenCalledTimes(1);
-      fireEvent.keyUp(window, { key: ' ', code: 'Space', altKey: true });
-      expect(v.bridge.stop).toHaveBeenCalledTimes(1);
-    });
   });
 
   describe('hold Space in the box (as in Claude Code)', () => {
-    const space = (el: Element, over: Record<string, unknown> = {}) => fireEvent.keyDown(el, { key: ' ', code: 'Space', ...over });
-
     it('a tap types a space and never listens', () => {
       vi.useFakeTimers();
       const v = fakeVoice();
@@ -274,7 +255,7 @@ describe('CommandPalette: talk to Strado (push-to-talk)', () => {
       expect(s.input).toHaveValue('run ');
     });
 
-    it('held: the typed space comes back out, it listens, repeats type nothing, release submits', async () => {
+    it('held: the typed space comes back out, it listens, repeats type nothing, release stops; ⏎ runs it', async () => {
       vi.useFakeTimers();
       const v = fakeVoice();
       const s = setup({ voice: v.bridge });
@@ -347,12 +328,14 @@ describe('CommandPalette as the home screen\'s big box (hero)', () => {
 describe('CommandPalette as the always-visible command bar', () => {
   it('after a run it keeps the keyboard but no suggestions panel (it would hide a Browser preview); typing, a click or ⌘K bring it back', async () => {
     const s = setup();
+    act(() => s.shellPane.focus());
     act(() => s.input.focus());
     s.type('run ls');
     s.key('Enter');
     await waitFor(() => expect(s.jarvis.onRan).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 10));
     expect(document.activeElement).toBe(s.input);
+    expect(s.input).toHaveValue('');
     expect(screen.queryByTestId('command-bar-popover')).not.toBeInTheDocument();
     act(() => s.shellPane.focus()); act(() => s.input.focus()); // the box takes the keyboard back by itself
     expect(screen.queryByTestId('command-bar-popover')).not.toBeInTheDocument();
@@ -369,7 +352,7 @@ describe('CommandPalette as the always-visible command bar', () => {
     expect(document.activeElement).not.toBe(s.input);
     expect(screen.queryByTestId('command-bar-popover')).not.toBeInTheDocument();
     act(() => s.input.focus());
-    expect(screen.getByTestId('command-bar-popover')).toBeInTheDocument(); // empty state: Focuses / Recent
+    expect(screen.getByTestId('command-bar-popover')).toBeInTheDocument(); // empty state: Focuses, worktrees
   });
 
   it('never captures keystrokes while blurred: keys in a pane stay in the pane', () => {
@@ -392,27 +375,6 @@ describe('CommandPalette as the always-visible command bar', () => {
     await waitFor(() => expect(document.activeElement).toBe(s.shellPane));
     expect(s.input).toHaveValue('');
     expect(screen.queryByTestId('command-bar-popover')).not.toBeInTheDocument();
-  });
-
-  it('"this" is the pane focused before the bar: the context is read as it was, the bar is not a tab', () => {
-    const s = setup();
-    act(() => s.shellPane.focus());
-    act(() => s.input.focus());
-    s.type('run ls');
-    s.key('Enter');
-    return waitFor(() => expect(s.server.run).toHaveBeenCalledWith(ref('shell', '1'), 'ls'));
-  });
-
-  it('after a run, the keyboard stays in the bar, cleared, for the next command (no ⌘K again)', async () => {
-    const s = setup();
-    act(() => s.shellPane.focus());
-    act(() => s.input.focus());
-    s.type('run ls');
-    s.key('Enter');
-    await waitFor(() => expect(s.jarvis.onRan).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 10));
-    expect(document.activeElement).toBe(s.input);
-    expect(s.input).toHaveValue('');
   });
 
   it('holds the keyboard: the app moving focus into a pane (no click) is taken back; a click is you leaving', async () => {
@@ -536,6 +498,53 @@ describe('CommandPalette as the always-visible command bar', () => {
     expect(document.activeElement).toBe(s.claudePane);
   });
 
+  describe('typing the next command while one still runs', () => {
+    /** Runs `command` and holds its server call; the box then holds `next`. */
+    const typeAhead = async (s: ReturnType<typeof setup>, call: ReturnType<typeof vi.fn>, command: string, next: string) => {
+      let settle!: { resolve: (v: unknown) => void; reject: (e: Error) => void };
+      call.mockImplementationOnce(() => new Promise((resolve, reject) => { settle = { resolve, reject }; }));
+      act(() => s.input.focus());
+      s.type(command);
+      s.key('Enter');
+      await waitFor(() => expect(call).toHaveBeenCalled());
+      s.type(next);
+      return settle;
+    };
+
+    it('the first one finishing leaves the new text, and a request already sent for it, alone', async () => {
+      const s = setup({ model: true });
+      const first = await typeAhead(s, s.server.run, 'run ls', 'which tests fail?');
+      s.key('Enter');
+      expect(s.asks).toHaveLength(1);
+      await act(async () => { first.resolve({}); });
+      expect(s.jarvis.onRan).toHaveBeenCalledWith(expect.objectContaining({ ok: true, summary: 'Run ls' }));
+      expect(s.input).toHaveValue('which tests fail?');
+      await act(async () => { s.asks[0]!.resolve({ kind: 'answer', text: 'None.', model: 'm', ms: 1 }); });
+      expect(screen.getByText('None.')).toBeInTheDocument();
+    });
+
+    it('its failure is a toast with the reason, not an error on the new text', async () => {
+      const s = setup();
+      const first = await typeAhead(s, s.server.run, 'run ls', 'focus claude');
+      await act(async () => { first.reject(new Error('boom')); });
+      expect(s.jarvis.onRan).toHaveBeenCalledWith(expect.objectContaining({ ok: false, summary: 'Run ls (boom)' }));
+      expect(s.input).toHaveValue('focus claude');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('its recap is a toast, and Show brings it up under its question', async () => {
+      const s = setup();
+      const first = await typeAhead(s, s.server.recap, 'what is claude-1 doing', 'focus');
+      await act(async () => { first.resolve({ text: 'Fixing the login test.' }); });
+      expect(s.input).toHaveValue('focus');
+      const toast = vi.mocked(s.jarvis.onRan).mock.lastCall![0];
+      expect(toast).toMatchObject({ ok: true, notice: true, summary: 'Fixing the login test.' });
+      act(() => toast.action!.run());
+      expect(s.input).toHaveValue('what is claude-1 doing');
+      expect(screen.getByText('Fixing the login test.')).toBeInTheDocument();
+    });
+  });
+
   it('the thread never crosses a worktree switch: names like shell-1 mean the new worktree', async () => {
     const s = setup({ model: true });
     act(() => s.input.focus());
@@ -606,7 +615,6 @@ describe('CommandPalette as the always-visible command bar', () => {
 
     describe('Recent commands', () => {
       const chips = [{ label: 'claude-2', agentId: 'claude-2@app' }, { label: 'FD-1', worktreePath: P }];
-      const long = `tell @claude-2 to review #FD-1 ${'and then some more dictated words '.repeat(8)}`;
 
       it('the empty box lists no Recent rows; ↑ recalls the last command with its chips', () => {
         rememberCommand('default', 'tell @claude-2 hi', { chips: [chips[0]!] });
@@ -769,26 +777,6 @@ describe('CommandPalette: dictation preview (committed words normal, in-flight w
 });
 
 describe('CommandPalette: a voice command is never sent by itself', () => {
-  const talk = (v: ReturnType<typeof fakeVoice>, s: ReturnType<typeof setup>, words: string) => {
-    fireEvent.keyDown(s.shellPane, { key: ' ', code: 'Space', altKey: true });
-    v.emit({ type: 'partial', text: words });
-    fireEvent.keyUp(window, { key: ' ', code: 'Space', altKey: true });
-    v.emit({ type: 'final', text: words });
-  };
-
-  it('the final lands in the box (focused, caret at the end) and waits: nothing runs until ⏎', async () => {
-    const v = fakeVoice();
-    const s = setup({ voice: v.bridge });
-    talk(v, s, 'run ls');
-    expect(s.input).toHaveValue('run ls');
-    expect(document.activeElement).toBe(s.input);
-    expect(s.input.selectionStart).toBe('run ls'.length);
-    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
-    expect(s.server.run).not.toHaveBeenCalled();
-    s.key('Enter');
-    await waitFor(() => expect(s.server.run).toHaveBeenCalledWith(ref('shell', '1'), 'ls'));
-  });
-
   it('talking again adds to what is there (with a space), so a request can be said in several goes', async () => {
     const v = fakeVoice();
     const s = setup({ voice: v.bridge });
@@ -891,10 +879,7 @@ describe('CommandPalette: a spoken question gets a spoken answer', () => {
   it('asked by voice: the recap shows and is read aloud; talking again stops it', async () => {
     const v = fakeVoice();
     const s = setup({ voice: v.bridge });
-    fireEvent.keyDown(s.input, { key: ' ', code: 'Space', altKey: true });
-    v.emit({ type: 'partial', text: 'what is claude-1 doing' });
-    fireEvent.keyUp(window, { key: ' ', code: 'Space', altKey: true });
-    v.emit({ type: 'final', text: 'what is claude-1 doing' });
+    talk(v, s, 'what is claude-1 doing');
     s.key('Enter');
     expect(await screen.findByText('claude-1 is fixing the login test.')).toBeInTheDocument();
     expect(said()).toEqual(['claude-1 is fixing the login test.']);
@@ -906,12 +891,8 @@ describe('CommandPalette: a spoken question gets a spoken answer', () => {
   it('said in two goes, then ⏎: still spoken, so read aloud', async () => {
     const v = fakeVoice();
     const s = setup({ voice: v.bridge });
-    fireEvent.keyDown(s.input, { key: ' ', code: 'Space', altKey: true });
-    fireEvent.keyUp(window, { key: ' ', code: 'Space', altKey: true });
-    v.emit({ type: 'final', text: 'what is' });
-    fireEvent.keyDown(s.input, { key: ' ', code: 'Space', altKey: true });
-    fireEvent.keyUp(window, { key: ' ', code: 'Space', altKey: true });
-    v.emit({ type: 'final', text: 'claude-1 doing' });
+    talk(v, s, 'what is', false);
+    talk(v, s, 'claude-1 doing', false);
     s.key('Enter');
     await waitFor(() => expect(speech.speak).toHaveBeenCalled());
   });
@@ -919,9 +900,7 @@ describe('CommandPalette: a spoken question gets a spoken answer', () => {
   it('said, then edited by typing: it is typed now, not read aloud', async () => {
     const v = fakeVoice();
     const s = setup({ voice: v.bridge });
-    fireEvent.keyDown(s.input, { key: ' ', code: 'Space', altKey: true });
-    fireEvent.keyUp(window, { key: ' ', code: 'Space', altKey: true });
-    v.emit({ type: 'final', text: 'what is claude-1 doin' });
+    talk(v, s, 'what is claude-1 doin', false);
     s.type('what is claude-1 doing');
     s.key('Enter');
     expect(await screen.findByText('claude-1 is fixing the login test.')).toBeInTheDocument();
@@ -942,9 +921,7 @@ describe('CommandPalette: a spoken question gets a spoken answer', () => {
     const v = fakeVoice();
     const s = setup({ voice: v.bridge });
     s.server.recap.mockResolvedValue({ text: long });
-    fireEvent.keyDown(s.input, { key: ' ', code: 'Space', altKey: true });
-    fireEvent.keyUp(window, { key: ' ', code: 'Space', altKey: true });
-    v.emit({ type: 'final', text: 'what is claude-1 doing' });
+    talk(v, s, 'what is claude-1 doing', false);
     s.key('Enter');
     await waitFor(() => expect(speech.speak).toHaveBeenCalled());
     const text = said()[0]!;
@@ -1032,8 +1009,7 @@ describe('CommandPalette: the box holds the keyboard while you use it (the shell
 });
 
 describe('popover footer: the keys, under a list', () => {
-  it('a list (Recent, matches) shows ↑↓ select · ↵ run · @ mention · esc close, keys as kbd', () => {
-    rememberCommand('default', 'split down');
+  it('a list shows ↑↓ select · ↵ run · @ mention · esc close, keys as kbd', () => {
     const s = setup();
     act(() => s.input.focus());
     const foot = within(screen.getByTestId('command-bar-popover')).getByTestId('command-bar-footer');

@@ -1,9 +1,9 @@
-import type { AgentStateName } from '../mission/tone';
+import type { StationState } from '../../lib/dock/stations';
 
-export type TabAgentState = AgentStateName;
+export type TabAgentState = StationState;
 
 // A tab (or another worktree's agent) wears its agent's state: quiet when idle,
-// tinted when it wants a look. "Needs you" is unmistakably amber.
+// tinted when it wants a look (the state word carries the meaning; colour only supports it). "Needs you" is unmistakably amber.
 export const TAB_TONE: Partial<Record<TabAgentState, string>> = {
   working: 'border-sky-400/25 bg-sky-400/[0.07]',
   needs_you: 'border-amber-400/50 bg-amber-400/[0.12] text-amber-100',

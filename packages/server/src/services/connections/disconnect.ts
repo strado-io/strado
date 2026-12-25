@@ -22,7 +22,7 @@ export type DisconnectDeps = {
 /** A Disconnect sticks: the sync route skips listed agents. */
 const withAgent = (s: RunnerAgentLogins, agent: ConnectionAgent) => [...new Set([...(s.disconnected ?? []), agent])];
 
-// Runs inside the container (plain node, CommonJS). stdin: {agent, synced, drop}.
+// Runs inside the container (plain node, CommonJS). stdin: {agent, synced, unwritten, drop}.
 // Prints one JSON line: {"ok":true} or {"ok":false}.
 const SCRIPT = String.raw`
 const fs = require('fs'), path = require('path');
@@ -37,7 +37,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 let raw = '';
 process.stdin.on('data', (c) => (raw += c));
 process.stdin.on('end', () => {
-  const { agent, synced, drop } = JSON.parse(raw);
+  const { agent, synced, unwritten, drop } = JSON.parse(raw);
   const f = FILES[agent];
   const done = (ok) => process.stdout.write(JSON.stringify({ ok }) + '\n');
   try {
@@ -52,7 +52,7 @@ process.stdin.on('end', () => {
       return byKey && cur.OPENAI_API_KEY === synced.apiKey ? remove() : done(true);
     }
     const next = { ...cur };
-    for (const [name, entry] of Object.entries(synced || {})) if (same(next[name], entry)) delete next[name];
+    for (const [name, entry] of [synced, unwritten].flatMap((m) => Object.entries(m || {}))) if (same(next[name], entry)) delete next[name];
     // A Connect's login refreshes in place, so it is removed by id.
     for (const name of drop || []) delete next[name];
     if (same(next, cur)) return done(true);
@@ -76,10 +76,11 @@ export async function disconnectAgent(agent: ConnectionAgent, deps: DisconnectDe
   const synced = agent !== 'codex' ? store.volume?.[agent]?.providers ?? {}
     : store.managed?.codex ? null : store.volume?.codex ?? null;
   const drop = agent === 'opencode' ? store.managed?.opencode ?? [] : [];
+  const unwritten = agent === 'codex' ? {} : store.unwritten?.[agent] ?? {};
   const ours =
     agent === 'codex'
       ? !!(store.volume?.codex || store.managed?.codex)
-      : Object.keys(synced ?? {}).length > 0 || drop.length > 0;
+      : Object.keys({ ...synced, ...unwritten }).length > 0 || drop.length > 0;
 
   // The volume first: if it fails, the store still says what to remove, so a
   // retry removes the same entries.
@@ -87,7 +88,7 @@ export async function disconnectAgent(agent: ConnectionAgent, deps: DisconnectDe
     const r = await runOneShot(deps.oneShot, {
       volume: true,
       cmd: ['node', '-e', SCRIPT],
-      input: JSON.stringify({ agent, synced, drop }),
+      input: JSON.stringify({ agent, synced, unwritten, drop }),
       timeoutMs: 60_000,
     });
     let ok = false;

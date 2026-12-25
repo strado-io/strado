@@ -235,6 +235,7 @@ describe('app control: ui_place, browser, state, status', () => {
 describe('helpers', () => {
   it('normaliseUrl', () => {
     expect(normaliseUrl('google.com')).toBe('https://google.com/');
+    expect(normaliseUrl('myserver:3000/x')).toBe('http://myserver:3000/x');
     expect(normaliseUrl('localhost:3000/x')).toBe('http://localhost:3000/x');
     expect(normaliseUrl('http://127.0.0.1:5173')).toBe('http://127.0.0.1:5173/');
     expect(() => normaliseUrl('file:///etc/passwd')).toThrow();
