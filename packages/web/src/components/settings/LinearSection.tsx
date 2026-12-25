@@ -85,11 +85,9 @@ export function LinearSection() {
   return (
     <div className="max-w-xl space-y-5">
       <section className="rounded-xl bg-zinc-900/25 p-4">
-      <div className="flex items-center">
-        <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
-          <span>{connected ? 'Connected workspace' : 'Connection'}</span>
-          <ConnectionStatus connected={connected === true} loading={connected === null} />
-        </div>
+      <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
+        <span>{connected ? 'Connected workspace' : 'Connection'}</span>
+        <ConnectionStatus connected={connected === true} loading={connected === null} />
       </div>
       {connected === true ? (
         <div className="mt-3 flex items-center justify-between rounded-lg bg-zinc-900/50 px-3 py-2.5 text-sm">

@@ -151,32 +151,22 @@ export function OrganizationSection({ reload = () => window.location.reload() }:
     }
   }
 
-  async function cancelInvite(email: string) {
+  async function changeEmail(email: string, change: () => Promise<void>, failure: string) {
     setBusyEmail(email);
     setError(null);
     setInviteStatus(null);
     try {
-      await api.org.cancelInvite(email);
-      await refresh();
+      await change();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to cancel invitation');
+      setError(e instanceof Error ? e.message : failure);
     } finally {
       setBusyEmail(null);
     }
   }
-
-  async function removeMember(email: string) {
-    setBusyEmail(email);
-    setError(null);
-    setInviteStatus(null);
-    try {
-      setView(await api.org.removeMember(email));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to remove member');
-    } finally {
-      setBusyEmail(null);
-    }
-  }
+  const cancelInvite = (email: string) =>
+    changeEmail(email, async () => { await api.org.cancelInvite(email); await refresh(); }, 'Failed to cancel invitation');
+  const removeMember = (email: string) =>
+    changeEmail(email, async () => setView(await api.org.removeMember(email)), 'Failed to remove member');
 
   async function acceptInvite(id: string) {
     setBusyInvitationId(id);
@@ -184,10 +174,7 @@ export function OrganizationSection({ reload = () => window.location.reload() }:
     setInviteStatus(null);
     try {
       await api.org.accept(id);
-      // Accepting moves the accepting device's active org server-side (same
-      // as switch), and runners/remote worktrees are cached per-org in other
-      // components' state — reload is the only honest guarantee none of that
-      // survives, same reasoning as AccountSection's sign-out.
+      // Accepting moves this device's active org, so reload as switchOrg does.
       reload();
     } catch (e) {
       setError(describeInviteActionError(e, 'Failed to accept invitation'));
@@ -221,9 +208,7 @@ export function OrganizationSection({ reload = () => window.location.reload() }:
     setInviteStatus(null);
     try {
       await api.org.leave();
-      // Leaving changes the device's active org server-side just like
-      // switching does — runners, remote worktrees and their polls are
-      // org-scoped and cached in component state, so this reloads.
+      // Leaving moves this device's active org, so reload as switchOrg does.
       reload();
     } catch (e) {
       setLeaveRefusal(parseLeaveRefusal(e));
@@ -335,11 +320,9 @@ export function OrganizationSection({ reload = () => window.location.reload() }:
       )}
 
       <section>
-        <div className="mb-3 flex items-center justify-between gap-4">
-          <h2 className="text-sm font-medium text-zinc-200">
-            Members <span className="ml-1 font-normal text-zinc-600">{view.members.length}</span>
-          </h2>
-        </div>
+        <h2 className="mb-3 text-sm font-medium text-zinc-200">
+          Members <span className="ml-1 font-normal text-zinc-600">{view.members.length}</span>
+        </h2>
 
         {isOwner && (
           <form

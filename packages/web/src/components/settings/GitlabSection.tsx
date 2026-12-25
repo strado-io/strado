@@ -52,11 +52,9 @@ export function GitlabSection() {
   return (
     <div className="max-w-xl space-y-5">
       <section className="rounded-xl bg-zinc-900/25 p-4">
-      <div className="flex items-center">
-        <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
-          <span>{hosts.length > 0 ? 'Connected hosts' : 'Connection'}</span>
-          <ConnectionStatus connected={hosts.length > 0} loading={loading} />
-        </div>
+      <div className="flex items-center gap-2 text-xs font-medium text-zinc-500">
+        <span>{hosts.length > 0 ? 'Connected hosts' : 'Connection'}</span>
+        <ConnectionStatus connected={hosts.length > 0} loading={loading} />
       </div>
       {hosts.length > 0 && (
         <div className="mt-3">

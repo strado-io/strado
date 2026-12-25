@@ -4,8 +4,8 @@ import { AgentFilter, AGENTS, agentLabel, AgentSwitches, Chevron, Empty, Fold, L
 import { HookForm } from './HookForm';
 import { MOMENTS, MomentIcon, RECIPES, TOOLS } from './hookMoments';
 import { ListFailed, useMachineList } from './machineList';
-import { Ask, CopyButton, Note, RING, SECONDARY } from './SkillBits';
-import { andList, say, shortPath, useSkillEscape, type SkillWhere } from './skillUi';
+import { Ask, CloseOnEscape, CopyButton, Note, RING, SECONDARY } from './SkillBits';
+import { andList, say, shortPath, type SkillWhere } from './skillUi';
 
 /** Loads the list, says how that went, and hands it to `children` once it is here. `reload` keeps the old one up meanwhile. */
 export function Extras({ host, worktree, what, children }: SkillWhere & { what: 'hooks' | 'plugins'; children: (list: ExtrasList, reload: () => Promise<void>) => ReactNode }) {
@@ -90,7 +90,7 @@ function HookRow({ row, able, busy, error, onFlip, onEdit, onRemove }: {
           </div>
           <p className="break-all text-zinc-500">Saved in {each(hooks.map((x) => shortPath(x.file))).join(', ')}</p>
           {h.editable && (asking ? (
-            <Removing onEscape={keep}><Ask title="Remove this hook?" no="Keep it" yes="Remove" busy={busy === 'all'} onNo={keep} onYes={onRemove}><p>It stops running in {andList(hooks.map((x) => agentLabel(x.agent)))}.</p></Ask></Removing>
+            <CloseOnEscape onEscape={keep}><Ask title="Remove this hook?" no="Keep it" yes="Remove" busy={busy === 'all'} onNo={keep} onYes={onRemove}><p>It stops running in {andList(hooks.map((x) => agentLabel(x.agent)))}.</p></Ask></CloseOnEscape>
           ) : (
             <div className="flex gap-2">
               {!hooks.some((x) => x.masked) && <button type="button" onClick={onEdit} className={SECONDARY}>Change</button>}
@@ -101,12 +101,6 @@ function HookRow({ row, able, busy, error, onFlip, onEdit, onRemove }: {
       )}
     </li>
   );
-}
-/** Closes with Escape instead of Settings. */
-export function Removing({ onEscape, children }: { onEscape: () => void; children: ReactNode }) {
-  const root = useRef<HTMLDivElement>(null);
-  useSkillEscape(root, onEscape);
-  return <div ref={root}>{children}</div>;
 }
 
 export function HooksTab(props: SkillWhere) {
