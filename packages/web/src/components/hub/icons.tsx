@@ -135,6 +135,13 @@ export const ClockIcon = line(1.3, <><circle cx="8" cy="8" r="5.8" /><path d="M8
 
 export const TrashIcon = line(1.3, <path d="M2.8 4.5h10.4M6.5 2.5h3M4 4.5l.7 9h6.6l.7-9M6.5 7v4M9.5 7v4" />);
 
+/** A Lucide-style line icon on a 24-unit grid. */
+export const strokeIcon = (size: number, children: React.ReactNode) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
+);
+export const BranchIcon = ({ size = 12 }: { size?: number }) => strokeIcon(size, <><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="6" r="3" /><path d="M6 9v6M18 9a9 9 0 0 1-9 9" /></>);
+export const ChevronIcon = () => strokeIcon(12, <path d="m6 9 6 6 6-6" />);
+
 // Lucide "folder": a repository.
 export function FolderIcon({ className = '', size = 12 }: { className?: string; size?: number }) {
   return (

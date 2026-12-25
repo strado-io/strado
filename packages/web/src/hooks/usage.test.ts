@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { resetQuotaCache, useQuotaAccountsState, useUsage } from './usage';
 import type { UsageSummary } from '../types';
 
@@ -88,6 +88,16 @@ describe('useUsage', () => {
     expect(result.current.summary?.totals.cost).toBe(10);
   });
 
+  it('a failed accounts refresh keeps the limits it had', async () => {
+    const { result } = renderHook(() => useUsage('ws-1', 30));
+    await waitFor(() => expect(result.current.accounts).toEqual(accounts));
+    mocks.accounts.mockRejectedValueOnce(new Error('server restarting'));
+    mocks.summary.mockResolvedValueOnce(summary(20));
+    act(() => { result.current.refresh(); });
+    await waitFor(() => expect(result.current.summary?.totals.cost).toBe(20));
+    expect(result.current.accounts).toEqual(accounts);
+  });
+
   it('still renders the summary when the accounts call fails', async () => {
     mocks.accounts.mockRejectedValueOnce(new Error('keychain locked'));
 
@@ -118,5 +128,23 @@ describe('useQuotaAccountsState', () => {
 
     await waitFor(() => expect(result.current.map((s) => s.accounts)).toEqual([accounts, accounts, accounts]));
     expect(mocks.accounts).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed poll keeps the last limits, but never another workspace\'s', async () => {
+    resetQuotaCache();
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { result, rerender } = renderHook(({ ws }: { ws: string }) => useQuotaAccountsState(ws), { initialProps: { ws: 'ws-1' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.accounts).toEqual(accounts);
+
+    mocks.accounts.mockRejectedValue(new Error('server restarting'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+    expect(mocks.accounts).toHaveBeenCalledTimes(2);
+    expect(result.current.accounts).toEqual(accounts);
+
+    rerender({ ws: 'ws-2' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.accounts).toEqual([]);
   });
 });

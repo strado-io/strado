@@ -78,7 +78,6 @@ describe('CodeReviewsPage', () => {
     render(<CodeReviewsPage {...props} reviews={[]} loading />);
     expect(screen.getByRole('status', { name: 'Loading code reviews' })).toBeInTheDocument();
     expect(document.querySelector('[data-pr-icon="open"]')).toHaveClass('h-9', 'w-9');
-    expect(document.querySelector('[data-loading-review-row]')).not.toBeInTheDocument();
   });
 
   it('shows open reviews as one uninterrupted list without section headers', () => {
@@ -104,15 +103,13 @@ describe('CodeReviewsPage', () => {
     expect(screen.getByRole('button', { name: /Closed 977/i })).toBeInTheDocument();
   });
 
-  it('keeps a compact toolbar and omits redundant page and state headings', () => {
+  it('keeps the toolbar order: search, repository, refresh', () => {
     render(<CodeReviewsPage
       {...props}
       reviews={[review({ state: 'merged' })]}
       state="merged"
       counts={{ open: 0, merged: 1, closed: 0 }}
     />);
-    expect(screen.queryByRole('heading', { name: 'Pull requests and merge requests' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Merged' })).not.toBeInTheDocument();
     // Search leads the row, then the repository picker, then Refresh.
     const search = screen.getByRole('searchbox', { name: 'Search code reviews' });
     const picker = screen.getByRole('combobox', { name: 'Filter by repository' });
@@ -142,7 +139,6 @@ describe('CodeReviewsPage', () => {
     expect(screen.getByText('Old sidebar work')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search code reviews' }), { target: { value: 'nothing' } });
     expect(screen.getByText('Old sidebar work')).toBeInTheDocument();
-    expect(screen.queryByText(/No merged reviews match/)).not.toBeInTheDocument();
   });
 
   it('keeps the preview pane open, prompting for a pick until a row is clicked', async () => {
@@ -241,7 +237,6 @@ describe('CodeReviewsPage', () => {
     expect(screen.getByRole('heading', { name: 'Connect GitHub to load reviews' })).toBeInTheDocument();
     expect(screen.getByText('Strado needs a connection before its reviews can be shown.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect GitHub' })).toBeInTheDocument();
-    expect(screen.queryByText(/Strado: connect/i)).not.toBeInTheDocument();
   });
 
   it('does not replace a selected repository empty state with another repository connection error', () => {
@@ -313,6 +308,22 @@ describe('CodeReviewsPage', () => {
     expect(screen.queryByRole('button', { name: 'Page 1052' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Page 6' })).not.toBeInTheDocument();
     expect(screen.getByText(/combined view shows the newest 100 reviews/i)).toBeInTheDocument();
+  });
+
+  it('stops at the last reachable page while searching too', () => {
+    vi.useFakeTimers();
+    const { unmount } = render(<CodeReviewsPage {...props} reviews={[review()]} page={5} pageLimit={5} hasMore />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'fix' } });
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.getByRole('button', { name: '›' })).toBeDisabled();
+    unmount();
+    vi.useRealTimers();
+  });
+
+  it('says a refresh or page change failed above the rows it kept', () => {
+    render(<CodeReviewsPage {...props} reviews={[review()]} error="offline" />);
+    expect(screen.getByText('Fix reconnect handling')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('offline');
   });
 
   it('debounces provider-backed search', () => {

@@ -61,14 +61,6 @@ describe('uiControl', () => {
     expect(apiMock.reportState.mock.calls[0]![2].visible).toHaveLength(200);
     ctl();
   });
-  it('an unknown client (NOT_FOUND) reconnects the stream', async () => {
-    apiMock.reportState.mockRejectedValueOnce(Object.assign(new Error('no client'), { code: 'NOT_FOUND' }));
-    const ctl = startUiControl({ wsId: 'ws1', getState: () => state, onCommand: vi.fn() });
-    await ready(); await flush();
-    expect(sub.calls).toHaveLength(2);
-    expect(sub.unsub).toHaveBeenCalledTimes(1);
-    ctl();
-  });
   it('FORBIDDEN (window not served from loopback) turns app control off: no reconnect, no more reports', async () => {
     apiMock.reportState.mockRejectedValueOnce(Object.assign(new Error('only the local hub'), { code: 'FORBIDDEN' }));
     const ctl = startUiControl({ wsId: 'ws1', getState: () => state, onCommand: vi.fn() });
@@ -93,7 +85,7 @@ describe('uiControl', () => {
     expect(apiMock.reportState).toHaveBeenCalledTimes(1);
     ctl();
   });
-  it('after a NOT_FOUND reconnect, waits for the new stream\'s ui.ready before reporting again', async () => {
+  it('an unknown client (NOT_FOUND) reconnects the stream, and waits for the new stream\'s ui.ready before reporting again', async () => {
     apiMock.reportState.mockRejectedValueOnce(Object.assign(new Error('no client'), { code: 'NOT_FOUND' }));
     const ctl = startUiControl({ wsId: 'ws1', getState: () => state, onCommand: vi.fn() });
     await ready(); await flush();
@@ -103,6 +95,7 @@ describe('uiControl', () => {
     expect(apiMock.reportState).toHaveBeenCalledTimes(1);
     await ready();
     expect(apiMock.reportState).toHaveBeenCalledTimes(2);
+    expect(sub.unsub).toHaveBeenCalledTimes(1);
     ctl();
   });
   it('a long handler error is cut to the server\'s 200-char reason limit', async () => {

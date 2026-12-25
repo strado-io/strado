@@ -9,9 +9,11 @@
 // note under the pill. The Changes view listens for GIT_REFRESH_EVENT to reload.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api, ApiClientError } from '../api';
+import { api } from '../api';
 import { useRendererOverlay } from '../contexts/RendererOverlay';
+import { errMessage } from '../lib/errMessage';
 import { CreateMrDialog } from './CreateMrDialog';
+import { BranchIcon, ChevronIcon, strokeIcon } from './hub/icons';
 import type { Worktree } from '../types';
 
 /** window event, detail { path }: that worktree's git state changed (Changes reloads). */
@@ -23,8 +25,6 @@ export type GitStatusSnap = { branch: string; ahead: number; behind: number };
 /** 1234 → 1.2k, 12345 → 12k: the pill stays narrow. */
 export const shortCount = (n: number): string =>
   n < 1000 ? String(n) : n < 10_000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : `${Math.round(n / 1000)}k`;
-
-const errMessage = (e: unknown) => (e instanceof ApiClientError || e instanceof Error ? e.message : String(e));
 
 /** The worktree's branch and how far it is from origin, kept fresh. */
 export function useGitStatus(wsId: string, path: string, enabled = true): [GitStatusSnap | null, () => void] {
@@ -249,35 +249,6 @@ export function GitPill({ wsId, worktree, status, additions, deletions, active, 
   );
 }
 
-function BranchIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="6" r="3" /><path d="M6 9v6M18 9a9 9 0 0 1-9 9" />
-    </svg>
-  );
-}
-
-function PrIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="18" r="3" /><path d="M6 9v6M13 6h3a2 2 0 0 1 2 2v7" />
-    </svg>
-  );
-}
-
-// Lucide "rotate-cw", the same size and stroke as the menu's other icons.
-function RefreshIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" />
-    </svg>
-  );
-}
-
-function ChevronIcon() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="m6 9 6 6 6-6" />
-    </svg>
-  );
-}
+const PrIcon = () => strokeIcon(12, <><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="18" r="3" /><path d="M6 9v6M13 6h3a2 2 0 0 1 2 2v7" /></>);
+// Lucide "rotate-cw".
+const RefreshIcon = () => strokeIcon(12, <><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /></>);

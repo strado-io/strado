@@ -9,7 +9,7 @@ const reviewList = vi.hoisted(() => vi.fn());
 vi.mock('../hooks/useWorkspace', () => ({
   useWorkspace: () => ({ workspace: current.workspace, allWorkspaces: [], switchTo: vi.fn() }),
 }));
-vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }) }));
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null }) }));
 
 // repos answer per workspace; a test can make the NEXT repos.list call hang
 // and resolve it by hand, to model a poll tick caught mid-switch.

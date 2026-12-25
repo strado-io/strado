@@ -176,14 +176,6 @@ describe('FocusComposer', () => {
     await waitFor(() => expect(onCreate).toHaveBeenCalledWith('Both sides', [expect.stringMatching(/^local:/)], undefined));
   });
 
-  it('a seed worktree arrives as a chip and names the Focus', async () => {
-    const { onCreate } = mount({ seedPinId: 'local:/r2/c' });
-    expect(box()).toHaveValue('feat/other');
-    expect(screen.getByRole('button', { name: 'Remove feat/other' })).toBeInTheDocument();
-    enter();
-    await waitFor(() => expect(onCreate).toHaveBeenCalledWith('feat/other', ['local:/r2/c'], undefined));
-  });
-
   it('Esc closes (a menu first)', () => {
     const { onClose } = mount();
     fireEvent.click(screen.getByRole('button', { name: 'Agent' }));

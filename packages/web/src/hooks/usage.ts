@@ -69,10 +69,7 @@ export function useUsage(wsId: string, days: UsageRange) {
     accountsCall.then((accounts) => {
       if (!alive || requestId !== requestSeq.current) return;
       setState((current) => ({ ...current, accounts }));
-    }).catch(() => {
-      if (!alive || requestId !== requestSeq.current) return;
-      setState((current) => ({ ...current, accounts: [] }));
-    });
+    }).catch(() => { /* keep the last limits */ });
 
     return () => { alive = false; };
   }, [wsId, days, refreshSeq]);
@@ -97,19 +94,17 @@ type AccountsCache = { wsId: string; at: number; accounts: UsageAccount[]; inFli
 const accountsCache: AccountsCache = { wsId: '', at: 0, accounts: [], inFlight: null };
 
 function loadAccounts(wsId: string): Promise<UsageAccount[]> {
-  const fresh = accountsCache.wsId === wsId && Date.now() - accountsCache.at < POLL_MS;
-  if (fresh) return Promise.resolve(accountsCache.accounts);
-  if (accountsCache.inFlight && accountsCache.wsId === wsId) return accountsCache.inFlight;
+  if (accountsCache.wsId !== wsId) Object.assign(accountsCache, { wsId, at: 0, accounts: [], inFlight: null });
+  if (Date.now() - accountsCache.at < POLL_MS) return Promise.resolve(accountsCache.accounts);
+  if (accountsCache.inFlight) return accountsCache.inFlight;
   const request = (api.usage?.accounts(wsId) ?? Promise.resolve([]))
     .then((accounts) => {
-      accountsCache.wsId = wsId;
-      accountsCache.at = Date.now();
-      accountsCache.accounts = accounts;
+      if (accountsCache.wsId === wsId) Object.assign(accountsCache, { at: Date.now(), accounts });
       return accounts;
     })
-    .catch(() => [] as UsageAccount[])
-    .finally(() => { accountsCache.inFlight = null; });
-  accountsCache.wsId = wsId;
+    // A failed poll keeps the last limits on screen.
+    .catch(() => (accountsCache.wsId === wsId ? accountsCache.accounts : []))
+    .finally(() => { if (accountsCache.inFlight === request) accountsCache.inFlight = null; });
   accountsCache.inFlight = request;
   return request;
 }

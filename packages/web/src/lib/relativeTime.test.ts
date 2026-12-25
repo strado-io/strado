@@ -10,6 +10,8 @@ describe('shortRelativeTime', () => {
     expect(shortRelativeTime('2026-10-11T11:55:00Z')).toBe('5m');
     expect(shortRelativeTime('2026-10-11T07:00:00Z')).toBe('5h');
     expect(shortRelativeTime('2026-10-08T12:00:00Z')).toBe('3d');
+    expect(['2026-10-11T11:59:50Z', '2026-10-11T11:55:00Z', '2026-10-11T07:00:00Z', '2026-10-08T12:00:00Z', 'garbage'].map(relativeTime))
+      .toEqual(['just now', '5m ago', '5h ago', '3d ago', 'recently']);
     // Past a month both fall back to the same short date.
     expect(shortRelativeTime('2026-08-01T12:00:00Z')).toBe(relativeTime('2026-08-01T12:00:00Z'));
   });

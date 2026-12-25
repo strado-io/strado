@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // TerminalView reads the intercom peers; these tests mount it without the provider.
 vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }),
+  useIntercom: () => ({ peers: [], loaded: true, error: null }),
 }));
 
 // --- Mock xterm so jsdom (no canvas) can run ---
@@ -74,7 +74,6 @@ const sessionBusy = vi.fn().mockResolvedValue({ busy: false });
 const reposList = vi.fn().mockResolvedValue([]);
 const worktreesList = vi.fn().mockResolvedValue([]);
 const gitChanges = vi.fn().mockResolvedValue({ files: [] });
-const mergeRequests = vi.fn().mockResolvedValue({ kind: 'absent' });
 const procStart = vi.fn().mockResolvedValue({});
 const procStop = vi.fn().mockResolvedValue(undefined);
 const closeRunTab = vi.fn().mockResolvedValue({ ok: true });
@@ -109,11 +108,9 @@ vi.mock('../api', () => ({
       patch: (...a: unknown[]) => wtPatch(...a),
       upload: vi.fn(),
       list: (...a: unknown[]) => worktreesList(...a),
-      mergeRequests: (...a: unknown[]) => mergeRequests(...a),
       git: {
         changes: (...a: unknown[]) => gitChanges(...a),
         branches: vi.fn().mockResolvedValue({ branches: [] }),
-        branchChanges: vi.fn().mockResolvedValue({ base: '', baseBranch: 'main', files: [] }),
         diff: vi.fn().mockResolvedValue({ diff: '' }),
         remotes: vi.fn().mockResolvedValue({ remotes: [] }),
       },
@@ -190,7 +187,6 @@ beforeEach(() => {
   reposList.mockReset().mockResolvedValue([]);
   worktreesList.mockReset().mockResolvedValue([]);
   gitChanges.mockReset().mockResolvedValue({ files: [] });
-  mergeRequests.mockReset().mockResolvedValue({ kind: 'absent' });
   procStart.mockReset().mockResolvedValue({});
   closeRunTab.mockReset().mockResolvedValue({ ok: true });
   procStop.mockReset().mockResolvedValue(undefined);

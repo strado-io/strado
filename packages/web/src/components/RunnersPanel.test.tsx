@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { api } from '../api';
 
@@ -110,6 +110,31 @@ describe('RunnersPanel runner rows expand in place', () => {
     fireEvent.click(toggleOf('runner-dev'));
     expect(screen.getByTestId('connections-tab')).toBe(tab);
     expect(tab).toBeVisible();
+  });
+
+  it('a failed poll keeps the rows and an open runner mounted', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    vi.spyOn(api.runners, 'list').mockResolvedValueOnce({ runners: [row()] }).mockRejectedValue(new Error('network blip'));
+    render(<RunnersPanel />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.click(toggleOf('runner-dev'));
+    fireEvent.click(screen.getByRole('tab', { name: 'Connections' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const tab = screen.getByTestId('connections-tab');
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.getByText('network blip')).toBeInTheDocument();
+    expect(screen.getByTestId('connections-tab')).toBe(tab);
+  });
+
+  it('a link the clipboard refused is shown, not called Copied', async () => {
+    vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: [row()] });
+    vi.spyOn(api.runners, 'attach').mockResolvedValue({ code: 'c', expiresAt: '', url: 'https://x.example/once' });
+    Object.assign(navigator, { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+    render(<RunnersPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Link' }));
+    expect(await screen.findByText('https://x.example/once')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument();
   });
 
   it('the SSH dialog\'s "Open host" closes it, expands that runner on Connections and scrolls it into view', async () => {

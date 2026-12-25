@@ -527,17 +527,7 @@ export const api = {
       request<{ path: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/upload`, {
         method: 'POST', body: JSON.stringify(file),
       }),
-    mergeRequests: async (wsId: string, p: string) => {
-      const r = await request<{ needsAuth?: boolean; provider?: 'gitlab' | 'github'; mergeRequests?: MergeRequest[] } | undefined>(
-        `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/merge-requests`,
-      );
-      if (!r) return { kind: 'absent' as const };              // 204 → request() returns undefined
-      const provider = r.provider ?? ('gitlab' as const);
-      if (r.needsAuth) return { kind: 'needsAuth' as const, provider };
-      return { kind: 'list' as const, provider, mergeRequests: r.mergeRequests ?? [] };
-    },
-    // One request for many worktrees. The per-worktree call above still backs
-    // single-pane views; this is what the board and sidebar poll with, so a
+    // One request for many worktrees: the board and sidebar poll with it, so a
     // repo with two dozen worktrees costs one socket instead of two dozen.
     mergeRequestsBatch: (wsId: string, paths: string[]) =>
       request<{ results: Record<string, WorktreeMergeRequests> }>(
@@ -585,13 +575,9 @@ export const api = {
         ),
       branches: (wsId: string, p: string) =>
         request<{ branches: string[]; current: string | null }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/branches`),
-      branchChanges: (wsId: string, p: string, base?: string) =>
-        request<{ base: string; baseBranch: string; files: { path: string; status: 'A' | 'M' | 'D' | 'R'; additions: number; deletions: number; renamedFrom?: string }[] }>(
-          `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/branch-changes${base ? `?base=${encodeURIComponent(base)}` : ''}`,
-        ),
-      diff: (wsId: string, p: string, file: string, scope: 'unstaged' | 'staged' | 'branch', base?: string) =>
+      diff: (wsId: string, p: string, file: string, scope: 'unstaged' | 'staged') =>
         request<{ diff: string }>(
-          `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/diff?file=${encodeURIComponent(file)}&scope=${scope}${base ? `&base=${encodeURIComponent(base)}` : ''}`,
+          `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/diff?file=${encodeURIComponent(file)}&scope=${scope}`,
         ),
       stage: (wsId: string, p: string, file: string) =>
         request<void>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/stage`, { method: 'POST', body: JSON.stringify({ file }) }),

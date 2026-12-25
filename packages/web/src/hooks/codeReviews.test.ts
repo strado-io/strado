@@ -55,14 +55,15 @@ describe('useCodeReviews pagination', () => {
     await waitFor(() => expect(list).toHaveBeenLastCalledWith('ws1', 'open', 2, '', 'all'));
   });
 
-  it('a failed page change does not move there on the next refresh', async () => {
+  it('a failed page change keeps the page it was on, says why, and refreshes that page', async () => {
     list.mockResolvedValue({
       reviews: [review(1, '2026-08-01T00:00:00Z')], repositories, counts, page: 1, pageSize: 20, hasMore: true, pageLimit: null,
     });
     const { result } = renderHook(() => useCodeReviews('ws1', 'open', ''));
     await waitFor(() => expect(result.current.page).toBe(1));
-    list.mockRejectedValueOnce(new Error('down'));
+    list.mockRejectedValueOnce(new Error('offline'));
     await act(async () => { await result.current.goToPage(2); });
+    expect(result.current).toMatchObject({ page: 1, error: 'offline' });
     await act(async () => { result.current.refresh(); });
     expect(list).toHaveBeenLastCalledWith('ws1', 'open', 1, '', 'all');
   });

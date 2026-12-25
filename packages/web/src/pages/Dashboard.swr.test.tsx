@@ -8,7 +8,7 @@ vi.mock('../hooks/useWorkspace', () => ({
     switchTo: vi.fn(),
   }),
 }));
-vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }) }));
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null }) }));
 vi.mock('../api', () => ({
   api: {
     repos: { list: vi.fn().mockImplementation(() => new Promise(() => {})) },

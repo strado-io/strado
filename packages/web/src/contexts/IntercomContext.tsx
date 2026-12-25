@@ -1,12 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useReducer, useRef, type ReactNode } from 'react';
 import { api } from '../api';
 import { subscribeIntercom, subscribeWorktrees } from '../eventStream';
 import { INITIAL_INTERCOM, intercomReducer, type IntercomState } from '../hooks/intercom';
 
-export type IntercomContextValue = IntercomState & {
-  refresh(): Promise<void>;
-};
-const IntercomContext = createContext<IntercomContextValue | null>(null);
+const IntercomContext = createContext<IntercomState | null>(null);
 const REFETCH_DEBOUNCE_MS = 150;
 
 /** The workspace's intercom peers, kept fresh from the event stream. */
@@ -47,11 +44,9 @@ export function IntercomProvider({ wsId, children }: { wsId: string; children: R
     return () => { unsub(); unsubWorktrees(); clearTimeout(timer.current); };
   }, [wsId, refresh]);
 
-  const value = useMemo<IntercomContextValue>(() => ({ ...state, refresh }), [state, refresh]);
-
-  return <IntercomContext.Provider value={value}>{children}</IntercomContext.Provider>;
+  return <IntercomContext.Provider value={state}>{children}</IntercomContext.Provider>;
 }
-export function useIntercom(): IntercomContextValue {
+export function useIntercom(): IntercomState {
   const ctx = useContext(IntercomContext);
   if (!ctx) throw new Error('useIntercom must be inside <IntercomProvider>');
   return ctx;

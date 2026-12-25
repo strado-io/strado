@@ -8,24 +8,16 @@ export type AddRepoAnchor = { left: number; right: number; bottom: number };
 const INPUT =
   'w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500';
 
-function ActionIcon({ kind }: { kind: 'open' | 'clone' | 'create' }) {
-  if (kind === 'clone') {
-    return (
-      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="9" cy="9" r="6.5" /><path d="M2.7 7h12.6M2.7 11h12.6M9 2.5c2 2 2 11 0 13M9 2.5c-2 2-2 11 0 13" />
-      </svg>
-    );
-  }
-  if (kind === 'create') {
-    return (
-      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M2.5 4.5h5l1.5 2h6.5v8H2.5z" /><path d="M12 9v4M10 11h4" />
-      </svg>
-    );
-  }
+const ACTION_ICON = {
+  open: <><path d="M2.5 5h5l1.5 2h6.5l-2 7H3.5z" /><path d="M2.5 5V3.5h5l1.5 1.5" /></>,
+  clone: <><circle cx="9" cy="9" r="6.5" /><path d="M2.7 7h12.6M2.7 11h12.6M9 2.5c2 2 2 11 0 13M9 2.5c-2 2-2 11 0 13" /></>,
+  create: <><path d="M2.5 4.5h5l1.5 2h6.5v8H2.5z" /><path d="M12 9v4M10 11h4" /></>,
+};
+
+function ActionIcon({ kind }: { kind: keyof typeof ACTION_ICON }) {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M2.5 5h5l1.5 2h6.5l-2 7H3.5z" /><path d="M2.5 5V3.5h5l1.5 1.5" />
+      {ACTION_ICON[kind]}
     </svg>
   );
 }
@@ -52,7 +44,7 @@ export function AddRepoDialog({
   const [parentFolder, setParentFolder] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canPickFolder = typeof window !== 'undefined' && typeof window.strado?.pickDirectory === 'function';
+  const canPickFolder = typeof window.strado?.pickDirectory === 'function';
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -67,12 +59,12 @@ export function AddRepoDialog({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose, step]);
 
-  async function registerPath(selectedPath: string) {
+  /** The API work of adding a repo, then done: tell the sidebar and close. */
+  async function add(work: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
     try {
-      const { warnings: _warnings, ...repo } = await api.repos.detect(wsId, selectedPath.trim());
-      await api.repos.add(wsId, repo);
+      await work();
       await onAdded();
       onClose();
     } catch (err) {
@@ -81,6 +73,11 @@ export function AddRepoDialog({
       setBusy(false);
     }
   }
+
+  const registerPath = (selectedPath: string) => add(async () => {
+    const { warnings: _warnings, ...repo } = await api.repos.detect(wsId, selectedPath.trim());
+    await api.repos.add(wsId, repo);
+  });
 
   async function openProject() {
     if (!canPickFolder) {
@@ -95,36 +92,14 @@ export function AddRepoDialog({
     }
   }
 
-  async function cloneProject(event: React.FormEvent) {
+  function cloneProject(event: React.FormEvent) {
     event.preventDefault();
-    if (!cloneUrl.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.repos.clone(wsId, cloneUrl.trim(), cloneParent.trim() || undefined);
-      await onAdded();
-      onClose();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    if (cloneUrl.trim()) void add(() => api.repos.clone(wsId, cloneUrl.trim(), cloneParent.trim() || undefined));
   }
 
-  async function createProject(event: React.FormEvent) {
+  function createProject(event: React.FormEvent) {
     event.preventDefault();
-    if (!projectName.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.repos.create(wsId, projectName.trim(), parentFolder.trim() || undefined);
-      await onAdded();
-      onClose();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    if (projectName.trim()) void add(() => api.repos.create(wsId, projectName.trim(), parentFolder.trim() || undefined));
   }
 
   async function chooseFolder(onSelected: (selected: string) => void) {
@@ -136,12 +111,10 @@ export function AddRepoDialog({
     }
   }
 
-  const viewportWidth = typeof window === 'undefined' ? 1024 : window.innerWidth;
-  const viewportHeight = typeof window === 'undefined' ? 768 : window.innerHeight;
   const menuPosition = anchor
     ? {
-        left: Math.max(8, Math.min(anchor.right - 288, viewportWidth - 296)),
-        top: Math.min(anchor.bottom + 6, viewportHeight - 190),
+        left: Math.max(8, Math.min(anchor.right - 288, window.innerWidth - 296)),
+        top: Math.min(anchor.bottom + 6, window.innerHeight - 190),
       }
     : undefined;
 

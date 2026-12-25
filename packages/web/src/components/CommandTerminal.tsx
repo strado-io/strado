@@ -17,27 +17,32 @@ type Frame = { type: 'data'; data: string } | { type: 'exit'; code: number | nul
  * reset (ESC c), erase display/scrollback (CSI 2J / 3J) and the alternate
  * screen (CSI ?47 / ?1047 / ?1049 h|l). Dropped; everything else passes. */
 const WIPES = /\x1bc|\x1b\[[23]J|\x1b\[\?(?:47|1047|1049)[hl]/g;
-export const keepTranscript = (data: string) => data.replace(WIPES, '');
+/** What may be the start of one, at the end of a frame. */
+const CUT_WIPE = /\x1b(?:\[(?:[23]|\?\d{0,4})?)?$/;
+/** One per pty: a sequence cut in two by a frame's end waits for the rest. */
+export function transcriptFilter(): (data: string) => string {
+  let held = '';
+  return (data) => {
+    const all = held + data;
+    held = CUT_WIPE.exec(all)?.[0] ?? '';
+    return all.slice(0, all.length - held.length).replace(WIPES, '');
+  };
+}
 
 /** A line for the transcript: xterm wants CRLF. */
 const asLine = (text: string) => `${text.replace(/\r?\n/g, '\r\n')}\r\n`;
 
-export function CommandTerminal({ lines, attach, onExit, className = '' }: {
+export function CommandTerminal({ lines, attach }: {
   /** Append-only: lines already written are never rewritten. */
   lines: string[];
   /** The pty to show and type into now (a ws path on this server, e.g.
    *  /ws/ssh-setup-terminal?key=…); a new `seq` is a fresh attach. */
   attach: { url: string; seq: number } | null;
-  /** When the attached pty ends (null when the server could not say). */
-  onExit?: (code: number | null) => void;
-  className?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const written = useRef(0);
   const sendRef = useRef<(msg: object) => void>(() => {});
-  const exitRef = useRef(onExit);
-  exitRef.current = onExit;
 
   useEffect(() => {
     const el = box.current;
@@ -76,27 +81,26 @@ export function CommandTerminal({ lines, attach, onExit, className = '' }: {
     const sep = url.includes('?') ? '&' : '?';
     const ws = new WebSocket(`${proto}://${location.host}${url}${sep}cols=${term.cols}&rows=${term.rows}`);
     let ended = false;
+    const keepTranscript = transcriptFilter();
     const send = (msg: object) => { if (!ended && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); };
     sendRef.current = send;
     const input = term.onData((data) => send({ type: 'data', data }));
-    const end = (code: number | null) => {
+    const end = () => {
       if (ended) return;
       ended = true;
       input.dispose(); // detach the keyboard; the text stays
-      exitRef.current?.(code);
     };
     ws.onmessage = (e) => {
       let f: Frame;
       try { f = JSON.parse(String(e.data)) as Frame; } catch { return; }
       if (f.type === 'data') term.write(keepTranscript(f.data));
-      else if (f.type === 'exit') end(f.code);
+      else if (f.type === 'exit') end();
       else if (f.type === 'error') term.write(`\r\n\x1b[2m${f.message}\x1b[0m\r\n`);
     };
-    // A socket that drops without an exit frame is an unknown ending, not a success.
-    ws.onclose = () => end(null);
+    ws.onclose = end;
     term.focus();
     return () => {
-      ended = true; // a newer attach or unmount is not an exit the caller acts on
+      ended = true;
       input.dispose();
       sendRef.current = () => {};
       ws.onclose = null;
@@ -104,5 +108,5 @@ export function CommandTerminal({ lines, attach, onExit, className = '' }: {
     };
   }, [url, seq]);
 
-  return <div ref={box} data-testid="command-terminal" className={`h-full w-full ${className}`} />;
+  return <div ref={box} data-testid="command-terminal" className="h-full w-full" />;
 }

@@ -1,17 +1,9 @@
-import type { UpdateInfo, UpdatePhase } from '../hooks/useUpdate';
+import type { UpdateFooterProps } from './UpdateFooter';
 
 // Blocking, non-dismissible — shown only for a mandatory release.
 export function UpdateModal({
   phase, info, progress, error, mode, onUpdate, onInstall,
-}: {
-  phase: UpdatePhase;
-  info: UpdateInfo | null;
-  progress: number;
-  error: string | null;
-  mode: 'swap' | 'link';
-  onUpdate: () => void;
-  onInstall: () => void;
-}) {
+}: Omit<UpdateFooterProps, 'onDismiss'>) {
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4">
       <div className="flex w-full max-w-md flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-950 p-5 shadow-2xl">

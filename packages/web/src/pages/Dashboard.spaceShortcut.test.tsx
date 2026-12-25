@@ -16,7 +16,7 @@ vi.mock('../hooks/useWorkspace', () => ({
     switchTo,
   }),
 }));
-vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }) }));
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null }) }));
 
 vi.mock('../api', () => ({
   api: {

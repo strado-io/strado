@@ -328,14 +328,14 @@ describe('SidebarBody: the active Focus', () => {
     expect(card('rn1')).not.toHaveAttribute('data-active');
   });
 
-  it('the new-focus event opens the composer, seeded with a worktree', async () => {
+  it('the new-focus event (⇧⌘N, the command box) opens the composer, seeded with its name and worktrees', async () => {
     render(<SidebarBody {...props()} />);
-    fireEvent(window, new CustomEvent('strado:new-focus', { detail: { seedPinId: 'local:/r2/other' } }));
+    fireEvent(window, new CustomEvent('strado:new-focus', { detail: { name: 'Billing work', pinIds: ['local:/r2/other'] } }));
     const dialog = screen.getByRole('dialog', { name: 'New focus' });
-    expect(within(dialog).getByLabelText('What are you working on?')).toHaveValue('fx-412');
+    expect(within(dialog).getByLabelText('What are you working on?')).toHaveValue('Billing work');
     expect(within(dialog).getByRole('button', { name: 'Remove fx-412' })).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create focus' }));
-    await waitFor(() => expect(focusMock.create).toHaveBeenCalledWith('fx-412', ['local:/r2/other'], undefined));
+    await waitFor(() => expect(focusMock.create).toHaveBeenCalledWith('Billing work', ['local:/r2/other'], undefined));
   });
 });
 

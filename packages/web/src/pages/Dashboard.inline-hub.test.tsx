@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 
 const { fakeFocuses, home, noActiveFocus, seedFocus, workspaceModule, wsMock } = await vi.hoisted(() => import('./dashboardTestFakes'));
 vi.mock('../hooks/useWorkspace', () => workspaceModule);
-vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }) }));
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null }) }));
 vi.mock('../api', () => ({
   api: {
     focuses: fakeFocuses.api,

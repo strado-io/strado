@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // What the Dashboard does when a request fails: say so, and recover.
 const h = vi.hoisted(() => ({ repos: vi.fn(), worktrees: vi.fn(), stop: vi.fn(), setActive: vi.fn() }));
-vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null, refresh: vi.fn() }) }));
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null }) }));
 vi.mock('../api', () => ({
   api: {
     workspaces: {

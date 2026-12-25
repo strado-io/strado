@@ -512,14 +512,14 @@ export function Dashboard(props: {
     if (!stationsLoaded) return;
     // `||`: a main checkout's ticketId is ''.
     const label = (p: string) => state.worktrees.find((w) => w.path === p)?.meta?.ticketId?.trim() || p.split('/').pop() || p;
-    const { seen, fire } = nextSeenCalls(prevOpenCalls.current, stations, label, []);
+    const { seen, fire } = nextSeenCalls(prevOpenCalls.current, stations, label);
     prevOpenCalls.current = seen;
     for (const n of fire) {
       const worktree = state.worktrees.find((w) => w.path === n.path);
       notify(n, () => {
         // Its tab, as before, and its pill in the strip: the box is ready for the reply.
-        if (worktree && n.mode && n.sessionId) openInlineHub(worktree, n.mode as typeof selectedMode, n.sessionId);
-        if (n.agentId) selectAgentRef.current(n.agentId);
+        if (worktree) openInlineHub(worktree, n.mode as typeof selectedMode, n.sessionId);
+        selectAgentRef.current(n.agentId);
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useWorkspace } from '../hooks/useWorkspace';
+import { errMessage } from '../lib/errMessage';
 import { parseUnifiedDiff, type ParsedDiff } from '../lib/diff';
 import { shortRelativeTime } from '../lib/relativeTime';
 import { buildGraph, type GraphSegment } from './commitGraph';
@@ -85,7 +86,7 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
         setCommits(r.commits);
         setHead(r.head);
       })
-      .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)))
+      .catch((e) => alive && setError(errMessage(e)))
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
@@ -102,7 +103,7 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
     api.worktrees.git
       .commitInfo(wsId, worktreePath, selected)
       .then((r) => alive && setInfo(r))
-      .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => alive && setError(errMessage(e)));
     return () => {
       alive = false;
     };
@@ -116,7 +117,7 @@ export function GitTreePanel({ worktreePath }: { worktreePath: string }) {
     api.worktrees.git
       .commitDiff(wsId, worktreePath, selected, file)
       .then((r) => alive && setDiff(parseUnifiedDiff(r.diff)))
-      .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => alive && setError(errMessage(e)));
     return () => {
       alive = false;
     };

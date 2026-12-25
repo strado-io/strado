@@ -121,10 +121,8 @@ export function OnboardingCard({
             <dt>run</dt>
             <dd className="flex flex-col text-zinc-300">
               {(() => {
-                // The run commands (the first is the default and gets the port); an older server: its start command.
-                const cmds = detected.runCommands?.length
-                  ? detected.runCommands
-                  : detected.startCommand ? [{ id: 'dev', name: 'dev', command: detected.startCommand }] : [];
+                // The first is the default and gets the port.
+                const cmds = detected.runCommands ?? [];
                 if (cmds.length === 0) return <span className="text-zinc-500">Not detected (optional)</span>;
                 return cmds.map((c, i) => (
                   <span key={c.id}>

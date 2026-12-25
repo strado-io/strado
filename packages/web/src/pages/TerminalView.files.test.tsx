@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const peers = vi.hoisted(() => ({ list: [] as unknown[] }));
 vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({ peers: peers.list, loaded: true, error: null, refresh: vi.fn() }),
+  useIntercom: () => ({ peers: peers.list, loaded: true, error: null }),
 }));
 
 type LinkProvider = { provideLinks(y: number, cb: (links: Array<{ text: string; activate(e: MouseEvent): void }> | undefined) => void): void };
@@ -78,7 +78,6 @@ vi.mock('../api', () => ({
       start: vi.fn(), stop: vi.fn(), patch: vi.fn().mockResolvedValue({}),
       logs: vi.fn().mockResolvedValue({ lines: [] }), upload: vi.fn(),
       list: vi.fn().mockResolvedValue([]),
-      mergeRequests: vi.fn().mockResolvedValue({ kind: 'absent' }),
       git: { changes: vi.fn().mockResolvedValue({ files: [] }), branches: vi.fn().mockResolvedValue({ branches: [] }), remotes: vi.fn().mockResolvedValue({ remotes: [] }) },
     },
     repos: { list: vi.fn().mockResolvedValue([]) },

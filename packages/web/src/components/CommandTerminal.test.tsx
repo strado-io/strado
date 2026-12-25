@@ -38,7 +38,7 @@ class FakeWs {
   frame(f: object) { act(() => this.onmessage?.({ data: JSON.stringify(f) })); }
 }
 
-import { CommandTerminal, keepTranscript } from './CommandTerminal';
+import { CommandTerminal, transcriptFilter } from './CommandTerminal';
 
 beforeEach(() => {
   xt.terms.length = 0;
@@ -60,18 +60,16 @@ describe('CommandTerminal (one transcript for a whole run)', () => {
   });
 
   it('a pty attaches to the same xterm: its output appends, keys go to it, and its exit detaches input but keeps the text', () => {
-    const onExit = vi.fn();
-    const { rerender } = render(<CommandTerminal lines={['▸ Connect']} attach={{ url: '/ws/t?key=k', seq: 1 }} onExit={onExit} />);
+    const { rerender } = render(<CommandTerminal lines={['▸ Connect']} attach={{ url: '/ws/t?key=k', seq: 1 }} />);
     const ws = FakeWs.all[0]!;
     expect(ws.url).toMatch(/\/ws\/t\?key=k&cols=80&rows=24$/);
     ws.frame({ type: 'data', data: 'password: ' });
     term().type('hunter2\r');
     expect(typed(ws)).toEqual(['hunter2\r']);
     ws.frame({ type: 'exit', code: 0 });
-    expect(onExit).toHaveBeenCalledWith(0);
     term().type('ignored');
     expect(typed(ws)).toEqual(['hunter2\r']);
-    rerender(<CommandTerminal lines={['▸ Connect', '▸ Check machine']} attach={{ url: '/ws/t?key=k', seq: 1 }} onExit={onExit} />);
+    rerender(<CommandTerminal lines={['▸ Connect', '▸ Check machine']} attach={{ url: '/ws/t?key=k', seq: 1 }} />);
     expect(term().out).toEqual(['▸ Connect\r\n', 'password: ', '▸ Check machine\r\n']);
     expect(term().disposed).toBe(false);
   });
@@ -99,10 +97,16 @@ describe('CommandTerminal (one transcript for a whole run)', () => {
   });
 
   it('pty output can\'t wipe or hide the transcript: resets, screen erases and the alternate screen are dropped', () => {
+    const keepTranscript = transcriptFilter();
     expect(keepTranscript('\x1bcA\x1b[2JB\x1b[3JC\x1b[?1049hD\x1b[?1049lE\x1b[?47hF\x1b[?1047lG')).toBe('ABCDEFG');
     expect(keepTranscript('\x1b[1;31mred\x1b[0m \x1b[K \x1b[2K')).toBe('\x1b[1;31mred\x1b[0m \x1b[K \x1b[2K');
     render(<CommandTerminal lines={['▸ Connect']} attach={{ url: '/ws/t?key=k', seq: 1 }} />);
     FakeWs.all[0]!.frame({ type: 'data', data: '\x1b[?1049h\x1b[2Jpassword: ' });
     expect(term().out).toEqual(['▸ Connect\r\n', 'password: ']);
+  });
+
+  it('a wipe cut in two by a frame is still dropped, and any other cut sequence arrives whole', () => {
+    const keep = transcriptFilter();
+    expect(['a\x1b[?10', '49hb\x1b', '[2', 'Jc\x1b[', '1mbold\x1b[2', 'Kd'].map(keep).join('')).toBe('abc\x1b[1mbold\x1b[2Kd');
   });
 });

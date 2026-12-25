@@ -8,19 +8,11 @@
 // embeds, and window-level separation keeps that honest.
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { api, type RunnerRow } from '../api';
+import { ago } from './hosts/ConnectionsTab';
 import { HostDetails, type HostTab } from './hosts/HostDetails';
 import { SetUpOverSshDialog } from './SetUpOverSshDialog';
 
 const POLL_MS = 20_000;
-
-function relativeTime(iso: string | null): string {
-  if (!iso) return 'never';
-  const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  if (mins < 60 * 24) return `${Math.round(mins / 60)}h ago`;
-  return `${Math.round(mins / 60 / 24)}d ago`;
-}
 
 export function durationUntil(iso: string): string {
   const diffMs = new Date(iso).getTime() - Date.now();
@@ -43,6 +35,7 @@ export function RunnersPanel() {
   const [pairing, setPairing] = useState<{ code: string; expiresAt: string; installCommand: string; pairCommand: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [uncopied, setUncopied] = useState<string | null>(null);
   // A bare "Loading…" that sits for 20s reads as broken. On a busy server
   // (worktree indexing at boot) the first list call really can take that long,
   // so say so instead of looking dead.
@@ -89,7 +82,8 @@ export function RunnersPanel() {
       setError(null);
     } catch (err) {
       setError((err as Error).message);
-      setRunners([]);
+      // Keep the rows: dropping them unmounts an open runner and its connect in flight.
+      setRunners((rows) => rows ?? []);
     }
   }, []);
 
@@ -116,17 +110,23 @@ export function RunnersPanel() {
     };
   }, [load]);
 
-  const copy = (text: string, what: string) => {
-    void navigator.clipboard?.writeText(text);
+  const copy = async (text: string, what: string) => {
+    setUncopied(null);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      setUncopied(text); // a link works once: show it rather than lose it
+      return;
+    }
     setCopied(what);
     setTimeout(() => setCopied((c) => (c === what ? null : c)), 1500);
   };
 
-  const startPairing = async () => {
-    setBusy('pair');
+  const run = async (id: string, fn: () => Promise<void>) => {
+    setBusy(id);
+    setError(null);
     try {
-      setPairing(await api.runners.pairCode());
-      setError(null);
+      await fn();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -134,42 +134,12 @@ export function RunnersPanel() {
     }
   };
 
-  const open = async (r: RunnerRow) => {
-    setBusy(r.runnerId);
-    try {
-      const { url } = await api.runners.attach(r.runnerId);
-      openRunnerWindow(url);
-      setError(null);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const copyLink = async (r: RunnerRow) => {
-    setBusy(r.runnerId);
-    try {
-      const { url } = await api.runners.attach(r.runnerId);
-      copy(url, r.runnerId);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-
+  const startPairing = () => run('pair', async () => setPairing(await api.runners.pairCode()));
+  const open = (r: RunnerRow) => run(r.runnerId, async () => openRunnerWindow((await api.runners.attach(r.runnerId)).url));
+  const copyLink = (r: RunnerRow) => run(r.runnerId, async () => copy((await api.runners.attach(r.runnerId)).url, r.runnerId));
   const revoke = async (r: RunnerRow) => {
     if (!confirm(`Revoke "${r.name}"? It stops being reachable immediately and must be paired again.`)) return;
-    setBusy(r.runnerId);
-    try {
-      await api.runners.revoke(r.runnerId);
-      await load();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(null);
-    }
+    await run(r.runnerId, async () => { await api.runners.revoke(r.runnerId); await load(); });
   };
 
   const dialog = sshOpen && (
@@ -215,6 +185,12 @@ export function RunnersPanel() {
         <p className="rounded border border-amber-900/60 bg-amber-950/40 px-2.5 py-2 text-xs text-amber-200">{error}</p>
       )}
 
+      {uncopied && (
+        <p className="rounded border border-amber-900/60 bg-amber-950/40 px-2.5 py-2 text-xs text-amber-200">
+          Couldn’t copy. Select it here: <code className="select-all break-all font-mono text-[11px]">{uncopied}</code>
+        </p>
+      )}
+
       {pairing && (
         <div className="flex flex-col gap-2 rounded border border-zinc-800 bg-zinc-900/60 p-3">
           <div className="flex items-center justify-between">
@@ -235,7 +211,7 @@ export function RunnersPanel() {
                 </code>
                 <button
                   type="button"
-                  onClick={() => copy(s.cmd, s.label)}
+                  onClick={() => void copy(s.cmd, s.label)}
                   className="rounded border border-zinc-700 px-2 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800"
                 >
                   {copied === s.label ? 'Copied' : 'Copy'}
@@ -261,6 +237,7 @@ export function RunnersPanel() {
         <ul className="flex flex-col divide-y divide-zinc-800 rounded border border-zinc-800">
           {runners.map((r) => {
             const isOpen = expanded === r.runnerId;
+            const seen = r.online ? 'online' : `last seen ${r.lastOnlineAt ? ago(Date.parse(r.lastOnlineAt)) : 'never'}`;
             return (
             <li key={r.runnerId} data-testid={`runner-${r.runnerId}`} data-expanded={isOpen || undefined}
               ref={(el) => { if (el) rowEls.current.set(r.runnerId, el); else rowEls.current.delete(r.runnerId); }}
@@ -268,7 +245,7 @@ export function RunnersPanel() {
               <div onClick={(e) => onRowClick(e, r.runnerId)} className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-zinc-900/40" data-testid={`runner-row-${r.runnerId}`}>
                 <span
                   aria-label={r.online ? 'online' : 'offline'}
-                  title={r.online ? 'online' : `last seen ${relativeTime(r.lastOnlineAt)}`}
+                  title={seen}
                   className={`size-2 shrink-0 rounded-full ${r.online ? 'bg-emerald-500' : 'bg-zinc-600'}`}
                 />
                 <div className="min-w-0 flex-1">
@@ -278,7 +255,7 @@ export function RunnersPanel() {
                     <span className="truncate">{r.name}</span>
                   </button>
                   <div className="truncate text-[11px] text-zinc-500">
-                    {r.online ? 'online' : `last seen ${relativeTime(r.lastOnlineAt)}`}
+                    {seen}
                     {r.runnerVersion ? ` · v${r.runnerVersion}` : ''}
                   </div>
                 </div>

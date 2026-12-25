@@ -2,7 +2,7 @@
 // worktrees in no Focus under their repo (LooseWorktrees). A Focus is an
 // optional folder: with none, the pane is just the repos.
 import { useEffect, useRef, useState } from 'react';
-import type { Focus, FocusTicket, RemoteWorktree, RunnerStatus } from '../../api';
+import type { AgentMode, Focus, FocusTicket, RemoteWorktree, RunnerStatus } from '../../api';
 import type { MergeRequest, RepoConfig, Worktree } from '../../types';
 import { useMrSummaries } from '../../hooks/mrSummaries';
 import { sessionChips } from '../../hooks/sessions';
@@ -23,7 +23,7 @@ import { LooseWorktrees, type LooseGroup } from './LooseWorktrees';
 import { SidebarToolbar } from './SidebarToolbar';
 import { dragSource, useDropTarget, type WorktreeDrag } from './worktreeDrag';
 import { PlusIcon } from '../hub/icons';
-import { FocusComposer, type AgentMode } from '../focus/FocusComposer';
+import { FocusComposer } from '../focus/FocusComposer';
 import { createJarvisServerPort } from '../../lib/jarvis/serverPort';
 import { AddWorktreesDialog } from '../focus/AddWorktreesDialog';
 import { AddToFocusDialog } from '../focus/AddToFocusDialog';
@@ -183,7 +183,7 @@ export function SidebarBody({
   const report = (what: string) => (err: unknown) => onError?.(`${what}: ${(err as Error).message}`);
   // The composer (New focus, from the toolbar, a worktree's menu, ⇧⌘N or the
   // command box) and Add worktrees.
-  type Seed = { seedPinId?: string | null; name?: string | null; pinIds?: string[] };
+  type Seed = { name?: string | null; pinIds?: string[] };
   const [composer, setComposer] = useState<Seed | null>(null);
   const [addingMembers, setAddingMembers] = useState(false);
   // The composer's agent: started with the task as its first prompt, then
@@ -502,7 +502,7 @@ export function SidebarBody({
       </div>
 
       {composer && (
-        <FocusComposer workspaceId={wsId} repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees} seedPinId={composer.seedPinId}
+        <FocusComposer workspaceId={wsId} repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees}
           seedName={composer.name} seedPinIds={composer.pinIds}
           onCreate={create}
           onStartAgent={startAgent}

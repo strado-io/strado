@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { MrReview } from './MrReview';
+import { MrReviewModal } from './MrReviewModal';
 import { ApiClientError } from '../api';
 import type { MergeRequest, MergeRequestChange, Worktree } from '../types';
 
@@ -136,7 +137,6 @@ describe('MrReview', () => {
   });
 
   it('reads the description and comments in a Conversation tab', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestDiscussion.mockResolvedValue({
       kind: 'discussion',
       discussion: {
@@ -166,7 +166,6 @@ describe('MrReview', () => {
   });
 
   it('renders HTML embedded in a comment instead of printing the tags', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestDiscussion.mockResolvedValue({
       kind: 'discussion',
       discussion: {
@@ -187,7 +186,6 @@ describe('MrReview', () => {
   });
 
   it('strips executable markup from a comment before rendering it', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestDiscussion.mockResolvedValue({
       kind: 'discussion',
       discussion: {
@@ -205,7 +203,6 @@ describe('MrReview', () => {
   });
 
   it('strips application layout classes from untrusted provider HTML', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestDiscussion.mockResolvedValue({
       kind: 'discussion',
       discussion: {
@@ -223,7 +220,6 @@ describe('MrReview', () => {
   });
 
   it('lists the review commits in their own tab, in provider order', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestCommits.mockResolvedValue({
       kind: 'list',
       commits: [
@@ -303,6 +299,21 @@ describe('MrReview', () => {
     expect(commitChanges).not.toHaveBeenCalled();
   });
 
+  it('does not say Copied when the clipboard refuses', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    mergeRequestCommits.mockResolvedValue({
+      kind: 'list',
+      commits: [{ sha: 'abc1234def', shortSha: 'abc1234', title: 'First', body: null, author: null, createdAt: null, webUrl: null }],
+    });
+    render(<MrReview worktree={wt} mr={mr} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Commits/ }));
+    const chip = await screen.findByRole('button', { name: /copy/i });
+    await act(async () => { fireEvent.click(chip); });
+    expect(writeText).toHaveBeenCalledWith('abc1234def');
+    expect(screen.queryByText(/copied/i)).not.toBeInTheDocument();
+  });
+
   it('pins existing review comments to their line in the diff', async () => {
     mergeRequestChanges.mockResolvedValue({
       kind: 'list', files: [{ path: 'src/app.ts', status: 'M', diff: diffA }],
@@ -351,6 +362,32 @@ describe('MrReview', () => {
       { body: 'needs a guard', path: 'src/app.ts', line: 2, side: 'new' },
     ));
     await waitFor(() => expect(mergeRequestDiscussion).toHaveBeenCalledTimes(2));
+  });
+
+  it('Esc in a comment box leaves the review open: a line comment is cancelled, a draft reply is kept', async () => {
+    mergeRequestChanges.mockResolvedValue({
+      kind: 'list', files: [{ path: 'src/app.ts', status: 'M', diff: diffA }],
+    });
+    mergeRequestDiscussion.mockResolvedValue({
+      kind: 'discussion',
+      discussion: { description: null, anchor: { headSha: 'head1', baseSha: 'base1', startSha: 'start1' }, comments: [] },
+    });
+    const onClose = vi.fn();
+    render(<MrReviewModal worktree={wt} mr={mr} onClose={onClose} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Comment on line 2' }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Comment on line 2' }), { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Comment on line 2' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Conversation/ }));
+    const reply = screen.getByRole('textbox');
+    fireEvent.change(reply, { target: { value: 'half a thought' } });
+    fireEvent.keyDown(reply, { key: 'Escape' });
+    expect(reply).toHaveValue('half a thought');
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('offers no line composer when the provider gave no anchor', async () => {
@@ -442,7 +479,6 @@ describe('MrReview', () => {
   });
 
   it('offers a reconnect from the conversation tab when the token lapsed', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     mergeRequestDiscussion.mockResolvedValue({ kind: 'needsAuth', provider: 'gitlab' });
     render(<MrReview worktree={wt} mr={mr} onClose={vi.fn()} />);
 
@@ -503,7 +539,6 @@ describe('MrReview', () => {
   });
 
   it('shows source → target branches in the header', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     render(<MrReview worktree={wt} mr={mr} onClose={vi.fn()} />);
     expect(screen.getByTitle('fd-9 → master')).toBeInTheDocument();
     expect(screen.getByText('master')).toBeInTheDocument();
@@ -534,14 +569,7 @@ describe('MrReview', () => {
     expect(screen.getByText(/^merged /)).toBeInTheDocument();
   });
 
-  it('omits the author/date block when the fields are absent (stale cache)', async () => {
-    render(<MrReview worktree={wt} mr={mr} onClose={vi.fn()} />);
-    expect(screen.queryByText(/raised/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/^by/)).not.toBeInTheDocument();
-  });
-
   it('omits the branch pair when targetBranch is missing (stale cache)', async () => {
-    mergeRequestChanges.mockResolvedValue({ kind: 'list', files: [] });
     render(<MrReview worktree={wt} mr={{ ...mr, targetBranch: undefined }} onClose={vi.fn()} />);
     expect(screen.queryByTitle(/→/)).not.toBeInTheDocument();
   });
@@ -637,31 +665,6 @@ describe('MrReview', () => {
       ).toBeInTheDocument(),
     );
     expect(screen.getByRole('button', { name: 'Merge' })).toBeInTheDocument();
-  });
-
-  it('does not warn (setState-on-unmounted) when the merge resolves after unmount', async () => {
-    let resolveMerge: (v: { kind: 'merged'; mergeRequest: MergeRequest }) => void;
-    mergeMergeRequest.mockImplementation(
-      () => new Promise((resolve) => { resolveMerge = resolve; }),
-    );
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      const { unmount } = render(<MrReview worktree={wt} mr={mr} onClose={vi.fn()} />);
-
-      fireEvent.click(await screen.findByRole('button', { name: 'Merge' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm merge?' }));
-
-      unmount();
-      await act(async () => {
-        resolveMerge({ kind: 'merged', mergeRequest: { ...mr, state: 'merged' } });
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-
-      expect(consoleError).not.toHaveBeenCalled();
-    } finally {
-      consoleError.mockRestore();
-    }
   });
 
   it('auto-reverts the confirm state to Merge after 5s if left untouched', async () => {

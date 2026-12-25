@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useEscape } from '../../hooks/useDismiss';
 import { ChevronDownIcon, PlayIcon, StopIcon } from '../hub/icons';
 
 export type RunStatus = 'idle' | 'starting' | 'running' | 'stopping' | 'stopped' | 'crashed';
@@ -32,6 +33,7 @@ export function RunButton({ entries, defaultId, onStart, onStop, onOpenTab, onAd
     window.addEventListener('pointerdown', away, true);
     return () => window.removeEventListener('pointerdown', away, true);
   }, [open]);
+  useEscape(() => setOpen(false), { enabled: open, capture: true });
 
   const base = 'flex h-7 shrink-0 items-center gap-1.5 self-center border px-2 text-[11px] font-medium transition';
   const def = entries.find((x) => x.id === defaultId) ?? entries[0];
@@ -75,8 +77,7 @@ export function RunButton({ entries, defaultId, onStart, onStop, onOpenTab, onAd
           className={`${half} rounded-r-[5px] px-1 ${open ? 'bg-white/5' : ''}`}><ChevronDownIcon size={12} /></button>
       </>}
       {open && (
-        <div role="menu" aria-label="Run commands" tabIndex={-1}
-          onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } }}
+        <div role="menu" aria-label="Run commands"
           className="surface-pop absolute right-0 top-full z-50 mt-1 min-w-48 rounded-md p-1 text-[11px]">
           {entries.map((x) => (
             <div key={x.id} className="flex items-center gap-1">
