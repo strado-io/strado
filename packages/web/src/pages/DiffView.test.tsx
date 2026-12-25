@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { MergeRequest, Worktree } from '../types';
 
 // --- Mock the workspace hook (pattern of TerminalView.test) ---
@@ -72,6 +72,7 @@ vi.mock('../api', async () => {
 });
 
 import { DiffView } from './DiffView';
+import { GIT_REFRESH_EVENT } from '../components/GitPill';
 import { ApiClientError } from '../api';
 
 const worktree = {
@@ -350,6 +351,48 @@ describe('DiffView', () => {
     await waitFor(() => expect(gitMocks.pull).toHaveBeenCalledWith('default', worktree.path, 'origin/master'));
     // pull refreshes the current tab
     await waitFor(() => expect(gitMocks.changes.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it('tells the Git pill after a commit, a push and a pull', async () => {
+    const told = vi.fn();
+    const onTold = (e: Event) => told((e as CustomEvent<{ path: string }>).detail.path);
+    window.addEventListener(GIT_REFRESH_EVENT, onTold);
+    onTestFinished(() => window.removeEventListener(GIT_REFRESH_EVENT, onTold));
+    render(<DiffView worktree={worktree} onClose={() => {}} />);
+    await screen.findByText('a.ts');
+
+    fireEvent.change(screen.getByPlaceholderText('Commit message'), { target: { value: 'fix things' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Commit' }));
+    await waitFor(() => expect(told.mock.calls).toEqual([[worktree.path]]));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Push' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'origin' }));
+    await waitFor(() => expect(told).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pull' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'origin/master' }));
+    await waitFor(() => expect(told).toHaveBeenCalledTimes(3));
+  });
+
+  it('a menu whose load failed says why and asks again when reopened', async () => {
+    gitMocks.remotes.mockRejectedValueOnce(new Error('server restarting'));
+    render(<DiffView worktree={worktree} onClose={() => {}} />);
+    await screen.findByText('a.ts');
+    const push = screen.getByRole('button', { name: 'Push' });
+    fireEvent.click(push);
+    expect(await screen.findByText('server restarting')).toBeInTheDocument();
+    fireEvent.click(push);
+    fireEvent.click(push);
+    expect(await screen.findByRole('button', { name: 'upstream' })).toBeInTheDocument();
+  });
+
+  it('Refresh clears an old error once the reload works', async () => {
+    gitMocks.changes.mockRejectedValueOnce(new Error('git blew up'));
+    render(<DiffView worktree={worktree} onClose={() => {}} />);
+    expect(await screen.findByText('git blew up')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await screen.findByText('a.ts');
+    expect(screen.queryByText('git blew up')).not.toBeInTheDocument();
   });
 
   it('discards a stale slow diff response after switching files (no cross-file overwrite)', async () => {

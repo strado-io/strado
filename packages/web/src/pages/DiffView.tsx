@@ -7,7 +7,7 @@ import { api, ApiClientError } from '../api';
 import { parseUnifiedDiff, hunkPatch, type ParsedDiff, type DiffHunk, type DiffLine } from '../lib/diff';
 import { SearchSelect } from '../components/SearchSelect';
 import { GitTreePanel } from '../components/GitTreePanel';
-import { GIT_REFRESH_EVENT } from '../components/GitPill';
+import { announceGitChange, GIT_REFRESH_EVENT } from '../components/GitPill';
 import { MrReviewModal } from '../components/MrReviewModal';
 import { MrReview } from '../components/MrReview';
 import { PrStateIcon } from '../components/sidebar/prVisuals';
@@ -93,6 +93,7 @@ function RemoteMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<string[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -101,8 +102,10 @@ function RemoteMenu({
   const toggle = () => {
     setOpen((p) => !p);
     setQuery('');
-    if (items === null) {
-      loadItems().then(setItems).catch(() => setItems([]));
+    if (!open && items === null) {
+      setLoadError(null);
+      // A failed load leaves items null, so the next open asks again.
+      loadItems().then(setItems).catch((e) => setLoadError(errMessage(e)));
     }
   };
 
@@ -143,7 +146,9 @@ function RemoteMenu({
             />
           )}
           <div className="max-h-64 overflow-auto py-1">
-            {filtered === null && <div className="px-2 py-1.5 text-xs text-zinc-600">Loading…</div>}
+            {filtered === null && (loadError
+              ? <div className="px-2 py-1.5 text-xs text-red-300">{loadError}</div>
+              : <div className="px-2 py-1.5 text-xs text-zinc-600">Loading…</div>)}
             {filtered?.length === 0 && <div className="px-2 py-1.5 text-xs text-zinc-600">No matches</div>}
             {filtered?.map((r) => (
               <button
@@ -392,8 +397,9 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     setMrsOpen(false);
   }, [treeSeq]);
   // The Git pill pulled, pushed or refreshed this worktree: reload what's shown.
-  const refreshRef = useRef<() => void>(() => {});
-  refreshRef.current = () => { void refreshAll(tab); };
+  const refresh = () => { setError(null); void refreshAll(tab); };
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
   useEffect(() => {
     const onChange = (e: Event) => { if ((e as CustomEvent<{ path: string }>).detail?.path === worktree.path) refreshRef.current(); };
     window.addEventListener(GIT_REFRESH_EVENT, onChange);
@@ -601,6 +607,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     try {
       const res = await api.worktrees.git.push(wsId, worktree.path, remote);
       setNotice(`Pushed to ${remote}${res.output ? ` — ${res.output.split('\n')[0]}` : ''}`);
+      announceGitChange(worktree.path);
     } catch (e) {
       setNotice(null);
       setError(errMessage(e));
@@ -618,7 +625,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     try {
       const res = await api.worktrees.git.pull(wsId, worktree.path, remote);
       setNotice(`Pulled from ${remote}${res.output ? ` — ${res.output.split('\n')[0]}` : ''}`);
-      await refreshAll(tab);
+      announceGitChange(worktree.path);
     } catch (e) {
       setNotice(null);
       setError(errMessage(e));
@@ -689,7 +696,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
     try {
       await api.worktrees.git.commit(wsId, worktree.path, commitMsg);
       setCommitMsg('');
-      await refreshAll('changes');
+      announceGitChange(worktree.path); // reloads this view and the Git pill's counts
     } catch (e) {
       setError(errMessage(e));
     } finally {
@@ -1005,7 +1012,7 @@ export function DiffView({ worktree, onClose, embedded = false, active = true, t
           />
           <button
             className="shrink-0 rounded-md px-2.5 py-1 text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100"
-            onClick={() => void refreshAll(tab)}
+            onClick={refresh}
             title="Refresh"
             aria-label="Refresh"
           >
