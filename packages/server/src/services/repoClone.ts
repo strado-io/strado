@@ -13,6 +13,8 @@ import path from 'node:path';
 import { AppError } from '../errors.js';
 import { exec } from '../shell.js';
 import { withGitAskPass } from './gitAskPass.js';
+import { expandHome, readOriginUrl } from './repoDetect.js';
+import { matchRepo, repoIdentity } from './repoIdentity.js';
 
 /** Where clones land unless the caller names a directory. */
 export function defaultReposDir(): string {
@@ -55,16 +57,17 @@ export async function cloneRepo(opts: {
 }): Promise<CloneResult> {
   const { url, name } = parseCloneUrl(opts.url);
   const rawParent = opts.parent?.trim();
-  const expandedParent = rawParent === '~'
-    ? os.homedir()
-    : rawParent?.startsWith('~/') ? path.join(os.homedir(), rawParent.slice(2)) : rawParent;
   const dest = opts.dest
     ? path.resolve(opts.dest)
-    : path.join(expandedParent ? path.resolve(expandedParent) : defaultReposDir(), name);
+    : path.join(rawParent ? path.resolve(expandHome(rawParent)) : defaultReposDir(), name);
 
   // Idempotent: re-running "add repo" for something already cloned should
   // register it, not fail or clone a second copy.
   if (fs.existsSync(path.join(dest, '.git'))) {
+    const origin = await readOriginUrl(dest);
+    if (repoIdentity(origin) && repoIdentity(url) && !matchRepo(url, [{ repo: dest, cloneUrl: origin }])) {
+      throw new AppError('VALIDATION', `${dest} is already a clone of ${origin}. Choose another folder for ${url}.`);
+    }
     return { path: dest, alreadyPresent: true };
   }
   if (fs.existsSync(dest) && (await fsp.readdir(dest)).length > 0) {
@@ -96,7 +99,7 @@ export async function cloneRepo(opts: {
     const stderr = (err as { details?: { stderr?: string } }).details?.stderr ?? '';
     // Clean up a partial clone so a retry isn't blocked by a non-empty dir.
     await fsp.rm(dest, { recursive: true, force: true }).catch(() => {});
-    throw new AppError('SHELL_FAILED', cloneFailureMessage(stderr, url));
+    throw new AppError('SHELL_FAILED', cloneFailureMessage(stderr, url), { stderr });
   }
   return { path: dest, alreadyPresent: false };
 }

@@ -31,6 +31,11 @@ export function slugify(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
+/** `~` and `~/x` as a shell reads them. */
+export function expandHome(p: string): string {
+  return p === '~' || p.startsWith('~/') ? path.join(os.homedir(), p.slice(1)) : p;
+}
+
 function prettyName(raw: string): string {
   const bare = raw.replace(/^@[^/]+\//, ''); // strip npm scope
   return bare
@@ -115,15 +120,14 @@ async function detectEnvProfiles(dir: string): Promise<EnvProfile[]> {
  * the user must fill in by hand.
  */
 export async function detectRepo(inputPath: string): Promise<DetectedRepo> {
-  const expanded = inputPath.startsWith('~')
-    ? path.join(os.homedir(), inputPath.slice(1))
-    : inputPath;
-  const abs = path.resolve(expanded);
+  const asked = path.resolve(expandHome(inputPath));
 
-  const stat = await fsp.stat(abs).catch(() => null);
+  const stat = await fsp.stat(asked).catch(() => null);
   if (!stat?.isDirectory()) {
-    throw new AppError('VALIDATION', `${abs} is not a directory`);
+    throw new AppError('VALIDATION', `${asked} is not a directory`);
   }
+  // git answers with real paths; projectSubdir is taken between the two.
+  const abs = await fsp.realpath(asked);
 
   let gitRoot: string;
   try {
@@ -170,7 +174,7 @@ export async function detectRepo(inputPath: string): Promise<DetectedRepo> {
 
   const startCommand = nodeStart?.command ?? nonNodeStart ?? '';
   return {
-    id: slugify(base),
+    id: slugify(base) || 'repo',
     name: pkg?.name ? prettyName(pkg.name) : prettyName(base),
     path: gitRoot,
     cloneUrl,
