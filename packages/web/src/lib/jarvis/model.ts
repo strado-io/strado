@@ -299,13 +299,19 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
     return planWt;
   };
 
+  const out: Step[] = [];
+  /** Per step of the plan, the kind of tab it opens. */
+  const opened: (AgentMode | 'shell' | null)[] = [];
+  /** Per step of the model's, its place in the plan; null when there was nothing to do. */
+  const stepAt: (number | null)[] = [];
+
   /** A tab ref: an exact model-facing name, "this" (the focus), "#N" (the tab
    * step N of this plan opens, 1-based), or loosely what the P0 parser accepts. */
-  const tabName = (name: string, at: number, opened: (AgentMode | 'shell' | null)[]): Resolved => {
+  const tabName = (name: string): Resolved => {
     const step = /^#(\d+)$/.exec(name);
     if (step) {
-      const i = Number(step[1]) - 1;
-      return i >= 0 && i < at && opened[i] ? { kind: 'ok', target: { kind: 'step', index: i } } : { kind: 'none', message: `"${name}" is not a tab an earlier step opens` };
+      const i = stepAt[Number(step[1]) - 1] ?? -1;
+      return opened[i] ? { kind: 'ok', target: { kind: 'step', index: i } } : { kind: 'none', message: `"${name}" is not a tab an earlier step opens` };
     }
     const hit = index.find((e) => e.name.toLowerCase() === name.toLowerCase());
     if (hit) return { kind: 'ok', target: { kind: 'tab', ref: refOf(hit.info) } };
@@ -314,13 +320,13 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
 
   /** Flat split/anchor args. split null = right; anchor null = the focus, or
    * (opening into another worktree) that worktree's active pane. */
-  const place = (args: Record<string, unknown>, at: number, opened: (AgentMode | 'shell' | null)[], wt: string | null): Place | Resolved => {
+  const place = (args: Record<string, unknown>, wt: string | null): Place | Resolved => {
     const split = (args.split ?? 'right') as Split;
     if (!SPLITS.includes(split)) refuse(`split must be one of ${SPLITS.join(', ')}`);
     const anchorName = str(args, 'anchor', { max: 200 });
     let anchor: Target = wt !== null && wt !== here(ctx) ? { kind: 'none' } : focusedTarget(ctx);
     if (anchorName) {
-      const r = tabName(anchorName, at, opened);
+      const r = tabName(anchorName);
       if (r.kind !== 'ok') return r;
       anchor = r.target;
     }
@@ -385,7 +391,7 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
     return refuse(r.kind === 'none' ? r.message : `No agent "${name}"`);
   };
 
-  const convert = (ms: ModelStep, at: number, opened: (AgentMode | 'shell' | null)[]): Out => {
+  const convert = (ms: ModelStep): Out => {
     const action = typeof ms?.action === 'string' ? ms.action : refuse('a step has no action');
     const a = obj(ms.args ?? {});
     switch (action) {
@@ -397,7 +403,7 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         if (command && mode !== 'shell') refuse('a command needs a shell; give an agent a prompt');
         if (prompt && mode === 'shell') refuse('a prompt needs an agent; give a shell a command');
         const wt = worktree(str(a, 'worktree', { max: 200 }));
-        const step = openStep(ctx, mode, wt, placeOr(place(a, at, opened, wt)), command ? { command } : prompt ? { prompt } : undefined);
+        const step = openStep(ctx, mode, wt, placeOr(place(a, wt)), command ? { command } : prompt ? { prompt } : undefined);
         return { kind: 'ok', step: command ? suggested(step, ctx) : step };
       }
       case 'shell.run': {
@@ -411,7 +417,7 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
           const s = shellCommand(ctx, command);
           return typeof s === 'string' ? { kind: 'error', message: s } : { kind: 'ok', step: suggested(s, ctx) };
         }
-        const r = tabName(name, at, opened);
+        const r = tabName(name);
         const shellOnly = (t: Target) => (t.kind === 'tab' ? t.ref.mode === 'shell' : t.kind === 'step' ? opened[t.index] === 'shell' : false);
         if (r.kind === 'ok' && !shellOnly(r.target)) refuse(`${name} is not a shell`);
         if (r.kind === 'ambiguous') r.options = r.options.filter((o) => o.mode === 'shell');
@@ -420,13 +426,13 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
       case 'tab.close': case 'tab.focus': case 'tab.interrupt': {
         const name = str(a, 'tab', { required: true, max: 200 })!;
         const verb = action.slice(4) as 'close' | 'focus' | 'interrupt';
-        return withTab(tabName(name, at, opened), (t) => tabStep(ctx, verb, t));
+        return withTab(tabName(name), (t) => tabStep(ctx, verb, t));
       }
       case 'tab.rename': {
         const name = str(a, 'tab', { required: true, max: 200 })!;
         const label = (str(a, 'name', { max: 2000, line: true }) ?? '').slice(0, TAB_NAME_MAX).trim();
         if (looksSecret(label)) refuse('That name looks like a secret');
-        return withTab(tabName(name, at, opened), (t) => {
+        return withTab(tabName(name), (t) => {
           const mode = t.kind === 'tab' ? t.ref.mode : t.kind === 'step' ? opened[t.index] : null;
           if (mode === 'browser') refuse('Only terminal and agent tabs can be renamed');
           return mk('tab.rename', { name: label }, t, { risk: 'layout', where: 'hub', undoable: true }, [targetChip(ctx, t, (n) => `Rename ${n}`)], ctx);
@@ -434,8 +440,8 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
       }
       case 'tab.place': {
         const name = str(a, 'tab', { required: true, max: 200 })!;
-        const p = placeOr(place(a, at, opened, null));
-        return withTab(tabName(name, at, opened), (t) => {
+        const p = placeOr(place(a, null));
+        return withTab(tabName(name), (t) => {
           if (t.kind === 'tab' && p.anchor.kind === 'tab') {
             if (t.ref.worktreePath === p.anchor.ref.worktreePath && t.ref.mode === p.anchor.ref.mode && t.ref.sessionId === p.anchor.ref.sessionId) refuse('A tab cannot be placed beside itself');
             if (t.ref.worktreePath !== p.anchor.ref.worktreePath) refuse('Tabs can only be placed beside a tab of the same worktree');
@@ -447,7 +453,7 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
         const raw = str(a, 'url', { required: true, max: 4096, line: true })!;
         const url = normaliseUrl(raw) ?? refuse('Only http(s) URLs can be opened');
         const wt = worktree(str(a, 'worktree', { max: 200 }));
-        const pl = placeOr(place(a, at, opened, wt));
+        const pl = placeOr(place(a, wt));
         return { kind: 'ok', step: mk('browser.open', { url, worktreePath: wt, place: pl }, { kind: 'none' },
           { risk: 'layout', where: 'hub', undoable: true }, [{ arg: 'url', label: url, candidates: [] }, placeChip(ctx, pl)], ctx) };
       }
@@ -493,7 +499,7 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
       }
       case 'nav.focus': {
         const name = str(a, 'name', { required: true, max: 200 })!;
-        const f = ctx.focuses.find((x) => x.name.toLowerCase() === name.toLowerCase()) ?? refuse(`No Focus "${name}"`);
+        const f = focusNamed(name);
         return { kind: 'ok', step: mk('nav.focus', { focusId: f.id }, { kind: 'none' }, { risk: 'read', where: 'hub', undoable: true }, [{ arg: 'focusId', label: `Focus ${f.name}`, candidates: [] }], ctx) };
       }
       case 'nav.workspace': {
@@ -590,7 +596,7 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
       }
       case 'focus.edit': {
         const op = str(a, 'op', { required: true, max: 10 })!;
-        if (!(FOCUS_OPS as readonly string[]).includes(op)) refuse(`A Focus can be ${FOCUS_OPS.join(', ')}d`);
+        if (!(FOCUS_OPS as readonly string[]).includes(op)) refuse('A Focus can be created, renamed or deleted, and worktrees added to it or removed');
         const byName = (n: string) => ctx.focuses.filter((f) => f.name.toLowerCase() === n.toLowerCase());
         const focusName = str(a, 'focus', { max: 200 });
         let focusId: string | null = null;
@@ -622,11 +628,9 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
     }
   };
 
-  const out: Step[] = [];
-  const opened: (AgentMode | 'shell' | null)[] = [];
   for (const [i, ms] of steps.entries()) {
     let r: Out;
-    try { r = convert(ms, i, opened); } catch (err) {
+    try { r = convert(ms); } catch (err) {
       if (!(err instanceof Refusal)) throw err;
       r = { kind: 'error', message: err.message };
     }
@@ -635,12 +639,14 @@ export function planFromModel(steps: ModelStep[], ctx: ParseContext, opts: { tex
     }
     if (r.kind === 'said') {
       if (steps.length === 1) return explain(r.text, 'model');
+      stepAt.push(null);
       continue;
     }
     if (r.kind !== 'ok') {
       const why = r.kind === 'ambiguous' ? `which ${r.what}?` : r.message;
       return explain(steps.length > 1 ? `Can't use step ${i + 1} of the model's plan: ${why}` : `Can't use the model's plan: ${why}`, 'model');
     }
+    stepAt.push(out.length);
     out.push(mark(r.step));
     opened.push(r.step.action === 'tab.open' ? r.step.args.mode : null);
   }
