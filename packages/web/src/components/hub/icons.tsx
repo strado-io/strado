@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import type React from 'react';
 // Brand/action glyphs used by the terminal hub menus.
 
 export function ClaudeIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
@@ -76,54 +77,26 @@ export function GlobeIcon({ className = '' }: { className?: string }) {
   );
 }
 
-export function PlusIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
+/** A line icon on a 16-unit grid. */
+const line = (strokeWidth: number, shapes: React.ReactNode, roundJoins = true) =>
+  function LineIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin={roundJoins ? 'round' : undefined}>
+        {shapes}
+      </svg>
+    );
+  };
+
+export const PlusIcon = line(1.6, <path d="M8 3.5v9M3.5 8h9" />);
 
 /** Discard: a curved arrow back (undo), in Plus/Minus's 16-unit grid and stroke. */
-export function DiscardIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M6 3.5 3 6.5l3 3M3 6.5h6.25a3.25 3.25 0 0 1 0 6.5H7.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
+export const DiscardIcon = line(1.6, <path d="M6 3.5 3 6.5l3 3M3 6.5h6.25a3.25 3.25 0 0 1 0 6.5H7.5" />);
 
-export function MinusIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M3.5 8h9" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
+export const MinusIcon = line(1.6, <path d="M3.5 8h9" />);
 
-export function ShellIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M3 4.5l3.5 3.5L3 11.5M8.5 12H13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
+export const ShellIcon = line(1.5, <path d="M3 4.5l3.5 3.5L3 11.5M8.5 12H13" />);
 
-export function LogsIcon({ className = '' }: { className?: string }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M3 3h10M3 6h10M3 9h7M3 12h10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-export function ChevronDownIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <path d="M4 6l4 4 4-4" />
-    </svg>
-  );
-}
+export const ChevronDownIcon = line(1.6, <path d="M4 6l4 4 4-4" />);
 
 export function PlayIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
   return (
@@ -141,89 +114,25 @@ export function StopIcon({ className = '', size = 14 }: { className?: string; si
   );
 }
 
-export function CloseIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
+export const CloseIcon = line(1.6, <path d="M4 4l8 8M12 4l-8 8" />);
 
-export function ArrowLeftIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M10.5 3L5.5 8l5 5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
+export const ArrowLeftIcon = line(1.5, <path d="M10.5 3L5.5 8l5 5" />);
 
-export function ArrowRightIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M5.5 3l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
+export const ArrowRightIcon = line(1.5, <path d="M5.5 3l5 5-5 5" />);
 
-export function ReloadIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.8v2.4h-2.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
+export const ReloadIcon = line(1.4, <path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.8v2.4h-2.4" />);
 
-export function ScreenIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <rect x="1.8" y="2.8" width="12.4" height="8.4" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M6 13.6h4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  );
-}
+export const ScreenIcon = line(1.4, <><rect x="1.8" y="2.8" width="12.4" height="8.4" rx="1.2" /><path d="M6 13.6h4" /></>);
 
-export function CameraIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M2 5.2h2.4l1.2-1.7h4.8l1.2 1.7H14v7H2z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
-      <circle cx="8" cy="8.4" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
-    </svg>
-  );
-}
+export const CameraIcon = line(1.3, <><path d="M2 5.2h2.4l1.2-1.7h4.8l1.2 1.7H14v7H2z" /><circle cx="8" cy="8.4" r="2.2" /></>);
 
-export function CopyIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <path d="M10.5 3.5v-1h-8v8h1" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-    </svg>
-  );
-}
+export const CopyIcon = line(1.3, <><rect x="5.5" y="5.5" width="8" height="8" rx="1" /><path d="M10.5 3.5v-1h-8v8h1" /></>, false);
 
-export function ExternalIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M6.5 3.5H3v9.5h9.5V9.5M9.5 3h3.5v3.5M12.7 3.3L7.5 8.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
+export const ExternalIcon = line(1.3, <path d="M6.5 3.5H3v9.5h9.5V9.5M9.5 3h3.5v3.5M12.7 3.3L7.5 8.5" />);
 
-export function ClockIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <path d="M8 4.8V8l2.3 1.6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-    </svg>
-  );
-}
+export const ClockIcon = line(1.3, <><circle cx="8" cy="8" r="5.8" /><path d="M8 4.8V8l2.3 1.6" /></>, false);
 
-export function TrashIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M2.8 4.5h10.4M6.5 2.5h3M4 4.5l.7 9h6.6l.7-9M6.5 7v4M9.5 7v4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
+export const TrashIcon = line(1.3, <path d="M2.8 4.5h10.4M6.5 2.5h3M4 4.5l.7 9h6.6l.7-9M6.5 7v4M9.5 7v4" />);
 
 // Lucide "folder": a repository.
 export function FolderIcon({ className = '', size = 12 }: { className?: string; size?: number }) {

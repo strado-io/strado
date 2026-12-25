@@ -3421,7 +3421,6 @@ export function TerminalView({
           <TabStrip
             tabs={displayedTabs}
             isActive={(tab) => sameTab(active, tab)}
-            splitGroups={splitGroups.map((group) => ({ layoutIndex: group.layoutIndex, keys: group.tabs.map((entry) => tabKeyOf(entry.tab)) }))}
             groups={stripGroups}
             onActivateGroup={activateGroup}
             onCloseGroup={(i) => { void closeGroup(i); }}

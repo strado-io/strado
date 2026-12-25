@@ -18,7 +18,6 @@ function Harness(over: Partial<ComponentProps<typeof TabStrip<StripTab>>> & { ac
     <TabStrip
       tabs={entries}
       isActive={(tab) => `${tab.mode}:${tab.id}` === activeKey}
-      splitGroups={[]}
       renaming={null}
       onRenaming={vi.fn()}
       onRename={vi.fn()}
@@ -28,7 +27,6 @@ function Harness(over: Partial<ComponentProps<typeof TabStrip<StripTab>>> & { ac
       onActivate={vi.fn()}
       onClose={vi.fn()}
       onAdd={vi.fn()}
-      detail={(tab) => (tab.mode === 'browser' ? null : 'feat/tab-bar')}
       {...rest}
     />
   );
@@ -57,19 +55,13 @@ describe('TabStrip', () => {
     expect(dividers[0]!.className).toMatch(/\bw-px\b/);
   });
 
-  it('each tab: its icon on a rounded tile, the title (bright when active), dim secondary text with a fade', () => {
+  it('each tab: its icon on a rounded tile, the title (bright when active)', () => {
     render(<Harness />);
     const tile = seg('claude:1').querySelector('[data-testid="tab-tile"]')!;
     expect(tile).toContainElement(screen.getByTestId('icon-claude'));
     expect(tile.className).toMatch(/\brounded-\[6px\]/);
     expect(seg('shell:1').querySelector('[data-testid="tab-title"]')!.className).toMatch(/\btext-zinc-100\b/);
     expect(seg('claude:1').querySelector('[data-testid="tab-title"]')!.className).toMatch(/\btext-zinc-400\b/);
-    const detail = seg('claude:1').querySelector('[data-testid="tab-detail"]')!;
-    expect(detail).toHaveTextContent('feat/tab-bar');
-    expect(detail.className).toMatch(/\btruncate\b/);
-    expect(detail.className).toContain('mask-image');
-    // No secondary text: nothing rendered.
-    expect(seg('browser:1').querySelector('[data-testid="tab-detail"]')).toBeNull();
   });
 
   it('about 36px tall; close × only on hover or when active; + is a quiet round button at the end', () => {
@@ -83,15 +75,6 @@ describe('TabStrip', () => {
     expect(plus.previousElementSibling).toBe(screen.getByTestId('tab-segments'));
     fireEvent.click(plus);
     expect(onAdd).toHaveBeenCalledOnce();
-  });
-
-  it('a split group\'s members are marked, not tinted; the active member keeps the pill', () => {
-    render(<Harness activeKey="shell:2" splitGroups={[{ layoutIndex: 0, keys: ['shell:1', 'shell:2'] }]} />);
-    expect(seg('shell:1')).toHaveAttribute('data-in-split', 'true');
-    expect(seg('shell:1')).toHaveAttribute('data-split-group', '0');
-    expect(seg('shell:1').className).not.toMatch(/sky-400/);
-    expect(seg('shell:2')).toHaveAttribute('data-active', 'true');
-    expect(seg('shell:2').className).toMatch(/\btab-pill\b/);
   });
 
   it('a tab wears its agent\'s state: tinted and breathing while working or needing you (amber), red when failed; idle stays quiet', () => {
