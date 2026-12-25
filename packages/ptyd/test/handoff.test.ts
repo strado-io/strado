@@ -181,6 +181,69 @@ describe('fd handoff', () => {
     b.close();
   }, 30000);
 
+  // The predecessor lingers on macOS with its copy of every master still open.
+  // One read left armed there takes output that nobody ever sees.
+  it('the predecessor takes no output from the successor', async () => {
+    await startDaemon();
+    const a = await connect(sock);
+    // No tty echo: each line is printed once, so a stolen one is missing.
+    await openShell(a, 'quiet-marker', 'stty -echo; printf quiet-marker; cat');
+    const b = await handOff(a);
+    b.send({ type: 'subscribe', id: '/tmp\0shell', replay: true });
+    const lines = Array.from({ length: 30 }, (_, i) => `line-${i}.`);
+    for (const line of lines) {
+      b.send({ type: 'input', id: '/tmp\0shell' }, Buffer.from(`${line}\n`));
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    const seen = outputOf(b);
+    expect(lines.filter((line) => !seen.includes(line))).toEqual([]);
+    b.close();
+  }, 30000);
+
+  it('a slow client dropped by the handoff does not restart the predecessor\'s reads', async () => {
+    await startDaemon();
+    const a = await connect(sock);
+    await openShell(a, 'n1.', 'i=0; while :; do i=$((i+1)); echo "n$i."; done');
+    const slow = await connect(sock);
+    await daemonPid(slow);
+    slow.send({ type: 'subscribe', id: '/tmp\0shell', replay: true });
+    slow.pause();
+    // The backlog behind `slow` pauses the shell: no more output.
+    for (let last = -1; last !== a.frames().length; ) {
+      last = a.frames().length;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    const b = await handOff(a);
+    b.send({ type: 'subscribe', id: '/tmp\0shell', replay: true });
+    await new Promise((r) => setTimeout(r, 1000));
+    const nums = [...outputOf(b).matchAll(/n(\d+)\.\r\n/g)].map((m) => Number(m[1]));
+    expect(nums.length).toBeGreaterThan(1000);
+    expect(nums.filter((n, i) => i > 0 && n !== nums[i - 1]! + 1)).toHaveLength(0);
+    slow.close();
+    b.close();
+  }, 30000);
+
+  it('a failed handoff leaves the terminal running, own or adopted', async () => {
+    const broken = path.join(dir, 'broken-launcher');
+    fs.writeFileSync(broken, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const failHandOff = async (c: TestClient, marker: string) => {
+      c.send({ type: 'prepare-upgrade', runtime: { node: process.execPath, launcher: broken } });
+      const prepared = await c.waitFor((f) => (f.message as { type: string }).type === 'upgrade-prepared', 10000);
+      expect((prepared.message as { result: { ok: boolean } }).result.ok).toBe(false);
+      c.send({ type: 'input', id: '/tmp\0shell' }, Buffer.from(`${marker}\n`));
+      await c.waitFor((f) => (f.message as { type: string }).type === 'output' && !!f.payload?.toString().includes(marker));
+    };
+    await startDaemon();
+    const a = await connect(sock);
+    await openShell(a, 'ready-marker');
+    await failHandOff(a, 'still-spawned');
+    const b = await handOff(a);
+    b.send({ type: 'subscribe', id: '/tmp\0shell', replay: true });
+    await failHandOff(b, 'still-adopted');
+    b.close();
+  }, 30000);
+
   // macOS ties privacy grants to the "responsible process" fixed at spawn; the
   // successor (and its shells) inherit the predecessor's pid, so the
   // predecessor must outlive the handoff or every shell is attributed to a
@@ -233,13 +296,31 @@ function fakeLauncher(): { path: string; calls: () => string[][] } {
   };
 }
 
-async function openShell(c: TestClient, marker: string): Promise<{ shellPid: number; daemon: number }> {
+async function openShell(c: TestClient, marker: string, script = `printf ${marker}; cat`): Promise<{ shellPid: number; daemon: number }> {
   const daemon = await daemonPid(c); // the daemon wants a hello first
-  c.send({ type: 'open', id: '/tmp\0shell', meta: { shell: '/bin/sh', argv: ['-c', `printf ${marker}; cat`], cwd: '/tmp', cols: 80, rows: 24 } });
+  c.send({ type: 'open', id: '/tmp\0shell', meta: { shell: '/bin/sh', argv: ['-c', script], cwd: '/tmp', cols: 80, rows: 24 } });
   const ack = await c.waitFor((f) => (f.message as { type: string }).type === 'open-ack');
   c.send({ type: 'subscribe', id: '/tmp\0shell', replay: true });
   await c.waitFor((f) => (f.message as { type: string }).type === 'output' && !!f.payload?.toString().includes(marker));
   return { shellPid: (ack.message as { pid: number }).pid, daemon };
+}
+
+/** Hand off through `a` and return a client of the successor. */
+async function handOff(a: TestClient): Promise<TestClient> {
+  a.send({ type: 'prepare-upgrade' });
+  const prepared = await a.waitFor((f) => (f.message as { type: string }).type === 'upgrade-prepared', 10000);
+  const result = (prepared.message as { result: { ok: boolean; successorPid?: number } }).result;
+  if (result.successorPid) successorPids.push(result.successorPid);
+  expect(result.ok).toBe(true);
+  a.close();
+  const { client, pid } = await reconnectWithHello(sock);
+  expect(pid).toBe(result.successorPid);
+  return client;
+}
+
+/** Everything a client was sent so far; output may arrive in several frames. */
+function outputOf(c: TestClient): string {
+  return c.frames().filter((f) => (f.message as { type: string }).type === 'output').map((f) => f.payload?.toString() ?? '').join('');
 }
 
 describe('handoff through the launcher (macOS privacy identity)', () => {
