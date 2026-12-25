@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { AppError } from '../../errors.js';
 import type { TicketIssue, TicketProvider, TicketSprint, TicketTransition, TicketBatchResult } from './types.js';
+import { stateFile, writePrivateFile } from '../stateFiles.js';
 
 const ConfigSchema = z.object({ accessToken: z.string().min(1), workspaceName: z.string() });
 export type LinearConfig = z.infer<typeof ConfigSchema>;
@@ -12,8 +13,7 @@ const KEY_PATTERN = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const GRAPHQL_URL = 'https://api.linear.app/graphql';
 
 export function linearConfigPath(): string {
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'linear.json');
+  return stateFile('linear.json');
 }
 
 export async function readLinearConfig(): Promise<LinearConfig | null> {
@@ -61,9 +61,7 @@ async function gqlRaw(accessToken: string, query: string, variables?: Record<str
 export async function writeLinearConfig(accessToken: string): Promise<{ workspaceName: string }> {
   const body = await gqlRaw(accessToken, '{ organization { name } }');
   const workspaceName = (body.data?.organization as { name?: string } | undefined)?.name ?? 'Linear';
-  const file = linearConfigPath();
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(file, JSON.stringify({ accessToken, workspaceName }, null, 2), { mode: 0o600 });
+  await writePrivateFile(linearConfigPath(), JSON.stringify({ accessToken, workspaceName }, null, 2));
   return { workspaceName };
 }
 

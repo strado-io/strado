@@ -2,7 +2,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { agentLoginsPath, readClaudeToken, writeClaudeToken, writePrivateFile } from './store.js';
+import { writePrivateFile } from '../stateFiles.js';
+import { agentLoginsPath, readClaudeToken, writeClaudeToken } from './store.js';
 
 let tmp: string;
 let prevHome: string | undefined;
@@ -25,11 +26,6 @@ describe('claude token store', () => {
     await writeClaudeToken('sk-ant-oat01-secret');
     expect(await readClaudeToken()).toBe('sk-ant-oat01-secret');
     expect(agentLoginsPath()).toBe(path.join(tmp, 'agent-logins.json'));
-  });
-
-  it('writes the file mode 600', async () => {
-    await writeClaudeToken('sk-ant-oat01-secret');
-    expect((await fsp.stat(agentLoginsPath())).mode & 0o777).toBe(0o600);
   });
 
   it('trims a pasted token', async () => {

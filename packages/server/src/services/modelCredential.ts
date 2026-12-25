@@ -1,12 +1,9 @@
 import { execFile } from 'node:child_process';
-import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { promisify } from 'node:util';
-import { z } from 'zod';
 import { parseRemoteUrl, isGithubHost, isGitlabHost } from './gitProviders.js';
 import { readGithubConfig, githubTokenFor, type GithubConfig } from './github.js';
 import { readGitlabConfig, gitlabHostToken, type GitlabConfig } from './gitlab.js';
+import { secretFile } from './stateFiles.js';
 
 // The user's own Anthropic API key. It is what agents inside a runner sandbox
 // bill against — the runner has no Claude subscription, only the raw API. Stored
@@ -14,32 +11,9 @@ import { readGitlabConfig, gitlabHostToken, type GitlabConfig } from './gitlab.j
 // the renderer can't write files, and this never leaves the device (it is
 // threaded into the sandbox's 0600 env-file, never into our cloud, an image, or
 // any argv). Honors STRADO_HOME so throwaway instances stay isolated.
-const CredentialSchema = z.object({ anthropicApiKey: z.string().min(1) });
-
-export function modelCredentialPath(): string {
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'model-credential.json');
-}
-
-export async function readModelCredential(): Promise<string | null> {
-  try {
-    return CredentialSchema.parse(JSON.parse(await fsp.readFile(modelCredentialPath(), 'utf8'))).anthropicApiKey;
-  } catch {
-    return null;
-  }
-}
-
-/** Passing null (or a blank string) clears the credential. */
-export async function writeModelCredential(key: string | null): Promise<void> {
-  const trimmed = key?.trim() ?? '';
-  const file = modelCredentialPath();
-  if (!trimmed) {
-    await fsp.rm(file, { force: true });
-    return;
-  }
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(file, JSON.stringify({ anthropicApiKey: trimmed }, null, 2), { mode: 0o600 });
-}
+export const {
+  path: modelCredentialPath, read: readModelCredential, write: writeModelCredential,
+} = secretFile('model-credential.json', 'anthropicApiKey');
 
 /** What the GET route may reveal: that a key exists and its last four — never
  *  the key itself. A distinct pure function so the "no leak" guarantee is

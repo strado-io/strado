@@ -40,6 +40,13 @@ describe('model credential store', () => {
     expect(st.mode & 0o777).toBe(0o600);
   });
 
+  it('tightens an existing loose file when a new key is saved', async () => {
+    await fsp.writeFile(modelCredentialPath(), '{}');
+    await fsp.chmod(modelCredentialPath(), 0o644);
+    await writeModelCredential('sk-ant-secret');
+    expect((await fsp.stat(modelCredentialPath())).mode & 0o777).toBe(0o600);
+  });
+
   it('trims surrounding whitespace so a pasted key never carries a newline', async () => {
     await writeModelCredential('  sk-ant-secret\n');
     expect(await readModelCredential()).toBe('sk-ant-secret');

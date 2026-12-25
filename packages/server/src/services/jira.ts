@@ -1,8 +1,7 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
+import { stateFile, writePrivateFile } from './stateFiles.js';
 
 // Credentials live OUTSIDE the repo on purpose — the API token must never
 // end up in git. Saved to ~/.strado/jira.json via the Jira Connection
@@ -37,8 +36,7 @@ const KEY_PATTERN = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 export function jiraConfigPath(): string {
   // Honors the same override as the rest of the machine-local state so
   // isolated instances (fresh-user testing) don't see the real credentials.
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'jira.json');
+  return stateFile('jira.json');
 }
 
 export async function readJiraConfig(): Promise<JiraConfig | null> {
@@ -55,9 +53,7 @@ export async function readJiraConfig(): Promise<JiraConfig | null> {
 export async function writeJiraConfig(input: unknown): Promise<{ accountName: string }> {
   const cfg = ConfigSchema.parse(input);
   const me = (await jiraFetch(cfg, '/rest/api/3/myself')) as { displayName?: string };
-  const file = jiraConfigPath();
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(file, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  await writePrivateFile(jiraConfigPath(), JSON.stringify(cfg, null, 2));
   return { accountName: me?.displayName ?? cfg.email };
 }
 
