@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createLinearTicketProvider, writeLinearConfig, linearConfigPath } from '../../src/services/tickets/linear';
+import { createLinearTicketProvider, deleteLinearConfig, writeLinearConfig, linearConfigPath } from '../../src/services/tickets/linear';
 
 const fetchMock = vi.fn();
 vi.stubGlobal('fetch', fetchMock);
@@ -16,8 +16,9 @@ beforeEach(() => {
     JSON.stringify({ accessToken: 'lin_tok', workspaceName: 'Acme' }),
   );
 });
-afterEach(() => {
+afterEach(async () => {
   fetchMock.mockReset();
+  await deleteLinearConfig(); // also drops the cached issues
   delete process.env.STRADO_HOME;
   fs.rmSync(home, { recursive: true, force: true });
 });
@@ -103,6 +104,32 @@ describe('linear ticket provider', () => {
     expect(issues['ENG-45']!.summary).toBe('Ship it');
     expect(missing).toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('one unknown key does not fail the batch: Linear nulls all data for it', async () => {
+    const notFound = (alias: string) => ({ message: 'Entity not found: Issue', path: [alias], extensions: { userPresentableMessage: 'Could not find referenced Issue.' } });
+    // Linear may send these with a 200 or a 400.
+    fetchMock.mockResolvedValueOnce(gql(400, { data: null, errors: [notFound('i1')] }));
+    fetchMock.mockResolvedValueOnce(gql(200, { data: { i0: NODE } }));
+    const p = createLinearTicketProvider();
+    const { issues, missing } = await p.getIssues(['ENG-45', 'ENG-99']);
+    expect(issues['ENG-45']!.summary).toBe('Ship it');
+    expect(missing).toEqual(['ENG-99']);
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body).query).not.toContain('ENG-99');
+    await p.getIssues(['ENG-45', 'ENG-99']); // both cached
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockResolvedValueOnce(gql(200, { data: null, errors: [notFound('issue')] }));
+    await expect(p.getIssue('ENG-99')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('a new connection does not answer from the old workspace', async () => {
+    const p = createLinearTicketProvider();
+    fetchMock.mockResolvedValueOnce(gql(200, { data: { i0: null } }));
+    expect((await p.getIssues(['ENG-45'])).missing).toEqual(['ENG-45']);
+    fetchMock.mockResolvedValueOnce(gql(200, { data: { organization: { name: 'B' } } }));
+    await writeLinearConfig('tok_b');
+    fetchMock.mockResolvedValueOnce(gql(200, { data: { i0: NODE } }));
+    expect((await p.getIssues(['ENG-45'])).issues['ENG-45']).toBeDefined();
   });
 
   it('cycles map to sprints with name fallback', async () => {

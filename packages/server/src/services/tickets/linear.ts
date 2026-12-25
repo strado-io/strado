@@ -1,15 +1,14 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { z } from 'zod';
 import { AppError } from '../../errors.js';
+import { createIssueCache, ISSUE_KEY } from './issueCache.js';
 import type { TicketIssue, TicketProvider, TicketSprint, TicketTransition, TicketBatchResult } from './types.js';
 import { stateFile, writePrivateFile } from '../stateFiles.js';
 
 const ConfigSchema = z.object({ accessToken: z.string().min(1), workspaceName: z.string() });
 export type LinearConfig = z.infer<typeof ConfigSchema>;
 
-const KEY_PATTERN = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+const cache = createIssueCache<TicketIssue>();
 const GRAPHQL_URL = 'https://api.linear.app/graphql';
 
 export function linearConfigPath(): string {
@@ -17,13 +16,6 @@ export function linearConfigPath(): string {
 }
 
 export async function readLinearConfig(): Promise<LinearConfig | null> {
-  // Clear cache when home directory changes (test isolation);
-  // within a test, same home = cache persists.
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  if (home !== lastHome) {
-    lastHome = home;
-    cache.clear();
-  }
   try {
     return ConfigSchema.parse(JSON.parse(await fsp.readFile(linearConfigPath(), 'utf8')));
   } catch {
@@ -33,6 +25,23 @@ export async function readLinearConfig(): Promise<LinearConfig | null> {
 
 export async function deleteLinearConfig(): Promise<void> {
   await fsp.rm(linearConfigPath(), { force: true });
+  cache.clear();
+}
+
+type GqlError = { message?: string; path?: unknown[]; extensions?: { userPresentableMessage?: string } };
+
+class LinearGraphqlError extends AppError {
+  constructor(readonly errors: GqlError[]) {
+    super('SHELL_FAILED', `Linear GraphQL error: ${(errors[0]?.message ?? 'unknown error').slice(0, 120)}`);
+  }
+}
+
+/** The query aliases Linear has no issue for; empty for any other failure. */
+function notFoundAliases(err: unknown): Set<unknown> {
+  if (!(err instanceof LinearGraphqlError)) return new Set();
+  return new Set(err.errors
+    .filter((e) => /not found|could not find/i.test(`${e.message} ${e.extensions?.userPresentableMessage}`))
+    .map((e) => e.path?.[0]));
 }
 
 async function gqlRaw(accessToken: string, query: string, variables?: Record<string, unknown>): Promise<{ data?: Record<string, unknown> | null }> {
@@ -44,16 +53,13 @@ async function gqlRaw(accessToken: string, query: string, variables?: Record<str
   if (res.status === 401 || res.status === 403) {
     throw new AppError('VALIDATION', 'Linear rejected the token — reconnect in Connections settings');
   }
-  if (!res.ok) throw new AppError('SHELL_FAILED', `Linear responded ${res.status}`);
-  const body = (await res.json()) as { data?: Record<string, unknown> | null; errors?: Array<{ message?: string }> };
+  const body = (await res.json().catch(() => ({}))) as { data?: Record<string, unknown> | null; errors?: GqlError[] };
   // A whole-query failure has no data at all — that must not be treated as
   // "everything came back empty" (e.g. a batch caching every key as missing).
   // Errors coexisting WITH data (one alias missing) is the intended
   // partial-batch path and is left to the caller.
-  if (body.errors && body.errors.length > 0 && (body.data === null || body.data === undefined)) {
-    const first = body.errors[0]?.message ?? 'unknown error';
-    throw new AppError('SHELL_FAILED', `Linear GraphQL error: ${first.slice(0, 120)}`);
-  }
+  if (body.errors?.length && !body.data) throw new LinearGraphqlError(body.errors);
+  if (!res.ok) throw new AppError('SHELL_FAILED', `Linear responded ${res.status}`);
   return body;
 }
 
@@ -62,6 +68,7 @@ export async function writeLinearConfig(accessToken: string): Promise<{ workspac
   const body = await gqlRaw(accessToken, '{ organization { name } }');
   const workspaceName = (body.data?.organization as { name?: string } | undefined)?.name ?? 'Linear';
   await writePrivateFile(linearConfigPath(), JSON.stringify({ accessToken, workspaceName }, null, 2));
+  cache.clear();
   return { workspaceName };
 }
 
@@ -109,12 +116,6 @@ function toIssue(node: IssueNode): TicketIssue {
   };
 }
 
-// Module-level cache, same TTLs as the Jira service (services/jira.ts).
-const cache = new Map<string, { at: number; issue: TicketIssue | null }>();
-const HIT_TTL_MS = 45_000;
-const MISS_TTL_MS = 10 * 60_000;
-let lastHome = '';
-
 export function createLinearTicketProvider(): TicketProvider {
   return {
     id: 'linear',
@@ -153,51 +154,59 @@ export function createLinearTicketProvider(): TicketProvider {
     },
 
     getIssue: async (key) => {
-      if (!KEY_PATTERN.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
+      if (!ISSUE_KEY.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
       const cfg = await requireConfig();
-      const body = await gqlRaw(cfg.accessToken, 'query($id: String!) { issue(id: $id) { ' + ISSUE_FIELDS + ' } }', { id: key.toUpperCase() });
+      const body = await gqlRaw(cfg.accessToken, 'query($id: String!) { issue(id: $id) { ' + ISSUE_FIELDS + ' } }', { id: key.toUpperCase() })
+        .catch((err: unknown) => {
+          if (notFoundAliases(err).has('issue')) return { data: null };
+          throw err;
+        });
       const node = body.data?.issue as IssueNode | null | undefined;
       if (!node) throw new AppError('NOT_FOUND', 'Linear issue not found');
       const issue = toIssue(node);
-      cache.set(issue.key, { at: Date.now(), issue });
+      cache.put(issue);
       return issue;
     },
 
     getIssues: async (keys): Promise<TicketBatchResult> => {
       const cfg = await requireConfig();
-      const valid = [...new Set(keys.map((k) => k.toUpperCase()))].filter((k) => KEY_PATTERN.test(k)).slice(0, 100);
-      const now = Date.now();
-      const issues: Record<string, TicketIssue> = {};
-      const missing: string[] = [];
-      const unknown: string[] = [];
-      for (const k of valid) {
-        const hit = cache.get(k);
-        if (hit && hit.issue && now - hit.at < HIT_TTL_MS) issues[k] = hit.issue;
-        else if (hit && hit.issue === null && now - hit.at < MISS_TTL_MS) missing.push(k);
-        else unknown.push(k);
-      }
-      if (unknown.length > 0) {
-        // One request: alias per key. Keys are regex-validated above, safe to inline.
+      const known = cache.split(keys);
+      const { issues, missing } = known;
+      const gone = (key: string) => {
+        cache.putMissing(key);
+        missing.push(key);
+      };
+      for (let unknown = known.unknown; unknown.length > 0;) {
+        // One request: alias per key. Keys are regex-validated, safe to inline.
         const q = `{ ${unknown.map((k, i) => `i${i}: issue(id: "${k}") { ${ISSUE_FIELDS} }`).join(' ')} }`;
-        const body = await gqlRaw(cfg.accessToken, q);
-        if (!body.data) throw new AppError('SHELL_FAILED', 'Linear GraphQL error: response had no data');
+        let data: Record<string, unknown> | null | undefined;
+        try {
+          ({ data } = await gqlRaw(cfg.accessToken, q));
+        } catch (err) {
+          // `issue` is non-null in Linear's schema, so one key it doesn't have
+          // empties the whole answer: ask again without the ones it names.
+          const aliases = notFoundAliases(err);
+          const rest = unknown.filter((_, i) => !aliases.has(`i${i}`));
+          if (rest.length === unknown.length) throw err;
+          unknown.filter((k) => !rest.includes(k)).forEach(gone);
+          unknown = rest;
+          continue;
+        }
+        if (!data) throw new AppError('SHELL_FAILED', 'Linear GraphQL error: response had no data');
         unknown.forEach((k, i) => {
-          const node = body.data?.[`i${i}`] as IssueNode | null | undefined;
-          if (node) {
-            const issue = toIssue(node);
-            cache.set(issue.key, { at: now, issue });
-            issues[issue.key] = issue;
-          } else {
-            cache.set(k, { at: now, issue: null });
-            missing.push(k);
-          }
+          const node = data[`i${i}`] as IssueNode | null | undefined;
+          if (!node) return gone(k);
+          const issue = toIssue(node);
+          cache.put(issue);
+          issues[issue.key] = issue;
         });
+        break;
       }
       return { issues, missing };
     },
 
     getTransitions: async (key) => {
-      if (!KEY_PATTERN.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
+      if (!ISSUE_KEY.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
       const cfg = await requireConfig();
       const body = await gqlRaw(cfg.accessToken, 'query($id: String!) { issue(id: $id) { team { states(first: 50) { nodes { id name type position } } } } }', { id: key.toUpperCase() });
       type StateNode = { id: string; name: string; type: string; position: number };
@@ -208,14 +217,14 @@ export function createLinearTicketProvider(): TicketProvider {
     },
 
     doTransition: async (key, transitionId) => {
-      if (!KEY_PATTERN.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
+      if (!ISSUE_KEY.test(key)) throw new AppError('VALIDATION', `invalid issue key: ${key}`);
       if (!/^[A-Za-z0-9-]{1,64}$/.test(transitionId)) throw new AppError('VALIDATION', `invalid state id: ${transitionId}`);
       const cfg = await requireConfig();
       const body = await gqlRaw(cfg.accessToken, `mutation($id: String!, $stateId: String!) { issueUpdate(id: $id, input: { stateId: $stateId }) { success issue { ${ISSUE_FIELDS} } } }`, { id: key.toUpperCase(), stateId: transitionId });
       const node = (body.data?.issueUpdate as { success?: boolean; issue?: IssueNode } | undefined)?.issue;
       if (!node) throw new AppError('SHELL_FAILED', 'Linear did not confirm the update');
       const issue = toIssue(node);
-      cache.set(issue.key, { at: Date.now(), issue });
+      cache.put(issue);
       return issue;
     },
   };
