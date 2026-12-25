@@ -6,8 +6,8 @@ import { teeConsoleToLog } from '../src/daemon.js';
 import { pairRunner, readIdentity, writeIdentity } from '../src/identity.js';
 import { cmdInstallService, formatCliError, resolveApiUrl } from '../src/index.js';
 import { applyBundleEnv, bundleVersion, loadEnvFile, runnerPaths } from '../src/paths.js';
-import { DOWNLOAD_TIMEOUT_MS, FEED_TIMEOUT_MS, applyUpdate, download, fetchRunnerRelease, isNewer } from '../src/selfUpdate.js';
-import { captureLoginPath, renderUnit } from '../src/systemd.js';
+import { DOWNLOAD_TIMEOUT_MS, FEED_TIMEOUT_MS, applyUpdate, download, fetchRunnerRelease, isNewer, refreshUnit } from '../src/selfUpdate.js';
+import { captureLoginPath, renderUnit, unitPath, writeUnit } from '../src/systemd.js';
 
 let dir: string;
 const savedEnv = { ...process.env };
@@ -192,26 +192,62 @@ describe('update version comparison', () => {
     }
   });
 
-  it('refuses an update when <staging>/bin/node --version fails and keeps current', async () => {
+  it('reports a failing feed as an error, not as "nothing published"', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('oops', { status: 500 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    try {
+      await expect(fetchRunnerRelease('https://api.strado.io')).rejects.toThrow('500');
+      expect(await fetchRunnerRelease('https://api.strado.io')).toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  /** A release tarball whose bin/node is the given shell script. */
+  async function release(nodeScript: string) {
     const { execFileSync } = await import('node:child_process');
     const crypto = await import('node:crypto');
-    const p = runnerPaths();
-    const prevTarget = path.join(p.versions, '0.1.0');
-    fs.mkdirSync(prevTarget, { recursive: true });
-    fs.symlinkSync(prevTarget, p.current);
-
     const srcBundle = path.join(dir, 'pkg', 'strado-runner');
     fs.mkdirSync(path.join(srcBundle, 'bin'), { recursive: true });
     fs.mkdirSync(path.join(srcBundle, 'web'), { recursive: true });
     fs.writeFileSync(path.join(srcBundle, 'runner.mjs'), '');
     fs.writeFileSync(path.join(srcBundle, 'ptyd.cjs'), '');
-    const brokenNode = path.join(srcBundle, 'bin', 'node');
-    fs.writeFileSync(brokenNode, '#!/bin/sh\necho "GLIBC_2.99 not found" >&2\nexit 1\n', { mode: 0o755 });
-
+    fs.writeFileSync(path.join(srcBundle, 'bin', 'node'), nodeScript, { mode: 0o755 });
     const archive = path.join(dir, 'release.tar.gz');
     execFileSync('tar', ['-czf', archive, '-C', path.join(dir, 'pkg'), 'strado-runner']);
     const bytes = fs.readFileSync(archive);
-    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    return { bytes, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+  }
+
+  it('has the NEW version refresh the systemd unit, so its template applies on this update', async () => {
+    const p = runnerPaths();
+    const calls = path.join(dir, 'node-calls');
+    const { bytes, sha256 } = await release(`#!/bin/sh\necho "$@" >> "${calls}"\n`);
+    // Never the real systemctl: it could restart a runner on this machine.
+    const fakeBin = path.join(dir, 'fake-bin');
+    fs.mkdirSync(fakeBin);
+    fs.writeFileSync(path.join(fakeBin, 'systemctl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    process.env.PATH = `${fakeBin}:${process.env.PATH}`;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(bytes, { status: 200 }));
+    try {
+      await applyUpdate({ version: '0.1.1', url: 'https://cdn.strado.io/r.tar.gz', sha256 }, p, () => {});
+    } finally {
+      fetchSpy.mockRestore();
+    }
+    expect(fs.readFileSync(calls, 'utf8').trim().split('\n')).toEqual([
+      '--version',
+      `${path.join(p.versions, '0.1.1', 'runner.mjs')} refresh-unit`,
+    ]);
+  });
+
+  it('refuses an update when <staging>/bin/node --version fails and keeps current', async () => {
+    const p = runnerPaths();
+    const prevTarget = path.join(p.versions, '0.1.0');
+    fs.mkdirSync(prevTarget, { recursive: true });
+    fs.symlinkSync(prevTarget, p.current);
+
+    const { bytes, sha256 } = await release('#!/bin/sh\necho "GLIBC_2.99 not found" >&2\nexit 1\n');
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(bytes, { status: 200 }));
     try {
@@ -278,6 +314,45 @@ describe('systemd unit', () => {
     expect(unitSection).toContain('StartLimitIntervalSec=120');
     expect(unitSection).toContain('StartLimitBurst=10');
   });
+});
+
+describe('refresh-unit', () => {
+  it('re-renders the unit with this build\'s template and keeps what was captured', () => {
+    process.env.XDG_CONFIG_HOME = dir;
+    const opts = { execStart: '/x/strado-runner', pathValue: '/opt/"my\\bin":/usr/bin', envFile: '/x/runner.env' };
+    writeUnit(renderUnit(opts).replace('KillMode=process\n', ''));
+    refreshUnit(() => {});
+    expect(fs.readFileSync(unitPath(), 'utf8')).toBe(renderUnit(opts));
+  });
+
+  it('does nothing on a box without the unit', () => {
+    process.env.XDG_CONFIG_HOME = dir;
+    refreshUnit(() => {});
+    expect(fs.existsSync(unitPath())).toBe(false);
+  });
+});
+
+describe('command line', () => {
+  const cli = async (...args: string[]) => {
+    const { spawnSync } = await import('node:child_process');
+    const env: NodeJS.ProcessEnv = { ...process.env, STRADO_HOME: dir };
+    delete env.VITEST;
+    return spawnSync(process.execPath, ['--import', 'tsx', path.join(import.meta.dirname, '../src/index.ts'), ...args], {
+      env, encoding: 'utf8', timeout: 25_000,
+    });
+  };
+
+  it('--help prints the commands instead of starting the runner', async () => {
+    const r = await cli('--help');
+    expect(r.stdout).toContain('strado-runner pair --code');
+    expect(r.status).toBe(0);
+  }, 30_000);
+
+  it('refuses an option it does not know', async () => {
+    const r = await cli('--prot', '9000');
+    expect(r.stderr).toContain('unknown command "--prot"');
+    expect(r.status).toBe(1);
+  }, 30_000);
 });
 
 describe('CLI error formatting', () => {

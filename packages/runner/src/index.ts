@@ -1,21 +1,14 @@
 #!/usr/bin/env node
 // strado-runner — the self-hosted runner CLI/daemon.
-//
-//   strado-runner                    run in foreground (what systemd invokes)
-//   strado-runner pair --code …      claim this box for an account (--code - reads stdin)
-//   strado-runner status             identity, tunnel, sessions, version
-//   strado-runner install-service    write + enable the systemd user unit
-//   strado-runner env                re-capture PATH into the unit, restart
-//   strado-runner logs [-f]          tail the runner log
-//   strado-runner update             check for an update now
-//   strado-runner unpair             forget this box's identity
+// USAGE below lists the commands. `refresh-unit` is internal: self-update runs
+// it in the version it just installed.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { runDaemon } from './daemon.js';
 import { defaultRunnerName, pairRunner, readIdentity, writeIdentity } from './identity.js';
 import { applyBundleEnv, bundleVersion, loadEnvFile, runnerPaths } from './paths.js';
-import { applyUpdate, fetchRunnerRelease, isNewer } from './selfUpdate.js';
+import { applyUpdate, fetchRunnerRelease, isNewer, refreshUnit } from './selfUpdate.js';
 import { applyProxyFromEnv } from './proxy.js';
 import {
   UNIT_NAME,
@@ -28,6 +21,17 @@ import {
   unitPath,
   writeUnit,
 } from './systemd.js';
+
+const USAGE = `usage:
+  strado-runner [--port <n>]       run in foreground (what systemd invokes)
+  strado-runner pair --code …      claim this box for an account (--code - reads stdin)
+  strado-runner status             identity, tunnel, sessions, version
+  strado-runner install-service    write + enable the systemd user unit
+  strado-runner env                re-capture PATH into the unit, restart
+  strado-runner logs [-f]          tail the runner log
+  strado-runner update             check for an update now
+  strado-runner unpair             forget this box's identity
+  strado-runner version            print the version`;
 
 function arg(name: string): string | undefined {
   const idx = process.argv.indexOf(`--${name}`);
@@ -271,10 +275,14 @@ if (!process.env.VITEST) {
     else if (cmd === 'update') await cmdUpdate();
     else if (cmd === 'unpair') cmdUnpair();
     else if (cmd === 'version' || cmd === '--version') console.log(bundleVersion(paths));
-    else if (cmd && cmd !== 'run' && cmd !== '--port' && !cmd.startsWith('--')) {
+    else if (cmd === 'help' || cmd === '--help' || cmd === '-h') console.log(USAGE);
+    else if (cmd === 'refresh-unit') refreshUnit(console.log);
+    else if (cmd && cmd !== 'run' && cmd !== '--port') {
       console.error(`unknown command "${cmd}" — try: pair, status, install-service, env, logs, update, unpair`);
       process.exit(1);
     } else {
+      const port = arg('port');
+      if (port) process.env.PORT = port;
       applyBundleEnv(paths);
       await runDaemon();
     }
