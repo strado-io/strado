@@ -2,18 +2,16 @@
 // first sync, so the key must survive restarts and upgrades: it lives beside
 // the runner's other state, 0600, and is only regenerated if the file is gone.
 import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { z } from 'zod';
 import { fingerprintOf, generateBoxKey } from './seal.js';
+import { createPrivateFile, stateFile } from '../stateFiles.js';
 
 export type RunnerBoxKey = { publicKey: string; privateKey: string; fingerprint: string };
 
 const KeyFile = z.object({ publicKey: z.string().min(1), privateKey: z.string().min(1) });
 
 export function runnerBoxKeyPath(): string {
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'runner-box.key');
+  return stateFile('runner-box.key');
 }
 
 // One load per process, and one generation even when two requests race on a
@@ -46,16 +44,14 @@ async function load(file: string): Promise<RunnerBoxKey> {
     if (!parsed.success) throw new Error('runner box key unreadable');
     return { ...parsed.data, fingerprint: fingerprintOf(parsed.data.publicKey) };
   }
-  const fresh = generateBoxKey();
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  // 'wx': never overwrite a key another process wrote first.
+  // Whole or not at all (a cut-short key would be refused from then on), and
+  // never over a key another process wrote first.
   try {
-    await fsp.writeFile(file, JSON.stringify(fresh) + '\n', { mode: 0o600, flag: 'wx' });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return load(file);
+    await createPrivateFile(file, JSON.stringify(generateBoxKey()) + '\n');
+  } catch {
     throw new Error('runner box key unwritable');
   }
-  return { ...fresh, fingerprint: fingerprintOf(fresh.publicKey) };
+  return load(file);
 }
 
 function safeJson(raw: string): unknown {

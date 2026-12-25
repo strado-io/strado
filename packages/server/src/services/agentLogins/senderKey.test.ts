@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSenderKey, nextIssuedAt, senderKeyPath } from './senderKey.js';
 
 let tmp: string;
@@ -42,9 +42,23 @@ describe('laptop sender key', () => {
 });
 
 describe('nextIssuedAt', () => {
-  it('is strictly increasing even within one millisecond', () => {
-    const xs = Array.from({ length: 50 }, () => nextIssuedAt());
+  it('is strictly increasing even within one millisecond', async () => {
+    const xs = await Promise.all(Array.from({ length: 50 }, () => nextIssuedAt()));
     for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeGreaterThan(xs[i - 1]!);
     expect(Math.abs(xs[0]! - Date.now())).toBeLessThan(1000);
+  });
+
+  it('stays ahead of the last sync when the clock was moved back before a restart', async () => {
+    const now = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now: now + 86_400_000 });
+    try {
+      const before = await nextIssuedAt();
+      vi.setSystemTime(now);
+      vi.resetModules();
+      const restarted = await import('./senderKey.js');
+      expect(await restarted.nextIssuedAt()).toBeGreaterThan(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

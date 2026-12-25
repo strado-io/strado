@@ -18,7 +18,7 @@ export type SyncDeps = {
   peekPin: (runnerId: string) => Promise<string | null>;
   collect: () => Promise<CollectedBundle>;
   senderKey: () => Promise<SenderKey>;
-  issuedAt: () => number;
+  issuedAt: () => number | Promise<number>;
   /** Explicit mode, a runner key not pinned yet or changed: ask the person,
    *  showing the runner's key, this laptop's, and the pinned one it replaces
    *  (null on first contact), before trusting it. Without it the first explicit
@@ -112,7 +112,7 @@ export async function syncAgentLogins(
 
   const sender = await senderKey();
   const marker = mode === 'explicit' && connect ? { connect } : {};
-  const sealed = sealBundle({ ...(await collect()), ...marker, issuedAt: issuedAt() }, key.publicKey, sender.privateKey);
+  const sealed = sealBundle({ ...(await collect()), ...marker, issuedAt: await issuedAt() }, key.publicKey, sender.privateKey);
   let answer: unknown;
   try {
     answer = await fetch<unknown>(runnerId, AGENT_LOGIN_PATHS.sync, { method: 'POST', body: sealed, timeoutMs: 60_000 });

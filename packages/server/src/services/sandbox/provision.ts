@@ -13,7 +13,7 @@ import { issueSandboxGitBrokerToken } from '../sandboxGitBroker.js';
 import { detectSandboxManifest } from './detect.js';
 import { ensureBaseImage } from './image.js';
 import { realExec, type SandboxRuntime } from './runtime.js';
-import { readRunnerAgentLogins } from '../agentLogins/runnerStore.js';
+import { readRunnerAgentLogins, type RunnerAgentLogins } from '../agentLogins/runnerStore.js';
 import { writeHomeVolume, type VolumePayload } from '../agentLogins/volumeWriter.js';
 import { sandboxSlugFor, type SandboxService } from './sandboxes.js';
 
@@ -103,7 +103,10 @@ export async function provisionSandbox(deps: ProvisionDeps, o: ProvisionInput): 
     }
     // A Claude token the laptop synced to this runner logs every sandbox in
     // without a /login. One the desktop sent for this repo wins.
-    const synced = await readRunnerAgentLogins();
+    const synced = await readRunnerAgentLogins().catch((): RunnerAgentLogins => {
+      deps.log('agent-login store unreadable: sandbox created without the synced logins');
+      return {};
+    });
     if (synced.disconnected?.includes('claude') && sandboxEnv.CLAUDE_CODE_OAUTH_TOKEN) {
       // Disconnected here: a token the desktop sends with the create must
       // not log the sandbox back in either.
