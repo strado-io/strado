@@ -7,10 +7,9 @@ vi.mock('../hooks/useWorkspace', () => ({
 }));
 const intercom = vi.hoisted(() => ({
   peer: { agentId: 'claude-1@a', alias: null, mode: 'claude', worktreePath: '/a/A-1', sessionId: '1', executionId: 'E', lifecycle: 'idle', live: true } as Record<string, unknown>,
-  refresh: vi.fn(async () => {}),
 }));
 vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({ peers: [intercom.peer], loaded: true, error: null, refresh: intercom.refresh }),
+  useIntercom: () => ({ peers: [intercom.peer], loaded: true, error: null }),
 }));
 
 const focusList = vi.hoisted(() => ({ members: [] as string[] }));
