@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp, buildDeps } from '../app.js';
+import type { RunCommand } from '../repoConfig.js';
 
 // `ssh -G` on the test box knows no aliases; give it one so the create flow can
 // be exercised with the shape real desktops have (per-account github aliases).
@@ -275,9 +276,9 @@ function stubCreateApis(o: { sandbox: boolean; events: string }) {
   return posted;
 }
 
-async function runCreate(cloneUrl = 'https://github.com/strado-io/strado.git') {
+async function runCreate(cloneUrl = 'https://github.com/strado-io/strado.git', config: { runCommands?: RunCommand[] } = {}) {
   const stores = await app.deps.registry.get('default');
-  await stores.repos.add(repoConfig('strado', cloneUrl));
+  await stores.repos.add({ ...repoConfig('strado', cloneUrl), ...config });
   const frames: { message: string; step?: string; steps?: { id: string }[]; detail?: string }[] = [];
   const res = await app.inject({
     method: 'POST',
@@ -361,6 +362,16 @@ describe('GET /api/w/:ws/remote-worktrees sandbox state', () => {
 
 describe('POST /api/w/:ws/remote-worktrees clone credentials', () => {
   const doneOnly = `event: done\ndata: {}\n\n`;
+  it("sends the repo's run commands, so the runner offers the same ones", async () => {
+    const runCommands = [
+      { id: 'dev', name: 'dev', command: 'npm run dev', envFile: '.env.local' },
+      { id: 'api', name: 'api', command: 'npm run api' },
+    ];
+    stubCreateApis({ sandbox: true, events: doneOnly });
+    const { job } = await runCreate(undefined, { runCommands });
+    expect(job.status).toBe('done');
+    expect((lastCloneBody.config as { runCommands?: unknown }).runCommands).toEqual(runCommands);
+  });
   it("sends the HTTPS remote plus this machine's GitLab token for a GitLab SSH remote", async () => {
     await fs.writeFile(path.join(home, 'gitlab.json'), JSON.stringify({ 'gitlab.example.test': { token: 'gl-tok' } }));
     stubCreateApis({ sandbox: false, events: doneOnly });

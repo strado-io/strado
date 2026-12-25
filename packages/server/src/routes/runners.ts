@@ -58,7 +58,7 @@ function forwardRemoteSteps(step: ReturnType<typeof stepReporter>, initial: stri
 
 type SessionFields = {
   hasClaudeSession?: boolean; claudeStatus?: 'idle' | 'working' | 'waiting';
-  claudeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; claudeSessions?: string[];
+  claudeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; claudeSessions?: string[]; parkedClaudeSessions?: string[];
   hasCodexSession?: boolean; codexStatus?: 'idle' | 'working' | 'waiting';
   codexStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; codexSessions?: string[];
   hasOpencodeSession?: boolean; opencodeStatus?: 'idle' | 'working' | 'waiting';
@@ -74,6 +74,7 @@ export function pickSessionFields(w: SessionFields) {
   return {
     hasClaudeSession: w.hasClaudeSession, claudeStatus: w.claudeStatus,
     claudeStatusById: w.claudeStatusById, claudeSessions: w.claudeSessions,
+    parkedClaudeSessions: w.parkedClaudeSessions,
     hasCodexSession: w.hasCodexSession, codexStatus: w.codexStatus,
     codexStatusById: w.codexStatusById, codexSessions: w.codexSessions,
     hasOpencodeSession: w.hasOpencodeSession, opencodeStatus: w.opencodeStatus,
@@ -581,10 +582,7 @@ export async function registerRunnerRoutes(app: FastifyInstance): Promise<Runner
               // Runners before the editor field was retired require it.
               editor: 'code',
               ...(localRepo.openUrl !== undefined ? { openUrl: localRepo.openUrl } : {}),
-              ...(localRepo.envProfiles !== undefined ? { envProfiles: localRepo.envProfiles } : {}),
-              ...(localRepo.defaultEnvProfile !== undefined
-                ? { defaultEnvProfile: localRepo.defaultEnvProfile }
-                : {}),
+              runCommands: localRepo.runCommands,
             },
           },
           timeoutMs: 10 * 60_000,
