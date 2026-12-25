@@ -58,18 +58,17 @@ export function ProjectsSection({ initial, ...p }: ProjectsProps & { /** Open at
 function ProjectSettings({ repo, worktrees, onBack, onPatch, onSaveRunCommands, onRemove, onDeleteWorktree }: ProjectsProps & { repo: RepoConfig; onBack: () => void }) {
   const [name, setName] = useState(repo.name);
   const [port, setPort] = useState(String(repo.defaultPort ?? ''));
-  const [openUrl, setOpenUrl] = useState(repo.openUrl ?? '');
   const [subdir, setSubdir] = useState(repo.projectSubdir ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const portN = Number(port);
   const portOk = port.trim() !== '' && Number.isInteger(portN) && portN > 0 && portN < 65536;
-  const dirty = name.trim() !== repo.name || portN !== repo.defaultPort || openUrl.trim() !== (repo.openUrl ?? '') || subdir.trim() !== (repo.projectSubdir ?? '');
+  const dirty = name.trim() !== repo.name || portN !== repo.defaultPort || subdir.trim() !== (repo.projectSubdir ?? '');
   const save = async () => {
     setSaving(true); setError(null); setSaved(false);
     try {
-      await onPatch(repo, { name: name.trim(), defaultPort: portN, openUrl: openUrl.trim() || null, projectSubdir: subdir.trim() || null });
+      await onPatch(repo, { name: name.trim(), defaultPort: portN, projectSubdir: subdir.trim() || null });
       setSaved(true);
     } catch (err) {
       setError((err as Error).message || 'Couldn’t save.');
@@ -99,9 +98,6 @@ function ProjectSettings({ repo, worktrees, onBack, onPatch, onSaveRunCommands, 
           </label>
           <label className="flex flex-col gap-1 text-xs text-zinc-400">Default port
             <input className={`${FIELD} font-mono`} inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} />
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-zinc-400">Open URL (optional)
-            <input className={`${FIELD} font-mono`} value={openUrl} placeholder="http://localhost:{port}" onChange={(e) => setOpenUrl(e.target.value)} />
           </label>
           <label className="flex flex-col gap-1 text-xs text-zinc-400">Project subfolder (optional)
             <input className={`${FIELD} font-mono`} value={subdir} placeholder="apps/web" onChange={(e) => setSubdir(e.target.value)} />

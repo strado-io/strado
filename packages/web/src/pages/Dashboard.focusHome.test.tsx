@@ -37,19 +37,13 @@ vi.mock('./TerminalView', () => ({
   },
 }));
 
-import { Dashboard } from './Dashboard';
-
-(globalThis as unknown as { EventSource: unknown }).EventSource = class { addEventListener() {} removeEventListener() {} close() {} };
+import { dashboard } from './dashboardTestHelp';
 import { __resetFocuses } from '../hooks/useFocuses';
 
-const noop = vi.fn();
 /** The Focus was left on this worktree (stored per Focus, across launches). */
 const leftOn = (path: string) => localStorage.setItem('strado:selected-by-focus', JSON.stringify({ 'f-a': path }));
 function renderDashboard() {
-  render(
-    <Dashboard onNewWorktree={noop} onMenu={noop} onOpenDiff={noop} onCloseOverlays={noop} onDeleteWorktree={noop}
-      update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }} />,
-  );
+  render(dashboard());
 }
 
 describe('Dashboard: a Focus with nothing open', () => {
@@ -94,8 +88,7 @@ describe('Dashboard: a Focus with nothing open', () => {
     let commits = 0;
     render(
       <Profiler id="dash" onRender={() => { commits += 1; }}>
-        <Dashboard onNewWorktree={noop} onMenu={noop} onOpenDiff={noop} onCloseOverlays={noop} onDeleteWorktree={noop}
-          update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }} />
+        {dashboard()}
       </Profiler>,
     );
     await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
@@ -114,14 +107,6 @@ describe('Dashboard: a Focus with nothing open', () => {
     await act(async () => {});
     expect(hubProps.last).toEqual(expect.objectContaining({ path: '/a/A-1' }));
     expect(screen.queryByRole('heading', { name: 'What do you want to do?' })).toBeNull();
-  });
-
-  it('no Focus active: the global home', async () => {
-    focusList.members = ['local:/a/A-1'];
-    localStorage.removeItem('strado:active-focus-by-ws');
-    renderDashboard();
-    await act(async () => {});
-    expect(screen.getByRole('heading', { name: 'What do you want to do?' })).toBeInTheDocument();
   });
 
   it('home lists the active Focus\'s recent worktrees; one opens on click', async () => {

@@ -95,4 +95,31 @@ describe('useAppHistory', () => {
     expect(go).toHaveBeenCalledTimes(2);
     vi.useRealTimers();
   });
+
+  it('a place opened before a step back has landed is recorded; the step itself is not', async () => {
+    const { renderHook, act } = await import('@testing-library/react');
+    const { useAppHistory, RECORD_MS } = await import('./navHistory');
+    vi.useFakeTimers();
+    const go = vi.fn();
+    const usage: Place = { kind: 'page', page: 'usage' };
+    const reviews: Place = { kind: 'page', page: 'reviews' };
+    const { rerender } = renderHook((p: { place: Place }) => useAppHistory({ scope: 'ws', place: p.place, valid: all, go }), { initialProps: { place: hub('/a') } });
+    const settle = (place: Place, ms = RECORD_MS) => { rerender({ place }); act(() => { vi.advanceTimersByTime(ms); }); };
+    settle(hub('/a'));
+    settle(hub('/b'));
+    press('[');
+    settle(hub('/a'), RECORD_MS / 2);
+    settle(usage);
+    settle(reviews);
+    press('[');
+    expect(go).toHaveBeenLastCalledWith(usage);
+    settle(usage);
+    // Restored with another tab than it had: still that step, so forward is kept.
+    press('[');
+    expect(go).toHaveBeenLastCalledWith(hub('/a'));
+    settle(hub('/a', ['claude', '1']));
+    press(']');
+    expect(go).toHaveBeenLastCalledWith(usage);
+    vi.useRealTimers();
+  });
 });

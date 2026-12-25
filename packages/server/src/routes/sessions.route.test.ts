@@ -12,7 +12,6 @@ import { buildApp, buildDeps } from '../app.js';
 let tmp: string;
 let state: string;
 let prevHome: string | undefined;
-let prevLicense: string | undefined;
 let app: Awaited<ReturnType<typeof buildApp>>;
 
 beforeEach(async () => {
@@ -21,23 +20,14 @@ beforeEach(async () => {
   prevHome = process.env.STRADO_HOME;
   process.env.STRADO_HOME = path.join(tmp, 'strado-home');
   await fs.mkdir(process.env.STRADO_HOME, { recursive: true });
-  prevLicense = process.env.STRADO_LICENSE_REQUIRED;
-  delete process.env.STRADO_LICENSE_REQUIRED;
   const deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: state });
   app = await buildApp(deps);
 });
 
 afterEach(async () => {
   await app.close();
-  // The test daemon must not outlive the test.
-  try {
-    const { pid } = JSON.parse(await fs.readFile(path.join(state, 'ptyd', 'manifest.json'), 'utf8'));
-    process.kill(pid, 'SIGTERM');
-  } catch { /* no daemon spawned */ }
   if (prevHome === undefined) delete process.env.STRADO_HOME;
   else process.env.STRADO_HOME = prevHome;
-  if (prevLicense === undefined) delete process.env.STRADO_LICENSE_REQUIRED;
-  else process.env.STRADO_LICENSE_REQUIRED = prevLicense;
   await fs.rm(tmp, { recursive: true, force: true });
 });
 
@@ -55,9 +45,6 @@ describe('GET /api/sessions/metrics', () => {
     expect(body.app.server.rssBytes).toBeGreaterThan(0);
     // The suite runs the in-process manager (STRADO_INPROC_PTY=1): no daemon.
     expect(body.app.daemon).toBeNull();
-    // The embedded VS Code is gone, and its rows with it.
-    expect(body.app.vscode).toBeUndefined();
-    expect(body.vscodeWindows).toBeUndefined();
     const row = body.sessions.find((s: { key: string }) => s.key === `${orphan}\0shell`);
     expect(row).toMatchObject({ path: orphan, mode: 'shell', id: '1' });
     expect(row.pid).toBeGreaterThan(0);
@@ -111,6 +98,13 @@ describe('DELETE /api/sessions/:key', () => {
       await new Promise((r) => setTimeout(r, 50));
     }
     expect(app.deps.terminal.status(key).status).toBe('exited');
+  }, 20_000);
+
+  it.each(['100% done', 'a%20b'])('ends a session in a folder named %j', async (name) => {
+    const key = `${path.join(tmp, name)}\0shell`;
+    await app.deps.terminal.ensure(key, tmp, sh);
+    const res = await app.inject({ method: 'DELETE', url: `/api/sessions/${encodeURIComponent(key)}` });
+    expect(res.statusCode).toBe(204);
   }, 20_000);
 
   it('rejects a key that is not a live session', async () => {

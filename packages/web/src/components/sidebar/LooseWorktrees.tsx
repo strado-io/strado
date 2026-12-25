@@ -5,7 +5,7 @@ import { useState } from 'react';
 import type { RepoConfig } from '../../types';
 import { readJsonObject } from '../../lib/readJsonObject';
 import { PlusIcon } from '../hub/icons';
-import { FocusPanel } from './FocusList';
+import { Chevron, FocusPanel } from './FocusList';
 import { Menu, type MenuItem } from './rowBits';
 
 const OPEN_KEY = 'strado:loose-repos-open';
@@ -20,7 +20,7 @@ export function LooseWorktrees({ groups, heading, forceOpen, onNewWorktree, menu
   groups: LooseGroup[];
   /** Said only when there are Focuses above to be told apart from. */
   heading: boolean;
-  /** Searching: every match shows. */
+  /** Searching: every match shows, and a click on a repo folds nothing. */
   forceOpen: boolean;
   onNewWorktree: (repoId: string) => void;
   menuFor: (repo: RepoConfig) => MenuItem[];
@@ -41,10 +41,10 @@ export function LooseWorktrees({ groups, heading, forceOpen, onNewWorktree, menu
         return (
           <div key={g.id} data-testid="loose-repo" className="flex flex-col">
             <div className="group flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 hover:bg-[rgb(var(--pane-edge)/0.05)]">
-              <button type="button" aria-expanded={open} aria-label={open ? `Fold ${g.name}` : `Show ${g.name}`} title={g.name} onClick={() => set(g.id, !open)}
+              <button type="button" aria-expanded={open} aria-label={open ? `Fold ${g.name}` : `Show ${g.name}`} title={g.name}
+                onClick={() => { if (!forceOpen) set(g.id, !open); }}
                 className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-zinc-500">
-                <svg viewBox="0 0 24 24" width={12} height={12} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden
-                  className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}><path d="m9 18 6-6-6-6" /></svg>
+                <Chevron open={open} />
                 <span className={`min-w-0 truncate text-[13px] font-medium text-zinc-200`}>{g.name}</span>
               </button>
               {g.repo && (

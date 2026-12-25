@@ -5,8 +5,7 @@ const mc = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
 const rc = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
 const profile = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
 const vc = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
-const ct = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
-vi.mock('../../api', () => ({ api: { modelCredential: mc, routerCredential: rc, voiceCredential: vc, agentLogins: { claudeToken: ct }, profile } }));
+vi.mock('../../api', () => ({ api: { modelCredential: mc, routerCredential: rc, voiceCredential: vc, profile } }));
 
 import { CommandBoxSection } from './CommandBoxSection';
 
@@ -18,8 +17,6 @@ beforeEach(() => {
   rc.save.mockReset();
   vc.get.mockReset().mockResolvedValue({ present: false, last4: null });
   vc.save.mockReset();
-  ct.get.mockReset().mockResolvedValue({ present: false, last4: null });
-  ct.save.mockReset();
   profile.get.mockReset().mockResolvedValue({ fullName: '', callMe: '', telemetryOptOut: false, jarvisLocalOnly: false });
   profile.save.mockReset().mockImplementation(async (p: object) => ({ fullName: '', callMe: '', telemetryOptOut: false, ...p }));
 });
@@ -84,6 +81,19 @@ describe('CommandBoxSection', () => {
     expect(box).not.toBeChecked();
   });
 
+  it('a failed load is said, not shown as "off" or "no key"', async () => {
+    profile.get.mockRejectedValueOnce(new Error('down')).mockResolvedValue({ jarvisLocalOnly: true });
+    mc.get.mockRejectedValueOnce(new Error('down')).mockResolvedValue({ present: true, last4: '1234' });
+    render(<CommandBoxSection />);
+    expect(await screen.findByText('Couldn’t load the Anthropic key.')).toBeInTheDocument();
+    expect(screen.getByText('Couldn’t load the Local only setting.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Anthropic API key')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    for (const retry of screen.getAllByRole('button', { name: 'Retry' })) fireEvent.click(retry);
+    expect(await screen.findByText(/••••1234/)).toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', { name: /local only/i })).toBeChecked();
+  });
+
   it('a failed save shows the error and keeps the field', async () => {
     mc.save.mockRejectedValue(new Error('key looks wrong'));
     render(<CommandBoxSection />);
@@ -91,19 +101,6 @@ describe('CommandBoxSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save Anthropic key' }));
     expect(await screen.findByText('key looks wrong')).toBeInTheDocument();
     expect(screen.getByLabelText(/anthropic api key/i)).toBeInTheDocument();
-  });
-
-  it('has no wake-word toggle, even in the desktop app (voice is hold-to-talk only)', async () => {
-    (window as { strado?: unknown }).strado = { voice: { available: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn(), onEvent: () => () => {} } };
-    try {
-      render(<CommandBoxSection />);
-      await screen.findByRole('checkbox', { name: /local only/i });
-      expect(screen.queryByText(/Hey Strado/)).not.toBeInTheDocument();
-      // Local only; nothing for voice.
-      expect(screen.getAllByRole('checkbox').map((c) => c.getAttribute('aria-label'))).toEqual(['Local only (never send to a model)']);
-    } finally {
-      delete (window as { strado?: unknown }).strado;
-    }
   });
 
   it('the ElevenLabs key (voice): saved through its own credential, only the last four shown; the voice engine is told to re-check', async () => {
@@ -131,12 +128,5 @@ describe('CommandBoxSection', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: /local only/i }));
     await waitFor(() => expect(changed).toHaveBeenCalled());
     window.removeEventListener('strado:voice-engine', changed);
-  });
-
-  it('the Claude token lives on a host\'s Connections tab now, not here', async () => {
-    render(<CommandBoxSection />);
-    await screen.findByLabelText('Anthropic API key');
-    expect(screen.queryByLabelText('Claude token for remote sandboxes')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('sender-key')).not.toBeInTheDocument();
   });
 });

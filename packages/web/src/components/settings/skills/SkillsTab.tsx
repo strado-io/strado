@@ -1,21 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { skillsApi, type Skill, type SkillAgent, type SkillAgentId, type SkillsList } from '../../../apiSkills';
+import { skillsApi, type Skill, type SkillAgent, type SkillAgentId } from '../../../apiSkills';
+import { ListFailed, useMachineList } from './machineList';
 import { CopyButton, Note, RING, SECONDARY } from './SkillBits';
 import { NO_FILTERS, SkillBrowser, type SkillFilters } from './SkillBrowser';
 import { SkillForm } from './SkillForm';
 import { SkillView } from './SkillView';
-import { draftKey, errorCode, say, skillDrafts, whereKey, type SkillWhere } from './skillUi';
+import { draftKey, say, skillDrafts, whereKey, type SkillWhere } from './skillUi';
 
-export type SkillsTabProps = { host: string; worktree?: string };
-
-type Loaded = { key: string; list: SkillsList } | { key: string; error: string; offline: boolean };
 /** What is on screen instead of the list. It keeps the machine and project it was opened from. */
 type View = { n: number; where: SkillWhere; agents: SkillAgent[] } & ({ kind: 'skill'; skill: Skill; created?: boolean } | { kind: 'new'; skills: Skill[] });
 
-export function SkillsTab({ host, worktree }: SkillsTabProps) {
+export function SkillsTab({ host, worktree }: SkillWhere) {
   const where: SkillWhere = { host, worktree };
   const key = whereKey(where);
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const { loaded, setLoaded, load, reload } = useMachineList(skillsApi.list, where);
   const [filters, setFilters] = useState<SkillFilters>(NO_FILTERS);
   const [view, setView] = useState<View | null>(null);
   const [busy, setBusy] = useState<Record<string, string>>({});
@@ -28,28 +26,11 @@ export function SkillsTab({ host, worktree }: SkillsTabProps) {
   const current = useRef(key);
   current.current = key;
 
-  // Only the last load counts, whatever order the answers come in.
-  const loads = useRef(0);
-  const load = useCallback(async (quiet = false) => {
-    const n = ++loads.current;
-    if (!quiet) setLoaded(null);
-    try {
-      const list = await skillsApi.list({ host, worktree });
-      if (n === loads.current) setLoaded({ key, list });
-    } catch (err) {
-      // A quiet one failing leaves the list as it was.
-      if (n === loads.current) setLoaded((was) => (quiet && was ? was : { key, error: say(err), offline: errorCode(err) === 'CLOUD_UNREACHABLE' }));
-    }
-  }, [host, worktree]);
-  const latestLoad = useRef(load);
-  latestLoad.current = load;
   useEffect(() => {
     // Unsaved work stays open, on the machine it belongs to.
     if (!dirty.current) setView(null);
     setRemoved(null); setFailed({});
-    void load();
-    return () => { loads.current++; };
-  }, [load]);
+  }, [key]);
 
   const show = (v: View) => { dirty.current = false; setRemoved(null); setView(v); };
   const onDirty = useCallback((d: boolean) => { dirty.current = d; }, []);
@@ -72,13 +53,13 @@ export function SkillsTab({ host, worktree }: SkillsTabProps) {
   }, [view]);
 
   /** A change made in `from`: shown at once, then read again since other skills can change with it. */
-  const edit = (from: SkillWhere, change: (skills: Skill[]) => Skill[], reload: boolean) => {
+  const edit = (from: SkillWhere, change: (skills: Skill[]) => Skill[], again: boolean) => {
     if (whereKey(from) !== current.current) return;
     setLoaded((was) => (was && 'list' in was && was.key === whereKey(from) ? { ...was, list: { ...was.list, skills: change(was.list.skills) } } : was));
-    if (reload) void latestLoad.current(true);
+    if (again) void reload();
   };
 
-  const list = loaded?.key === key && 'list' in loaded ? loaded.list : null;
+  const list = loaded && 'list' in loaded ? loaded.list : null;
   const openSkill = useCallback((skill: Skill) => {
     if (list) show({ n: ++views.current, kind: 'skill', where: { host, worktree }, agents: list.agents, skill });
   }, [list, host, worktree]);
@@ -112,9 +93,9 @@ export function SkillsTab({ host, worktree }: SkillsTabProps) {
             }} />
         ) : (
           <SkillView {...shared} key={view.n} skill={view.skill} created={view.created} onBack={() => close(view.n, { id: view.skill.id })}
-            onChanged={(id, skill, reload) => {
+            onChanged={(id, skill, again) => {
               setView((v) => (v?.kind === 'skill' && v.n === view.n ? { ...v, skill } : v));
-              edit(view.where, (all) => all.map((s) => (s.id === id ? skill : s)), reload);
+              edit(view.where, (all) => all.map((s) => (s.id === id ? skill : s)), again);
             }}
             onRemoved={(skill, backup) => {
               edit(view.where, (all) => all.filter((s) => s.id !== skill.id), true);
@@ -139,12 +120,7 @@ export function SkillsTab({ host, worktree }: SkillsTabProps) {
           </Note>
         </div>
       )}
-      {loaded?.key !== key ? <p role="status" className="text-sm text-zinc-500">Loading skills…</p> : 'error' in loaded ? (
-        <Note tone={loaded.offline ? 'warn' : 'bad'} alert>
-          <p>{loaded.offline ? 'This machine is offline. Its skills show up here when it’s back.' : `Couldn’t load the skills. ${loaded.error}`}</p>
-          <button type="button" onClick={() => void load()} className={`${SECONDARY} mt-2`}>Retry</button>
-        </Note>
-      ) : (
+      {!loaded ? <p role="status" className="text-sm text-zinc-500">Loading skills…</p> : 'error' in loaded ? <ListFailed host={host} what="skills" error={loaded.error} onRetry={() => void load()} /> : (
         <SkillBrowser list={loaded.list} where={where} filters={filters} onFilters={setFilters} onOpen={openSkill} busy={busy} failed={failed} onFlip={(s, a, on) => void flip(s, a, on)}
           onNew={() => show({ n: ++views.current, kind: 'new', where, agents: loaded.list.agents, skills: loaded.list.skills })} />
       )}

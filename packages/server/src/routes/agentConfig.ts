@@ -11,10 +11,8 @@ import { dirDriver } from '../services/agentConfig/formats/dir.js';
 import { resolveAllowedFile, resolveTarget, allowedFiles, type ResolveCtx } from '../services/agentConfig/targets.js';
 import { readLaunchFlags, saveLaunchFlags } from '../services/launchFlags.js';
 import { AGENT_MODES } from '../services/terminalManager.js';
-import { checkTools, type ToolStatus } from '../services/toolCheck.js';
-import { INSTALL_CHANNEL, type InstallEvent } from '../services/toolInstall.js';
 import type { AgentSummary, Scope } from '../services/agentConfig/types.js';
-import type { RunnerFetch } from '../services/runnerFetch.js';
+import { isRemote, stripHost, type RunnerFetch } from '../services/runnerFetch.js';
 
 const PatchBody = z.object({
   surfaceId: z.string().min(1),
@@ -59,21 +57,6 @@ function ctxFor(home: string, scope: Scope, worktree?: string): ResolveCtx {
   return { home, worktree };
 }
 
-function isRemote(host: string | undefined): host is string {
-  return !!host && host !== 'local';
-}
-
-// Strips `host` before handing the request on to the runner it names: the
-// runner's own server answers this same route on its own filesystem, and a
-// `host` param surviving the hop would make IT try to forward again (to
-// itself, or whatever "host" happens to resolve to from its side) instead of
-// finally executing locally.
-function stripHost(url: string): string {
-  const parsed = new URL(url, 'http://internal');
-  parsed.searchParams.delete('host');
-  return `${parsed.pathname}${parsed.search}`;
-}
-
 export type AgentConfigRouteOpts = { runnerFetch: RunnerFetch };
 
 export async function registerAgentConfigRoutes(
@@ -85,31 +68,13 @@ export async function registerAgentConfigRoutes(
   // buildDeps({ agentHomeDir }) in tests.
   const home = () => app.deps.agentHomeDir;
 
-  // A second `checkTools()` cache, deliberately not the SAME instance as
-  // envCheck.ts's: that one lives in a closure private to
-  // registerEnvCheckRoutes with no exported accessor, so sharing it would
-  // mean restructuring how both routes are wired into app.ts rather than a
-  // fix scoped to this file. Same probe, same bus-driven invalidation — an
-  // install still flips this route's `installed` flag without a full
-  // re-probe — just a second cache rather than a shared one.
-  let toolsCache: ToolStatus[] | null = null;
-  app.deps.bus.on(INSTALL_CHANNEL, (evt) => {
-    const { type, data } = evt as InstallEvent;
-    if (type !== 'done' || !data.tool || !toolsCache) return;
-    toolsCache = toolsCache.map((t) => (t.id === data.tool!.id ? data.tool! : t));
-  });
-  async function cachedTools(): Promise<ToolStatus[]> {
-    if (!toolsCache) toolsCache = await checkTools();
-    return toolsCache;
-  }
-
   app.get<{ Querystring: { host?: string } }>('/api/agent-config/agents', async (req) => {
     if (isRemote(req.query.host)) {
       return runnerFetch.fetch(req.query.host, '/api/agent-config/agents');
     }
 
-    const tools = await cachedTools();
-    // `installed` (the CLI is on this machine, from checkTools) and
+    const tools = await app.deps.toolCache();
+    // `installed` (the CLI is on this machine, from the probe) and
     // `supported` (Strado has a descriptor, so the panel can actually manage
     // its config) are independent — an agent can be installed but
     // unsupported (Codex today), supported but not installed, both, or
@@ -198,17 +163,6 @@ export async function registerAgentConfigRoutes(
     }
 
     const dir = resolveTarget(target, ctx);
-    // Same allowlist the raw-file routes gate on — proof `dir` really is one
-    // of this descriptor's own declared directories for this agent, not
-    // wherever a future refactor of the lookup above happened to point.
-    const allowed = allowedFiles(descriptor, ctx);
-    if (!allowed.includes(dir)) {
-      throw new AppError('PATH_FORBIDDEN', `${dir} is not a managed skills directory`, {
-        target: dir,
-        allowedRoots: allowed,
-      });
-    }
-
     await dirDriver.remove(dir, req.params.name);
     const surfaces = await readSurfaces(descriptor, scope, ctx);
     return { agent: req.params.agent, scope, surfaces };

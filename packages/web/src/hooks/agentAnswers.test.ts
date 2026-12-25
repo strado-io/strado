@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 type Handler = (evt: { type: string; data: Record<string, unknown> }) => void;
 const sse = vi.hoisted(() => ({ handlers: new Map<string, Handler>(), subs: 0, unsubs: 0 }));
@@ -69,16 +69,18 @@ describe('agent answers', () => {
     expect(sse.unsubs).toBe(1);
   });
 
-  it('a failed fetch keeps waiting (the next signal for it tries again)', async () => {
+  it('a failed fetch tries again by itself: the server signals a reply only once', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
     const got: AgentAnswer[] = [];
     onAgentAnswer((a) => got.push(a));
     expectAnswer('default', { id: 'q1', agentId: 'claude-1@app', name: 'claude-1', spoken: false });
-    feed.mockRejectedValueOnce(new Error('offline'));
+    feed.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([]);
     sse.handlers.get('default')!(reply());
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(got).toHaveLength(0);
-    sse.handlers.get('default')!(reply());
-    await flush();
+    await vi.advanceTimersByTimeAsync(5000);
     expect(got).toHaveLength(1);
+    expect(feed).toHaveBeenCalledTimes(3);
   });
 });

@@ -26,15 +26,11 @@ export function FeedbackDialog({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>();
 
   useEscape(onClose);
 
   useEffect(() => {
-    if (closeTimer.current) {
-      clearTimeout(closeTimer.current);
-      closeTimer.current = null;
-    }
     if (open) {
       setCategory('bug');
       setMessage('');
@@ -44,13 +40,8 @@ export function FeedbackDialog({
       setError(null);
       setSent(false);
     }
+    return () => clearTimeout(closeTimer.current);
   }, [open]);
-
-  useEffect(() => {
-    return () => {
-      if (closeTimer.current) clearTimeout(closeTimer.current);
-    };
-  }, []);
 
   if (!open) return null;
 
@@ -152,7 +143,7 @@ export function FeedbackDialog({
           </button>
           <button
             onClick={submit}
-            disabled={!message.trim() || sending}
+            disabled={!message.trim() || sending || sent}
             className="rounded bg-sky-700 px-3 py-1 text-sm font-medium text-white hover:bg-sky-600 disabled:opacity-40"
           >
             {sending ? 'Sending…' : error ? 'Retry' : 'Send'}

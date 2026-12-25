@@ -139,6 +139,9 @@ export async function provisionSandbox(deps: ProvisionDeps, o: ProvisionInput): 
     // dialog for this worktree, or the first `claude` stops on it even when
     // logged in. Best-effort: never fails the create.
     const volume: VolumePayload = { ...synced.volume };
+    for (const a of ['opencode', 'pi'] as const) {
+      if (volume[a]) volume[a] = { ...volume[a], unwritten: synced.unwritten?.[a] };
+    }
     if (sandboxEnv.CLAUDE_CODE_OAUTH_TOKEN || volume.claude) {
       volume.claude = { ...volume.claude, trustPaths: [o.worktreePath] };
     }

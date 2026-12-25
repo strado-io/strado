@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type StoredLicense } from '../../api';
 import { LoginPanel } from '../LoginPanel';
+import { LoadFailed } from './LoadFailed';
 
 function accountInitial(license: StoredLicense): string {
   return (license.name || license.email || '?').trim().charAt(0).toUpperCase() || '?';
@@ -9,14 +10,15 @@ function accountInitial(license: StoredLicense): string {
 export function AccountSection({ reload = () => window.location.reload() }: { reload?: () => void } = {}) {
   const [license, setLicense] = useState<StoredLicense | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = () =>
     api.license
       .get()
-      .then(({ license: storedLicense }) => setLicense(storedLicense))
-      .catch(() => setLicense(null))
+      .then(({ license: storedLicense }) => { setLicense(storedLicense); setLoadFailed(false); })
+      .catch(() => setLoadFailed(true))
       .finally(() => setLoaded(true));
 
   useEffect(() => {
@@ -50,7 +52,7 @@ export function AccountSection({ reload = () => window.location.reload() }: { re
     <section aria-labelledby="account-title">
       <h2 id="account-title" className="mb-3 text-sm font-medium text-zinc-200">Account</h2>
 
-      {license ? (
+      {loadFailed ? <LoadFailed what="your account" onRetry={() => void refresh()} /> : license ? (
         <div className="rounded-lg bg-zinc-900/35 p-4">
           <div className="flex items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-zinc-800 text-xs font-semibold text-zinc-300">

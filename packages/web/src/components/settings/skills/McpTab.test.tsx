@@ -60,6 +60,11 @@ describe('the list', () => {
     await act(async () => { r.rerender(<McpTab host="r1" />); });
     expect(screen.getByRole('alert').textContent).toMatch(/offline/);
   });
+  it.each(['r1: route not found', 'r1: Not Found'])('says when the other machine runs an older Strado (%s)', async (message) => {
+    m.list.mockRejectedValue(failure('NOT_FOUND', message));
+    await show({ host: 'r1' });
+    expect(screen.getByRole('alert').textContent).toContain('Update Strado on this machine to see its servers.');
+  });
   it('ignores an answer for the machine that was open before', async () => {
     let late!: (v: McpList) => void;
     m.list.mockReturnValueOnce(new Promise((r) => { late = r; }));
@@ -201,6 +206,17 @@ describe('the form', () => {
     await type('Command', 'uvx');
     await click(button('Save'));
     expect(m.edit.mock.calls[0]![1].agents).toEqual([{ id: 'codex', rev: 'm2' }]);
+  });
+  it('stops telling an agent about a failure once it changes the command', async () => {
+    m.create.mockResolvedValue({ results: [{ agent: 'claude', ok: false, error: 'No room.' }] });
+    await show();
+    await click(button('Add server'));
+    await click(button('Fill it in yourself'));
+    await act(async () => { await runFormAction('form.fill', { fields: { Name: 'n', Command: 'npx' } }, false); });
+    await click(button('Add'));
+    expect((await runFormAction('form.read', {}, false)).text).toContain('No room.');
+    await act(async () => { await runFormAction('form.fill', { fields: { Command: 'uvx' } }, false); });
+    expect((await runFormAction('form.read', {}, false)).text).not.toContain('No room.');
   });
   it('never tells an agent driving it what was typed or saved', async () => {
     await show();

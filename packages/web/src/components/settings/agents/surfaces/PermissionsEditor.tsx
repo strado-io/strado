@@ -1,15 +1,11 @@
 import { useEffect, useState } from 'react';
-import { effectiveValue, InheritedBadge, isLocked, useOverride } from './common';
+import { asObject, effectiveValue, InheritedBadge, isLocked, useOverride } from './common';
 import type { SurfaceProps } from './types';
 
 // Claude's `permissions` block: rule lists keyed by disposition, e.g.
 // { allow: ["Bash(tmux show-option:*)"], deny: ["WebFetch"], ask: [...] }.
 type Permissions = { allow?: string[]; deny?: string[]; ask?: string[] };
 type RuleKey = 'allow' | 'deny' | 'ask';
-
-function normalize(value: unknown): Permissions {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Permissions) : {};
-}
 
 const SECTIONS: Array<{ key: RuleKey; label: string }> = [
   { key: 'allow', label: 'Never ask for' },
@@ -21,11 +17,11 @@ export function PermissionsEditor({ surface, onStage }: SurfaceProps) {
   const [overridden, activate] = useOverride(surface);
   const locked = isLocked(surface, overridden);
   const readOnly = surface.readOnly || locked;
-  const [perms, setPerms] = useState<Permissions>(() => normalize(effectiveValue(surface, overridden)));
+  const [perms, setPerms] = useState<Permissions>(() => asObject<Permissions>(effectiveValue(surface, overridden)));
   const [drafts, setDrafts] = useState<Record<RuleKey, string>>({ allow: '', deny: '', ask: '' });
 
   useEffect(() => {
-    setPerms(normalize(effectiveValue(surface, overridden)));
+    setPerms(asObject<Permissions>(effectiveValue(surface, overridden)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [surface.id, surface.source, surface.value, surface.inheritedValue, overridden]);
 
@@ -35,7 +31,7 @@ export function PermissionsEditor({ surface, onStage }: SurfaceProps) {
   }
 
   function reset() {
-    setPerms(normalize(surface.inheritedValue));
+    setPerms(asObject<Permissions>(surface.inheritedValue));
     onStage?.(undefined);
   }
 
@@ -81,9 +77,7 @@ export function PermissionsEditor({ surface, onStage }: SurfaceProps) {
                   type="button"
                   disabled={!drafts[key]}
                   onClick={() => {
-                    const rule = drafts[key];
-                    if (!rule) return;
-                    stage({ ...perms, [key]: [...rules, rule] });
+                    stage({ ...perms, [key]: [...rules, drafts[key]] });
                     setDrafts((d) => ({ ...d, [key]: '' }));
                   }}
                   className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-400 hover:text-zinc-200 disabled:opacity-40"

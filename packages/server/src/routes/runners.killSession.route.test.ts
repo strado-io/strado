@@ -2,49 +2,12 @@
 // a DELETE to the target runner (via runnerFetch, which mints a strado-api
 // ticket and then hits the runner's own httpBase through it) and must surface
 // a runner-side failure as a named error, not a silent { ok: true }.
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildApp, buildDeps } from '../app.js';
+import { describe, expect, it, vi } from 'vitest';
+import { useLicensedApp } from './licensedApp.fixture.js';
 import { runnerSessionPath } from './runners.js';
 
-let tmp: string;
-let home: string;
-let prevHome: string | undefined;
-let app: Awaited<ReturnType<typeof buildApp>>;
-
+const t = useLicensedApp();
 const RUNNER_HTTP_BASE = 'https://fake-runner.test';
-
-beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'runners-kill-route-')));
-  home = path.join(tmp, 'strado-home');
-  await fs.mkdir(home, { recursive: true });
-  // token() reads ~/.strado/license.json straight off disk — no network — so a
-  // well-formed license here is enough to get past it without mocking fetch.
-  await fs.writeFile(
-    path.join(home, 'license.json'),
-    JSON.stringify({
-      token: 'a'.repeat(64),
-      name: 'Test User',
-      deviceId: 'device-1234',
-      email: 'test@example.com',
-    }),
-  );
-  prevHome = process.env.STRADO_HOME;
-  process.env.STRADO_HOME = home;
-
-  const deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'state') });
-  app = await buildApp(deps);
-});
-
-afterEach(async () => {
-  await app.close();
-  if (prevHome === undefined) delete process.env.STRADO_HOME;
-  else process.env.STRADO_HOME = prevHome;
-  vi.unstubAllGlobals();
-  await fs.rm(tmp, { recursive: true, force: true });
-});
 
 /**
  * Stub the two network hops runnerFetch makes: mint a socket ticket from
@@ -82,7 +45,7 @@ describe('POST /api/w/:ws/remote-worktrees/kill-session', () => {
   it('forwards a DELETE to the runner at runnerSessionPath and returns ok', async () => {
     const calls = stubRunnerFetch(() => new Response(null, { status: 204 }));
 
-    const res = await app.inject({
+    const res = await t.app.inject({
       method: 'POST',
       url: '/api/w/default/remote-worktrees/kill-session',
       payload: { runnerId: 'runner-1', remoteWsId: 'ws1', path: '/w/FD-1', mode: 'claude' },
@@ -101,7 +64,7 @@ describe('POST /api/w/:ws/remote-worktrees/kill-session', () => {
   it('addresses a non-default session id via the query string', async () => {
     const calls = stubRunnerFetch(() => new Response(null, { status: 204 }));
 
-    const res = await app.inject({
+    const res = await t.app.inject({
       method: 'POST',
       url: '/api/w/default/remote-worktrees/kill-session',
       payload: { runnerId: 'runner-1', remoteWsId: 'ws1', path: '/w/FD-1', mode: 'shell', id: '2' },
@@ -125,7 +88,7 @@ describe('POST /api/w/:ws/remote-worktrees/kill-session', () => {
         }),
     );
 
-    const res = await app.inject({
+    const res = await t.app.inject({
       method: 'POST',
       url: '/api/w/default/remote-worktrees/kill-session',
       payload: { runnerId: 'runner-1', remoteWsId: 'ws1', path: '/w/FD-1', mode: 'claude' },
@@ -143,7 +106,7 @@ describe('POST /api/w/:ws/remote-worktrees/kill-session', () => {
   it('maps an offline runner (503 from the relay) to CLOUD_UNREACHABLE', async () => {
     stubRunnerFetch(() => new Response('tunnel down', { status: 503 }));
 
-    const res = await app.inject({
+    const res = await t.app.inject({
       method: 'POST',
       url: '/api/w/default/remote-worktrees/kill-session',
       payload: { runnerId: 'runner-1', remoteWsId: 'ws1', path: '/w/FD-1', mode: 'claude' },
@@ -158,7 +121,7 @@ describe('POST /api/w/:ws/remote-worktrees/kill-session', () => {
   it('rejects a malformed body before ever touching the network', async () => {
     const calls = stubRunnerFetch(() => new Response(null, { status: 204 }));
 
-    const res = await app.inject({
+    const res = await t.app.inject({
       method: 'POST',
       url: '/api/w/default/remote-worktrees/kill-session',
       payload: { runnerId: 'runner-1', remoteWsId: 'ws1', path: '/w/FD-1', mode: 'not-a-real-mode' },

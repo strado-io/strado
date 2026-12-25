@@ -24,11 +24,11 @@ export type RankedStations = {
 };
 
 /** 0 = prefix match, 1 = substring match, null = no match. */
-function matchRank(s: Station, q: string): 0 | 1 | null {
+export function matchRank(fields: (string | null | undefined)[], q: string): 0 | 1 | null {
   if (!q) return 0;
-  const names = [s.name, s.alias ?? ''].map((n) => n.toLowerCase()).filter(Boolean);
-  if (names.some((n) => n.startsWith(q))) return 0;
-  if (names.some((n) => n.includes(q))) return 1;
+  const texts = fields.map((f) => f?.toLowerCase() ?? '');
+  if (texts.some((t) => t.startsWith(q))) return 0;
+  if (texts.some((t) => t.includes(q))) return 1;
   return null;
 }
 
@@ -42,7 +42,7 @@ function group(s: Station): number {
 export function rankStations(stations: Station[], query: string, limit = 6): RankedStations {
   const q = query.trim().replace(/^@/, '').toLowerCase();
   const scored = stations
-    .map((s) => ({ s, m: matchRank(s, q), g: group(s) }))
+    .map((s) => ({ s, m: matchRank([s.name, s.alias], q), g: group(s) }))
     .filter((x): x is { s: Station; m: 0 | 1; g: number } => x.m !== null);
   scored.sort((a, b) =>
     a.g - b.g

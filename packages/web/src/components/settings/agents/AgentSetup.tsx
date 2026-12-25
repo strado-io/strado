@@ -9,7 +9,7 @@ import { AgentIcon } from '../AgentIcon';
 import { Chevron, LIST } from '../skills/AgentBits';
 import { Note, PRIMARY, RING, SECONDARY } from '../skills/SkillBits';
 import { asksText, LaunchOptions } from './LaunchOptions';
-import { shortPath } from '../skills/skillUi';
+import { say, shortPath } from '../skills/skillUi';
 import { widgetFor } from './surfaces';
 
 const isMode = (id: string): id is AgentMode => ['claude', 'codex', 'opencode', 'pi', 'antigravity'].includes(id);
@@ -28,7 +28,7 @@ type RawEditorState =
 
 type SurfacesState =
   | { status: 'loading' }
-  | { status: 'error'; message: string; offline: boolean }
+  | { status: 'error'; message: string }
   | { status: 'ready'; surfaces: SurfaceValue[] };
 
 const GROUP_HELP: Record<string, string> = {
@@ -43,6 +43,16 @@ const GROUP_HELP: Record<string, string> = {
 // and a file that can't be read, which is repaired here.
 const onOtherTabs = (s: SurfaceValue, scope: AgentScope) =>
   !s.error && (s.kind === 'skill-list' || (scope === 'global' && ['mcp-list', 'hook-list', 'plugin-list'].includes(s.kind)));
+
+/** Values that didn't change keep their identity, so an unsaved edit on top of one stays on screen. */
+const keepValues = (was: SurfacesState, now: SurfaceValue[]): SurfaceValue[] => {
+  if (was.status !== 'ready') return now;
+  const keep = (a: unknown, b: unknown) => (JSON.stringify(a) === JSON.stringify(b) ? a : b);
+  return now.map((s) => {
+    const old = was.surfaces.find((o) => o.id === s.id);
+    return old ? { ...s, value: keep(old.value, s.value), inheritedValue: keep(old.inheritedValue, s.inheritedValue) } : s;
+  });
+};
 
 type AgentRow = AgentSummary & { id: AgentMode };
 
@@ -59,7 +69,7 @@ export function AgentSetup({ host, worktree }: { host: string; worktree?: string
     setAgents(null); setFlags(null); setFailed(null); setOpen({});
     api.agentConfig.agents(host)
       .then(({ agents: list }) => { if (live) setAgents(list.filter((a): a is AgentRow => isMode(a.id))); })
-      .catch((err: unknown) => { if (live) setFailed(err instanceof Error ? err.message : String(err)); });
+      .catch((err: unknown) => { if (live) setFailed(say(err)); });
     // Without them the rest still works.
     api.agentConfig.launchFlags(host).then((l) => { if (live) setFlags(l.flags); }).catch(() => {});
     return () => { live = false; };
@@ -109,8 +119,8 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savingGroup, setSavingGroup] = useState<string | null>(null);
   const [rawEditor, setRawEditor] = useState<RawEditorState | null>(null);
-  // Bumped whenever the raw-editor "session" is intentionally ended (Cancel,
-  // switching agent/scope/host, or starting a fresh load) — see
+  // Bumped whenever the raw-editor "session" is intentionally ended (Cancel
+  // or a finished save) or a new one starts — see
   // `closeRawEditor`/`openRawEditor`. An in-flight load/save's `.then`/
   // `.catch` captures the token at call time and checks it before applying
   // its result, so a stale response (from a request whose editor has since
@@ -123,11 +133,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
     api.agentConfig
       .read(active, { scope, worktree, host })
       .then(({ surfaces }) => setState({ status: 'ready', surfaces }))
-      .catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err);
-        const code = (err as { code?: string } | null)?.code;
-        setState({ status: 'error', message, offline: code === 'CLOUD_UNREACHABLE' });
-      });
+      .catch((err: unknown) => setState({ status: 'error', message: say(err) }));
   }, [active, scope, worktree, host]);
 
   // Ends the raw-editor session: bumps the token (so any load/save in
@@ -137,14 +143,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
     setRawEditor(null);
   }, []);
 
-  useEffect(() => {
-    load();
-    // A fresh read makes any staged-but-unsaved edit or open raw editor
-    // stale — it referred to the previous agent/scope/host's surfaces.
-    setDirty({});
-    setSaveError(null);
-    closeRawEditor();
-  }, [load, closeRawEditor]);
+  useEffect(() => { load(); }, [load]);
 
   const groups = useMemo(() => {
     if (state.status !== 'ready') return [];
@@ -167,9 +166,9 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
       setSaveError(null);
       try {
         const res = await api.agentConfig.patch(active, { surfaceId, scope, worktree, value }, host);
-        setState({ status: 'ready', surfaces: res.surfaces });
+        setState((was) => ({ status: 'ready', surfaces: keepValues(was, res.surfaces) }));
       } catch (err) {
-        setSaveError(err instanceof Error ? err.message : String(err));
+        setSaveError(say(err));
       }
     },
     [active, scope, worktree, host],
@@ -179,6 +178,9 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
   // edit locally; nothing is sent until the group's Save button flushes it.
   const stage = useCallback((surfaceId: string, value: unknown) => {
     setDirty((d) => ({ ...d, [surfaceId]: value }));
+  }, []);
+  const unstage = useCallback((surfaceId: string) => {
+    setDirty(({ [surfaceId]: _, ...rest }) => rest);
   }, []);
 
   const saveGroup = useCallback(
@@ -199,27 +201,21 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
             { surfaceId: surface.id, scope, worktree, value: dirty[surface.id] },
             host,
           );
-          setState({ status: 'ready', surfaces: res.surfaces });
-          setDirty((d) => {
-            const next = { ...d };
-            delete next[surface.id];
-            return next;
-          });
+          setState((was) => ({ status: 'ready', surfaces: keepValues(was, res.surfaces) }));
+          unstage(surface.id);
         } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          setSaveError(`Failed to save "${surface.label}": ${message}`);
+          setSaveError(`Failed to save "${surface.label}": ${say(err)}`);
           setSavingGroup(null);
           return;
         }
       }
       setSavingGroup(null);
     },
-    [active, scope, worktree, host, dirty],
+    [active, scope, worktree, host, dirty, unstage],
   );
 
-  // The shell's error banner (surface.error) leaves a broken config file
-  // unparseable through the structured widgets — this is the handoff Task 11
-  // left open: fetch the raw text so the user can fix the syntax directly.
+  // A broken config file can't be shown by the widgets, so its raw text is
+  // fetched for the user to fix the syntax directly.
   const openRawEditor = useCallback(
     (surface: SurfaceValue) => {
       const token = (rawEditorTokenRef.current += 1);
@@ -235,8 +231,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
         })
         .catch((err: unknown) => {
           if (rawEditorTokenRef.current !== token) return;
-          const message = err instanceof Error ? err.message : String(err);
-          setRawEditor({ surfaceId: surface.id, file: surface.file, status: 'load-error', error: message });
+          setRawEditor({ surfaceId: surface.id, file: surface.file, status: 'load-error', error: say(err) });
         });
     },
     [active, worktree, host],
@@ -244,7 +239,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
 
   // Retrying a *save* (not a load) re-submits from the ready state OR from a
   // previous save-error — both have text worth saving. A load failure never
-  // reaches here (the button guarding this is disabled in that state).
+  // reaches here (its Save button isn't rendered).
   const saveRawEditor = useCallback(() => {
     if (!rawEditor) return;
     if (rawEditor.status !== 'ready' && rawEditor.status !== 'save-error') return;
@@ -263,8 +258,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
       })
       .catch((err: unknown) => {
         if (rawEditorTokenRef.current !== token) return;
-        const message = err instanceof Error ? err.message : String(err);
-        setRawEditor({ surfaceId, file, status: 'save-error', text, error: message });
+        setRawEditor({ surfaceId, file, status: 'save-error', text, error: say(err) });
       });
   }, [active, rawEditor, worktree, host, load, closeRawEditor]);
 
@@ -274,7 +268,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
 
           {state.status === 'error' && (
             <Note tone="warn" alert>
-              <p>{state.offline ? 'This machine is offline. Try again when it’s back.' : state.message}</p>
+              <p>{state.message}</p>
               <button
                 type="button"
                 onClick={load}
@@ -390,15 +384,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
                                       disabled={rawEditor.status === 'saving'}
                                       onChange={(e) => {
                                         const text = e.target.value;
-                                        setRawEditor((cur) => {
-                                          if (!cur) return cur;
-                                          // A save in flight must never be re-enabled by typing —
-                                          // `disabled` already blocks a real user from reaching
-                                          // this, but guard the handler itself too rather than
-                                          // rely solely on the DOM attribute.
-                                          if (cur.status === 'saving') return cur;
-                                          return { surfaceId: cur.surfaceId, file: cur.file, status: 'ready', text };
-                                        });
+                                        setRawEditor((cur) => cur && { surfaceId: cur.surfaceId, file: cur.file, status: 'ready', text });
                                       }}
                                       rows={10}
                                       className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-100 focus:border-zinc-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
@@ -432,6 +418,7 @@ function AgentSettings({ agent: active, host, worktree }: { agent: AgentMode; ho
                                 surface={surface}
                                 onChange={(value) => commit(surface.id, value)}
                                 onStage={(value) => stage(surface.id, value)}
+                                onUnstage={() => unstage(surface.id)}
                               />
                             )}
                           </div>

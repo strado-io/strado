@@ -18,6 +18,18 @@ function apiUrl(): string {
   return (process.env.STRADO_LICENSE_API ?? 'https://api.strado.io').replace(/\/$/, '');
 }
 
+const UNREACHABLE = { error: 'sign-in unavailable (could not reach Strado)' };
+
+/** null when the cloud cannot be reached. */
+function post(path: string, body: unknown): Promise<Response | null> {
+  return fetch(`${apiUrl()}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(5000),
+  }).catch(() => null);
+}
+
 /** Stable per install once a license exists — reused so signing in twice does
  *  not orphan a device row. Before any successful sign-in there is nothing to
  *  reuse, so each abandoned attempt mints its own id; that's harmless, since
@@ -30,23 +42,12 @@ async function deviceId(): Promise<string> {
 
 export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/start', async (_req, reply) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    let res: Response;
-    try {
-      res = await fetch(`${apiUrl()}/v1/auth/device`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          deviceId: await deviceId(),
-          appVersion: process.env.STRADO_APP_VERSION ?? undefined,
-          platform: process.platform,
-        }),
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    const res = await post('/v1/auth/device', {
+      deviceId: await deviceId(),
+      appVersion: process.env.STRADO_APP_VERSION,
+      platform: process.platform,
+    });
+    if (!res) return reply.code(502).send(UNREACHABLE);
     if (!res.ok) return reply.code(502).send({ error: `sign-in unavailable (${res.status})` });
     // deviceCode is a secret; it stays in this process and is never returned to
     // the renderer. The UI only needs the code to show and the URL to open.
@@ -67,19 +68,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const deviceCode = pending.get(userCode);
     if (!deviceCode) return reply.code(400).send({ error: 'unknown_user_code' });
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    let res: Response;
-    try {
-      res = await fetch(`${apiUrl()}/v1/auth/device/token`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ deviceCode }),
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    const res = await post('/v1/auth/device/token', { deviceCode });
+    if (!res) return reply.code(502).send(UNREACHABLE);
     if (res.status === 400) {
       const { error } = (await res.json()) as { error: string };
       if (error === 'authorization_pending' || error === 'slow_down') return { status: error };

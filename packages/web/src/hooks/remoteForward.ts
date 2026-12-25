@@ -73,5 +73,10 @@ export function useRemoteForward(runnerId: string | null, remotePort: number | n
     };
   }, [runnerId, remotePort]);
 
+  // The port changed: the old port's forward answers for another server, so it
+  // is no forward at all until the new one is up.
+  if (state.forward && (state.forward.runnerId !== runnerId || state.forward.remotePort !== remotePort)) {
+    return { forward: null, error: null, pending: true };
+  }
   return state;
 }

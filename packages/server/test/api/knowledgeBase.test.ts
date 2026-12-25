@@ -1,47 +1,16 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { exec } from '../../src/shell';
-import { buildApp, buildDeps } from '../../src/app';
+import { appWithRepo, closeApp, tempRepo, type App } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
 let worktreesDir: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
+let app: App;
 
 beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-kb-')));
-  repo = path.join(tmp, 'repo');
-  worktreesDir = path.join(tmp, 'home', 'worktrees', 'react-app');
-  await fs.mkdir(repo);
-  await fs.mkdir(worktreesDir, { recursive: true });
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'pkg.json'), '{}');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-
-  const deps = await buildDeps({
-    configDir: path.join(tmp, 'config'),
-    homeStateDir: path.join(tmp, 'home'),
-  });
-  app = await buildApp(deps);
-
-  await app.inject({
-    method: 'POST',
-    url: '/api/w/default/repos',
-    payload: {
-      id: 'react-app',
-      name: 'React App',
-      path: repo,
-      projectSubdir: null,
-      startCommand: 'true',
-      defaultPort: 9100,
-      editor: 'code',
-    },
-  });
+  ({ tmp, repo } = await tempRepo());
+  ({ app, worktreesDir } = await appWithRepo({ tmp, repo }));
 
   // Markdown at a couple of depths, plus a node_modules README that must never
   // surface — proves the walk's SKIP_DIRS exclusions hold through the HTTP layer.
@@ -53,10 +22,7 @@ beforeEach(async () => {
   await fs.writeFile(path.join(repo, 'node_modules', 'somepkg', 'README.md'), '# should be skipped\n');
 });
 
-afterEach(async () => {
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
-});
+afterEach(() => closeApp(app, tmp));
 
 describe('GET /api/w/default/worktrees/:encodedPath/kb/files', () => {
   it('lists markdown at a couple of depths and reports truncated/cap', async () => {
@@ -73,15 +39,6 @@ describe('GET /api/w/default/worktrees/:encodedPath/kb/files', () => {
     expect(paths).toContain('README.md');
     expect(paths).toContain('docs/guide.md');
     expect(paths.some((p: string) => p.includes('\\'))).toBe(false);
-  });
-
-  it('skips markdown under node_modules', async () => {
-    const res = await app.inject({
-      method: 'GET',
-      url: `/api/w/default/worktrees/${encodeURIComponent(repo)}/kb/files`,
-    });
-    expect(res.statusCode).toBe(200);
-    const paths = res.json().files.map((f: any) => f.path);
     expect(paths.some((p: string) => p.includes('node_modules'))).toBe(false);
   });
 
@@ -149,10 +106,10 @@ describe('GET /api/w/default/worktrees/:encodedPath/kb/file', () => {
     expect(wire).not.toContain(tmp);
   });
 
-  it('400s a missing file param (the ZodError path)', async () => {
+  it.each(['', '?file=', '?file=README.md&file=b.md'])('400s a missing, empty or repeated file param (%s)', async (query) => {
     const res = await app.inject({
       method: 'GET',
-      url: `/api/w/default/worktrees/${encodeURIComponent(repo)}/kb/file`,
+      url: `/api/w/default/worktrees/${encodeURIComponent(repo)}/kb/file${query}`,
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.code).toBe('VALIDATION');

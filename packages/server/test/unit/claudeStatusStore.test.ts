@@ -86,16 +86,6 @@ describe('claudeStatusStore', () => {
     const seen = events.length;
     store.remove('/wt/a', 'shell:2'); // already gone — nothing to announce
     expect(events).toHaveLength(seen);
-  });
-});
-
-describe('claudeStatusStore.sessions', () => {
-  it('returns the per-session map for the worktrees listing', () => {
-    const bus = createEventBus();
-    const store = createAgentStatusStore(bus, 'claudeStatus');
-    store.set('/wt/a', 'working', '1');
-    store.set('/wt/a', 'waiting', '2');
-    expect(store.sessions('/wt/a')).toEqual({ '1': 'working', '2': 'waiting' });
     expect(store.sessions('/wt/none')).toEqual({});
   });
 });

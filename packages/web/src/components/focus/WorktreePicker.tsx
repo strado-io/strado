@@ -42,13 +42,12 @@ export function pickerGroups(repos: RepoConfig[], worktrees: Worktree[], remoteW
   return groups.filter((g) => g.items.length > 0);
 }
 
-export function WorktreePicker({ repos, worktrees, remoteWorktrees, selected, onToggle, autoFocus = false }: {
+export function WorktreePicker({ repos, worktrees, remoteWorktrees, selected, onToggle }: {
   repos: RepoConfig[];
   worktrees: Worktree[];
   remoteWorktrees: RemoteWorktree[];
   selected: Set<string>;
   onToggle: (pinId: string, on: boolean) => void;
-  autoFocus?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
@@ -56,15 +55,14 @@ export function WorktreePicker({ repos, worktrees, remoteWorktrees, selected, on
   const groups = all
     .map((g) => ({ ...g, items: q ? g.items.filter((i) => i.haystack.includes(q)) : g.items }))
     .filter((g) => g.items.length > 0);
-  const total = all.reduce((n, g) => n + g.items.length, 0);
   return (
     <div className="flex min-h-0 flex-col gap-2">
-      <input autoFocus={autoFocus} value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search worktrees"
+      <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search worktrees"
         placeholder="Search worktrees…"
         className="w-full rounded-md border border-zinc-800 bg-zinc-900/60 px-2.5 py-1.5 text-sm text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none" />
       <div className="flex max-h-72 min-h-0 flex-col gap-3 overflow-y-auto pr-1">
-        {total === 0 && <p className="px-1 py-2 text-xs text-zinc-600">No worktrees.</p>}
-        {total > 0 && groups.length === 0 && <p className="px-1 py-2 text-xs text-zinc-600">No match.</p>}
+        {all.length === 0 && <p className="px-1 py-2 text-xs text-zinc-600">No worktrees.</p>}
+        {all.length > 0 && groups.length === 0 && <p className="px-1 py-2 text-xs text-zinc-600">No match.</p>}
         {groups.map((g) => (
           <div key={g.key} role="group" aria-label={g.name}>
             <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] text-zinc-500">

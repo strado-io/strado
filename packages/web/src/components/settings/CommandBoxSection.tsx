@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, type ModelCredentialSummary } from '../../api';
 import { voiceEngineChanged } from '../../hooks/voice';
+import { LoadFailed } from './LoadFailed';
 
 type CredentialApi = { get: () => Promise<ModelCredentialSummary>; save: (key: string | null) => Promise<ModelCredentialSummary> };
 
@@ -19,14 +20,17 @@ export function KeyField({ label, name, noun = 'key', placeholder, help, cred: c
   extra?: ReactNode;
 }) {
   const [cred, setCred] = useState<ModelCredentialSummary | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    Promise.resolve().then(() => credApi.get()).then(setCred).catch(() => setCred({ present: false, last4: null }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const load = () => {
+    setLoadFailed(false);
+    Promise.resolve().then(() => credApi.get()).then(setCred).catch(() => setLoadFailed(true));
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(load, []);
 
   const save = async (key: string | null) => {
     setBusy(true);
@@ -45,7 +49,7 @@ export function KeyField({ label, name, noun = 'key', placeholder, help, cred: c
   return (
     <div className="mb-6">
       <div className="mb-1.5 text-sm text-zinc-200">{label}</div>
-      {cred === null ? (
+      {loadFailed ? <LoadFailed what={`the ${name} ${noun}`} onRetry={load} /> : cred === null ? (
         <div className="text-xs text-zinc-600">Loading…</div>
       ) : cred.present ? (
         <div className="flex items-center gap-3">
@@ -101,15 +105,14 @@ export function SenderKeyLine({ fingerprint, className = '' }: { fingerprint: st
  * "Local only" switch that keeps every keystroke on this machine. */
 export function CommandBoxSection() {
   const [localOnly, setLocal] = useState<boolean | null>(null);
+  const [localFailed, setLocalFailed] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  useEffect(() => {
-    api.profile.get().then((p) => {
-      setLocal(!!p.jarvisLocalOnly);
-    }).catch(() => {
-      setLocal(false);
-    });
-  }, []);
+  const load = () => {
+    setLocalFailed(false);
+    api.profile.get().then((p) => setLocal(!!p.jarvisLocalOnly)).catch(() => setLocalFailed(true));
+  };
+  useEffect(load, []);
 
   const toggleLocal = async () => {
     const next = !localOnly;
@@ -140,7 +143,7 @@ export function CommandBoxSection() {
         help="Optional. Voice in the command box uses ElevenLabs Scribe v2 Realtime (audio goes to ElevenLabs). Without a key, Strado uses on-device Apple speech. Local only keeps voice on this Mac."
         cred={api.voiceCredential} onSaved={voiceEngineChanged} />
 
-      <label className="flex items-start gap-3">
+      {localFailed ? <LoadFailed what="the Local only setting" onRetry={load} /> : <label className="flex items-start gap-3">
         <input
           type="checkbox"
           aria-label="Local only (never send to a model)"
@@ -153,9 +156,8 @@ export function CommandBoxSection() {
           <span className="text-sm text-zinc-200">Local only (never send to a model)</span>
           <span className="block text-xs text-zinc-500">⌘K uses its built-in rules only; the server refuses model calls.</span>
         </span>
-      </label>
+      </label>}
       {localError && <p role="alert" className="mt-1.5 text-xs text-red-400">{localError}</p>}
-
     </div>
   );
 }

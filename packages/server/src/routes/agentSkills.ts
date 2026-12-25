@@ -4,15 +4,12 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
-import { assertPathUnder } from '../paths.js';
-import type { RunnerFetch } from '../services/runnerFetch.js';
+import { isRemote, stripHost, type RunnerFetch } from '../services/runnerFetch.js';
 import { AGENTS } from '../services/skills/facts.js';
 import { createSkill, readSkill, removeSkill, saveSkill, useSkill } from '../services/skills/change.js';
 import { listSkills, type Where } from '../services/skills/list.js';
 import type { SkillsList } from '../services/skills/types.js';
-import { checkTools, type ToolStatus } from '../services/toolCheck.js';
-import { INSTALL_CHANNEL, type InstallEvent } from '../services/toolInstall.js';
-import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
+import { assertOwnedByAnyWorkspace } from './ownership.js';
 
 // Room for a text that is too long, so that change.ts can say so in words.
 const bodyLimit = 8 * 1024 * 1024;
@@ -27,43 +24,21 @@ const UseBody = z.object({ on: z.boolean() });
 type Query = { host?: string; worktree?: string };
 type One = { Params: { id: string }; Querystring: Query };
 
-const isRemote = (host: string | undefined): host is string => !!host && host !== 'local';
-// The runner answers this same route itself; a `host` left in would make it forward again.
-function stripHost(url: string): string {
-  const parsed = new URL(url, 'http://internal');
-  parsed.searchParams.delete('host');
-  return `${parsed.pathname}${parsed.search}`;
-}
 
 export async function registerAgentSkillsRoutes(app: FastifyInstance, { runnerFetch }: { runnerFetch: RunnerFetch }): Promise<void> {
-  // The probe starts a login shell per tool, so it runs once; an install updates it.
-  let tools: Promise<ToolStatus[]> | null = null;
-  app.deps.bus.on(INSTALL_CHANNEL, (evt) => {
-    if ((evt as InstallEvent).type === 'done') tools = null;
-  });
-  const probe = () => tools ??= checkTools().catch((err: unknown) => { tools = null; throw err; });
-
   /** Only folders of a repo Strado knows: these routes read and write there. */
   async function whereFor(worktree: string | undefined): Promise<Where> {
     const home = app.deps.agentHomeDir;
     if (!worktree) return { home };
     if (path.resolve(worktree) !== worktree) throw new AppError('VALIDATION', 'The project folder has to be a full path.');
-    for (const ws of await app.deps.workspaces.list()) {
-      const repos = await (await app.deps.registry.get(ws.id)).repos.list();
-      const repo = findOwningRepo(repos, worktree, app.deps.homeStateDir, { includeRepoRoot: true });
-      if (!repo) continue;
-      try {
-        assertPathUnder(worktree, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
-        return { home, worktree };
-      } catch { /* another workspace may have it */ }
-    }
-    throw new AppError('NOT_FOUND', 'Strado doesn\'t know this project. Add its repository first.');
+    await assertOwnedByAnyWorkspace(app, worktree, 'Strado doesn\'t know this project. Add its repository first.');
+    return { home, worktree };
   }
 
   app.get<{ Querystring: Query }>('/api/agent-skills', async (req): Promise<SkillsList> => {
     if (isRemote(req.query.host)) return runnerFetch.fetch(req.query.host, stripHost(req.url));
     const where = await whereFor(req.query.worktree);
-    const [found, { entries }] = await Promise.all([probe(), listSkills(where)]);
+    const [found, { entries }] = await Promise.all([app.deps.toolCache(), listSkills(where)]);
     return {
       agents: AGENTS.map((a) => ({ ...a, installed: found.find((t) => t.id === a.id)?.found ?? false })),
       skills: entries.map((e) => e.skill),

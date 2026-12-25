@@ -189,7 +189,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
       { name: 'Task', value: text, set: setText },
       { name: 'Agent', value: agentInfo?.label ?? NO_AGENT, options: [NO_AGENT, ...AGENTS.map((a) => a.label)], set: (v) => setAgent(AGENTS.find((a) => a.label === v)?.mode ?? null) },
       { name: 'Project', value: picked.map((p) => p.repo.name).join(', '), options: repos.map((r) => r.name), many: true,
-        set: (v) => { const said = v.split(', '); setProjects(said.flatMap((n) => repos.find((r) => r.name === n)?.id ?? [])); } },
+        set: (_v, said) => { setProjects(said.flatMap((n) => repos.find((r) => r.name === n)?.id ?? [])); } },
       ...picked.map((p) => {
         const own = distinctNames(p.others);
         return { name: picked.length > 1 ? `Worktree in ${p.repo.name}` : 'Worktree', value: (p.at && own.get(p.at.path)) ?? p.label, options: [NEW, ...(p.main ? [MAIN] : []), ...own.values()],
@@ -200,8 +200,8 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
       }),
       { name: 'Add worktrees', value: worktrees.filter((w) => chips.has(localPinId(w))).map((w) => names.get(w.path)!).join(', '), options: [...names.values()], many: true,
         // Worktrees on runners are not among the choices, so they stay.
-        set: (v) => {
-          const said = new Set(v.split(', '));
+        set: (_v, picks) => {
+          const said = new Set(picks);
           const local = new Set(worktrees.map(localPinId));
           setChips((prev) => new Set([...[...prev].filter((id) => !local.has(id)), ...worktrees.filter((w) => said.has(names.get(w.path)!)).map(localPinId)]));
         } },
@@ -324,7 +324,7 @@ export function FocusComposer({ workspaceId, repos, worktrees, remoteWorktrees, 
           {menu === 'ticket' && <TicketMenu configured={configured} selected={ticket} worktrees={worktrees} onPick={pickTicket} onClose={() => setMenu(null)} />}
           {menu === 'worktrees' && (
             <Popover onClose={() => setMenu(null)} className="right-12 top-full mt-1 w-96 p-2" scroll={false}>
-              <WorktreePicker repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees} selected={chips} onToggle={toggleChip} autoFocus />
+              <WorktreePicker repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees} selected={chips} onToggle={toggleChip} />
             </Popover>
           )}
         </div>

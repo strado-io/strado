@@ -17,6 +17,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Every token is good. A fresh Response per call: a shared one's body can be read only once. */
+const mockUser = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+  new Response(JSON.stringify({ login: 'x' }), { status: 200 }),
+);
+
 describe('github config', () => {
   it('path lives under STRADO_HOME', () => {
     expect(githubConfigPath()).toBe(path.join(dir, 'github.json'));
@@ -59,9 +64,7 @@ describe('github config', () => {
   });
 
   it('removeGithubHost deletes the entry and tolerates unknown hosts', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ login: 'x' }), { status: 200 }),
-    );
+    mockUser();
     await writeGithubHost('github.com', 't');
     await removeGithubHost('github.com');
     expect(await readGithubConfig()).toEqual({});
@@ -69,11 +72,7 @@ describe('github config', () => {
   });
 
   it('owner-scoped token beats the host default and falls back when absent', async () => {
-    // fresh Response per call — writeGithubHost is invoked twice and each
-    // reads the body via res.json(), which a shared Response can't survive.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      new Response(JSON.stringify({ login: 'x' }), { status: 200 }),
-    );
+    mockUser();
     await writeGithubHost('github.com', 'default-tok');
     await writeGithubHost('github.com', 'work-tok', 'workorg');
     const cfg = await readGithubConfig();
@@ -83,9 +82,7 @@ describe('github config', () => {
   });
 
   it('owner-only config has no fallback for other owners', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ login: 'x' }), { status: 200 }),
-    );
+    mockUser();
     await writeGithubHost('github.com', 'work-tok', 'workorg');
     const cfg = await readGithubConfig();
     expect(Object.keys(cfg)).toEqual(['github.com/workorg']);
@@ -93,9 +90,7 @@ describe('github config', () => {
   });
 
   it('owner matching is case-insensitive', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ login: 'x' }), { status: 200 }),
-    );
+    mockUser();
     await writeGithubHost('github.com', 'work-tok', 'WorkOrg');
     const cfg = await readGithubConfig();
     expect(Object.keys(cfg)).toEqual(['github.com/workorg']);
@@ -103,10 +98,7 @@ describe('github config', () => {
   });
 
   it('removeGithubHost deletes a composite key and leaves siblings', async () => {
-    // fresh Response per call — same reason as above.
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      new Response(JSON.stringify({ login: 'x' }), { status: 200 }),
-    );
+    mockUser();
     await writeGithubHost('github.com', 'a');
     await writeGithubHost('github.com', 'b', 'workorg');
     await removeGithubHost('github.com/workorg');

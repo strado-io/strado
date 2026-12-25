@@ -1,43 +1,25 @@
-import fs from 'node:fs/promises';
 import { probeAntigravityServer, resetAntigravityProbe } from '../../src/services/antigravityLaunch.js';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildApp, buildDeps } from '../../src/app';
-import { exec } from '../../src/shell';
 import { claudeKey, shellKey } from '../../src/services/terminalManager';
-import { assertHubRequest, normaliseUrl, promptLine, refKey } from '../../src/routes/appControl';
+import { assertHubRequest, normaliseUrl, promptLine } from '../../src/routes/appControl';
+import { refKey } from '../../src/services/tabOps';
+import { isStradoOrigin } from '../../hooks/mcp/preview.mjs';
 import { createUiClients, type UiCommand } from '../../src/services/uiClients';
+import { appWithRepo, closeApp, tempRepo, type App, type Deps } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
-let deps: Awaited<ReturnType<typeof buildDeps>>;
+let app: App;
+let deps: Deps;
 let tok: string;
 const auth = (t: string) => ({ authorization: `Bearer ${t}` });
 
-async function makeRepo(): Promise<void> {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-appcontrol-')));
-  repo = path.join(tmp, 'repo');
-  await fs.mkdir(repo);
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'a'), '1');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-}
-
 beforeEach(async () => {
-  await makeRepo();
-  deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-  // No deps.terminal swap: the shell runner and the registry's liveness check
-  // read the manager buildDeps created (in-process PTY under STRADO_INPROC_PTY).
-  app = await buildApp(deps);
-  await app.inject({
-    method: 'POST', url: '/api/w/default/repos',
-    payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' },
-  });
+  ({ tmp, repo } = await tempRepo());
+  // No fake terminal: the shell runner and the registry's liveness check read
+  // the manager buildDeps created (in-process PTY under STRADO_INPROC_PTY).
+  ({ deps, app } = await appWithRepo({ tmp, repo }));
   // The caller: a live Claude tab (cat stands in for the harness).
   await deps.terminal.ensure(claudeKey(repo, '1'), repo, { file: 'cat', args: [] });
   tok = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
@@ -47,8 +29,7 @@ afterEach(async () => {
   delete process.env.STRADO_MCP_APP_CONTROL;
   app.deps.terminal.killUnder(tmp);
   await vi.waitFor(() => expect(app.deps.terminal.liveSessions().filter((s) => s.path.startsWith(tmp + path.sep))).toEqual([]), { timeout: 5000 });
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
+  await closeApp(app, tmp);
 });
 
 /** A fake hub window: registers with uiClients and acks every command with `answer`. */
@@ -254,7 +235,7 @@ describe('app control: ui_place, browser, state, status', () => {
 describe('helpers', () => {
   it('normaliseUrl', () => {
     expect(normaliseUrl('google.com')).toBe('https://google.com/');
-    expect(normaliseUrl('myserver:3000/x')).toBe('https://myserver:3000/x');
+    expect(normaliseUrl('myserver:3000/x')).toBe('http://myserver:3000/x');
     expect(normaliseUrl('localhost:3000/x')).toBe('http://localhost:3000/x');
     expect(normaliseUrl('http://127.0.0.1:5173')).toBe('http://127.0.0.1:5173/');
     expect(() => normaliseUrl('file:///etc/passwd')).toThrow();
@@ -265,6 +246,11 @@ describe('helpers', () => {
   it('normaliseUrl blocks the given loopback ports only', () => {
     expect(() => normaliseUrl('localhost:7777', new Set([7777]))).toThrow();
     expect(() => normaliseUrl('http://127.0.0.1:7777/api', new Set([7777]))).toThrow();
+    for (const host of ['localhost.', 'x.localhost', '127.1', '0.0.0.0', '[::1]', '[::]', '[::ffff:127.0.0.1]']) {
+      expect(() => normaliseUrl(`http://${host}:7777/`, new Set([7777])), host).toThrow();
+      expect(isStradoOrigin(`http://${host}:7777/`, 'http://127.0.0.1:7777'), host).toBe(true);
+    }
+    expect(normaliseUrl('http://localhost.example.com:7777', new Set([7777]))).toBe('http://localhost.example.com:7777/');
     expect(normaliseUrl('localhost:3000', new Set([7777]))).toBe('http://localhost:3000/');
     expect(normaliseUrl('https://example.com:7777', new Set([7777]))).toBe('https://example.com:7777/');
   });

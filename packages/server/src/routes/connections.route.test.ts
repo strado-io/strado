@@ -171,15 +171,13 @@ describe('connect', () => {
     await vi.waitFor(async () => expect((await post('/api/runners/r1/connections/codex/connect')).statusCode).toBe(200));
   });
 
-  it('no frame of a claude connect carries a token', async () => {
-    const TOKEN = `sk-ant-oat01-${'z'.repeat(50)}`;
+  it('a failed claude connect shows no token, whatever the error held', async () => {
     await app.close();
-    const frames: unknown[] = [];
-    app = await build({ ...deps, hasClaudeToken: async () => false, captureSetupToken: async ({ onPhase }) => { onPhase('saving'); void TOKEN; } });
+    app = await build({ ...deps, hasClaudeToken: async () => false, captureSetupToken: async () => { throw new Error(`sk-ant-oat01-${'z'.repeat(50)}`); } });
     const { jobId } = (await post('/api/runners/r1/connections/claude/connect')).json();
     const job = await app.deps.jobs.wait(jobId);
-    frames.push(job.progress, job.result);
-    expect(JSON.stringify(frames)).not.toContain('sk-ant');
+    expect(job.status).toBe('error');
+    expect(JSON.stringify([job.progress, job.result, (job.error as Error).message])).not.toContain('sk-ant');
   });
 });
 

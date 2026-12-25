@@ -14,9 +14,11 @@ import { runIdOfTab } from '../lib/runTab';
 import { isProgramSync, reprintHold, type ReprintHold } from '../lib/reprintHold';
 import { isLayoutJump, isLayoutMoving, onLayoutSettled } from '../lib/layoutMotion';
 import { findFileLinks } from '../lib/fileLinks';
+import { isMac } from '../lib/platform';
 import { SearchAddon } from '@xterm/addon-search';
 import { TerminalSearchBar, filePickerKey, filesSearchKey, searchKey, type SearchPort } from './TerminalSearchBar';
-import { AntigravityIcon, ClaudeIcon, CodexIcon, OpencodeIcon, PiIcon, ShellIcon } from './hub/icons';
+import { MODE_ICON } from './hub/icons';
+import { AGENT_NAME } from '../hooks/agentTabStatus';
 
 const TRUE_BLACK_TERMINAL_THEME: ITheme = {
   background: '#000000', foreground: '#e5e5e5', cursor: '#f97f1b', cursorAccent: '#000000',
@@ -120,11 +122,18 @@ export function renderClaudeLight(data: string): string {
   return data.replace(/\x1b\[([0-9;]*)m/g, (sequence, raw: string) => {
     const params = (raw || '0').split(';');
     if (!params.includes('7') && !params.includes('27')) return sequence;
-    const translated = params.flatMap((param) => {
-      if (param === '7') return ['48', '2', '228', '228', '231', '38', '2', '39', '39', '42'];
-      if (param === '27') return ['49', '39'];
-      return [param];
-    });
+    const translated: string[] = [];
+    for (let i = 0; i < params.length; i++) {
+      const param = params[i]!;
+      if (param === '7') translated.push('48', '2', '228', '228', '231', '38', '2', '39', '39', '42');
+      else if (param === '27') translated.push('49', '39');
+      else if (param === '38' || param === '48' || param === '58') {
+        // A colour: its own numbers follow (5;n or 2;r;g;b), and a 7 there is no code.
+        const len = params[i + 1] === '5' ? 3 : params[i + 1] === '2' ? 5 : 1;
+        translated.push(...params.slice(i, i + len));
+        i += len - 1;
+      } else translated.push(param);
+    }
     return `\x1b[${translated.join(';')}m`;
   });
 }
@@ -208,7 +217,6 @@ function answerCapabilityProbes(data: string, ws: WebSocket | null) {
 // TerminalView so a split layout can mount several at once — each pane owns
 // its session for the pane's lifetime.
 /** ⌘ is the shortcut modifier: the desktop app on macOS, or a Mac browser. */
-const isMac = () => window.strado?.platform === 'darwin' || /Mac/i.test(navigator.platform);
 
 export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenFile, knownFiles }: {
   wsId: string;
@@ -255,7 +263,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
     },
   }), []);
   const [dragOver, setDragOver] = useState(false);
-  // "Starting zsh…" while the pty comes up — only when it takes longer than
+  // "Starting shell…" while the pty comes up — only when it takes longer than
   // a blink, so switching between live tabs doesn't flash it.
   const [connecting, setConnecting] = useState<PtyTab['mode'] | null>(null);
   const focusedRef = useRef(focused);
@@ -370,9 +378,8 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
       // other private mode (1049 alt-screen, 25 cursor, 2004 paste, 2027
       // graphemes) returns false and is handled as usual.
       // Our own hold (lib/reprintHold) passes: it always ends.
-      const isSyncMode = isProgramSync;
-      term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => isSyncMode(params));
-      term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => isSyncMode(params));
+      term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, isProgramSync);
+      term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, isProgramSync);
       // Answer DECRQM (CSI [?] Ps $ p) ourselves and stop xterm's own handler.
       // opencode's opentui probes mode 2026 (synchronized output) at startup
       // with DECRQM; xterm 6.0's requestMode() crashes in our production
@@ -570,6 +577,24 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
       return true;
     };
 
+    // Unexpected drop (server restart, network blip): retry with capped
+    // exponential backoff, indefinitely while this pane stays mounted.
+    const retryLater = () => {
+      attempts += 1;
+      if (attempts === 1) {
+        // Naming the machine matters: a bare "[disconnected]" on a remote tab
+        // reads as "my agent died", when the session is sitting safely on the
+        // runner waiting to be reattached.
+        term.write(
+          remote
+            ? `\r\n[${remote.runnerId} unreachable — reconnecting… the session is still running there]\r\n`
+            : '\r\n[disconnected — reconnecting…]\r\n',
+        );
+      }
+      const delay = Math.min(1000 * 2 ** (attempts - 1), 10000);
+      reconnectTimer = window.setTimeout(() => { if (!disposed) connect(); }, delay);
+    };
+
     const connect = () => {
       if (!remote) {
         open(null);
@@ -580,8 +605,12 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
         try {
           value = await ensureTicket();
         } catch (err) {
-          // No credential means no socket. That is not a transport blip, so say
-          // it plainly instead of spinning in the reconnect loop.
+          if (disposed) return;
+          // Offline (a laptop that just woke): the drop's own retry covers it.
+          const code = (err as { code?: string }).code;
+          if (!code || code === 'CLOUD_UNREACHABLE' || code === 'TIMEOUT') { settled(); retryLater(); return; }
+          // Refused: no credential means no socket. That is not a transport
+          // blip, so say it plainly instead of spinning in the reconnect loop.
           term.write(`\r\n[cannot get access to ${remote.runnerId}: ${(err as Error).message}]\r\n`);
           settled();
           return;
@@ -668,21 +697,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
           connect();
           return;
         }
-        // Unexpected drop (server restart, network blip): retry with capped
-        // exponential backoff, indefinitely while this pane stays mounted.
-        attempts += 1;
-        if (attempts === 1) {
-          // Naming the machine matters: a bare "[disconnected]" on a remote tab
-          // reads as "my agent died", when the session is sitting safely on the
-          // runner waiting to be reattached.
-          term.write(
-            remote
-              ? `\r\n[${remote.runnerId} unreachable — reconnecting… the session is still running there]\r\n`
-              : '\r\n[disconnected — reconnecting…]\r\n',
-          );
-        }
-        const delay = Math.min(1000 * 2 ** (attempts - 1), 10000);
-        reconnectTimer = window.setTimeout(() => { if (!disposed) connect(); }, delay);
+        retryLater();
       };
       // A ws error is always followed by a close, which drives reconnect —
       // just clear the connecting overlay here.
@@ -727,13 +742,8 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
     // rAF and fonts.ready are the "layout settled" signals: re-fit and push the
     // size once the font has loaded and the box has its final dimensions, so a
     // pty that spawned against an early measurement gets corrected.
-    const raf = requestAnimationFrame(() => {
-      if (fitIfVisible()) sendResize();
-    });
-    document.fonts?.ready.then(() => {
-      if (disposed) return;
-      if (fitIfVisible()) sendResize();
-    });
+    const raf = requestAnimationFrame(refit);
+    document.fonts?.ready.then(() => { if (!disposed) refit(); });
 
     return () => {
       disposed = true;
@@ -799,6 +809,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
     return () => cancelAnimationFrame(raf);
   }, [visible, focused]);
 
+  const ConnectingIcon = MODE_ICON[connecting ?? 'shell'];
   return (
     <div
       data-testid={visible ? 'pane-leaf' : undefined}
@@ -831,20 +842,10 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
       {connecting && (
         <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-4">
           <span className="animate-pulse text-zinc-400">
-            {connecting === 'claude' ? <ClaudeIcon size={36} />
-            : connecting === 'codex' ? <CodexIcon size={36} />
-            : connecting === 'opencode' ? <OpencodeIcon size={36} />
-            : connecting === 'pi' ? <PiIcon size={36} />
-            : connecting === 'antigravity' ? <AntigravityIcon size={36} />
-            : <ShellIcon size={36} />}
+            <ConnectingIcon size={36} />
           </span>
           <span className="text-sm text-zinc-500">
-            {connecting === 'claude' ? 'Starting Claude…'
-            : connecting === 'codex' ? 'Starting Codex…'
-            : connecting === 'opencode' ? 'Starting OpenCode…'
-            : connecting === 'pi' ? 'Starting Pi…'
-            : connecting === 'antigravity' ? 'Starting Antigravity…'
-            : 'Starting zsh…'}
+            Starting {connecting === 'shell' ? 'shell' : AGENT_NAME[connecting]}…
           </span>
         </div>
       )}

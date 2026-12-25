@@ -87,7 +87,7 @@ export function SearchPanel({ search, replace, onPick, onClose, seed }: {
     const t = setTimeout(() => {
       search(query, ac.signal)
         .then((answer) => { if (!ac.signal.aborted) { setFound({ query, answer }); setError(null); setSel(0); setFolded(new Set()); } })
-        .catch((err: unknown) => { if (!ac.signal.aborted) setError(filesError(err, 'search')); })
+        .catch((err: unknown) => { if (!ac.signal.aborted) { setFound(null); setError(filesError(err, 'search')); } })
         .finally(() => { if (!ac.signal.aborted) setBusy(false); });
     }, DEBOUNCE_MS);
     return () => { clearTimeout(t); ac.abort(); };
@@ -111,7 +111,7 @@ export function SearchPanel({ search, replace, onPick, onClose, seed }: {
     else if (e.key === 'Enter') { e.preventDefault(); pick(rows[current]!, e.altKey); }
   };
   const replaceAll = async () => {
-    if (!replace || !found || hits.length === 0 || replaceBusy) return;
+    if (!replace || !found || hits.length === 0 || busy || replaceBusy) return;
     const n = `${plural(hits.length, 'match')}${found.answer.truncated ? '+' : ''} in ${plural(groups.length, 'file')}`;
     const more = found.answer.truncated ? '\n\nOnly the files listed are changed; there are more matches than shown.' : '';
     if (!confirm(`Replace ${n} with “${replacement}”?${more}`)) return;

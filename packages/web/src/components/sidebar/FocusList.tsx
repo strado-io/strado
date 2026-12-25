@@ -19,11 +19,9 @@ const EXPANDED_FOR_KEY = 'strado:focus-expanded-for';
 // so white on dark and black on light). Its worktrees hang
 // under it as a tree (.tree-rows), as under a repo.
 const ROW = 'flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 hover:bg-[rgb(var(--pane-edge)/0.05)]';
-// The open Focus's header: the same row, one line.
-const HEADER = 'flex min-w-0 flex-col rounded-md px-2 py-1';
 
 const icon = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
-const Chevron = ({ open }: { open: boolean }) => (
+export const Chevron = ({ open }: { open: boolean }) => (
   <svg {...icon} width={12} height={12} className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}><path d="m9 18 6-6-6-6" /></svg>
 );
 
@@ -38,7 +36,7 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
   /** A Focus's ⋯ menu (Rename is added here): always shown on the open one, on hover on the rest. */
   menuFor: (f: Focus) => MenuItem[];
   onRename: (id: string, name: string) => void;
-  /** While searching: only these, uncapped. */
+  /** While searching: only these. */
   filter?: FocusFilter | null;
   /** Worktree cards dragged onto a Focus (its heading or its panel): wanted there, and dropped. */
   accepts?: (f: Focus, d: WorktreeDrag) => boolean;
@@ -67,10 +65,13 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
           const n = sorted.indexOf(f) + 1;
           const hint = n <= 9 ? ` (⌘${n})` : '';
           const isActive = f.id === activeId;
-          const open = expanded.has(f.id) || !!filter?.expand.has(f.id);
+          // Held open by the search: folding it would only show up once the search is cleared.
+          const held = !!filter?.expand.has(f.id);
+          const open = expanded.has(f.id) || held;
+          const fold = () => { if (!held) toggle(f.id); };
           const chevron = (
             <button type="button" aria-label={open ? `Fold ${f.name}` : `Show ${f.name}`} aria-expanded={open}
-              onClick={(e) => { e.stopPropagation(); toggle(f.id); }}
+              onClick={(e) => { e.stopPropagation(); fold(); }}
               className="-ml-0.5 flex h-5 w-4 shrink-0 items-center justify-center text-zinc-500 hover:text-zinc-200"><Chevron open={open} /></button>
           );
           return (
@@ -81,21 +82,19 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
               {isActive ? (
                 // The active Focus's header: a click anywhere on it (but ⋯) folds or expands it.
                 <div data-testid="focus-header"
-                  onClick={renaming !== f.id ? () => toggle(f.id) : undefined}
-                  className={`${HEADER} group cursor-pointer hover:bg-[rgb(var(--pane-edge)/0.05)]`}>
-                  <div className="flex h-6 min-w-0 items-center gap-1.5">
-                    {chevron}
-                    {renaming === f.id ? (
-                      <RenameField name={f.name} onDone={(name) => { setRenaming(null); if (name && name !== f.name) onRename(f.id, name); }} />
-                    ) : (
-                      <h3 aria-current="true" title={`${f.name}${hint}`} className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-100">
-                        {/* The row's keyboard handle: Enter/Space click it, and the click is the row's. */}
-                        <button type="button" aria-expanded={open} className="max-w-full truncate text-left">{f.name}</button>
-                      </h3>
-                    )}
-                    <Menu label={`${f.name} actions`} alwaysVisible
-                      items={[{ text: 'Rename', onClick: () => setRenaming(f.id) }, ...menuFor(f)]} />
-                  </div>
+                  onClick={renaming !== f.id ? fold : undefined}
+                  className={`${ROW} group cursor-pointer`}>
+                  {chevron}
+                  {renaming === f.id ? (
+                    <RenameField name={f.name} onDone={(name) => { setRenaming(null); if (name && name !== f.name) onRename(f.id, name); }} />
+                  ) : (
+                    <h3 aria-current="true" title={`${f.name}${hint}`} className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-100">
+                      {/* The row's keyboard handle: Enter/Space click it, and the click is the row's. */}
+                      <button type="button" aria-expanded={open} className="max-w-full truncate text-left">{f.name}</button>
+                    </h3>
+                  )}
+                  <Menu label={`${f.name} actions`} alwaysVisible
+                    items={[{ text: 'Rename', onClick: () => setRenaming(f.id) }, ...menuFor(f)]} />
                 </div>
               ) : (
                 <div className={`${ROW} group`}>

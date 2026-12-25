@@ -12,7 +12,7 @@ import { SearchQuery as CmQuery, highlightSelectionMatches, search, searchKeymap
 import { tags as t } from '@lezer/highlight';
 import type { BlameCommit, FileBlame, FileMarks, SearchQuery } from '../../types';
 import { blameLabel, mapBlameLines } from './blame';
-import { changeStarts, lineMarks, stepChange, type LineMark } from './changes';
+import { changeStarts, lineMarks, mapMarks, stepChange, type LineMark } from './changes';
 import { createFindPanel, openReplace } from './findPanel';
 import { registerSelection } from './codeSelection';
 import { lineEndings } from './lineEndings';
@@ -158,7 +158,11 @@ const highlightField = StateField.define<Highlight>({
 const setMarks = StateEffect.define<FileMarks | null>();
 const marksField = StateField.define<FileMarks | null>({
   create: () => null,
-  update: (value, tr) => tr.effects.reduce((acc, e) => (e.is(setMarks) ? e.value : acc), value),
+  update: (value, tr) => {
+    const set = tr.effects.find((e) => e.is(setMarks));
+    if (set) return set.value;
+    return value && tr.docChanged ? mapMarks(value, tr.changes, tr.startState.doc, tr.newDoc) : value;
+  },
 });
 // Line blame: each line's commit, carried through edits (an edited line is
 // uncommitted), and a note at the end of the cursor line.
@@ -170,7 +174,6 @@ class BlameNote extends WidgetType {
   toDOM(view: EditorView) {
     const el = document.createElement('span');
     el.className = 'cm-blame';
-    el.dataset.hash = this.hash ?? '';
     el.textContent = this.label;
     if (this.commit) {
       el.addEventListener('mouseenter', () => view.dispatch({ effects: showCard.of(true) }));
@@ -178,7 +181,6 @@ class BlameNote extends WidgetType {
     }
     return el;
   }
-  ignoreEvent() { return true; }
 }
 // The card is a CodeMirror tooltip, so it stays inside the window instead of
 // being clipped by the scroller. Leaving the note for the card keeps it up.
@@ -280,7 +282,8 @@ export type CodeView = {
   cursor(): Pos;
   /** Jump to the next/previous change; returns the line it landed on, or null. */
   step(dir: 1 | -1): number | null;
-  setMarks(marks: FileMarks | null): void;
+  /** The change gutter (null clears); `base` is the text the marks describe. */
+  setMarks(marks: FileMarks | null, base?: string): void;
   /** Who last changed each line (null clears); shown for the cursor line. */
   setBlame(blame: FileBlame | null, base?: string): void;
   /** Mark every match of a ⌘⇧F query (null clears). */
@@ -307,7 +310,6 @@ export async function createCodeView(parent: HTMLElement, o: {
   path: string;
   language: string | null;
   marks: FileMarks | null;
-  blame?: FileBlame | null;
   onSelection: (s: Selection) => void;
   /** ⌘/Ctrl-click or F12 (definition), ⇧F12 (references), at a 1-based position. */
   onNavigate?: (kind: NavKind, at: Pos) => void;
@@ -387,7 +389,7 @@ export async function createCodeView(parent: HTMLElement, o: {
         highlightField,
         changeGutter,
         highlightActiveLine(),
-        search({ top: true, createPanel: createFindPanel, scrollToMatch: centerMatch }),
+        search({ top: true, literal: true, createPanel: createFindPanel, scrollToMatch: centerMatch }),
         highlightSelectionMatches(),
         keymap.of([
           // Read-only, plain letters are free: n/p walk the changes. Editable,
@@ -413,10 +415,7 @@ export async function createCodeView(parent: HTMLElement, o: {
           if (o.onChange && u.docChanged && u.transactions.some((tr) => tr.docChanged && !tr.annotation(external))) o.onChange(u.state.sliceDoc());
           if (!u.selectionSet) return;
           const sel = u.state.selection.main;
-          if (o.onCursor && u.transactions.some((tr) => tr.isUserEvent('select'))) {
-            const line = u.state.doc.lineAt(sel.head);
-            o.onCursor({ line: line.number, col: sel.head - line.from + 1 });
-          }
+          if (o.onCursor && u.transactions.some((tr) => tr.isUserEvent('select'))) o.onCursor(posOf(sel.head));
           if (sel.empty) return o.onSelection(null);
           const from = u.state.doc.lineAt(sel.from).number;
           const to = u.state.doc.lineAt(sel.to).number;
@@ -426,26 +425,33 @@ export async function createCodeView(parent: HTMLElement, o: {
     }),
   });
 
-  // Blame describes `base` (the saved text): carried onto the editor's text, so
-  // unsaved edits are uncommitted and the lines under them keep their commits.
-  function blameOnDoc(blame: FileBlame | null, base?: string): FileBlame | null {
-    if (!blame || base == null || !blame.lines.length) return blame;
+  // Blame and marks describe `base` (the saved text): carried onto the editor's
+  // text, so they sit on the right lines under unsaved edits.
+  function sinceBase(base?: string): { changes: ChangeSet; old: Text } | null {
+    if (base == null) return null;
     const sep = view.state.lineBreak;
     const from0 = sep === '\n' ? base : base.split(sep).join('\n');
     const cur = view.state.doc.toString();
-    if (cur === from0) return blame;
+    if (cur === from0) return null;
     const { from, end } = sameEnds(from0, cur);
     const changes = ChangeSet.of({ from, to: from0.length - end, insert: cur.slice(from, cur.length - end) }, from0.length);
-    return { ...blame, lines: mapBlameLines(blame.lines, changes, Text.of(from0.split('\n')), view.state.doc) };
+    return { changes, old: Text.of(from0.split('\n')) };
   }
-  if (o.blame) view.dispatch({ effects: setBlame.of(o.blame) });
+  function blameOnDoc(blame: FileBlame | null, base?: string): FileBlame | null {
+    const since = blame && sinceBase(base);
+    return since ? { ...blame, lines: mapBlameLines(blame.lines, since.changes, since.old, view.state.doc) } : blame;
+  }
+  function marksOnDoc(marks: FileMarks | null, base?: string): FileMarks | null {
+    const since = marks && sinceBase(base);
+    return since ? mapMarks(marks, since.changes, since.old, view.state.doc) : marks;
+  }
   registerSelection(view.dom, () => { const { from, to } = view.state.selection.main; return view.state.sliceDoc(from, to); });
   return {
     goToLine,
     focus: () => view.focus(),
     cursor: () => posOf(view.state.selection.main.head),
     step,
-    setMarks: (marks) => view.dispatch({ effects: setMarks.of(marks) }),
+    setMarks: (marks, base) => view.dispatch({ effects: setMarks.of(marksOnDoc(marks, base)) }),
     setBlame: (blame, base) => view.dispatch({ effects: setBlame.of(blameOnDoc(blame, base)) }),
     setHighlight: (q) => view.dispatch({ effects: setHighlight.of(q) }),
     setText: (text) => {

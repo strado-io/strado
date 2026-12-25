@@ -15,6 +15,7 @@ import { discardBuffer, getBuffer, isDirty, reloadBuffer, saveAll, saveBuffer, u
 import { replaceInFiles } from './replaceInFiles';
 import { SavePromptHost, askSaveChanges, useOwnSavePromptHost } from './savePrompt';
 import { requestRunInShell } from '../../lib/runInShell';
+import { PanelCloseIcon, PanelIcon } from '../SidebarToggle';
 import { FilePlusIcon, FileTree } from './FileTree';
 import { FileViewer, type FileAt } from './FileViewer';
 import { NavPanel, navTitle, type NavKind } from './NavPanel';
@@ -194,9 +195,8 @@ export function FilesTab({ wsId, worktreePath, remote, openPath, searchRequest =
     setNav((n) => (n && !n.answer && !n.error ? null : n));
     dispatch({ type: 'open', pane, path: to.path, line: to.line, col: to.col, mode });
     setReveal({ path: to.path, nonce: ++seq.current });
-    const p: PaneIndex = pane === 1 ? 1 : 0;
-    const have = tabsRef.current.panes[p]?.tabs.find((t) => t.path === to.path);
-    here.current = { path: to.path, line: to.line ?? have?.line ?? 1, col: to.col ?? have?.col ?? 1, pane: p };
+    const have = tabsRef.current.panes[pane]?.tabs.find((t) => t.path === to.path);
+    here.current = { path: to.path, line: to.line ?? have?.line ?? 1, col: to.col ?? have?.col ?? 1, pane };
   }, []);
   /** A jump you can come back from. */
   const jump = useCallback((from: Place | null, to: { path: string; line?: number; col?: number }, mode: OpenMode = 'permanent', pane?: PaneIndex) => {
@@ -260,7 +260,10 @@ export function FilesTab({ wsId, worktreePath, remote, openPath, searchRequest =
   // made, then opened in a kept tab, ready to type in.
   const [newFile, setNewFile] = useState<{ dir: string; nonce: number } | null>(null);
   const startNewFile = () => {
-    if (searching) closeSearch(); // the name box lives in the tree
+    // The name box lives in the tree, and takes the keyboard: not closeSearch(),
+    // which hides an explorer shown for the search and focuses the code.
+    if (searching) { setSearching(false); setSearchMarks(null); }
+    if (explorerHidden) toggleExplorer();
     setNewFile({ dir: selected?.includes('/') ? selected.slice(0, selected.lastIndexOf('/')) : '', nonce: ++seq.current });
   };
   const create = useCallback(async (p: string) => {
@@ -445,7 +448,7 @@ export function FilesTab({ wsId, worktreePath, remote, openPath, searchRequest =
     <button type="button" onClick={toggleExplorer} aria-pressed={!explorerHidden} aria-expanded={explorerShown} aria-controls={explorerId}
       aria-label={explorerHidden ? 'Show explorer' : 'Hide explorer'} title={`${explorerHidden ? 'Show' : 'Hide'} explorer (⌘⇧E)`}
       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100">
-      {explorerHidden ? <PanelLeftIcon /> : <PanelLeftCloseIcon />}
+      {explorerHidden ? <PanelIcon /> : <PanelCloseIcon />}
     </button>
   );
   const fromHere = () => (selected ? here.current : null);
@@ -683,13 +686,6 @@ function EyeOffIcon() {
 }
 function SearchIcon() {
   return <svg {...svg}><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>;
-}
-// Lucide's panel-left and panel-left-close.
-function PanelLeftIcon() {
-  return <svg {...svg}><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /></svg>;
-}
-function PanelLeftCloseIcon() {
-  return <svg {...svg}><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m16 15-3-3 3-3" /></svg>;
 }
 function SplitIcon() {
   return <svg {...svg}><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M12 3v18" /></svg>;

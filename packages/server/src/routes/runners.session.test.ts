@@ -3,21 +3,17 @@ import { pickSessionFields } from './runners.js';
 import { runnerSessionPath } from './runners.js';
 
 describe('pickSessionFields', () => {
-  it('carries the session/status fields a runner reports', () => {
-    const w: Parameters<typeof pickSessionFields>[0] = {
-      hasClaudeSession: true, claudeStatus: 'working',
-      claudeStatusById: { '1': 'working' }, claudeSessions: ['1'],
+  it('carries every session/status field a runner reports', () => {
+    const w = {
+      hasClaudeSession: true, claudeStatus: 'working', claudeStatusById: { '1': 'working' },
+      claudeSessions: ['1', '2'], parkedClaudeSessions: ['2'],
+      hasCodexSession: true, codexStatus: 'idle', codexStatusById: { '1': 'idle' }, codexSessions: ['1'],
+      hasOpencodeSession: true, opencodeStatus: 'waiting', opencodeStatusById: { '2': 'waiting' }, opencodeSessions: ['2'],
+      hasPiSession: true, piStatus: 'idle', piStatusById: { '3': 'idle' }, piSessions: ['3'],
+      hasAntigravitySession: true, antigravityStatus: 'working', antigravityStatusById: { '4': 'working' }, antigravitySessions: ['4'],
       hasShellSession: true, shellSessions: ['1', '2'],
-    };
-    expect(pickSessionFields(w)).toEqual({
-      hasClaudeSession: true, claudeStatus: 'working',
-      claudeStatusById: { '1': 'working' }, claudeSessions: ['1'],
-      hasCodexSession: undefined, codexStatus: undefined,
-      codexStatusById: undefined, codexSessions: undefined,
-      hasOpencodeSession: undefined, opencodeStatus: undefined,
-      opencodeStatusById: undefined, opencodeSessions: undefined,
-      hasShellSession: true, shellSessions: ['1', '2'],
-    });
+    } satisfies Parameters<typeof pickSessionFields>[0];
+    expect(pickSessionFields({ ...w, path: '/wt' } as typeof w)).toEqual(w);
   });
 });
 

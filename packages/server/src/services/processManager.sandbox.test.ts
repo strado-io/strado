@@ -1,6 +1,3 @@
-// Start/Stop of a dev server in a sandboxed worktree goes through the
-// wrapper: the command is rewritten (exec into the container, env forwarded
-// by name) and Stop reaches inside before signalling the host-side client.
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,30 +7,7 @@ import { processTree } from './externalProcess.js';
 import { createProcessManager } from './processManager.js';
 import { createTerminalManager, runKey } from './terminalManager.js';
 
-describe('createProcessManager with a sandbox', () => {
-  it('spawns the wrapped spec with the forwarded keys, and stops inside first', async () => {
-    const seen: { cwd: string; keys: string[] }[] = [];
-    const stopInside = vi.fn(async () => {});
-    const proc = createProcessManager(createEventBus(), undefined, {
-      wrap: (cwd, spec, keys) => {
-        seen.push({ cwd, keys: keys ?? [] });
-        // Stand-in for `podman exec …`: echo what we were asked to run, then wait.
-        return { file: 'sh', args: ['-c', `echo wrapped:${spec.args.join(' ')} PORT=$PORT API=$API_URL; sleep 30`] };
-      },
-      pidFile: () => '/tmp/in-container.pid',
-      stopInside,
-    });
-    await proc.start({ key: '/w', cwd: '/tmp', command: '/bin/zsh', args: ['-ilc', 'npm run dev'], env: { API_URL: 'x' }, port: 4321 });
-    await new Promise((r) => setTimeout(r, 300));
-    expect(seen).toEqual([{ cwd: '/tmp', keys: ['API_URL', 'PORT'] }]);
-    expect(proc.snapshot('/w').join('\n')).toContain('wrapped:-ilc npm run dev PORT=4321 API=x');
-    await proc.stop('/w');
-    expect(stopInside).toHaveBeenCalledWith('/tmp', '/tmp/in-container.pid', 'TERM');
-    expect(proc.isRunning('/w')).toBe(false);
-  });
-});
-
-// Production: the run is in a terminal, whose process on the host is only the
+// A sandboxed run is in a terminal whose process on the host is only the
 // exec client. Stop has to go by the pid the command recorded in there.
 describe('a sandboxed run in a terminal', () => {
   const KEY = '/path/sbx';
@@ -46,11 +20,10 @@ describe('a sandboxed run in a terminal', () => {
 
   const launch = async (stopInside: (pidFile: string, signal: 'TERM' | 'KILL') => Promise<void>) => {
     tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'proc-sbx-'));
-    const proc = createProcessManager(createEventBus(), undefined, {
+    const proc = createProcessManager(createEventBus(), () => term, undefined, {
       pidFile: () => path.join(tmp, 'run.pid'),
-      wrap: (_cwd, spec) => spec,
       stopInside: (_cwd, pidFile, signal) => stopInside(pidFile, signal),
-    }, () => term);
+    });
     await proc.start({
       key: KEY, cwd: tmp, command: '/bin/sh', args: ['-c', 'echo up; sleep 60; true'], env: {}, port: 4321,
       shell: { file: '/bin/sh', args: [] },

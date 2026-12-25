@@ -1,37 +1,11 @@
 import fs from 'node:fs/promises';
-import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
-
-const HOOKS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../hooks');
-let server: http.Server | undefined;
-let tmp: string | undefined;
-
-afterEach(async () => {
-  await new Promise<void>((resolve) => server ? server.close(() => resolve()) : resolve());
-  server = undefined;
-  if (tmp) await fs.rm(tmp, { recursive: true, force: true });
-  tmp = undefined;
-});
-
-async function listen(hits: any[]): Promise<number> {
-  server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => (body += c));
-    req.on('end', () => {
-      hits.push({ url: req.url, body: JSON.parse(body) });
-      res.end('{}');
-    });
-  });
-  await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
-  return (server.address() as { port: number }).port;
-}
+import { describe, expect, it } from 'vitest';
+import { HOOKS, listenOnPort, tempDir, type Hit } from '../helpers/hooks';
 
 async function run(agent: 'claude' | 'codex' | 'opencode' | 'pi' | 'agy', args = ['--flag', 'value']) {
-  tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'shell-agent-'));
+  const tmp = await tempDir('shell-agent-');
   const fakeBin = path.join(tmp, 'bin');
   const capture = path.join(tmp, 'capture.json');
   await fs.mkdir(fakeBin);
@@ -39,8 +13,8 @@ async function run(agent: 'claude' | 'codex' | 'opencode' | 'pi' | 'agy', args =
   await fs.writeFile(fake, `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.writeFileSync(process.env.CAPTURE, JSON.stringify({ argv: process.argv.slice(2), path: process.env.PATH }));\n`);
   await fs.chmod(fake, 0o755);
 
-  const hits: any[] = [];
-  const port = await listen(hits);
+  const hits: Hit[] = [];
+  const port = await listenOnPort(hits);
   const code = await new Promise<number>((resolve) => {
     const child = spawn(process.execPath, [path.join(HOOKS, 'bin', agent), ...args], {
       env: {
@@ -100,7 +74,6 @@ describe('Shell agent launchers', () => {
       { url: '/api/antigravity/status', body: { cwd: '/tmp/wt-a', status: 'closed', sessionId: 'shell:2' } },
     ]);
     expect(result.capture.argv).toEqual(['--flag', 'value']);
-    await new Promise<void>((resolve) => server!.close(() => resolve()));
     const own = await run('agy', ['mcp', 'list']);
     expect(own.capture.argv).toEqual(['mcp', 'list']);
     expect(own.hits).toEqual([]);
@@ -109,7 +82,7 @@ describe('Shell agent launchers', () => {
   it('injects the completion hook when Codex is launched from Shell', async () => {
     const result = await run('codex');
     expect(result.code).toBe(0);
-    expect(result.hits.map((h: any) => h.body.status)).toEqual(['idle', 'closed']);
+    expect(result.hits.map((h) => h.body.status)).toEqual(['idle', 'closed']);
     expect(result.capture.argv[0]).toBe('-c');
     expect(result.capture.argv[1]).toContain('codex-notify-hook.mjs');
     expect(result.capture.argv.slice(2)).toEqual(['--flag', 'value']);

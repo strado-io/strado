@@ -2,7 +2,8 @@
 // is LEFT (the Usage page shows what is used), in plain rows like ChatGPT's own
 // usage menu — "5-hour limit … 88% left" — with when each one refreshes.
 import type { UsageAccount, UsageQuotaWindow } from '../../types';
-import { AGENT_DOT, AGENT_NAME } from './AccountCard';
+import { AGENT_NAME } from './AccountCard';
+import { AGENT_DOT } from './QuotaBar';
 import { measurementAge, untilReset } from './format';
 
 /** `Session (5h)` / `Gemini · 5h` / `Weekly · Fable` → `5-hour limit` / `Gemini · 5-hour limit` / `Weekly limit · Fable`. */

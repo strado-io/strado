@@ -9,14 +9,7 @@ vi.mock('../hooks/useWorkspace', () => ({
     switchTo: vi.fn(),
   }),
 }));
-// Dashboard now reads intercom state for the escalation badge/notification;
-// these tests don't exercise Intercom, so stub a quiet, "loaded" context.
-vi.mock('../contexts/IntercomContext', () => ({
-  useIntercom: () => ({
-    peers: [], loaded: true, error: null,
-    refresh: vi.fn(),
-  }),
-}));
+vi.mock('../contexts/IntercomContext', () => ({ useIntercom: () => ({ peers: [], loaded: true, error: null }) }));
 
 const ticketsIssues = vi.fn();
 vi.mock('../api', () => ({
@@ -39,18 +32,10 @@ vi.mock('./TerminalView', () => ({
   TerminalView: () => <div data-testid="inline-hub" />,
 }));
 
-import { Dashboard } from './Dashboard';
+import { dashboard } from './dashboardTestHelp';
 
-const noop = vi.fn();
 function renderDashboard() {
-  return render(
-    <Dashboard
-      onNewWorktree={noop}
-      onMenu={noop} onOpenDiff={noop}
-      onCloseOverlays={noop} onDeleteWorktree={noop}
-      update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
-    />,
-  );
+  return render(dashboard());
 }
 
 describe('Dashboard ticket provider errors', () => {
@@ -58,6 +43,7 @@ describe('Dashboard ticket provider errors', () => {
     localStorage.clear();
     localStorage.setItem('strado:sidebar-collapsed:v2', '0'); // drives the sidebar
     ticketsIssues.mockReset();
+    publishTickets({ configured: [] }); // the store outlives a test
   });
 
   it('renders a reconnect banner for a provider whose poll failed', async () => {
@@ -83,6 +69,17 @@ describe('Dashboard ticket provider errors', () => {
     // batch endpoint stops reporting the provider as failing.
     act(() => publishTickets({ issues: {}, missing: [], providerErrors: {} }));
     await waitFor(() => expect(screen.queryByText(/Linear connection failed/)).not.toBeInTheDocument());
+  });
+
+  it('starts asking for ticket statuses when a provider is connected later, in Settings', async () => {
+    ticketsIssues.mockResolvedValue({ issues: {}, missing: [], errors: {} });
+    const { api } = await import('../api');
+    vi.mocked(api.tickets.providers).mockResolvedValueOnce([]);
+    renderDashboard();
+    await screen.findByRole('heading', { name: 'What do you want to do?' });
+    expect(ticketsIssues).not.toHaveBeenCalled();
+    act(() => publishTickets({ configured: ['linear'] })); // as Settings' Linear section does
+    await waitFor(() => expect(ticketsIssues).toHaveBeenCalled());
   });
 
   it('does not render a banner when the batch has no errors', async () => {

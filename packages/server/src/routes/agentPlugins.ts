@@ -8,7 +8,7 @@ import { addPlugin, checkRef, removePlugin, switchPlugin } from '../services/ext
 import { pluginCatalog } from '../services/extras/pluginCatalog.js';
 import { PluginError } from '../services/extras/program.js';
 import type { ExtraChange, PluginCatalog } from '../services/extras/types.js';
-import type { RunnerFetch } from '../services/runnerFetch.js';
+import { isRemote, stripHost, type RunnerFetch } from '../services/runnerFetch.js';
 import type { SkillAgentId } from '../services/skills/types.js';
 
 const Agent = z.enum(['claude', 'codex', 'opencode', 'pi']);
@@ -23,13 +23,6 @@ const LIST_MS = 28_000;
 /** The relay and the app both give up on an answer that hasn't begun within 30 seconds. */
 export const PATIENCE = { quietMs: 10_000 };
 
-const remote = (host: string | undefined): host is string => !!host && host !== 'local';
-/** The runner answers this same route about its own files, so `host` stays behind. */
-function forwarded(url: string): string {
-  const u = new URL(url, 'http://internal');
-  u.searchParams.delete('host');
-  return `${u.pathname}${u.search}`;
-}
 function read<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, value: unknown): T {
   const r = schema.safeParse(value);
   if (!r.success) throw new AppError('VALIDATION', "Strado can't do that: the request isn't complete.");
@@ -59,7 +52,7 @@ export async function registerAgentPluginsRoutes(app: FastifyInstance, { runnerF
 
   app.get('/api/agent-plugins/catalog', async (req): Promise<PluginCatalog> => {
     const { agent, search, host } = read(CatalogQuery, req.query);
-    if (remote(host)) return runnerFetch.fetch(host, forwarded(req.url), { timeoutMs: LIST_MS });
+    if (isRemote(host)) return runnerFetch.fetch(host, stripHost(req.url), { timeoutMs: LIST_MS });
     try { return await pluginCatalog(ctx, agent, search); } catch (err) {
       // SHELL_FAILED would lose its words on the way from a runner.
       if (err instanceof PluginError) throw new AppError('VALIDATION', err.message);
@@ -70,20 +63,20 @@ export async function registerAgentPluginsRoutes(app: FastifyInstance, { runnerF
   app.post<{ Querystring: Query }>('/api/agent-plugins', async (req, reply) => {
     const body = read(NewBody, req.body);
     checkRef(body.agent, body.ref);
-    return patiently(reply, body.agent, remote(req.query.host)
-      ? runnerFetch.fetch<ExtraChange>(req.query.host, forwarded(req.url), { method: 'POST', body, timeoutMs: CHANGE_MS }) : addPlugin(ctx, body));
+    return patiently(reply, body.agent, isRemote(req.query.host)
+      ? runnerFetch.fetch<ExtraChange>(req.query.host, stripHost(req.url), { method: 'POST', body, timeoutMs: CHANGE_MS }) : addPlugin(ctx, body));
   });
 
   app.put<{ Params: { id: string }; Querystring: Query }>('/api/agent-plugins/:id', async (req, reply) => {
     const id = read(Id, req.params.id);
     const body = read(SwitchBody, req.body);
-    return patiently(reply, agentOf(id), remote(req.query.host)
-      ? runnerFetch.fetch<ExtraChange>(req.query.host, forwarded(req.url), { method: 'PUT', body, timeoutMs: CHANGE_MS }) : switchPlugin(ctx, id, body.on));
+    return patiently(reply, agentOf(id), isRemote(req.query.host)
+      ? runnerFetch.fetch<ExtraChange>(req.query.host, stripHost(req.url), { method: 'PUT', body, timeoutMs: CHANGE_MS }) : switchPlugin(ctx, id, body.on));
   });
 
   app.delete<{ Params: { id: string }; Querystring: Query }>('/api/agent-plugins/:id', async (req, reply) => {
     const id = read(Id, req.params.id);
-    return patiently(reply, agentOf(id), remote(req.query.host)
-      ? runnerFetch.fetch<ExtraChange>(req.query.host, forwarded(req.url), { method: 'DELETE', timeoutMs: CHANGE_MS }) : removePlugin(ctx, id));
+    return patiently(reply, agentOf(id), isRemote(req.query.host)
+      ? runnerFetch.fetch<ExtraChange>(req.query.host, stripHost(req.url), { method: 'DELETE', timeoutMs: CHANGE_MS }) : removePlugin(ctx, id));
   });
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MergeRequestChange, ReviewCommit } from '../types';
 import { relativeTime } from '../lib/relativeTime';
-import { PrStateIcon } from './sidebar/prVisuals';
+import { ReviewProbeState } from './ReviewProbeState';
 import { ChangedFiles } from './ChangedFiles';
 
 type CommitDiff =
@@ -71,23 +71,9 @@ export function ReviewCommits({ probe, providerName, onConnect, onOpenCommit, lo
           <span className="min-w-0 flex-1 truncate text-zinc-200" title={open.title}>{open.title}</span>
           {open.author && <span className="shrink-0 text-zinc-500">{open.author}</span>}
         </div>
-        {diff.kind === 'loading' ? (
-          <div role="status" aria-label="Loading commit diff" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4">
-            <span className="animate-pulse text-zinc-400" aria-hidden>
-              <PrStateIcon state="open" className="h-9 w-9" />
-            </span>
-            <span className="text-sm text-zinc-500">Loading commit diff…</span>
-          </div>
-        ) : diff.kind === 'needsAuth' ? (
-          <div className="min-h-0 flex-1 overflow-auto p-4 text-xs text-zinc-400">
-            Reconnect {providerName} to view this commit.
-            <button
-              onClick={onConnect}
-              className="ml-2 rounded bg-zinc-800 px-2 py-1 text-zinc-200 hover:bg-zinc-700"
-            >Connect {providerName}</button>
-          </div>
-        ) : diff.kind === 'error' ? (
-          <div className="min-h-0 flex-1 overflow-auto p-4 text-xs text-red-300">Couldn’t load this commit’s diff.</div>
+        {diff.kind !== 'list' ? (
+          <ReviewProbeState kind={diff.kind} loading="Loading commit diff" reconnectTo="view this commit" failed="Couldn’t load this commit’s diff."
+            providerName={providerName} onConnect={onConnect} />
         ) : (
           <ChangedFiles
             key={open.sha}
@@ -100,29 +86,11 @@ export function ReviewCommits({ probe, providerName, onConnect, onOpenCommit, lo
     );
   }
 
-  if (probe.kind === 'loading') {
+  if (probe.kind !== 'list') {
     return (
-      <div role="status" aria-label="Loading commits" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4">
-        <span className="animate-pulse text-zinc-400" aria-hidden>
-          <PrStateIcon state="open" className="h-9 w-9" />
-        </span>
-        <span className="text-sm text-zinc-500">Loading commits…</span>
-      </div>
+      <ReviewProbeState kind={probe.kind} loading="Loading commits" reconnectTo="list these commits" failed="Couldn’t load the commits."
+        providerName={providerName} onConnect={onConnect} />
     );
-  }
-  if (probe.kind === 'needsAuth') {
-    return (
-      <div className="min-h-0 flex-1 overflow-auto p-4 text-xs text-zinc-400">
-        Reconnect {providerName} to list these commits.
-        <button
-          onClick={onConnect}
-          className="ml-2 rounded bg-zinc-800 px-2 py-1 text-zinc-200 hover:bg-zinc-700"
-        >Connect {providerName}</button>
-      </div>
-    );
-  }
-  if (probe.kind === 'error') {
-    return <div className="min-h-0 flex-1 overflow-auto p-4 text-xs text-red-300">Couldn’t load the commits.</div>;
   }
   if (probe.commits.length === 0) {
     return <div className="min-h-0 flex-1 overflow-auto p-4 text-xs text-zinc-600">No commits on this review.</div>;

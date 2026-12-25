@@ -1,5 +1,5 @@
 // Settings → Skills: the hooks and plugins of every agent, to look at. The web
-// package mirrors these in src/apiSkills.ts.
+// package imports these types (src/apiSkills.ts).
 import type { SkillAgentId } from '../skills/types.js';
 
 export type AgentHook = {

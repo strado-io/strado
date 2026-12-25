@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { SpawnSpec } from '../terminalManager.js';
-import { SANDBOX_SOCKET_PATH, sandboxProcessWrapper, sandboxSpecWrapper } from './spec.js';
+import { SANDBOX_SOCKET_PATH, sandboxProcess, sandboxSpecWrapper } from './spec.js';
 
 const inner = { file: '/bin/zsh', args: ['-l', '-c', 'claude'] };
 
@@ -30,6 +30,12 @@ describe('sandboxSpecWrapper', () => {
     expect(script).toContain(`-w '/w'`);
     // the inner command runs inside, quoted
     expect(script).toContain('claude');
+  });
+
+  it("forwards a run's own env by name, and only well-formed names", () => {
+    const spec = sandboxSpecWrapper({ rt: { bin: 'podman' }, isSandboxed: () => 'feat-x' })('/w', inner, ['PORT', 'API_URL', 'bad key']);
+    expect(spec.args.at(-1)).toContain('--env PORT --env API_URL');
+    expect(spec.args.at(-1)).not.toContain('bad key');
   });
 
   it("drops start's stdout but leaves its stderr on the pty", () => {
@@ -119,33 +125,17 @@ describe('sandboxSpecWrapper, per worktree', () => {
   });
 });
 
-describe('sandboxProcessWrapper', () => {
+describe('sandboxProcess', () => {
   const calls: string[][] = [];
   const exec = async (_f: string, args: string[]) => { calls.push(args); return { code: 0, stdout: '', stderr: '' }; };
-  const pw = sandboxProcessWrapper({ rt: { bin: 'podman' }, isSandboxed: (cwd) => (cwd === '/w' ? 'feat-x' : null), exec });
+  const pw = sandboxProcess({ rt: { bin: 'podman' }, isSandboxed: (cwd) => (cwd === '/w' ? 'feat-x' : null), exec });
 
   const pid = pw.pidFile('/w', '/w')!;
-
-  it('execs the start command into the container, forwarding the spawn env by name, with a pid file', () => {
-    const spec = pw.wrap('/w', { file: '/bin/zsh', args: ['-ilc', 'npm run dev'] }, ['PORT', 'API_URL', 'bad key'], pid);
-    expect(spec.file).toBe('/bin/sh');
-    const script = spec.args[spec.args.length - 1]!;
-    // -i, never -t: the process manager has no terminal, and `exec -t`
-    // without one is refused.
-    expect(script).toContain('podman exec -i ');
-    expect(script).not.toContain('exec -it');
-    expect(script).toContain('--env PORT --env API_URL');
-    expect(script).not.toContain('bad key');
-    expect(script).toContain(`sh -c 'echo $$ > ${pid}; exec '\\''bash'\\'' '\\''-ilc'\\'' '\\''npm run dev'\\'''`);
-    expect(script).toContain('-w \'/w\' strado-sbx-feat-x');
-  });
 
   it('gives each run its own pid file, and an unsandboxed worktree none', () => {
     expect(pid).toMatch(/^\/tmp\/strado-run-[0-9a-f]+\.pid$/);
     expect(pw.pidFile('/w', '/w\0run:other')).not.toBe(pid);
     expect(pw.pidFile('/elsewhere', '/elsewhere')).toBeNull();
-    const inner = { file: '/bin/zsh', args: ['-ilc', 'npm run dev'] };
-    expect(pw.wrap('/elsewhere', inner, ['PORT'], null)).toEqual(inner);
   });
 
   it.each(['TERM', 'KILL'] as const)('sends %s to the recorded process inside the container', async (signal) => {
@@ -158,7 +148,7 @@ describe('sandboxProcessWrapper', () => {
   });
 
   it('says so when it could not reach the process', async () => {
-    const failing = sandboxProcessWrapper({ rt: { bin: 'podman' }, isSandboxed: () => 'feat-x', exec: async () => ({ code: 3, stdout: '', stderr: '' }) });
+    const failing = sandboxProcess({ rt: { bin: 'podman' }, isSandboxed: () => 'feat-x', exec: async () => ({ code: 3, stdout: '', stderr: '' }) });
     await expect(failing.stopInside('/w', pid, 'TERM')).rejects.toThrow('exit code 3');
   });
 });

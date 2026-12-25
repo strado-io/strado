@@ -11,7 +11,7 @@ import { setSidebarCollapsed, useSidebarCollapsed } from '../lib/sidebarStore';
  * macOS, except in full screen, where macOS hides them (and the room for them
  * would be a blank gap).
  */
-export function useInsetTitleBar(): boolean {
+function useInsetTitleBar(): boolean {
   const bridge = typeof window !== 'undefined' ? window.strado : undefined;
   const [fullScreen, setFullScreen] = useState(() => bridge?.isFullScreen?.() ?? false);
   useEffect(() => bridge?.onFullScreen?.(setFullScreen), [bridge]);
@@ -27,13 +27,8 @@ const LIGHTS_WIDTH = 72;
  */
 export const TITLE_BAR_HEIGHT = 46;
 
-// Electron-only CSS: a strip that moves the window, and the controls inside it
-// that must stay clickable.
-export const DRAG = '[-webkit-app-region:drag]';
-export const NO_DRAG = '[-webkit-app-region:no-drag]';
-
 /** Lucide "panel-left". */
-function PanelIcon() {
+export function PanelIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect width="18" height="18" x="3" y="3" rx="2" />
@@ -42,7 +37,7 @@ function PanelIcon() {
   );
 }
 // Lucide "panel-left-close": the same panel, with an arrow pointing it shut.
-function PanelCloseIcon() {
+export function PanelCloseIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect width="18" height="18" x="3" y="3" rx="2" />
@@ -57,16 +52,16 @@ export function SidebarToggleButton({ open, onClick }: { open: boolean; onClick:
   const label = open ? 'Collapse sidebar' : 'Open sidebar';
   return (
     <button type="button" aria-label={label} title={`${label} (⌘B)`} onClick={onClick}
-      className={`${NO_DRAG} flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200`}>
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200">
       {open ? <PanelCloseIcon /> : <PanelIcon />}
     </button>
   );
 }
 
-/** A blank, draggable slot under the traffic lights; nothing outside the macOS shell. */
+/** A blank slot under the traffic lights, in a row that drags the window (.app-drag); nothing outside the macOS shell. */
 export function TrafficLightsSpacer() {
   if (!useInsetTitleBar()) return null;
-  return <span aria-hidden className={`${DRAG} shrink-0 self-stretch`} style={{ width: LIGHTS_WIDTH }} />;
+  return <span aria-hidden className="shrink-0 self-stretch" style={{ width: LIGHTS_WIDTH }} />;
 }
 
 /**

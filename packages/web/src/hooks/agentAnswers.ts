@@ -45,12 +45,17 @@ export function expectAnswer(wsId: string, q: Question): void {
   }));
 }
 
-async function land(wsId: string, q: Question, replyId: string, from: string) {
+// The server says a reply arrived only once, so a failed fetch tries again by itself.
+const RETRY_MS = [1000, 3000, 10_000, 30_000, 60_000];
+
+async function land(wsId: string, q: Question, replyId: string, from: string, tries = 0) {
   fetching.add(q.id);
+  let landed = false;
   try {
     const messages = await api.intercom.feed(wsId, { agent: from, limit: 50 });
     const m = messages.find((x) => x.id === replyId);
-    if (!m) return; // not in the feed yet: the next signal tries again
+    if (!m) return; // not in the feed yet
+    landed = true;
     const qs = waiting.get(wsId);
     if (!qs?.delete(q.id)) return;
     if (qs.size === 0) { waiting.delete(wsId); streams.get(wsId)?.(); streams.delete(wsId); }
@@ -59,6 +64,8 @@ async function land(wsId: string, q: Question, replyId: string, from: string) {
   } catch {
     // Offline or the server restarted: keep waiting.
   } finally {
-    fetching.delete(q.id);
+    const wait = landed ? undefined : RETRY_MS[tries];
+    if (wait === undefined) fetching.delete(q.id);
+    else setTimeout(() => { if (waiting.get(wsId)?.get(q.id) === q) void land(wsId, q, replyId, from, tries + 1); }, wait);
   }
 }

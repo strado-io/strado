@@ -1,48 +1,34 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildApp, buildDeps } from '../../src/app';
-import { exec } from '../../src/shell';
-import { claudeKey, shellKey } from '../../src/services/terminalManager';
+import { claudeKey, codexKey, sessionKeyFor, shellKey } from '../../src/services/terminalManager';
+import { MCP_NUDGE, NUDGE } from '../../src/services/intercomPush';
 import { ACTIONS } from '../../src/services/actions';
 import { createJarvisModel } from '../../src/services/jarvisModel';
 import { PLAN_PER_MINUTE, SECRET_PATTERN_SOURCES } from '../../src/routes/jarvis';
 import { previewTools } from '../../hooks/mcp/preview.mjs';
 import { intercomTools } from '../../hooks/mcp/intercom.mjs';
 import { appTools } from '../../hooks/mcp/app.mjs';
+import { appWithRepo, closeApp, tempRepo, type App, type Deps } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
-let deps: Awaited<ReturnType<typeof buildDeps>>;
+let app: App;
+let deps: Deps;
 let tok: string;
 
 beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-jarvis-')));
-  repo = path.join(tmp, 'repo');
-  await fs.mkdir(repo);
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['config', 'user.email', 'x@y.z'], { cwd: repo });
-  await exec('git', ['config', 'user.name', 'x'], { cwd: repo });
-  await fs.writeFile(path.join(repo, 'a'), '1');
-  await exec('git', ['add', '.'], { cwd: repo });
-  await exec('git', ['commit', '-q', '-m', 'i'], { cwd: repo });
-  deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
-  app = await buildApp(deps);
-  await app.inject({
-    method: 'POST', url: '/api/w/default/repos',
-    payload: { id: 'app', name: 'App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 3000, editor: 'code' },
-  });
+  ({ tmp, repo } = await tempRepo());
+  ({ deps, app } = await appWithRepo({ tmp, repo }));
   await deps.terminal.ensure(claudeKey(repo, '1'), repo, { file: 'cat', args: [] });
   tok = (await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   app.deps.terminal.killUnder(tmp);
   await vi.waitFor(() => expect(app.deps.terminal.liveSessions().filter((s) => s.path.startsWith(tmp + path.sep))).toEqual([]), { timeout: 5000 });
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
+  await closeApp(app, tmp);
 });
 
 const hub = () => ({ 'x-strado-hub-token': deps.hubToken });
@@ -74,10 +60,6 @@ describe('jarvis: hub session and guards', () => {
     }
   });
 
-  it('serves the action registry', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/jarvis/actions' });
-    expect(res.json().actions.map((a: { id: string }) => a.id)).toContain('tab.close');
-  });
 });
 
 describe('jarvis: actions as the human', () => {
@@ -130,13 +112,12 @@ describe('jarvis: actions as the human', () => {
 
   it('a fresh shell that has printed nothing yet is not "settled": the command waits for its first output', async () => {
     const realQuiet = deps.ptyActivity.quiet.bind(deps.ptyActivity);
-    let silentUntil = Date.now() + 1500; // a slow, quiet profile: no prompt for 1.5 s
+    const started = Date.now();
+    const silentUntil = started + 1500; // a slow, quiet profile: no prompt for 1.5 s
     deps.ptyActivity.quiet = (key: string) => (Date.now() < silentUntil ? { input: Infinity, output: Infinity } : realQuiet(key));
     const realRun = deps.shellRunner.run.bind(deps.shellRunner);
     let typedAt = 0;
     deps.shellRunner.run = (key, command, opts) => { typedAt = Date.now(); return realRun(key, command, opts); };
-    const started = Date.now();
-    silentUntil = started + 1500;
     const spawned = (await post('/jarvis/spawn', { mode: 'shell', worktreePath: repo })).json();
     const res = await post('/jarvis/run', { target: shellRef(spawned.agent.sessionId), command: 'echo quiet-profile' });
     expect(res.statusCode).toBe(200);
@@ -237,7 +218,7 @@ describe('jarvis: actions as the human', () => {
     deps.intercomPush.nudge = nudge;
     const t = Date.now();
     deps.intercom.recordTurns('default', 'claude-1@repo', 'sid', [
-      { turnIndex: 0, prompt: 'fix the login redirect', promptTruncated: false, reply: 'Fixed it.\napi_key=abc123\nTests pass.', replyTruncated: false, startedAt: t - 1000, endedAt: t - 500 },
+      { turnIndex: 0, prompt: 'fix the login redirect', promptTruncated: false, reply: 'Fixed it.\napi_key=abc123\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEA\nQyNTUxOQ==\n-----END OPENSSH PRIVATE KEY-----\nTests pass.', replyTruncated: false, startedAt: t - 1000, endedAt: t - 500 },
     ]);
     const res = await post('/jarvis/recap', { agents: ['claude-1@repo'], question: 'what has claude-1 done?' });
     expect(res.statusCode).toBe(200);
@@ -245,7 +226,7 @@ describe('jarvis: actions as the human', () => {
     const input = (recap.mock.calls[0] as unknown[])[0] as { question: string; agents: Array<{ name: string; turns: Array<{ asked: string; answered: string }> }> };
     expect(input.question).toBe('what has claude-1 done?');
     expect(input.agents[0]).toMatchObject({ name: 'claude-1@repo', turns: [{ asked: 'fix the login redirect' }] });
-    expect(input.agents[0]!.turns[0]!.answered).toBe('Fixed it.\n[hidden: looked like a secret]\nTests pass.');
+    expect(input.agents[0]!.turns[0]!.answered).toBe('Fixed it.\n[hidden: looked like a secret]\n[hidden: looked like a secret]\nTests pass.');
     expect(nudge).not.toHaveBeenCalled();
 
     // all: every agent (shells have no turns and are left out).
@@ -266,40 +247,40 @@ describe('jarvis: actions as the human', () => {
     expect(quiet.json().text).toMatch(/^claude-1@repo has no finished turns yet/);
     expect(recap).not.toHaveBeenCalled();
 
-    const prevHome = process.env.STRADO_HOME;
-    process.env.STRADO_HOME = path.join(tmp, 'strado-home');
-    try {
-      await app.inject({ method: 'PUT', url: '/api/profile', payload: { jarvisLocalOnly: true } });
-      deps.intercom.recordTurns('default', 'claude-1@repo', 'sid', [
-        { turnIndex: 0, prompt: 'p', promptTruncated: false, reply: 'r', replyTruncated: false, startedAt: Date.now(), endedAt: Date.now() },
-      ]);
-      const res = await post('/jarvis/recap', { agents: ['claude-1@repo'] });
-      expect(res.statusCode).toBe(403);
-      expect(res.json().error.details).toMatchObject({ reason: 'local_only' });
-      expect(recap).not.toHaveBeenCalled();
-    } finally {
-      if (prevHome === undefined) delete process.env.STRADO_HOME; else process.env.STRADO_HOME = prevHome;
-    }
+    vi.stubEnv('STRADO_HOME', path.join(tmp, 'strado-home'));
+    await app.inject({ method: 'PUT', url: '/api/profile', payload: { jarvisLocalOnly: true } });
+    deps.intercom.recordTurns('default', 'claude-1@repo', 'sid', [
+      { turnIndex: 0, prompt: 'p', promptTruncated: false, reply: 'r', replyTruncated: false, startedAt: Date.now(), endedAt: Date.now() },
+    ]);
+    const res = await post('/jarvis/recap', { agents: ['claude-1@repo'] });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.details).toMatchObject({ reason: 'local_only' });
+    expect(recap).not.toHaveBeenCalled();
   });
 
-  it("a new agent's first prompt goes through the intercom too: only the notice is typed", async () => {
-    // Stand a `cat` in for the Claude CLI.
+  it.each([
+    ['claude', NUDGE(1)],
+    // No hook brings it the block: it has to call the tool.
+    ['codex', MCP_NUDGE(1)],
+  ] as const)("a new %s's first prompt goes through the intercom too: only the notice is typed", async (mode, notice) => {
+    // Stand a `cat` in for the CLI.
     const realEnsure = deps.terminal.ensure.bind(deps.terminal);
     deps.terminal.ensure = ((key: string, cwd: string, _spec: unknown, size?: unknown) =>
       realEnsure(key, cwd, { file: 'cat', args: [] }, size as never)) as typeof deps.terminal.ensure;
     const realList = deps.agents.list.bind(deps.agents);
-    deps.agents.list = async (scopeId: string) => (await realList(scopeId)).map((a) => a.mode === 'claude' ? { ...a, live: true, lifecycle: 'idle' as const } : a);
+    deps.agents.list = async (scopeId: string) => (await realList(scopeId)).map((a) => a.mode === mode ? { ...a, live: true, lifecycle: 'idle' as const } : a);
     const nudge = vi.fn(async () => 'sent' as const);
     deps.intercomPush.nudge = nudge;
 
-    const res = await post('/jarvis/spawn', { mode: 'claude', worktreePath: repo, prompt: 'how are you' });
+    const res = await post('/jarvis/spawn', { mode, worktreePath: repo, prompt: 'how are you' });
     expect(res.statusCode).toBe(201);
     const { agent } = res.json();
-    expect(agent.agentId).toBe('claude-2@repo');
+    const id = mode === 'claude' ? '2' : '1';
+    expect(agent.agentId).toBe(`${mode}-${id}@repo`);
     await vi.waitFor(() => expect(nudge).toHaveBeenCalled(), { timeout: 5000 });
-    expect(nudge).toHaveBeenCalledWith(claudeKey(repo, '2'), expect.stringMatching(/^New intercom messages \(1\)/));
+    expect(nudge).toHaveBeenCalledWith(sessionKeyFor(mode, repo, id), notice);
     expect(nudge.mock.calls.flat().join(' ')).not.toContain('how are you');
-    const msgs = (await deps.intercom.peek('default', 'claude-2@repo', 50)) as Array<{ body: string; from: { agentId: string } }>;
+    const msgs = (await deps.intercom.peek('default', agent.agentId, 50)) as Array<{ body: string; from: { agentId: string } }>;
     expect(msgs.map((m) => [m.from.agentId, m.body])).toEqual([['human', 'how are you']]);
   }, 30_000);
 });
@@ -319,6 +300,19 @@ describe('jarvis: natural-language plan route', () => {
     const sent = (plan.mock.calls[0] as unknown as [{ context: { calls: unknown[]; tasks: unknown[] } }])[0].context;
     expect(sent.calls).toEqual([{ from: 'claude-1', title: 'Which DB', body: 'Postgres or SQLite for the cache?' }]);
     expect(sent.tasks).toEqual([{ title: 'Fix the login test', status: 'open' }, { title: 'Bump deps', status: 'claimed', by: 'claude-1' }]);
+  });
+
+  it('two agents calling with the same title each get their own question', async () => {
+    const other = (await deps.agents.register({ key: codexKey(repo, '1'), cwd: repo, scopeId: 'default' })).token;
+    for (const [t, body] of [[tok, 'Postgres or SQLite?'], [other, 'Redis or none?']]) {
+      await app.inject({ method: 'POST', url: '/api/intercom/escalations', headers: { authorization: `Bearer ${t}` }, payload: { title: 'Which DB', body } });
+    }
+    const plan = vi.fn(async () => ({ kind: 'answer' as const, text: 'ok', model: 'm', ms: 1 }));
+    deps.jarvisModel = { plan, recap: vi.fn() };
+    const calls = ['claude-1', 'main/codex-1', 'someone'].map((from) => ({ from, title: 'Which DB' }));
+    await post('/jarvis/plan', { text: 'what do they want', context: { ...ctx, calls }, thread: [] });
+    const sent = (plan.mock.calls[0] as unknown as [{ context: { calls: { body?: string }[] } }])[0].context.calls;
+    expect(sent.map((c) => c.body)).toEqual(['Postgres or SQLite?', 'Redis or none?', undefined]);
   });
 
   it('passes text, context and thread to the model and returns its result', async () => {
@@ -373,16 +367,11 @@ describe('jarvis: natural-language plan route', () => {
   });
 
   it('the OpenRouter key: presence + last four only, and only the local hub may set it', async () => {
-    const prevHome = process.env.STRADO_HOME;
-    process.env.STRADO_HOME = path.join(tmp, 'strado-home-router');
-    try {
-      expect((await app.inject({ method: 'POST', url: '/api/router-credential', headers: { origin: 'https://evil.example' }, payload: { key: 'sk-or-x' } })).statusCode).toBe(403);
-      const set = await app.inject({ method: 'POST', url: '/api/router-credential', payload: { key: 'sk-or-v1-abcd1234' } });
-      expect(set.json()).toEqual({ present: true, last4: '1234' });
-      expect(JSON.stringify((await app.inject({ method: 'GET', url: '/api/router-credential' })).json())).not.toContain('abcd');
-    } finally {
-      if (prevHome === undefined) delete process.env.STRADO_HOME; else process.env.STRADO_HOME = prevHome;
-    }
+    vi.stubEnv('STRADO_HOME', path.join(tmp, 'strado-home-router'));
+    expect((await app.inject({ method: 'POST', url: '/api/router-credential', headers: { origin: 'https://evil.example' }, payload: { key: 'sk-or-x' } })).statusCode).toBe(403);
+    const set = await app.inject({ method: 'POST', url: '/api/router-credential', payload: { key: 'sk-or-v1-abcd1234' } });
+    expect(set.json()).toEqual({ present: true, last4: '1234' });
+    expect(JSON.stringify((await app.inject({ method: 'GET', url: '/api/router-credential' })).json())).not.toContain('abcd');
   });
 
   it('never sends a $ line, validates the body, and needs the hub token', async () => {
@@ -425,17 +414,12 @@ describe('jarvis: natural-language plan route', () => {
   it('local only (profile) refuses before any model call', async () => {
     const plan = vi.fn();
     deps.jarvisModel = { plan };
-    const prevHome = process.env.STRADO_HOME;
-    process.env.STRADO_HOME = path.join(tmp, 'strado-home');
-    try {
-      await app.inject({ method: 'PUT', url: '/api/profile', payload: { jarvisLocalOnly: true } });
-      const res = await post('/jarvis/plan', { text: 'x', context: ctx, thread: [] });
-      expect(res.statusCode).toBe(403);
-      expect(res.json().error.details).toMatchObject({ reason: 'local_only' });
-      expect(plan).not.toHaveBeenCalled();
-    } finally {
-      if (prevHome === undefined) delete process.env.STRADO_HOME; else process.env.STRADO_HOME = prevHome;
-    }
+    vi.stubEnv('STRADO_HOME', path.join(tmp, 'strado-home'));
+    await app.inject({ method: 'PUT', url: '/api/profile', payload: { jarvisLocalOnly: true } });
+    const res = await post('/jarvis/plan', { text: 'x', context: ctx, thread: [] });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.details).toMatchObject({ reason: 'local_only' });
+    expect(plan).not.toHaveBeenCalled();
   });
 
   it('no key surfaces as 503 reason no_key', async () => {

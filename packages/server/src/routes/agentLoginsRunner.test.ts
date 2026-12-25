@@ -49,6 +49,8 @@ async function boxKey(): Promise<BoxKeyInfo> {
   return (await app.inject({ method: 'GET', url: AGENT_LOGIN_PATHS.boxKey })).json();
 }
 
+const sync = (payload: object) => app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload });
+
 beforeEach(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-logins-runner-'));
   prevHome = process.env.STRADO_HOME;
@@ -85,7 +87,7 @@ describe('runner agent-login routes', () => {
 
   it('opens a sealed bundle, stores the Claude token, writes the rest to the volume', async () => {
     const { publicKey, fingerprint } = await boxKey();
-    const res = await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey) });
+    const res = await sync(seal(bundle, publicKey));
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ fingerprint, agents: { claude: 'written', codex: 'written', opencode: 'skipped', pi: 'skipped' } });
     expect(await readRunnerClaudeToken()).toBe('sk-ant-oat01-CLAUDESECRET');
@@ -96,7 +98,7 @@ describe('runner agent-login routes', () => {
     expect(payload).toEqual({ claude: { lastOnboardingVersion: '2.0.1' }, codex: { apiKey: 'sk-CODEXSECRET' } });
 
     writeVolume.mockResolvedValueOnce({ claude: 'unchanged', codex: 'unchanged', opencode: 'skipped', pi: 'skipped' });
-    const again = await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey) });
+    const again = await sync(seal(bundle, publicKey));
     expect(again.json().agents.claude).toBe('unchanged');
   });
 
@@ -105,11 +107,7 @@ describe('runner agent-login routes', () => {
     const sealed = seal(bundle, publicKey);
     const ct = Buffer.from(sealed.ct, 'base64');
     ct[0]! ^= 1;
-    const res = await app.inject({
-      method: 'POST',
-      url: AGENT_LOGIN_PATHS.sync,
-      payload: { ...sealed, ct: ct.toString('base64') },
-    });
+    const res = await sync({ ...sealed, ct: ct.toString('base64') });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.message).toBe('sealed bundle rejected');
     expect(res.json().error.details).toBeUndefined();
@@ -119,21 +117,13 @@ describe('runner agent-login routes', () => {
 
   it('a bundle sealed to another key is rejected', async () => {
     await boxKey();
-    const res = await app.inject({
-      method: 'POST',
-      url: AGENT_LOGIN_PATHS.sync,
-      payload: seal(bundle, generateBoxKey().publicKey),
-    });
+    const res = await sync(seal(bundle, generateBoxKey().publicKey));
     expect(res.statusCode).toBe(400);
     expect(writeVolume).not.toHaveBeenCalled();
   });
 
   it('a malformed body is rejected without echoing it', async () => {
-    const res = await app.inject({
-      method: 'POST',
-      url: AGENT_LOGIN_PATHS.sync,
-      payload: { v: 1, epk: 'sk-PLAINSECRET!', iv: '', ct: '', tag: '' },
-    });
+    const res = await sync({ v: 1, epk: 'sk-PLAINSECRET!', iv: '', ct: '', tag: '' });
     expect(res.statusCode).toBe(400);
     expect(res.body).not.toContain('PLAINSECRET');
     expect(res.json().error).toEqual({ code: 'VALIDATION', message: 'sealed bundle rejected' });
@@ -142,7 +132,7 @@ describe('runner agent-login routes', () => {
   it('stores everything before container work; a fresh runner with no image writes no volume', async () => {
     findImage.mockResolvedValueOnce(null);
     const { publicKey } = await boxKey();
-    const res = await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey) });
+    const res = await sync(seal(bundle, publicKey));
     expect(res.statusCode).toBe(200);
     expect(res.json().agents).toEqual({ claude: 'written', codex: 'pending', opencode: 'skipped', pi: 'skipped' });
     expect(writeVolume).not.toHaveBeenCalled();
@@ -155,12 +145,8 @@ describe('runner agent-login routes', () => {
 
   it('a later sync keeps agents it does not carry', async () => {
     const { publicKey } = await boxKey();
-    await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey) });
-    const res = await app.inject({
-      method: 'POST',
-      url: AGENT_LOGIN_PATHS.sync,
-      payload: seal({ opencode: { providers: { openai: { type: 'api', key: 'k' } } } }, publicKey),
-    });
+    await sync(seal(bundle, publicKey));
+    const res = await sync(seal({ opencode: { providers: { openai: { type: 'api', key: 'k' } } } }, publicKey));
     expect(res.json().agents).toEqual({ claude: 'skipped', codex: 'skipped', opencode: 'written', pi: 'skipped' });
     const stored = await readRunnerAgentLogins();
     expect(stored.claudeToken).toBe('sk-ant-oat01-CLAUDESECRET');
@@ -170,17 +156,13 @@ describe('runner agent-login routes', () => {
   it('pi and static oauth entries are stored with only their login fields', async () => {
     const { publicKey } = await boxKey();
     const or = { type: 'oauth' as const, access: 'sk-or-SECRET', refresh: '' as const, expires: 9 };
-    const res = await app.inject({
-      method: 'POST',
-      url: AGENT_LOGIN_PATHS.sync,
-      payload: seal(
-        {
-          pi: { providers: { openrouter: { ...or, extra: 'x' } as typeof or } },
-          opencode: { providers: { openrouter: or } },
-        },
-        publicKey,
-      ),
-    });
+    const res = await sync(seal(
+      {
+        pi: { providers: { openrouter: { ...or, extra: 'x' } as typeof or } },
+        opencode: { providers: { openrouter: or } },
+      },
+      publicKey,
+    ));
     expect(res.json().agents).toEqual({ claude: 'skipped', codex: 'skipped', opencode: 'written', pi: 'written' });
     const stored = await readRunnerAgentLogins();
     expect(stored.volume?.pi).toEqual({ providers: { openrouter: or } });
@@ -192,17 +174,37 @@ describe('runner agent-login routes', () => {
     const { publicKey } = await boxKey();
     const a = { type: 'api' as const, key: 'k-a' };
     const b = { type: 'api' as const, key: 'k-b' };
-    await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal({ pi: { providers: { a, b } } }, publicKey) });
+    await sync(seal({ pi: { providers: { a, b } } }, publicKey));
     expect(writeVolume.mock.calls[0]![1].pi).toEqual({ providers: { a, b }, prev: {} });
-    await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal({ pi: { providers: { a } } }, publicKey) });
+    await sync(seal({ pi: { providers: { a } } }, publicKey));
     expect(writeVolume.mock.calls[1]![1].pi).toEqual({ providers: { a }, prev: { a, b } });
     expect((await readRunnerAgentLogins()).volume?.pi).toEqual({ providers: { a } });
+  });
+
+  it('after a failed write, the next sync still names what the volume may hold', async () => {
+    const { publicKey } = await boxKey();
+    const key = (k: string) => ({ type: 'api' as const, key: k });
+    const syncPi = (providers: Record<string, ReturnType<typeof key>>) => sync(seal({ pi: { providers } }, publicKey));
+    await syncPi({ a: key('a1'), b: key('b1') });
+    writeVolume.mockRejectedValueOnce(new Error('podman down'));
+    expect((await syncPi({ a: key('a2') })).json().agents.pi).toBe('failed');
+    findImage.mockResolvedValueOnce(null);
+    expect((await syncPi({ a: key('a3') })).json().agents.pi).toBe('pending');
+    expect((await readRunnerAgentLogins()).unwritten).toEqual({ pi: { a: key('a1'), b: key('b1') } });
+    await syncPi({ a: key('a4') });
+    expect(writeVolume.mock.calls.at(-1)![1].pi).toEqual({
+      providers: { a: key('a4') }, prev: { a: key('a3') }, unwritten: { a: key('a1'), b: key('b1') },
+    });
+    // That one landed: nothing is left over.
+    expect((await readRunnerAgentLogins()).unwritten).toBeUndefined();
+    await syncPi({ a: key('a4') });
+    expect(writeVolume.mock.calls.at(-1)![1].pi).toEqual({ providers: { a: key('a4') }, prev: { a: key('a4') } });
   });
 
   it('a disconnected agent is skipped by a sync: neither stored nor written', async () => {
     const { publicKey } = await boxKey();
     await writeRunnerAgentLogins({ disconnected: ['claude', 'codex'] });
-    const res = await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey) });
+    const res = await sync(seal(bundle, publicKey));
     expect(res.json().agents).toEqual({ claude: 'skipped', codex: 'skipped', opencode: 'skipped', pi: 'skipped' });
     const stored = await readRunnerAgentLogins();
     expect(stored.claudeToken).toBeUndefined();
@@ -214,11 +216,7 @@ describe('runner agent-login routes', () => {
   it('an explicit Connect of one agent brings only that agent back', async () => {
     const { publicKey } = await boxKey();
     await writeRunnerAgentLogins({ disconnected: ['claude', 'codex'] });
-    const res = await app.inject({
-      method: 'POST',
-      url: AGENT_LOGIN_PATHS.sync,
-      payload: seal({ ...bundle, connect: 'claude' }, publicKey),
-    });
+    const res = await sync(seal({ ...bundle, connect: 'claude' }, publicKey));
     expect(res.json().agents).toMatchObject({ claude: 'written', codex: 'skipped' });
     const stored = await readRunnerAgentLogins();
     expect(stored.claudeToken).toBe('sk-ant-oat01-CLAUDESECRET');
@@ -229,25 +227,17 @@ describe('runner agent-login routes', () => {
 
   it('an unknown connect value is refused', async () => {
     const { publicKey } = await boxKey();
-    const res = await app.inject({
-      method: 'POST',
-      url: AGENT_LOGIN_PATHS.sync,
-      payload: seal({ ...bundle, connect: 'gemini' as never }, publicKey),
-    });
+    const res = await sync(seal({ ...bundle, connect: 'gemini' as never }, publicKey));
     expect(res.statusCode).toBe(400);
   });
 
   it('changedAt moves only for agents whose stored value changed', async () => {
     const { publicKey } = await boxKey();
-    await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey) });
+    await sync(seal(bundle, publicKey));
     const first = (await readRunnerAgentLogins()).changedAt!;
     expect(first).toEqual({ claude: expect.any(Number), codex: expect.any(Number) });
     await new Promise((r) => setTimeout(r, 5));
-    await app.inject({
-      method: 'POST',
-      url: AGENT_LOGIN_PATHS.sync,
-      payload: seal({ ...bundle, codex: { apiKey: 'sk-CODEXNEW' } }, publicKey),
-    });
+    await sync(seal({ ...bundle, codex: { apiKey: 'sk-CODEXNEW' } }, publicKey));
     const second = (await readRunnerAgentLogins()).changedAt!;
     expect(second.claude).toBe(first.claude);
     expect(second.codex).toBeGreaterThan(first.codex!);
@@ -255,11 +245,7 @@ describe('runner agent-login routes', () => {
 
   it('a refreshable oauth entry is refused whole', async () => {
     const { publicKey } = await boxKey();
-    const res = await app.inject({
-      method: 'POST',
-      url: AGENT_LOGIN_PATHS.sync,
-      payload: seal({ pi: { providers: { google: { type: 'oauth', access: 'a', refresh: 'r', expires: 1 } as never } } }, publicKey),
-    });
+    const res = await sync(seal({ pi: { providers: { google: { type: 'oauth', access: 'a', refresh: 'r', expires: 1 } as never } } }, publicKey));
     expect(res.statusCode).toBe(400);
     expect(await readRunnerAgentLogins()).toEqual({});
   });
@@ -267,7 +253,7 @@ describe('runner agent-login routes', () => {
   it('volume errors → per-agent failed with a fixed log line, no throw', async () => {
     findImage.mockRejectedValueOnce(new Error('ls failed: sk-CODEXSECRET'));
     const { publicKey } = await boxKey();
-    const res = await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey) });
+    const res = await sync(seal(bundle, publicKey));
     expect(res.statusCode).toBe(200);
     expect(res.json().agents).toEqual({ claude: 'failed', codex: 'failed', opencode: 'skipped', pi: 'skipped' });
     expect(logs).toContain('agent-login sync failed: volume');
@@ -277,7 +263,7 @@ describe('runner agent-login routes', () => {
   it('response and logs never contain token or key strings', async () => {
     writeVolume.mockResolvedValueOnce({ claude: 'failed', codex: 'failed', opencode: 'skipped', pi: 'skipped' });
     const { publicKey } = await boxKey();
-    const res = await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey) });
+    const res = await sync(seal(bundle, publicKey));
     for (const s of [res.body, ...logs]) {
       expect(s).not.toContain('CLAUDESECRET');
       expect(s).not.toContain('CODEXSECRET');
@@ -290,7 +276,7 @@ describe('runner agent-login routes', () => {
     const bad = Buffer.from(sealed.sig, 'base64');
     bad[0]! ^= 1;
     for (const payload of [{ ...sealed, sig: bad.toString('base64') }, { ...sealed, spk: generateSenderKey().publicKey }]) {
-      const res = await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload });
+      const res = await sync(payload);
       expect(res.statusCode).toBe(400);
       expect(res.json().error.message).toBe('sealed bundle rejected');
     }
@@ -299,17 +285,13 @@ describe('runner agent-login routes', () => {
 
   it('pins the first sender; another laptop gets 403 and nothing is stored', async () => {
     const { publicKey } = await boxKey();
-    expect((await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey) })).statusCode).toBe(200);
+    expect((await sync(seal(bundle, publicKey))).statusCode).toBe(200);
     const pinFile = path.join(tmp, 'runner-sender-pin.json');
     expect((await fs.stat(pinFile)).mode & 0o777).toBe(0o600);
 
     const before = await readRunnerAgentLogins();
     const other = generateSenderKey();
-    const res = await app.inject({
-      method: 'POST',
-      url: AGENT_LOGIN_PATHS.sync,
-      payload: seal({ codex: { apiKey: 'sk-OTHER' } }, publicKey, other),
-    });
+    const res = await sync(seal({ codex: { apiKey: 'sk-OTHER' } }, publicKey, other));
     expect(res.statusCode).toBe(403);
     expect(res.json().error.message).toBe('sender not trusted by this runner');
     expect(await readRunnerAgentLogins()).toEqual(before);
@@ -318,7 +300,7 @@ describe('runner agent-login routes', () => {
     // Deleting the pin file is the reset.
     await fs.rm(pinFile);
     expect(
-      (await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal({ codex: { apiKey: 'sk-OTHER' } }, publicKey, other) }))
+      (await sync(seal({ codex: { apiKey: 'sk-OTHER' } }, publicKey, other)))
         .statusCode,
     ).toBe(200);
   });
@@ -326,17 +308,17 @@ describe('runner agent-login routes', () => {
   it('a pinned sender is not pinned by a bundle that fails to open', async () => {
     const { publicKey } = await boxKey();
     const sealedElsewhere = seal(bundle, generateBoxKey().publicKey, generateSenderKey());
-    expect((await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: sealedElsewhere })).statusCode).toBe(400);
-    expect((await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey) })).statusCode).toBe(200);
+    expect((await sync(sealedElsewhere)).statusCode).toBe(400);
+    expect((await sync(seal(bundle, publicKey))).statusCode).toBe(200);
   });
 
   it('replayed or older bundle → 409 stale, store untouched', async () => {
     const { publicKey } = await boxKey();
     const first = seal(bundle, publicKey);
-    expect((await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: first })).statusCode).toBe(200);
+    expect((await sync(first)).statusCode).toBe(200);
     const before = await readRunnerAgentLogins();
     for (const payload of [first, seal({ codex: { apiKey: 'sk-OLD' } }, publicKey, sender, 5)]) {
-      const res = await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload });
+      const res = await sync(payload);
       expect(res.statusCode).toBe(409);
       expect(res.json().error.message).toBe('stale bundle');
     }
@@ -347,7 +329,7 @@ describe('runner agent-login routes', () => {
     const { publicKey } = await boxKey();
     const { spk: _s, sig: _g, ...unsigned } = seal(bundle, publicKey);
     const relay = generateSenderKey();
-    const res = await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: signSealed(unsigned, relay.privateKey) });
+    const res = await sync(signSealed(unsigned, relay.privateKey));
     expect(res.statusCode).toBe(400);
     expect(res.json().error.message).toBe('sealed bundle rejected');
     await expect(fs.stat(path.join(tmp, 'runner-sender-pin.json'))).rejects.toThrow();
@@ -356,20 +338,16 @@ describe('runner agent-login routes', () => {
 
   it('logs the trusted laptop fingerprint when the pin is first written', async () => {
     const { publicKey } = await boxKey();
-    await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey) });
+    await sync(seal(bundle, publicKey));
     expect(logs).toContain(`[runner] login-sync trusted laptop ${fingerprintOf(sender.publicKey)}`);
   });
 
   it('re-pinning resets the replay floor for the new laptop', async () => {
     const { publicKey } = await boxKey();
-    await app.inject({ method: 'POST', url: AGENT_LOGIN_PATHS.sync, payload: seal(bundle, publicKey, sender, 2_000_000_000_000) });
+    await sync(seal(bundle, publicKey, sender, 2_000_000_000_000));
     await fs.rm(path.join(tmp, 'runner-sender-pin.json'));
     const behind = generateSenderKey();
-    const res = await app.inject({
-      method: 'POST',
-      url: AGENT_LOGIN_PATHS.sync,
-      payload: seal({ codex: { apiKey: 'sk-NEW' } }, publicKey, behind, 1_000),
-    });
+    const res = await sync(seal({ codex: { apiKey: 'sk-NEW' } }, publicKey, behind, 1_000));
     expect(res.statusCode).toBe(200);
     expect((await readRunnerAgentLogins()).lastIssuedAt).toBe(1_000);
   });

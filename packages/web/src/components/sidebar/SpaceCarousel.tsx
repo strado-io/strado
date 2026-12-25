@@ -55,10 +55,8 @@ const NATIVE_IDLE_MS = 800;
 const DECAY_SAMPLES = 3;
 const QUIET_MS = 90; // the fling is over once no wheel has arrived for this long
 const RUBBER = 0.35; // resistance past the first and last pane, and past a neighbour
-// How long a commit has to be honoured before the track gives up on it. This
-// is deliberately far past any plausible switch — the boot window can hold a
-// request open for ~20s (see the comment by the RunnersPanel mount in
-// WorkspacesPage.tsx) — because the real failure path is handled elsewhere:
+// How long a commit has to be honoured before the track gives up on it. Far
+// past any usual switch, because the real failure path is handled elsewhere:
 // Sidebar's commitSpace catches an actual rejection and re-seats immediately.
 // This timer only exists so a parent that silently never honours the commit
 // (a bug, not a rejection) cannot leave the user parked on an inert pane
@@ -73,10 +71,10 @@ const easeOut = (t: number) => 1 - (1 - t) ** 3;
  * Horizontal pane track, one pane per space, driven by hand rather than by
  * CSS scroll-snap. The track follows the fingers 1:1 for the whole gesture —
  * the neighbouring space previews under the drag — and the space is NOT changed
- * until the fingers lift. A trackpad sends no lift event (the wheel stream runs
- * on as momentum after the hand is gone), so the lift is read the only
- * unambiguous way: the stream falling silent. On that release the track snaps
- * to whichever pane the drag had reached and only then commits the switch.
+ * until the fingers lift: the shell's native 'end' where there is one, else
+ * momentum shrinking (DECAY_SAMPLES) or the wheel stream falling silent. On that
+ * release the track snaps to whichever pane the drag had reached and only then
+ * commits the switch.
  */
 export const SpaceCarousel = forwardRef<SpaceCarouselHandle, Props>(function SpaceCarousel(
   { panes, centerIndex, onCommit },
@@ -88,7 +86,7 @@ export const SpaceCarousel = forwardRef<SpaceCarouselHandle, Props>(function Spa
   // straight to the transform: a gesture must never wait on React.
   const offset = useRef(0);
   const animating = useRef(false);
-  const animTarget = useRef<number | null>(null);
+  const animTarget = useRef<number | null>(null); // a pane index
   const frame = useRef<number | null>(null);
   const idle = useRef<number | null>(null);
   // True once a real trackpad phase event (strado.onScrollTouch) has been seen.
@@ -164,7 +162,7 @@ export const SpaceCarousel = forwardRef<SpaceCarouselHandle, Props>(function Spa
     // The commit that moved the centre came from a snap that is still
     // playing, and it is already heading for exactly this seat — cutting it
     // off here is what made the sidebar jump mid-swipe.
-    if (animating.current && animTarget.current === seat) return;
+    if (animating.current && animTarget.current === centerIndex) return;
     stopAnim();
     clearIdle();
     offset.current = seat;
@@ -197,21 +195,21 @@ export const SpaceCarousel = forwardRef<SpaceCarouselHandle, Props>(function Spa
   };
 
   const animateTo = (index: number) => {
-    const to = index * paneWidth();
     const from = offset.current;
     const land = () => commit(index);
-    if (from === to) {
+    if (from === index * paneWidth()) {
       land();
       return;
     }
     animating.current = true;
-    animTarget.current = to;
+    animTarget.current = index;
     // Timed off the frame clock the callbacks arrive on, never a second clock.
     let start: number | null = null;
     const step = (now: number) => {
       if (start === null) start = now;
       const t = Math.min(1, (now - start) / SNAP_MS);
-      offset.current = from + (to - from) * easeOut(t);
+      // Read each frame: the sidebar can be resized mid-snap.
+      offset.current = from + (index * paneWidth() - from) * easeOut(t);
       draw();
       if (t < 1) {
         frame.current = requestAnimationFrame(step);
@@ -241,7 +239,7 @@ export const SpaceCarousel = forwardRef<SpaceCarouselHandle, Props>(function Spa
     const w = paneWidth();
     if (!w) return 0;
     const moved = offset.current - centerIndex * w;
-    // A quarter of a pane is a deliberate swipe; below it a release springs
+    // A fifth of a pane is a deliberate swipe; below it a release springs
     // back so a small nudge (or a sideways twitch during a vertical scroll)
     // never changes the space.
     const enough = Math.max(w * RELEASE_RATIO, COMMIT_MIN_PX);
@@ -347,7 +345,7 @@ export const SpaceCarousel = forwardRef<SpaceCarouselHandle, Props>(function Spa
       const w = el.clientWidth;
       if (w === last) return;
       last = w;
-      if (animating.current) return; // the snap will land on the new width anyway
+      if (animating.current) return; // the snap lands on the new width
       offset.current = centerIndexRef.current * w;
       draw();
     });

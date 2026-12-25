@@ -60,7 +60,10 @@ export function openReplace(view: EditorView): boolean {
   return true;
 }
 
-const pick = (q: SearchQuery): FindSpec => ({ search: q.search, caseSensitive: q.caseSensitive, regexp: q.regexp, wholeWord: q.wholeWord });
+/** A line break from ⌘F on a multi-line selection, as the one-line box shows it. */
+const NEWLINE = '␤';
+
+const pick = (q: SearchQuery): FindSpec => ({ search: q.search.replaceAll('\r\n', '\n'), caseSensitive: q.caseSensitive, regexp: q.regexp, wholeWord: q.wholeWord });
 
 export function createFindPanel(view: EditorView): Panel {
   const dom = document.createElement('div');
@@ -150,7 +153,7 @@ export function createFindPanel(view: EditorView): Panel {
   let inUpdate = true;
   const apply = (q: FindSpec | null) => {
     if (inUpdate) { queueMicrotask(() => { if (!gone) apply(q); }); return; }
-    const next = new SearchQuery({ ...(q ?? { ...draft, search: '' }), replace: replaceInput.value, literal: false });
+    const next = new SearchQuery({ ...(q ?? { ...draft, search: '' }), replace: replaceInput.value, literal: !draft.regexp });
     if (next.eq(getSearchQuery(view.state))) return;
     ours++;
     view.dispatch({ effects: setSearchQuery.of(next) });
@@ -174,7 +177,8 @@ export function createFindPanel(view: EditorView): Panel {
   const flip = (k: 'caseSensitive' | 'regexp' | 'wholeWord') => { draft = { ...draft, [k]: !draft[k] }; recount(); show(); };
 
   const show = () => {
-    if (input.value !== draft.search) input.value = draft.search;
+    const text = draft.search.replaceAll('\n', NEWLINE);
+    if (input.value !== text) input.value = text;
     for (const [k, b] of Object.entries(toggles)) {
       const on = draft[k as keyof typeof toggles];
       b.setAttribute('aria-pressed', String(on));
@@ -189,7 +193,7 @@ export function createFindPanel(view: EditorView): Panel {
     count.classList.toggle('cm-find-none', count.textContent === 'No results' || bad);
   };
 
-  input.addEventListener('input', () => { draft = { ...draft, search: input.value }; recount(); });
+  input.addEventListener('input', () => { draft = { ...draft, search: input.value.replaceAll(NEWLINE, '\n') }; recount(); });
   // The replace text joins the query at once, unless the regex isn't safe yet.
   replaceInput.addEventListener('input', () => {
     if (!draft.regexp || (result && result !== 'invalid' && result !== 'timeout')) apply({ ...draft });

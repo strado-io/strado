@@ -21,6 +21,18 @@ export type RunnerFetch = {
   credential(runnerId: string): Promise<{ ticket: string; httpBase: string }>;
 };
 
+/** The `host` a settings page names: a runner, not this machine. */
+export const isRemote = (host: string | undefined): host is string => !!host && host !== 'local';
+
+/** A request's url without `host`, to hand on to the runner it names: the
+ *  runner answers the same route about its own files, and a `host` left in
+ *  would make it try to forward again. */
+export function stripHost(url: string): string {
+  const parsed = new URL(url, 'http://internal');
+  parsed.searchParams.delete('host');
+  return `${parsed.pathname}${parsed.search}`;
+}
+
 /**
  * Unwrap a runner's error body down to its human sentence.
  *
@@ -146,7 +158,7 @@ export function createRunnerFetch({ cloud, token, timeoutMs }: RunnerFetchDeps):
         // than proxying it blindly) would otherwise see the wrong one for
         // every remote host.
         const code = runnerErrorCode(detail) ?? 'VALIDATION';
-        throw new AppError(code, runnerErrorMessage(detail, runnerId, res.status));
+        throw new AppError(code, runnerErrorMessage(detail, runnerId, res.status), { runnerStatus: res.status });
       }
       return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
     } catch (err) {

@@ -1,10 +1,6 @@
+import { AGENT_DOT } from './QuotaBar';
 import { money, percent, tokens } from './format';
 import type { UsageModelRow, UsageWorktreeRow } from '../../types';
-
-const AGENT_DOT: Record<'claude' | 'codex', string> = {
-  claude: 'bg-sky-500',
-  codex: 'bg-blue-400',
-};
 
 const HEAD = 'text-[11px] font-normal text-zinc-600';
 const CELL = 'py-1.5 font-mono text-[11px] tabular-nums text-zinc-300';

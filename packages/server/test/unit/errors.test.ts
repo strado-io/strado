@@ -9,7 +9,7 @@ describe('AppError', () => {
     });
   });
 
-  it('wraps unknown errors as SHELL_FAILED with stderr in details', () => {
+  it('wraps unknown errors as SHELL_FAILED, without details', () => {
     const raw = new Error('boom');
     expect(toResponse(raw)).toEqual({
       error: { code: 'SHELL_FAILED', message: 'boom', details: undefined },
@@ -20,9 +20,6 @@ describe('AppError', () => {
     expect(new AppError(ErrorCode.VALIDATION, 'bad').httpStatus).toBe(400);
     expect(new AppError(ErrorCode.NOT_FOUND, 'missing').httpStatus).toBe(404);
     expect(new AppError(ErrorCode.SHELL_FAILED, 'oops').httpStatus).toBe(500);
-  });
-
-  it('WORKSPACE_HAS_RUNNING_PROCESSES maps to 409', () => {
     expect(new AppError(ErrorCode.WORKSPACE_HAS_RUNNING_PROCESSES, 'busy').httpStatus).toBe(409);
   });
 

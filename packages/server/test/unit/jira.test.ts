@@ -10,6 +10,18 @@ const cfg: JiraConfig = {
   apiToken: 'tok',
 };
 
+/** Redirects ~ (not STRADO_HOME: the default path is under test) to a temp folder. */
+async function withHome(fn: () => Promise<void>) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jira-home-'));
+  const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(home);
+  try {
+    await fn();
+  } finally {
+    homedirSpy.mockRestore();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
 function jsonResponse(status: number, body: unknown): Response {
   return {
     ok: status >= 200 && status < 300,
@@ -214,52 +226,31 @@ describe('jira service', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('writeJiraConfig validates against /myself before persisting (0600)', async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jira-home-'));
-    const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(home);
-    try {
-      fetchMock.mockResolvedValue(jsonResponse(200, { displayName: 'Kamlesh B' }));
-      const res = await writeJiraConfig({ baseUrl: cfg.baseUrl, email: cfg.email, apiToken: 'tok' });
-      expect(res.accountName).toBe('Kamlesh B');
-      expect(fetchMock.mock.calls[0]![0]).toBe('https://org.atlassian.net/rest/api/3/myself');
-      const file = jiraConfigPath();
-      expect(JSON.parse(fs.readFileSync(file, 'utf8')).email).toBe(cfg.email);
-      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-    } finally {
-      homedirSpy.mockRestore();
-      fs.rmSync(home, { recursive: true, force: true });
-    }
-  });
+  it('writeJiraConfig validates against /myself before persisting (0600)', () => withHome(async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { displayName: 'Kamlesh B' }));
+    const res = await writeJiraConfig({ baseUrl: cfg.baseUrl, email: cfg.email, apiToken: 'tok' });
+    expect(res.accountName).toBe('Kamlesh B');
+    expect(fetchMock.mock.calls[0]![0]).toBe('https://org.atlassian.net/rest/api/3/myself');
+    const file = jiraConfigPath();
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).email).toBe(cfg.email);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+  }));
 
-  it('tests saved Jira credentials without returning the token', async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jira-home-'));
-    const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(home);
-    try {
-      fetchMock.mockResolvedValue(jsonResponse(200, { displayName: 'Kamlesh B' }));
-      await writeJiraConfig({ baseUrl: cfg.baseUrl, email: cfg.email, apiToken: 'tok' });
-      fetchMock.mockClear();
-      fetchMock.mockResolvedValue(jsonResponse(200, { displayName: 'Kamlesh B' }));
+  it('tests saved Jira credentials without returning the token', () => withHome(async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { displayName: 'Kamlesh B' }));
+    await writeJiraConfig({ baseUrl: cfg.baseUrl, email: cfg.email, apiToken: 'tok' });
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValue(jsonResponse(200, { displayName: 'Kamlesh B' }));
 
-      await expect(testJiraConfig()).resolves.toEqual({ accountName: 'Kamlesh B' });
-      expect(fetchMock.mock.calls[0]![0]).toBe('https://org.atlassian.net/rest/api/3/myself');
-    } finally {
-      homedirSpy.mockRestore();
-      fs.rmSync(home, { recursive: true, force: true });
-    }
-  });
+    await expect(testJiraConfig()).resolves.toEqual({ accountName: 'Kamlesh B' });
+    expect(fetchMock.mock.calls[0]![0]).toBe('https://org.atlassian.net/rest/api/3/myself');
+  }));
 
-  it('writeJiraConfig rejects bad credentials without writing anything', async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jira-home-'));
-    const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(home);
-    try {
-      fetchMock.mockResolvedValue(jsonResponse(401, {}));
-      await expect(
-        writeJiraConfig({ baseUrl: cfg.baseUrl, email: cfg.email, apiToken: 'bad' }),
-      ).rejects.toThrow(/credentials/);
-      expect(fs.existsSync(jiraConfigPath())).toBe(false);
-    } finally {
-      homedirSpy.mockRestore();
-      fs.rmSync(home, { recursive: true, force: true });
-    }
-  });
+  it('writeJiraConfig rejects bad credentials without writing anything', () => withHome(async () => {
+    fetchMock.mockResolvedValue(jsonResponse(401, {}));
+    await expect(
+      writeJiraConfig({ baseUrl: cfg.baseUrl, email: cfg.email, apiToken: 'bad' }),
+    ).rejects.toThrow(/credentials/);
+    expect(fs.existsSync(jiraConfigPath())).toBe(false);
+  }));
 });

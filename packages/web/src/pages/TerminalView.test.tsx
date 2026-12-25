@@ -160,6 +160,9 @@ describe('Claude light terminal rendering', () => {
     expect(renderClaudeLight('\x1b[1;7mhey\x1b[27m')).toBe(
       '\x1b[1;48;2;228;228;231;38;2;39;39;42mhey\x1b[49;39m',
     );
+    // A 7 or 27 inside a colour is not reverse video.
+    for (const colour of ['\x1b[38;5;7m', '\x1b[48;5;27m', '\x1b[1;38;2;27;7;35m']) expect(renderClaudeLight(colour)).toBe(colour);
+    expect(renderClaudeLight('\x1b[38;5;7;7m')).toBe('\x1b[38;5;7;48;2;228;228;231;38;2;39;39;42m');
   });
 });
 
@@ -1626,6 +1629,25 @@ describe('TerminalView', () => {
       // The local server has never heard of this path; asking it would be a
       // guaranteed miss dressed up as "no sessions".
       expect(worktreesList).not.toHaveBeenCalled();
+    });
+
+    it('offline, the pane keeps asking for its credential; a refused one says so and stops', async () => {
+      const fail = (code: string) => socketTicket.mockRejectedValueOnce(Object.assign(new Error('no'), { code }));
+      vi.useFakeTimers();
+      try {
+        fail('CLOUD_UNREACHABLE');
+        const view = await openRemoteHub();
+        expect(FakeWS.instances).toHaveLength(0);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(FakeWS.instances).toHaveLength(1);
+        view.unmount();
+        FakeWS.instances = [];
+        fail('VALIDATION');
+        await openRemoteHub();
+        await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+        expect(FakeWS.instances).toHaveLength(0);
+        expect(termWrite).toHaveBeenCalledWith(expect.stringContaining('cannot get access'));
+      } finally { vi.useRealTimers(); }
     });
 
     it('offers Antigravity only on a runner that knows it: an older one would open Claude', async () => {

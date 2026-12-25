@@ -1,9 +1,8 @@
-import { spawn } from 'node:child_process';
 import type { EventBus } from '../events/bus.js';
 import type { DebugLog } from './debugLog.js';
 import { AppError } from '../errors.js';
 import { shQuote } from '../shell.js';
-import { evictPortListeners, listeningPortsOfGroup, listeningPortsOfTree, pgidOf, pidsOnPort, processTree, shellForegroundBusy } from './externalProcess.js';
+import { evictPortListeners, listeningPortsOfTree, pidsOnPort, processTree, shellForegroundBusy } from './externalProcess.js';
 import { runKey, type TerminalManager } from './terminalManager.js';
 
 /** A run's key in the manager: the worktree path for its default run (every
@@ -68,7 +67,7 @@ export type StartOptions = {
   proxyPort?: number | null;
   // Shown at the top of the log, e.g. a proxy hostname that doesn't resolve.
   notices?: string[];
-  /** In a terminal: the shell the tab becomes when the run ends (a plain
+  /** The shell the tab becomes when the run ends (a plain
    * login shell, none of the run's env). Needs `args` to end in a -c script. */
   shell?: { file: string; args: string[] };
 };
@@ -124,13 +123,10 @@ const OPEN_ESCAPE = /\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?)?$/;
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
 
-/** One start's process, however it was spawned: a piped child (no terminal
- * manager) or the worktree's Run terminal. */
+/** One start's process, in the worktree's Run terminal. */
 type Run = {
   pid: number | null;
-  /** A tty: jobs get their own process groups, so readiness walks the process tree. */
-  pty: boolean;
-  /** Ask it to end (SIGTERM to the group / hang up the terminal). */
+  /** Ask it to end (SIGTERM / hang up the terminal). */
   stop(): void;
   /** It would not end: SIGKILL. */
   kill(): void;
@@ -175,27 +171,24 @@ export type ProcessManager = {
   runningOnPort(port: number): string[];
 };
 
-/** How a sandboxed worktree's dev server is run and stopped: the command is
- * wrapped to exec into the container and records its pid there, and Stop
- * signals that process and its children in there (killing the host-side exec
- * client alone would leave them running). */
+/** How a sandboxed worktree's dev server is stopped: the command records its
+ * pid inside the container, and Stop signals that process and its children in
+ * there (killing the host-side exec client alone would leave them running).
+ * The terminal manager runs it in there, as it does every session. */
 export type ProcessSandbox = {
   /** Where the run with this key records its pid inside the container; null
    * when the worktree has no container. */
   pidFile: (cwd: string, key: string) => string | null;
-  wrap: (cwd: string, spec: { file: string; args: string[] }, extraEnvKeys: string[], pidFile: string | null) => { file: string; args: string[] };
   /** Rejects when it could not reach the process. */
   stopInside: (cwd: string, pidFile: string, signal: 'TERM' | 'KILL') => Promise<void>;
 };
 
-/** `terminal`: run each start in the worktree's Run terminal (a real tty the
- * hub shows as a tab). Without it, a piped child as before (tests, fallback).
- * The terminal manager applies the sandbox wrap itself, as for every session. */
+/** Each start runs in the worktree's Run terminal: a real tty the hub shows as a tab. */
 export function createProcessManager(
   bus: EventBus,
+  terminal: () => TerminalManager,
   debugLog?: DebugLog,
   sandbox?: ProcessSandbox,
-  terminal?: () => TerminalManager | null,
 ): ProcessManager {
   const entries = new Map<string, Entry>();
 
@@ -241,10 +234,10 @@ export function createProcessManager(
 
   // The default run is the worktree's `process` (as ever); any other is a
   // `run`, so it can never overwrite the default's state in a client.
-  function emitProcess(entry: Entry, extra: Record<string, unknown> = {}) {
+  function emitProcess(entry: Entry) {
     bus.emit('worktrees', {
       type: 'worktree.updated',
-      data: { path: entry.worktree, ...extra, [entry.primary ? 'process' : 'run']: { ...entry.info } },
+      data: { path: entry.worktree, [entry.primary ? 'process' : 'run']: { ...entry.info } },
     });
   }
 
@@ -263,14 +256,14 @@ export function createProcessManager(
 
   // Poll the run for a LISTEN socket. The first port to appear flips the state
   // to running; when it binds several, the configured one wins, else the
-  // lowest (app ports sit below HMR/inspector). A piped child is its own group
-  // leader; a terminal's jobs are not, so there the process tree is walked.
+  // lowest (app ports sit below HMR/inspector). Jobs in a terminal get their
+  // own process groups, so the process tree is walked.
   function watchReadiness(entry: Entry, key: string, run: Run, configuredPort: number) {
     const startedAt = Date.now();
     const tick = async () => {
       entry.readyTimer = null;
       if (entry.run !== run || entry.info.status !== 'starting' || !run.pid) return;
-      const ports = run.pty ? await listeningPortsOfTree(run.pid) : await listeningPortsOfGroup(run.pid);
+      const ports = await listeningPortsOfTree(run.pid);
       if (entry.run !== run || entry.info.status !== 'starting') return;
       if (ports.length > 0) {
         markRunning(entry, key, ports.includes(configuredPort) ? configuredPort : ports[0]);
@@ -313,12 +306,9 @@ export function createProcessManager(
     push(entry, 'stderr', `[strado] port ${port} in use — evicting the listener and retrying`, key);
     for (const pid of await pidsOnPort(port)) {
       if (pid === process.pid) continue;
-      const pgid = await pgidOf(pid);
       for (const [otherKey, other] of entries) {
         if (otherKey === key || other.info.pid === null || !isLive(other.info.status)) continue;
-        // In a terminal the listener is under the run's shell, in a group of its own.
-        const ours = other.run?.pty ? (await processTree(other.info.pid)).includes(pid) : other.info.pid === pgid;
-        if (ours) await stop(otherKey);
+        if ((await processTree(other.info.pid)).includes(pid)) await stop(otherKey);
       }
     }
     await evictPortListeners(port);
@@ -326,17 +316,16 @@ export function createProcessManager(
   }
 
   // The run ended: record how, and recover from a port clash once.
-  function onExit(entry: Entry, opts: StartOptions, run: Run, code: number | null, signal: string | null) {
+  function onExit(entry: Entry, opts: StartOptions, run: Run, code: number | null) {
     if (entry.run !== run) return;
-    const wasIntentional = entry.info.status === 'stopping'
-      || (run.pty && code === EXIT_SIGINT);
+    const wasIntentional = entry.info.status === 'stopping' || code === EXIT_SIGINT;
     clearReadyTimer(entry);
     entry.info.exitCode = code;
     entry.info.pid = null;
     entry.run = null;
     entry.info.status = wasIntentional || code === 0 ? 'stopped' : 'crashed';
-    debugLog?.log(logTag(opts.key), `exit: status=${entry.info.status} code=${code ?? 'null'} signal=${signal ?? 'null'}`);
-    emitProcess(entry, { signal });
+    debugLog?.log(logTag(opts.key), `exit: status=${entry.info.status} code=${code ?? 'null'}`);
+    emitProcess(entry);
     if (wasIntentional || code === 0 || entry.addrRetried || !entry.primary) return;
     const tail = entry.buffer.slice(-80).join('\n');
     const addr = tail.match(/EADDRINUSE[^\n]*?:(\d+)/);
@@ -365,48 +354,6 @@ export function createProcessManager(
       debugLog?.log(logTag(opts.key), `stop inside sandbox failed: ${(err as Error).message}`);
       return false;
     }
-  }
-
-  function spawnPiped(entry: Entry, opts: StartOptions, env: Record<string, string>): Run {
-    // Inside the worktree's container when it has one: that is where its
-    // dependencies are and where the published port is bound. The wrapper
-    // forwards exactly the keys set here, by name.
-    const pidFile = sandbox?.pidFile(opts.cwd, opts.key) ?? null;
-    const spec = sandbox
-      ? sandbox.wrap(opts.cwd, { file: opts.command, args: opts.args }, Object.keys(env), pidFile)
-      : { file: opts.command, args: opts.args };
-    const child = spawn(spec.file, spec.args, {
-      cwd: opts.cwd,
-      env: { ...process.env, ...env },
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const signal = (sig: NodeJS.Signals) => {
-      try { process.kill(-child.pid!, sig); } catch { /* group already gone */ }
-    };
-    // The process in the container first: it does not die with the exec client.
-    const end = async (sig: 'TERM' | 'KILL') => {
-      if (pidFile) await signalInside(opts, pidFile, sig);
-      signal(`SIG${sig}`);
-    };
-    const run: Run = {
-      pid: child.pid ?? null,
-      pty: false,
-      stop: () => { void end('TERM'); },
-      kill: () => { void end('KILL'); },
-      exited: new Promise((resolve) => child.once('exit', () => resolve())),
-    };
-    // Before any output or exit can arrive: those check they belong to this run.
-    entry.run = run;
-    for (const [stream, out] of [['stdout', child.stdout], ['stderr', child.stderr]] as const) {
-      out?.on('data', (b) => {
-        for (const line of b.toString().split(/\r?\n/)) {
-          if (line) push(entry, stream, line, opts.key);
-        }
-      });
-    }
-    child.on('exit', (code, sig) => onExit(entry, opts, run, code, sig));
-    return run;
   }
 
   async function spawnInTerminal(entry: Entry, opts: StartOptions, env: Record<string, string>, term: TerminalManager): Promise<Run> {
@@ -455,7 +402,6 @@ export function createProcessManager(
     };
     const run: Run = {
       pid: info.pid,
-      pty: true,
       stop: () => {
         if (!shellAfter) { term.kill(key); return; }
         stopAsked = true;
@@ -499,7 +445,7 @@ export function createProcessManager(
       unsub();
       escape = '';
       lines('\n');
-      onExit(entry, opts, run, code, null);
+      onExit(entry, opts, run, code);
       resolveExited();
     };
     // The wrapper's marker says the command ended (and how); the terminal
@@ -534,8 +480,7 @@ export function createProcessManager(
     const entry = entries.get(key);
     if (!entry) return;
     if (isLive(entry.info.status)) throw new AppError('CONFLICT', 'the run is still going: stop it first', { reason: 'running' });
-    const term = terminal?.();
-    if (term && entry.ptyKey) term.kill(entry.ptyKey);
+    if (entry.ptyKey) terminal().kill(entry.ptyKey);
     if (entry.info.tab) {
       entry.info.tab = null;
       emitProcess(entry);
@@ -545,9 +490,8 @@ export function createProcessManager(
   /** The finished run's shell is running something (a job in the foreground). */
   async function runTabBusy(key: string): Promise<boolean> {
     const entry = entries.get(key);
-    const term = terminal?.();
-    if (!entry?.ptyKey || !term || isLive(entry.info.status)) return false;
-    const { status, pid } = term.status(entry.ptyKey);
+    if (!entry?.ptyKey || isLive(entry.info.status)) return false;
+    const { status, pid } = terminal().status(entry.ptyKey);
     if (status !== 'running' || !pid) return false;
     return shellForegroundBusy(pid);
   }
@@ -566,7 +510,6 @@ export function createProcessManager(
       entry.addrRetried = false;
       entry.buffer = [];
     }
-    const term = terminal?.() ?? null;
     entry.info = {
       status: 'starting',
       pid: null,
@@ -575,7 +518,7 @@ export function createProcessManager(
       detectedUrl: null,
       exitCode: null,
       proxyUrl: opts.proxyUrl ?? null,
-      tab: term ? 'run' : null,
+      tab: 'run',
       runId: opts.runId ?? null,
       name: opts.name ?? null,
     };
@@ -583,17 +526,15 @@ export function createProcessManager(
     if (opts.proxyUrl) push(entry, 'stdout', `[strado] dev proxy: ${opts.proxyUrl} -> 127.0.0.1:${opts.port}`, opts.key, false);
     for (const notice of opts.notices ?? []) push(entry, 'stderr', `[strado] ${notice}`, opts.key, false);
 
-    debugLog?.log(logTag(opts.key), `start${isRetry ? ' (retry)' : ''}${term ? ' (terminal)' : ''}: ${opts.command} ${opts.args.join(' ')} — port ${opts.port}`);
+    debugLog?.log(logTag(opts.key), `start${isRetry ? ' (retry)' : ''}: ${opts.command} ${opts.args.join(' ')} — port ${opts.port}`);
     // On the spawn itself, never typed: the worktree env can hold secrets.
     // Only the default run owns the worktree's port.
     const env = entry.primary ? { ...opts.env, PORT: String(opts.port) } : { ...opts.env };
     let run: Run;
     try {
-      if (term) {
-        const spawned = spawnInTerminal(entry, opts, env, term);
-        entry.opening = spawned.catch(() => undefined);
-        run = await spawned;
-      } else run = spawnPiped(entry, opts, env);
+      const spawned = spawnInTerminal(entry, opts, env, terminal());
+      entry.opening = spawned.catch(() => undefined);
+      run = await spawned;
     } catch (err) {
       entry.info.status = 'crashed';
       emitProcess(entry);

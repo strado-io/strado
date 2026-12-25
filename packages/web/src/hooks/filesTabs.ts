@@ -1,28 +1,12 @@
 import { hasLeaf, readPaneLayouts, rememberPaneLayouts, removeLeaf, replaceLeaf, type PaneNode } from './paneLayout';
+import { pathSetStore } from '../lib/stored';
 
 // Which worktrees have a Files tab open in the terminal hub. It is client-side
 // only, so this is its source of truth — persisted so the tab survives panel
 // reopen.
 const KEY = 'strado:files-tabs';
 
-export function readFilesTabs(): Set<string> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(KEY) ?? '[]') as string[]);
-  } catch {
-    return new Set();
-  }
-}
-
-export function rememberFilesTab(path: string, open: boolean): void {
-  const tabs = readFilesTabs();
-  if (open) tabs.add(path);
-  else tabs.delete(path);
-  try {
-    localStorage.setItem(KEY, JSON.stringify([...tabs]));
-  } catch {
-    // storage full or blocked: the tab still works for this session
-  }
-}
+export const { read: readFilesTabs, remember: rememberFilesTab } = pathSetStore(KEY);
 
 // The embedded VS Code tab is gone (the Files tab and "Open in editor" replace
 // it). Saved hub state from before still names it as mode 'vscode': turn each

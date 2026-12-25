@@ -1,52 +1,33 @@
-import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
-import { exec } from '../../src/shell';
-import { buildApp, buildDeps } from '../../src/app';
 import { claudeKey, createTerminalManager, type SpawnSpec } from '../../src/services/terminalManager';
-import { PARK_BANNER } from '../../src/services/claudePark';
+import { createParkStore, PARK_BANNER } from '../../src/services/claudePark';
+import { appWithRepo, closeApp, listen, tempRepo, type App, type Deps } from '../helpers/app';
 
 let tmp: string;
 let repo: string;
-let app: Awaited<ReturnType<typeof buildApp>>;
-let deps: Awaited<ReturnType<typeof buildDeps>>;
+let app: App;
+let deps: Deps;
 let baseUrl: string;
 let spawned: SpawnSpec[];
 
 beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-park-')));
-  repo = path.join(tmp, 'repo');
-  await fs.mkdir(repo);
-  await fs.mkdir(path.join(tmp, 'home', 'worktrees', 'react-app'), { recursive: true });
-  await exec('git', ['init', '-q', '-b', 'main'], { cwd: repo });
-  await exec('git', ['-c', 'user.email=x@y.z', '-c', 'user.name=x', 'commit', '-q', '--allow-empty', '-m', 'i'], { cwd: repo });
-
-  deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'home') });
+  ({ tmp, repo } = await tempRepo());
   spawned = [];
-  // Record what WOULD have been spawned, then run `cat` instead of claude.
-  deps.terminal = createTerminalManager(
-    () => ({ file: 'claude', args: [] }),
-    undefined,
-    undefined,
-    (_cwd, spec) => { spawned.push(spec); return { file: 'cat', args: [] }; },
-  );
-  app = await buildApp(deps);
-  await app.inject({
-    method: 'POST',
-    url: '/api/w/default/repos',
-    payload: { id: 'react-app', name: 'React App', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 9100, editor: 'code' },
-  });
-  await app.listen({ host: '127.0.0.1', port: 0 });
-  const addr = app.server.address();
-  baseUrl = `ws://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+  ({ deps, app } = await appWithRepo({ tmp, repo }, {}, (d) => {
+    // Record what WOULD have been spawned, then run `cat` instead of claude.
+    d.terminal = createTerminalManager(
+      () => ({ file: 'claude', args: [] }),
+      undefined,
+      undefined,
+      (_cwd, spec) => { spawned.push(spec); return { file: 'cat', args: [] }; },
+    );
+  }));
+  baseUrl = `ws://127.0.0.1:${await listen(app)}`;
 });
 
-afterEach(async () => {
-  await app.close();
-  await fs.rm(tmp, { recursive: true, force: true });
-});
+afterEach(() => closeApp(app, tmp));
 
 const park = (sessionId = '1') =>
   deps.parked.add({ path: repo, sessionId, providerSessionId: 'conv-123', parkedAt: new Date().toISOString() });
@@ -62,10 +43,7 @@ function connect(extra = ''): Promise<{ ws: WebSocket; text: () => string; close
   });
 }
 
-async function until(check: () => boolean, ms = 5_000) {
-  const start = Date.now();
-  while (!check() && Date.now() - start < ms) await new Promise((r) => setTimeout(r, 25));
-}
+const spawnedOne = () => vi.waitFor(() => expect(spawned).toHaveLength(1), { timeout: 5_000 });
 
 async function row() {
   const res = await app.inject({ method: 'GET', url: '/api/w/default/worktrees' });
@@ -93,7 +71,7 @@ describe('parked Claude tabs', () => {
   it('resume=1 reopens the same conversation and un-parks the tab', async () => {
     park();
     const c = await connect('&resume=1');
-    await until(() => spawned.length > 0);
+    await spawnedOne();
     expect(spawned[0]!.args.join(' ')).toContain("claude --resume 'conv-123'");
     expect(deps.parked.get(claudeKey(repo, '1'))).toBeNull();
     const r = await row();
@@ -108,7 +86,7 @@ describe('parked Claude tabs', () => {
     await plain.closed;
     expect(plain.text()).toContain('start Claude again');
     const c = await connect('&resume=1');
-    await until(() => spawned.length > 0);
+    await spawnedOne();
     expect(spawned[0]).toEqual({ file: 'claude', args: [] }); // the default spec, no --resume
     expect(deps.parked.get(claudeKey(repo, '1'))).toBeNull();
     c.ws.close();
@@ -116,7 +94,7 @@ describe('parked Claude tabs', () => {
 
   it('an attached pane is told the session was parked, not that it exited', async () => {
     const c = await connect();
-    await until(() => spawned.length > 0);
+    await spawnedOne();
     park();
     deps.terminal.kill(claudeKey(repo, '1'));
     await c.closed;
@@ -137,9 +115,7 @@ describe('parked Claude tabs', () => {
 
   it('survives a restart through the parked-sessions file', async () => {
     park('3');
-    await until(() => false, 100); // let the async write land
-    const { createParkStore } = await import('../../src/services/claudePark');
-    const reloaded = createParkStore(path.join(tmp, 'home', 'parked-sessions.json'));
-    expect(reloaded.idsFor(repo)).toEqual(['3']);
+    // The write is queued, and a store reads its file once, when it is made.
+    await vi.waitFor(() => expect(createParkStore(path.join(tmp, 'home', 'parked-sessions.json')).idsFor(repo)).toEqual(['3']), { timeout: 5_000 });
   });
 });

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mergeRequestChanges } from '../../src/services/gitlab';
 
 const change = (over = {}) => ({
@@ -9,7 +9,6 @@ const change = (over = {}) => ({
 function mockFetch(handler: (url: string) => Response) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => handler(String(input)));
 }
-beforeEach(() => vi.resetModules());
 afterEach(() => vi.restoreAllMocks());
 
 describe('mergeRequestChanges', () => {

@@ -22,14 +22,14 @@ describe('session helpers', () => {
       wt('/c'),
     ]);
     expect(chips).toEqual([
-      { path: '/a', mode: 'claude', sessionId: '1', modeLabel: 'claude', label: 'a', title: null, claudeStatus: 'working' },
-      { path: '/a', mode: 'codex', sessionId: '1', modeLabel: 'codex', label: 'a', title: null, codexStatus: undefined },
-      { path: '/a', mode: 'opencode', sessionId: '1', modeLabel: 'opencode', label: 'a', title: null, opencodeStatus: undefined },
-      { path: '/a', mode: 'pi', sessionId: '1', modeLabel: 'pi', label: 'a', title: null, piStatus: undefined },
-      { path: '/a', mode: 'antigravity', sessionId: '1', modeLabel: 'antigravity', label: 'a', title: null, antigravityStatus: undefined },
-      { path: '/a', mode: 'shell', sessionId: '1', modeLabel: 'shell', label: 'a', title: null, hostedAgent: undefined },
-      { path: '/a', mode: 'shell', sessionId: '3', modeLabel: 'shell 3', label: 'a', title: null, hostedAgent: undefined },
-      { path: '/b', mode: 'shell', sessionId: '1', modeLabel: 'shell', label: 'b', title: null, hostedAgent: undefined },
+      { path: '/a', mode: 'claude', sessionId: '1', claudeStatus: 'working' },
+      { path: '/a', mode: 'codex', sessionId: '1', codexStatus: undefined },
+      { path: '/a', mode: 'opencode', sessionId: '1', opencodeStatus: undefined },
+      { path: '/a', mode: 'pi', sessionId: '1', piStatus: undefined },
+      { path: '/a', mode: 'antigravity', sessionId: '1', antigravityStatus: undefined },
+      { path: '/a', mode: 'shell', sessionId: '1', hostedAgent: undefined },
+      { path: '/a', mode: 'shell', sessionId: '3', hostedAgent: undefined },
+      { path: '/b', mode: 'shell', sessionId: '1', hostedAgent: undefined },
     ]);
   });
 
@@ -43,15 +43,15 @@ describe('session helpers', () => {
       }),
     ]);
     expect(chips).toEqual([
-      { path: '/a', mode: 'claude', sessionId: '1', modeLabel: 'claude', label: 'a', title: null, claudeStatus: 'idle' },
-      { path: '/a', mode: 'claude', sessionId: '2', modeLabel: 'claude 2', label: 'a', title: null, claudeStatus: 'working' },
+      { path: '/a', mode: 'claude', sessionId: '1', claudeStatus: 'idle' },
+      { path: '/a', mode: 'claude', sessionId: '2', claudeStatus: 'working' },
     ]);
   });
 
   it('still emits one chip when hasClaudeSession is set but the ids array is empty', () => {
     const chips = sessionChips([wt('/a', { hasClaudeSession: true, claudeSessions: [], claudeStatus: 'working' })]);
     expect(chips).toEqual([
-      { path: '/a', mode: 'claude', sessionId: '1', modeLabel: 'claude', label: 'a', title: null, claudeStatus: 'working' },
+      { path: '/a', mode: 'claude', sessionId: '1', claudeStatus: 'working' },
     ]);
   });
 
@@ -61,8 +61,8 @@ describe('session helpers', () => {
     expect(hasSession(wt('/w'), tabs)).toBe(false);
     const chips = sessionChips([wt('/v'), wt('/w', { hasShellSession: true })], tabs);
     expect(chips).toEqual([
-      { path: '/v', mode: 'browser', sessionId: '1', modeLabel: 'browser', label: 'v', title: null },
-      { path: '/w', mode: 'shell', sessionId: '1', modeLabel: 'shell', label: 'w', title: null, hostedAgent: undefined },
+      { path: '/v', mode: 'browser', sessionId: '1' },
+      { path: '/w', mode: 'shell', sessionId: '1', hostedAgent: undefined },
     ]);
   });
 
@@ -80,10 +80,10 @@ describe('session helpers', () => {
       }),
     ]);
     expect(chips).toEqual([
-      { path: '/a', mode: 'claude', sessionId: '1', modeLabel: 'claude', label: 'a', title: null, claudeStatus: undefined },
-      { path: '/a', mode: 'shell', sessionId: '1', modeLabel: 'shell', label: 'a', title: null, hostedAgent: undefined },
+      { path: '/a', mode: 'claude', sessionId: '1', claudeStatus: undefined },
+      { path: '/a', mode: 'shell', sessionId: '1', hostedAgent: undefined },
       {
-        path: '/a', mode: 'shell', sessionId: '2', modeLabel: 'shell 2', label: 'a', title: null,
+        path: '/a', mode: 'shell', sessionId: '2',
         hostedAgent: 'claude', claudeStatus: 'working',
       },
     ]);
@@ -94,7 +94,7 @@ describe('session helpers', () => {
 
 describe('chipStatus', () => {
   it('returns the per-mode status, undefined for non-agent modes', () => {
-    const base = { path: '/a', sessionId: '1', modeLabel: '', label: 'a', title: null } as const;
+    const base = { path: '/a', sessionId: '1' } as const;
     expect(chipStatus({ ...base, mode: 'claude', claudeStatus: 'working' })).toBe('working');
     expect(chipStatus({ ...base, mode: 'codex', codexStatus: 'waiting' })).toBe('waiting');
     expect(chipStatus({ ...base, mode: 'opencode', opencodeStatus: 'idle' })).toBe('idle');
@@ -106,7 +106,7 @@ describe('chipStatus', () => {
 });
 
 describe('displayLabel', () => {
-  const base = { path: '/a', modeLabel: '', label: 'a', title: null } as const;
+  const base = { path: '/a' } as const;
   it('proper-cases each mode and never double-numbers', () => {
     expect(displayLabel({ ...base, mode: 'claude', sessionId: '1' })).toBe('Claude');
     expect(displayLabel({ ...base, mode: 'claude', sessionId: '2' })).toBe('Claude 2');

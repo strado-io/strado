@@ -25,23 +25,17 @@ const DECORATIONS: SearchOptions['decorations'] = {
   activeMatchBackground: '#c2410c', activeMatchColorOverviewRuler: '#f97f1b',
 };
 
+type KeyInput = Pick<KeyboardEvent, 'type' | 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>;
+const modKey = (letter: string, shift: boolean) => (e: KeyInput, mac: boolean): boolean =>
+  e.type === 'keydown' && e.key.toLowerCase() === letter && e.shiftKey === shift && !e.altKey
+  && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
+
 /** ⌘F on a Mac, Ctrl+F elsewhere (keydown, no other modifiers). */
-export function searchKey(e: Pick<KeyboardEvent, 'type' | 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>, mac: boolean): boolean {
-  if (e.type !== 'keydown' || e.key.toLowerCase() !== 'f' || e.shiftKey || e.altKey) return false;
-  return mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-}
-
+export const searchKey = modKey('f', false);
 /** ⌘P on a Mac, Ctrl+P elsewhere (keydown): go to a file in the worktree, from any tab. */
-export function filePickerKey(e: Pick<KeyboardEvent, 'type' | 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>, mac: boolean): boolean {
-  if (e.type !== 'keydown' || e.key.toLowerCase() !== 'p' || e.shiftKey || e.altKey) return false;
-  return mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-}
-
+export const filePickerKey = modKey('p', false);
 /** ⌘⇧F on a Mac, Ctrl+Shift+F elsewhere (keydown): search the worktree's files, from any tab. */
-export function filesSearchKey(e: Pick<KeyboardEvent, 'type' | 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>, mac: boolean): boolean {
-  if (e.type !== 'keydown' || e.key.toLowerCase() !== 'f' || !e.shiftKey || e.altKey) return false;
-  return mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-}
+export const filesSearchKey = modKey('f', true);
 
 /** Find in a terminal: a compact bar at the pane's top-right. */
 export function TerminalSearchBar({ port, onClose, focusSignal = 0 }: {

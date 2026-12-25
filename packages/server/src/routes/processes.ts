@@ -1,9 +1,8 @@
-import { findOwningRepo, worktreeRootsFor } from '../services/worktreeRoot.js';
+import { owningRepo } from '../services/worktreeRoot.js';
 import path from 'node:path';
 import { FastifyInstance, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
-import { assertPathUnder } from '../paths.js';
 import { evictPortListeners, findExternalProcesses } from '../services/externalProcess.js';
 import { worktreeHostname } from '../services/devProxy.js';
 import { findFreePort } from '../ports.js';
@@ -43,6 +42,10 @@ export async function registerProcessRoutes(app: FastifyInstance) {
     env: Record<string, string>;
   }) {
     const { target, repo, meta, state, run } = opts;
+    // Before freeing the port: what holds it is this very run.
+    if (app.deps.proc.isRunning(procKey(target, run))) {
+      throw new AppError('PROCESS_ALREADY_RUNNING', `process already running for ${target}`);
+    }
     // When the command ends, its tab becomes a plain login shell (no run env).
     const shell = { file: defaultShell(), args: ['-il'] };
     const base = { cwd: opts.cwd, command: defaultShell(), args: ['-ilc', run.command], env: opts.env, worktree: target, runId: run.id, name: run.name, shell };
@@ -89,9 +92,7 @@ export async function registerProcessRoutes(app: FastifyInstance) {
   // The worktree's repo (checked to own it) and which run command `runId` names.
   async function runOf(req: FastifyRequest, target: string, runId: string | null) {
     const { repos, state } = req.workspace!.stores;
-    const repo = findOwningRepo(await repos.list(), target, app.deps.homeStateDir, { includeRepoRoot: true });
-    if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
-    assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
+    const repo = owningRepo(await repos.list(), target, app.deps.homeStateDir);
     const meta = await state.get(target);
     return { repo, meta, state, run: resolveRunCommand(repo, runId, meta?.startCommand ?? null) };
   }
@@ -102,7 +103,7 @@ export async function registerProcessRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string } }>(
     '/worktrees/:encodedPath/start',
     async (req) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const { repo, meta, state, run } = await runOf(req, target, runIdOf(req.body));
       // The last run's tab is a shell now; a new Run replaces it. If the user is
       // running something there, say so first (the web confirms, then forces).
@@ -122,7 +123,7 @@ export async function registerProcessRoutes(app: FastifyInstance) {
   app.post<{ Params: { encodedPath: string } }>(
     '/worktrees/:encodedPath/stop',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const runId = runIdOf(req.body);
       // No runId: the default, as ever — no repo lookup needed for that.
       const key = runId ? procKey(target, (await runOf(req, target, runId)).run) : target;
@@ -136,7 +137,7 @@ export async function registerProcessRoutes(app: FastifyInstance) {
   app.delete<{ Params: { encodedPath: string }; Querystring: { runId?: string } }>(
     '/worktrees/:encodedPath/run-tab',
     async (req, reply) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const runId = req.query.runId || null;
       app.deps.proc.closeTab(runId ? procKey(target, (await runOf(req, target, runId)).run) : target);
       return reply.code(204).send();
@@ -146,7 +147,7 @@ export async function registerProcessRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string }; Querystring: { runId?: string } }>(
     '/worktrees/:encodedPath/status',
     async (req) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const runId = req.query.runId || null;
       return app.deps.proc.status(runId ? procKey(target, (await runOf(req, target, runId)).run) : target);
     },
@@ -156,12 +157,8 @@ export async function registerProcessRoutes(app: FastifyInstance) {
     '/worktrees/:encodedPath/kill-external',
     async (req, reply) => {
       const { repos } = req.workspace!.stores;
-      const target = decodeURIComponent(req.params.encodedPath);
-      const repoList = await repos.list();
-      const repo = findOwningRepo(repoList, target, app.deps.homeStateDir, { includeRepoRoot: true });
-      if (!repo) throw new AppError('NOT_FOUND', `no repo owns ${target}`);
-      assertPathUnder(target, [repo.path, ...worktreeRootsFor(app.deps.homeStateDir, repo)]);
-
+      const target = req.params.encodedPath;
+      const repo = owningRepo(await repos.list(), target, app.deps.homeStateDir);
       const meta = await req.workspace!.stores.state.get(target);
       const found = await findExternalProcesses(
         [{ worktreePath: target, projectSubdir: repo.projectSubdir, port: meta?.port ?? repo.defaultPort ?? null }],
@@ -195,7 +192,7 @@ export async function registerProcessRoutes(app: FastifyInstance) {
   app.get<{ Params: { encodedPath: string }; Querystring: { tail?: string } }>(
     '/worktrees/:encodedPath/logs',
     async (req) => {
-      const target = decodeURIComponent(req.params.encodedPath);
+      const target = req.params.encodedPath;
       const tail = req.query.tail ? Number(req.query.tail) : 500;
       return { lines: app.deps.proc.snapshot(target, tail) };
     },
