@@ -214,7 +214,11 @@ export async function runSshSetup(
         (line) => say(line),
         10 * 60_000,
       ));
-      if (res.code !== 0) throw fail('install failed — see the output above');
+      if (res.code !== 0) {
+        // The installer names its reason on stderr, which run() does not stream.
+        for (const line of res.stderr.split('\n')) if (line.trim()) say(line);
+        throw fail('install failed — see the output above');
+      }
       installedVersion = feed;
       say(feed ? `Installed ${feed}` : 'Installed');
     }
