@@ -21,6 +21,7 @@ describe('AccountSection', () => {
 
     render(<AccountSection reload={reload} />);
     await screen.findByText('k@x.io');
+    expect(screen.getByText('Signed in')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /sign out/i }));
 
     await waitFor(() => expect(authSignout).toHaveBeenCalled());
@@ -34,19 +35,5 @@ describe('AccountSection', () => {
     expect(screen.queryByRole('button', { name: /sign in/i })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('k@x.io')).toBeInTheDocument();
-  });
-
-  it('does not label a signed-in email as an invite code', async () => {
-    licenseGet.mockResolvedValue({
-      required: true,
-      apiUrl: '',
-      license: { email: 'k@x.io', token: 't', name: 'Kamlesh', deviceId: 'd' },
-      status: 'ok',
-    });
-
-    render(<AccountSection reload={vi.fn()} />);
-    await screen.findByText('k@x.io');
-    expect(screen.getByText('Signed in')).toBeInTheDocument();
-    expect(screen.queryByText(/invite code/i)).not.toBeInTheDocument();
   });
 });

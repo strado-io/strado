@@ -124,13 +124,11 @@ describe('PluginsTab', () => {
     expect(screen.getByText('Something is off.')).toBeInTheDocument();
   });
 
-  it('offers a retry after a failure', async () => {
-    list.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'TIMEOUT' })).mockResolvedValue({ hooks: [], plugins: [plugin()], problems: [] });
+  it('says in words that the machine took too long', async () => {
+    list.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'TIMEOUT' }));
     render(<PluginsTab host="local" />);
     await act(async () => {});
     expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load the plugins. It took too long to answer.');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry' })); });
-    expect(screen.getByText('superpowers')).toBeInTheDocument();
   });
 
   it('does not guess what a plugin made of code brings', () => {

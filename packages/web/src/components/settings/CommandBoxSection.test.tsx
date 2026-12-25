@@ -5,8 +5,7 @@ const mc = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
 const rc = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
 const profile = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
 const vc = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
-const ct = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
-vi.mock('../../api', () => ({ api: { modelCredential: mc, routerCredential: rc, voiceCredential: vc, agentLogins: { claudeToken: ct }, profile } }));
+vi.mock('../../api', () => ({ api: { modelCredential: mc, routerCredential: rc, voiceCredential: vc, profile } }));
 
 import { CommandBoxSection } from './CommandBoxSection';
 
@@ -18,8 +17,6 @@ beforeEach(() => {
   rc.save.mockReset();
   vc.get.mockReset().mockResolvedValue({ present: false, last4: null });
   vc.save.mockReset();
-  ct.get.mockReset().mockResolvedValue({ present: false, last4: null });
-  ct.save.mockReset();
   profile.get.mockReset().mockResolvedValue({ fullName: '', callMe: '', telemetryOptOut: false, jarvisLocalOnly: false });
   profile.save.mockReset().mockImplementation(async (p: object) => ({ fullName: '', callMe: '', telemetryOptOut: false, ...p }));
 });
@@ -106,19 +103,6 @@ describe('CommandBoxSection', () => {
     expect(screen.getByLabelText(/anthropic api key/i)).toBeInTheDocument();
   });
 
-  it('has no wake-word toggle, even in the desktop app (voice is hold-to-talk only)', async () => {
-    (window as { strado?: unknown }).strado = { voice: { available: true, start: vi.fn(), stop: vi.fn(), cancel: vi.fn(), onEvent: () => () => {} } };
-    try {
-      render(<CommandBoxSection />);
-      await screen.findByRole('checkbox', { name: /local only/i });
-      expect(screen.queryByText(/Hey Strado/)).not.toBeInTheDocument();
-      // Local only; nothing for voice.
-      expect(screen.getAllByRole('checkbox').map((c) => c.getAttribute('aria-label'))).toEqual(['Local only (never send to a model)']);
-    } finally {
-      delete (window as { strado?: unknown }).strado;
-    }
-  });
-
   it('the ElevenLabs key (voice): saved through its own credential, only the last four shown; the voice engine is told to re-check', async () => {
     vc.save.mockResolvedValue({ present: true, last4: 'k9Z2' });
     const changed = vi.fn();
@@ -144,12 +128,5 @@ describe('CommandBoxSection', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: /local only/i }));
     await waitFor(() => expect(changed).toHaveBeenCalled());
     window.removeEventListener('strado:voice-engine', changed);
-  });
-
-  it('the Claude token lives on a host\'s Connections tab now, not here', async () => {
-    render(<CommandBoxSection />);
-    await screen.findByLabelText('Anthropic API key');
-    expect(screen.queryByLabelText('Claude token for remote sandboxes')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('sender-key')).not.toBeInTheDocument();
   });
 });

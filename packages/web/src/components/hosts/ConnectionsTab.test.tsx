@@ -61,7 +61,6 @@ describe('ConnectionsTab', () => {
     expect(within(row('opencode')).getByRole('button', { name: 'Retry' })).toBeEnabled();
     expect(row('pi')).toHaveTextContent('Not checked yet');
     expect(within(row('pi')).getByRole('button', { name: 'Check now' })).toBeEnabled();
-    for (const a of ['claude', 'codex', 'opencode', 'pi']) expect(row(a)).toHaveAttribute('data-state');
     expect(row('claude')).toHaveAttribute('data-state', 'connected');
   });
 

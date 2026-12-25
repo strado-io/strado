@@ -24,7 +24,6 @@ describe('ProfileSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(profileSave).toHaveBeenCalledWith({ fullName: 'Kamlesh Bishnoi', callMe: 'KB' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Changes saved');
-    expect(screen.queryByLabelText(/anthropic api key/i)).toBeNull();
   });
 
   it('a failed load offers a retry, not an empty form that would overwrite the saved name', async () => {

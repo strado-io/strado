@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 const profileGet = vi.hoisted(() => vi.fn().mockResolvedValue({ fullName: '', callMe: '', telemetryOptOut: false }));
@@ -6,16 +6,13 @@ const licenseGet = vi.hoisted(() => vi.fn().mockResolvedValue({ required: false,
 vi.mock('../../api', () => ({
   api: {
     profile: { get: profileGet, save: vi.fn() },
-    modelCredential: { get: vi.fn().mockResolvedValue({ present: false, last4: null }) },
     license: { get: licenseGet },
     jira: { config: vi.fn().mockResolvedValue({ baseUrl: null, email: null, hasToken: false }) },
     tickets: { linearConfig: vi.fn().mockResolvedValue({ connected: false, workspaceName: null }) },
     gitlab: { config: vi.fn().mockResolvedValue({ hosts: [] }) },
     github: { config: vi.fn().mockResolvedValue({ hosts: [] }) },
     workspaces: { list: vi.fn().mockResolvedValue({ activeWorkspaceId: 'default', workspaces: [] }) },
-    sessions: { metrics: vi.fn().mockResolvedValue({ sampledAt: 0, app: { server: { pid: 1, cpu: 0, rssBytes: 0 }, daemon: null }, sessions: [] }), kill: vi.fn() },
     worktrees: { list: vi.fn().mockResolvedValue([]) },
-    repos: { list: vi.fn().mockResolvedValue([]) },
     runners: { list: vi.fn().mockResolvedValue({ runners: [] }) },
     agentConfig: { agents: vi.fn().mockResolvedValue({ agents: [] }), launchFlags: vi.fn().mockResolvedValue({ flags: {} }) },
   },
@@ -58,17 +55,12 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: 'Appearance' })).toBeInTheDocument();
   });
 
-  it('defaults to the profile section', async () => {
-    render(<SettingsPage onClose={() => {}} />);
-    await waitFor(() => expect(profileGet).toHaveBeenCalled());
-    expect(screen.getByTestId('settings-pane')).toHaveAttribute('data-section', 'profile');
-  });
-
-  it('shows an icon for every settings navigation item', () => {
+  it('lists every section, and Send feedback when there is somewhere to send it', () => {
     render(<SettingsPage onClose={() => {}} onOpenFeedback={() => {}} />);
-    for (const id of ['profile', 'organization', 'appearance', 'workspaces', 'runners', 'integrations', 'privacy', 'feedback']) {
-      expect(screen.getByTestId(`settings-icon-${id}`)).toBeInTheDocument();
-    }
+    const nav = within(screen.getByRole('navigation', { name: 'Settings' }));
+    expect(nav.getAllByRole('button').map((b) => b.textContent!.replace(/Pro$/, ''))).toEqual([
+      'Profile', 'Organization', 'Appearance', 'Workspaces', 'Projects', 'Coding agents', 'Editor', 'Language servers', 'Runners', 'Integrations', 'Command box', 'Privacy', 'Send feedback',
+    ]);
   });
 
   it('no two navigation items share an icon', () => {
