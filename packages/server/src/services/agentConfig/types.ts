@@ -56,11 +56,5 @@ export interface FormatDriver {
   remove(text: string, path: Path): string;
 }
 
-// The wire shape of one entry in `GET /api/agent-config/agents` (see
-// routes/agentConfig.ts). Named and exported — rather than left as an
-// object literal inline in the route — specifically so the web package's
-// hand-mirrored copy in packages/web/src/api.ts can be checked against this
-// one by a compile-time structural-equality test
-// (packages/web/src/agentConfigTypesParity.test.ts), instead of the two
-// silently drifting apart the next time a field is added here.
+// One entry of `GET /api/agent-config/agents`; the web package imports it.
 export type AgentSummary = { id: string; label: string; installed: boolean; supported: boolean; files: string[] };
