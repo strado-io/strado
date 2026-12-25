@@ -3,6 +3,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseJsonc } from 'jsonc-parser';
+import { parseToml } from '../mcpServers/toml.js';
 
 export type Json = Record<string, unknown>;
 export const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -59,35 +60,15 @@ export type CodexSettings = {
   rules: { path?: string; name?: string; enabled: boolean }[];
 };
 
-// Two kinds of table are all that matters in config.toml, so this is not a
-// TOML parser: it finds those tables and reads their plain values.
 export function parseCodexConfig(text: string): CodexSettings {
-  const out: CodexSettings = { plugins: new Map(), rules: [] };
-  let plugin: string | undefined;
-  let rule: CodexSettings['rules'][number] | undefined;
-  let fence: string | undefined;
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    // Text inside a multi-line string can look like anything.
-    if (fence) { if (line.includes(fence)) fence = undefined; continue; }
-    const open = /=\s*[^"'#]*("""|''')/.exec(line);
-    if (open && line.indexOf(open[1]!) === line.lastIndexOf(open[1]!)) { fence = open[1]; continue; }
-    if (/^\[/.test(line)) {
-      const p = /^\[\s*plugins\s*\.\s*(?:"([^"]+)"|'([^']+)'|([\w-]+))\s*\]/.exec(line);
-      plugin = p ? p[1] ?? p[2] ?? p[3] : undefined;
-      rule = /^\[\[\s*skills\s*\.\s*config\s*\]\]/.test(line) ? { enabled: true } : undefined;
-      if (rule) out.rules.push(rule);
-      if (plugin && !out.plugins.has(plugin)) out.plugins.set(plugin, false);
-      continue;
-    }
-    const kv = /^(\w+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|(true|false))/.exec(line);
-    if (!kv) continue;
-    const text2 = kv[2] !== undefined ? kv[2].replace(/\\(["\\])/g, '$1') : kv[3];
-    if (plugin && kv[1] === 'enabled') out.plugins.set(plugin, kv[4] === 'true');
-    if (rule && kv[1] === 'enabled') rule.enabled = kv[4] === 'true';
-    if (rule && (kv[1] === 'path' || kv[1] === 'name')) rule[kv[1]] = text2;
-  }
-  return out;
+  let config: Json = {};
+  try { config = parseToml(text).value; } catch { /* a damaged file says nothing: Codex can't read it either */ }
+  const rules = isObj(config.skills) && Array.isArray(config.skills.config) ? config.skills.config.filter(isObj) : [];
+  return {
+    // On unless `enabled = false`, as Codex has it.
+    plugins: new Map(Object.entries(isObj(config.plugins) ? config.plugins : {}).flatMap(([id, p]) => (isObj(p) ? [[id, p.enabled !== false]] : []))),
+    rules: rules.map((r) => ({ path: strings(r.path)[0], name: strings(r.name)[0], enabled: r.enabled !== false })),
+  };
 }
 
 export async function codexSettings(home: string): Promise<CodexSettings> {
