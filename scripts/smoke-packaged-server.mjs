@@ -5,7 +5,7 @@
 //   node scripts/smoke-packaged-server.mjs <resourcesDir>
 //
 // <resourcesDir> is the tree that ends up as Strado.app/Contents/Resources
-// (mac) or resources/ (linux): bin/node, server/server.js, server/ptyd.cjs,
+// (mac) or resources/ (linux): bin/node, server/{server.js,ptyd.cjs,forward.js},
 // web/. Both packagers call this on the electron-builder output, and
 // release.yml calls it again on the mounted DMG / extracted AppImage.
 //
@@ -24,7 +24,7 @@ const HEALTH_TIMEOUT_MS = 20_000;
 const resources = path.resolve(process.argv[2] ?? path.join('build', 'pack'));
 const nodeBin = path.join(resources, 'bin', process.platform === 'win32' ? 'node.exe' : 'node');
 const serverDir = path.join(resources, 'server');
-const required = [nodeBin, path.join(serverDir, 'server.js'), path.join(serverDir, 'ptyd.cjs'), path.join(resources, 'web', 'index.html')];
+const required = [nodeBin, path.join(serverDir, 'server.js'), path.join(serverDir, 'ptyd.cjs'), path.join(serverDir, 'forward.js'), path.join(resources, 'web', 'index.html')];
 for (const f of required) {
   if (!fs.existsSync(f)) fail(`missing ${path.relative(resources, f)} under ${resources}`);
 }
