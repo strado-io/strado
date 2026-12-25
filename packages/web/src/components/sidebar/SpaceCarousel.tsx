@@ -88,7 +88,7 @@ export const SpaceCarousel = forwardRef<SpaceCarouselHandle, Props>(function Spa
   // straight to the transform: a gesture must never wait on React.
   const offset = useRef(0);
   const animating = useRef(false);
-  const animTarget = useRef<number | null>(null);
+  const animTarget = useRef<number | null>(null); // a pane index
   const frame = useRef<number | null>(null);
   const idle = useRef<number | null>(null);
   // True once a real trackpad phase event (strado.onScrollTouch) has been seen.
@@ -164,7 +164,7 @@ export const SpaceCarousel = forwardRef<SpaceCarouselHandle, Props>(function Spa
     // The commit that moved the centre came from a snap that is still
     // playing, and it is already heading for exactly this seat — cutting it
     // off here is what made the sidebar jump mid-swipe.
-    if (animating.current && animTarget.current === seat) return;
+    if (animating.current && animTarget.current === centerIndex) return;
     stopAnim();
     clearIdle();
     offset.current = seat;
@@ -197,21 +197,21 @@ export const SpaceCarousel = forwardRef<SpaceCarouselHandle, Props>(function Spa
   };
 
   const animateTo = (index: number) => {
-    const to = index * paneWidth();
     const from = offset.current;
     const land = () => commit(index);
-    if (from === to) {
+    if (from === index * paneWidth()) {
       land();
       return;
     }
     animating.current = true;
-    animTarget.current = to;
+    animTarget.current = index;
     // Timed off the frame clock the callbacks arrive on, never a second clock.
     let start: number | null = null;
     const step = (now: number) => {
       if (start === null) start = now;
       const t = Math.min(1, (now - start) / SNAP_MS);
-      offset.current = from + (to - from) * easeOut(t);
+      // Read each frame: the sidebar can be resized mid-snap.
+      offset.current = from + (index * paneWidth() - from) * easeOut(t);
       draw();
       if (t < 1) {
         frame.current = requestAnimationFrame(step);
@@ -347,7 +347,7 @@ export const SpaceCarousel = forwardRef<SpaceCarouselHandle, Props>(function Spa
       const w = el.clientWidth;
       if (w === last) return;
       last = w;
-      if (animating.current) return; // the snap will land on the new width anyway
+      if (animating.current) return; // the snap lands on the new width
       offset.current = centerIndexRef.current * w;
       draw();
     });

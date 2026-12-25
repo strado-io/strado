@@ -1,6 +1,6 @@
 // The building blocks a sidebar worktree row is made of: status helpers, the small
 // icons, the hover-only action slot, the PR badge, and the ⋯ menu.
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { MergeRequest, Worktree } from '../../types';
 import { chipStatus, sessionChips } from '../../hooks/sessions';
@@ -106,7 +106,8 @@ export type MenuItem = { text: string; danger?: boolean; onClick: () => void };
 
 /**
  * A menu's floating list. `anchor: 'right'` hangs it left of the point (under
- * a ⋯ button); 'left' opens it rightwards from the point (a right-click).
+ * a ⋯ button); 'left' opens it rightwards from the point (a right-click). Near
+ * the bottom of the window it moves up, so every item can be reached.
  */
 export function MenuPopover({ pos, items, anchor, onClose }: {
   pos: { x: number; y: number };
@@ -115,6 +116,11 @@ export function MenuPopover({ pos, items, anchor, onClose }: {
   onClose: () => void;
 }) {
   useEscape(onClose);
+  const ref = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(pos.y);
+  useLayoutEffect(() => {
+    setTop(Math.max(8, Math.min(pos.y, window.innerHeight - ref.current!.offsetHeight - 8)));
+  }, [pos.y, items.length]);
   // portal: the space carousel's transformed track would otherwise become
   // the containing block for these fixed elements, shoving the popover a
   // pane-width off-screen on every space but the first
@@ -123,9 +129,10 @@ export function MenuPopover({ pos, items, anchor, onClose }: {
       <div className="fixed inset-0 z-40" onClick={(e) => { e.stopPropagation(); onClose(); }}
         onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
       <div
+        ref={ref}
         role="menu"
         className={`surface-pop fixed z-50 min-w-44 ${anchor ==='right' ?'-translate-x-full' :''} rounded-md p-1`}
-        style={{ left: pos.x, top: pos.y }}
+        style={{ left: pos.x, top }}
         onClick={(e) => e.stopPropagation()}
       >
         {items.map((it) => (

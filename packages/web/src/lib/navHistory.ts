@@ -6,6 +6,7 @@
 // place that no longer exists (a closed tab, a removed worktree) steps past it.
 // The Files tab keeps its own ⌘[/⌘] for places in code while it has any.
 import { useEffect, useRef } from 'react';
+import { isMac } from './platform';
 
 export type HubTab = { mode: string; id: string };
 export type Place =
@@ -121,7 +122,7 @@ export function useAppHistory(opts: {
   }, [key, opts.scope]);
 
   useEffect(() => {
-    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    const mac = isMac();
     const move = (dir: -1 | 1): boolean => {
       const { scope, valid, go } = latest.current;
       const next = step(histories.current.get(scope) ?? emptyHistory(), dir, valid);

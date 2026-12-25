@@ -280,6 +280,21 @@ describe('SpaceCarousel', () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
+  it('lands on the new width when the sidebar is resized during a spring-back', () => {
+    fakeFrames();
+    let resized = () => {};
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { resized = cb; } observe() {} disconnect() {} });
+    try {
+      const { viewport, track } = setup(1);
+      drag(viewport, 12, 12, 10);
+      act(() => { vi.advanceTimersByTime(200); }); // released, and springing back
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(360);
+      act(() => resized());
+      settle();
+      expect(offsetOf(track)).toBe(360);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('does not commit until the wheel goes quiet, then ignores the tail', () => {
     fakeFrames();
     const { viewport, track, onCommit } = setup(1);

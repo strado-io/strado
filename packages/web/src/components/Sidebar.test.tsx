@@ -98,7 +98,7 @@ const base = {
   onNewWorktree: vi.fn(),
   onWorktreeSettings: vi.fn(),
   onDeleteWorktree: vi.fn(),
-  activeWorktreePath: null,
+  activePinId: null,
   update: {
     phase: 'idle' as const, info: null, progress: 0, error: null,
     mode: 'swap' as const,
@@ -194,7 +194,7 @@ describe('Sidebar tree', () => {
   });
 
   it('marks the selected row', () => {
-    wrap(<Sidebar {...base} activeWorktreePath="/r1/FD-1" />);
+    wrap(<Sidebar {...base} activePinId="local:/r1/FD-1" />);
     const selectedRow = screen.getByRole('button', { name: 'FD-1' }).closest('.group');
     expect(selectedRow).toHaveAttribute('data-active', 'true');
   });

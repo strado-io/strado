@@ -36,7 +36,7 @@ export type Props = {
   onOpenMr?: (w: Worktree, mr: MergeRequest) => void;
   /** Opens diff & commit for a worktree — the hover card's Changes action. */
   onOpenDiff?: (w: Worktree) => void;
-  activeWorktreePath: string | null;
+  activePinId: string | null;
   /** New worktree with the repo still to pick (toolbar button); the empty Focus passes its ticket. */
   onNewWorktree: (ticket?: FocusTicket) => void;
   /** New worktree in this repo, in no Focus (a repo heading's +). */
@@ -195,7 +195,7 @@ function WorkspaceSwitcher({
 export function Sidebar({
   repos, worktrees, selected, onSelect, onOpenSettings, running,
   onCollapse, hidden = false, onAddRepo, onOpenWorktree,
-  activeWorktreePath, onNewWorktree, onNewWorktreeIn, onWorktreeSettings, onProjectSettings, onDeleteWorktree, update,
+  activePinId, onNewWorktree, onNewWorktreeIn, onWorktreeSettings, onProjectSettings, onDeleteWorktree, update,
   remoteWorktrees = [], runnerStatuses = [], remoteLoading = false, onOpenRemoteWorktree, onDeleteRemoteWorktree, onRebuildSandbox,
   onOpenMr,
   onOpenDiff,
@@ -218,7 +218,7 @@ export function Sidebar({
   // props, a neighbour pane gets its snapshot.
   const bodyProps = {
     onAddRepo,
-    onOpenWorktree, onOpenMr, onOpenDiff, activeWorktreePath, onNewWorktree, onNewWorktreeIn, onWorktreeSettings, onProjectSettings, onDeleteWorktree,
+    onOpenWorktree, onOpenMr, onOpenDiff, activePinId, onNewWorktree, onNewWorktreeIn, onWorktreeSettings, onProjectSettings, onDeleteWorktree,
     // Dashboard's switch-error handler is its generic error banner.
     onError: onSwitchError,
   };

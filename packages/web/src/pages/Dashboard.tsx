@@ -630,12 +630,12 @@ export function Dashboard(props: {
   const jarvisLastActed = useRef<JarvisTabRef | null>(null);
   useFocusShortcut({ focuses: focusApi.focuses, activeId: focusApi.activeId, activate: focusApi.activate });
   const viewKey = focusApi.active?.id ?? looseView(wsId);
+  const openPin = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
   // Assigned every render so the open callbacks above see the current Focus.
   enterFocusRef.current = (pinId) => {
     if (!focusApi.loaded) return false;
     const holder = focusHolding(wsId, pinId);
-    const shown = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
-    openingRef.current = pinId === shown ? null : pinId;
+    openingRef.current = pinId === openPin ? null : pinId;
     // This open is the view's: its restore (below) must not replace it.
     restoredForRef.current = holder?.id ?? looseView(wsId);
     if ((holder?.id ?? null) !== (focusApi.active?.id ?? null)) focusApi.activate(holder?.id ?? null);
@@ -703,7 +703,7 @@ export function Dashboard(props: {
   // its hub: the active Focus follows it instead.
   useEffect(() => {
     if (!focusApi.loaded) return;
-    const pin = selectedRemote ? remotePinId(selectedRemote) : selectedPath ? `local:${selectedPath}` : null;
+    const pin = openPin;
     const switched = focusSettledRef.current;
     focusSettledRef.current = true;
     // An open is under way: this render's selection is still the old one.
@@ -1088,7 +1088,7 @@ export function Dashboard(props: {
           onOpenWorktree={(w, mode, sessionId) => openInlineHub(w, mode, sessionId)}
           onOpenMr={props.onOpenMr}
           onOpenDiff={props.onOpenDiff}
-          activeWorktreePath={selectedRemote?.path ?? selectedPath}
+          activePinId={openPin}
           onNewWorktree={(ticket) => props.onNewWorktree(undefined, ticket)}
           onNewWorktreeIn={(repoId) => props.onNewWorktree(repoId, undefined, true)}
           onWorktreeSettings={(w) => props.onMenu(w)}

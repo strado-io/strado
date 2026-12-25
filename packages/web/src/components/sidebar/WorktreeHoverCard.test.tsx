@@ -207,6 +207,16 @@ describe('WorktreeHoverCard', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('runner-dev');
   });
 
+  it('says This Mac only on a Mac', () => {
+    const { rerender } = render(<WorktreeHoverCard {...props()} />);
+    expect(screen.getByRole('dialog')).toHaveTextContent('This machine');
+    (window as unknown as { strado?: unknown }).strado = { platform: 'darwin' };
+    try {
+      rerender(<WorktreeHoverCard {...props()} />);
+      expect(screen.getByRole('dialog')).toHaveTextContent('This Mac');
+    } finally { delete (window as unknown as { strado?: unknown }).strado; }
+  });
+
   it('sits beside the sidebar, and flips to its left when the viewport is too narrow', () => {
     const { rerender } = render(<WorktreeHoverCard {...props()} sidebarRight={300} />);
     expect(screen.getByRole('dialog')).toHaveStyle({ left: '308px' });

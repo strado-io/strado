@@ -40,7 +40,8 @@ export type SidebarBodyProps = {
   /** Opens the diff & commit modal for a worktree (hover-card quick action). */
   onOpenDiff?: (w: Worktree) => void;
   onOpenMr?: (w: Worktree, mr: MergeRequest) => void;
-  activeWorktreePath: string | null;
+  /** The open worktree (localPinId / remotePinId): two machines can hold one at the same path. */
+  activePinId: string | null;
   /** New worktree with the repo still to pick (toolbar and blank-space menu); the empty Focus passes its ticket. */
   onNewWorktree: (ticket?: FocusTicket) => void;
   /** New worktree in this repo, in no Focus (a repo heading's +). */
@@ -181,7 +182,7 @@ rowProps: DragProps;
 
 export function SidebarBody({
   wsId, repos, worktrees, remoteWorktrees, runnerStatuses,
-  onAddRepo, onOpenWorktree, activeWorktreePath,
+  onAddRepo, onOpenWorktree, activePinId,
   onOpenMr, onOpenDiff, onNewWorktree, onNewWorktreeIn, onWorktreeSettings, onProjectSettings, onDeleteWorktree,
   onOpenRemoteWorktree, onDeleteRemoteWorktree, onRebuildSandbox,
   remoteLoading = false, onError, isActivePane = true, isCurrent = isActivePane,
@@ -309,11 +310,10 @@ export function SidebarBody({
   /** `f`: the Focus this card sits in; null when it is loose, under its repo. */
   const localRow = (f: Focus | null, w: Worktree, repoName: string) => {
     const open: OpenWorktree = f ? inFocus(f, onOpenWorktree) : onOpenWorktree;
-    const activeRow = w.path === activeWorktreePath;
+    const pinId = localPinId(w);
+    const activeRow = pinId === activePinId;
     const chips = sessionChips([w], browserTabs);
     const mr = mrByPath.get(w.path);
-    const testIdSuffix = w.path;
-    const pinId = localPinId(w);
     const menuItems: MenuItem[] = actOn(pinId).length > 1 ? focusItems(pinId) : [
       { text: 'Settings', onClick: () => onWorktreeSettings(w) },
       ...(onProjectSettings && w.repoId ? [{ text: 'Project settings', onClick: () => onProjectSettings(w.repoId!) }] : []),
@@ -352,12 +352,12 @@ export function SidebarBody({
           agent={agentMark(w)}
           meta={(
             <>
-              {mr && <MergeRequestBadge worktree={w} mr={mr} onOpen={onOpenMr} testIdSuffix={testIdSuffix} showNumber />}
-              {diffBadge(w, testIdSuffix)}
+              {mr && <MergeRequestBadge worktree={w} mr={mr} onOpen={onOpenMr} showNumber />}
+              {diffBadge(w)}
               {isRunning(w) && (
                 <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center" title="running">
                   <span
-                    data-testid={`run-dot-${testIdSuffix}`}
+                    data-testid={`run-dot-${w.path}`}
                     role="img"
                     aria-label="running"
                     className="h-1.5 w-1.5 rounded-full bg-emerald-500"
@@ -407,7 +407,7 @@ export function SidebarBody({
     const pinId = remotePinId(w);
     return (
       <RemoteRow key={pinId} w={w} repoName={f ? repos.find((r) => r.id === w.localRepoId)?.name ?? w.remoteRepoName ?? '' : undefined}
-        reachable={runnerOnline(w.runnerId)} activeRow={w.path === activeWorktreePath}
+        reachable={runnerOnline(w.runnerId)} activeRow={pinId === activePinId}
         extraItems={focusItems(pinId)} extraOnly={picked.size > 1} rowProps={rowProps(f, pinId)}
         onRemove={f ? () => removeFromFocus(f, pinId) : undefined} removeLabel={f ? `Remove from ${f.name}` : undefined}
         onContextMenu={openContextMenu} onOpenRemoteWorktree={onOpenRemoteWorktree && (f ? inFocus(f, onOpenRemoteWorktree) : onOpenRemoteWorktree)} onDeleteRemoteWorktree={onDeleteRemoteWorktree} onRebuildSandbox={onRebuildSandbox} />
@@ -439,13 +439,13 @@ export function SidebarBody({
     return [{
       ...g,
       rows: [...l.map((w) => localRow(null, w, g.name)), ...r.map((w) => remoteRow(null, w))],
-      hasActive: [...l, ...r].some((w) => w.path === activeWorktreePath),
+      hasActive: [...l.map(localPinId), ...r.map(remotePinId)].includes(activePinId ?? ''),
     }];
   });
 
   const deleteFocus = (f: Focus) => {
     const n = f.members.length;
-    if (n === 0 || confirm(`Delete "${f.name}"? Its ${n} worktree${n === 1 ? '' : 's'} stay where they are.`)) void remove(f.id).catch(report('Could not delete focus'));
+    if (n === 0 || confirm(`Delete "${f.name}"? Its ${n} ${n === 1 ? 'worktree stays where it is' : 'worktrees stay where they are'}.`)) void remove(f.id).catch(report('Could not delete focus'));
   };
   // A Focus's ⋯: adding to one that isn't open switches to it first, so the
   // worktrees land where you're looking.
@@ -516,7 +516,7 @@ export function SidebarBody({
       {composer && (
         <FocusComposer workspaceId={wsId} repos={repos} worktrees={worktrees} remoteWorktrees={remoteWorktrees} seedPinId={composer.seedPinId}
           seedName={composer.name} seedPinIds={composer.pinIds}
-          onCreate={(name, members, ticket) => create(name, members, ticket).catch(report('Could not create focus'))}
+          onCreate={create}
           onStartAgent={startAgent}
           onClose={() => setComposer(null)} />
       )}

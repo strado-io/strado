@@ -8,6 +8,7 @@ import { useTickets } from '../hooks/tickets';
 import { useOutsideClick } from '../hooks/useDismiss';
 import { SearchSelect } from './SearchSelect';
 import { useOpenForm } from '../lib/openForm';
+import { thisMachine } from '../lib/platform';
 
 /** A repo's real default branch: the one its main worktree is on (main, master, anything). */
 export function mainBranchOf(worktrees: Worktree[], r?: RepoConfig): string | null | undefined {
@@ -175,14 +176,14 @@ export function NewWorktreeDialog({
   const repoOptions = repos.map((r) => ({ id: r.id, name: r.name }));
   const sourceWorktree = selectedRepo?.path ?? '';
   const runnerChoices = [
-    { label: 'This Mac', id: '', disabled: false },
+    { label: thisMachine(), id: '', disabled: false },
     ...runners.map((runner) => ({
       label: `${runner.name}${!runner.online ? ' (offline)' : !selectedRepo?.cloneUrl ? ' (repo has no remote)' : ''}`,
       id: runner.runnerId,
       disabled: !runner.online || !selectedRepo?.cloneUrl,
     })),
   ];
-  const selectedRunnerLabel = runnerChoices.find((choice) => choice.id === runnerId)?.label ?? 'This Mac';
+  const selectedRunnerLabel = runnerChoices.find((choice) => choice.id === runnerId)?.label ?? thisMachine();
   const normalizedTicketQuery = ticketId.trim().toLowerCase();
   const visibleIssues = normalizedTicketQuery
     ? myIssues.filter((issue) =>

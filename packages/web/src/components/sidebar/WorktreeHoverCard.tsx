@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { MergeRequest, Worktree } from '../../types';
 import { chipStatus, displayLabel, type SessionChip } from '../../hooks/sessions';
 import { useEscape } from '../../hooks/useDismiss';
+import { thisMachine } from '../../lib/platform';
 import { WORKFLOW_STATUSES } from '../WorkflowStatusSelect';
 import { SESSION_COLOR, SessionAvatarIcon } from './sessionAvatars';
 import { MR_STATE_COLOR, PIPELINE_DETAIL, PrStateIcon, prKind } from './prVisuals';
@@ -159,7 +160,7 @@ export function WorktreeHoverCard({
 
       <div className="flex flex-col gap-0.5">
         {sub && <Line glyph={<span className="text-[11px] font-semibold">#</span>}>{sub}</Line>}
-        <Line glyph={<LaptopIcon />}>{runnerName ?? 'This Mac'}</Line>
+        <Line glyph={<LaptopIcon />}>{runnerName ?? thisMachine()}</Line>
         {branch && <Line glyph={<BranchIcon />} className="text-zinc-400"><span className="truncate font-mono text-[11px]" title={branch}>{branch}</span></Line>}
         {dirty && (
           <Line glyph={<DiffIcon />} testId="hover-card-diff" className="text-zinc-400">

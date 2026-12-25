@@ -67,10 +67,13 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
           const n = sorted.indexOf(f) + 1;
           const hint = n <= 9 ? ` (⌘${n})` : '';
           const isActive = f.id === activeId;
-          const open = expanded.has(f.id) || !!filter?.expand.has(f.id);
+          // Held open by the search: folding it would only show up once the search is cleared.
+          const held = !!filter?.expand.has(f.id);
+          const open = expanded.has(f.id) || held;
+          const fold = () => { if (!held) toggle(f.id); };
           const chevron = (
             <button type="button" aria-label={open ? `Fold ${f.name}` : `Show ${f.name}`} aria-expanded={open}
-              onClick={(e) => { e.stopPropagation(); toggle(f.id); }}
+              onClick={(e) => { e.stopPropagation(); fold(); }}
               className="-ml-0.5 flex h-5 w-4 shrink-0 items-center justify-center text-zinc-500 hover:text-zinc-200"><Chevron open={open} /></button>
           );
           return (
@@ -81,7 +84,7 @@ export function FocusList({ focuses, activeId, onOpen, menuFor, onRename, filter
               {isActive ? (
                 // The active Focus's header: a click anywhere on it (but ⋯) folds or expands it.
                 <div data-testid="focus-header"
-                  onClick={renaming !== f.id ? () => toggle(f.id) : undefined}
+                  onClick={renaming !== f.id ? fold : undefined}
                   className={`${HEADER} group cursor-pointer hover:bg-[rgb(var(--pane-edge)/0.05)]`}>
                   <div className="flex h-6 min-w-0 items-center gap-1.5">
                     {chevron}
