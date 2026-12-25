@@ -1,6 +1,4 @@
-// Parses a git remote URL into { host, projectPath } and classifies GitLab
-// hosts. Provider-agnostic on purpose: a GitHub provider can reuse the parser
-// and add its own host check later.
+// Parses a git remote URL into { host, projectPath } and classifies its host.
 import { execFile } from 'node:child_process';
 
 export function parseRemoteUrl(url: string): { host: string; projectPath: string; ssh: boolean } | null {

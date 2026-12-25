@@ -51,8 +51,6 @@ export type DevProxy = {
   close(): Promise<void>;
 };
 
-type Route = DevProxyRegistration;
-
 type Listener = {
   server: http.Server | https.Server;
   tls: boolean;
@@ -85,7 +83,7 @@ function stripPort(host: string | undefined): string {
 }
 
 export function createDevProxy(debugLog?: DebugLog): DevProxy {
-  const routes = new Map<string, Route>(); // key -> route
+  const routes = new Map<string, DevProxyRegistration>(); // key -> route
   const listeners = new Map<number, Listener>();
   const opening = new Map<number, Promise<Listener>>();
   // Upgraded (WebSocket) sockets leave the HTTP server's bookkeeping, so
@@ -93,7 +91,7 @@ export function createDevProxy(debugLog?: DebugLog): DevProxy {
   const tunnels = new Set<net.Socket>();
   const log = (line: string) => debugLog?.log('dev-proxy', line);
 
-  function routeFor(port: number, hostHeader: string | undefined): Route | null {
+  function routeFor(port: number, hostHeader: string | undefined): DevProxyRegistration | null {
     const host = stripPort(hostHeader);
     for (const r of routes.values()) {
       if (r.config.port === port && r.hostname === host) return r;
@@ -108,7 +106,7 @@ export function createDevProxy(debugLog?: DebugLog): DevProxy {
   // The dev server sees the base host it always saw, so host checks
   // (webpack-dev-server's allowedHosts) keep passing unchanged. The real
   // host travels in X-Forwarded-Host.
-  function upstreamHeaders(req: http.IncomingMessage, route: Route, scheme: string): http.OutgoingHttpHeaders {
+  function upstreamHeaders(req: http.IncomingMessage, route: DevProxyRegistration, scheme: string): http.OutgoingHttpHeaders {
     const headers: http.OutgoingHttpHeaders = { ...req.headers };
     const original = req.headers.host ?? route.hostname;
     headers.host = route.config.host;

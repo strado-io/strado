@@ -224,14 +224,14 @@ export function createProcessManager(
         entry.info.detectedUrl = match[1] ?? null;
         // Printing its URL is as good as a bound socket: it is serving.
         if (entry.info.status === 'starting') markRunning(entry, key);
-        else emitProcess(entry, key);
+        else emitProcess(entry);
       }
     }
   }
 
   // The default run is the worktree's `process` (as ever); any other is a
   // `run`, so it can never overwrite the default's state in a client.
-  function emitProcess(entry: Entry, _key: string, extra: Record<string, unknown> = {}) {
+  function emitProcess(entry: Entry, extra: Record<string, unknown> = {}) {
     bus.emit('worktrees', {
       type: 'worktree.updated',
       data: { path: entry.worktree, ...extra, [entry.primary ? 'process' : 'run']: { ...entry.info } },
@@ -248,7 +248,7 @@ export function createProcessManager(
     clearReadyTimer(entry);
     if (port !== undefined) entry.info.port = port;
     entry.info.status = 'running';
-    emitProcess(entry, key);
+    emitProcess(entry);
   }
 
   // Poll the run for a LISTEN socket. The first port to appear flips the state
@@ -288,7 +288,7 @@ export function createProcessManager(
     }
     clearReadyTimer(entry);
     entry.info.status = 'stopping';
-    emitProcess(entry, key);
+    emitProcess(entry);
     // The process in the container first: it does not die with the exec
     // client we are about to signal.
     if (sandbox && entry.lastOpts) {
@@ -324,7 +324,7 @@ export function createProcessManager(
   // The run ended: record how, and recover from a port clash once.
   function onExit(entry: Entry, opts: StartOptions, run: Run, code: number | null, signal: string | null) {
     if (entry.run !== run) return;
-    const wasIntentional = entry.info.status === 'stopping' || entry.info.status === 'stopped'
+    const wasIntentional = entry.info.status === 'stopping'
       || (run.pty && code === EXIT_SIGINT);
     clearReadyTimer(entry);
     entry.info.exitCode = code;
@@ -332,7 +332,7 @@ export function createProcessManager(
     entry.run = null;
     entry.info.status = wasIntentional || code === 0 ? 'stopped' : 'crashed';
     debugLog?.log(logTag(opts.key), `exit: status=${entry.info.status} code=${code ?? 'null'} signal=${signal ?? 'null'}`);
-    emitProcess(entry, opts.key, { signal });
+    emitProcess(entry, { signal });
     if (wasIntentional || code === 0 || entry.addrRetried || !entry.primary) return;
     const tail = entry.buffer.slice(-80).join('\n');
     const addr = tail.match(/EADDRINUSE[^\n]*?:(\d+)/);
@@ -506,7 +506,7 @@ export function createProcessManager(
     if (term && entry.ptyKey) term.kill(entry.ptyKey);
     if (entry.info.tab) {
       entry.info.tab = null;
-      emitProcess(entry, key);
+      emitProcess(entry);
     }
   }
 
@@ -547,7 +547,7 @@ export function createProcessManager(
       runId: opts.runId ?? null,
       name: opts.name ?? null,
     };
-    emitProcess(entry, opts.key);
+    emitProcess(entry);
     if (opts.proxyUrl) push(entry, 'stdout', `[strado] dev proxy: ${opts.proxyUrl} -> 127.0.0.1:${opts.port}`, opts.key, false);
     for (const notice of opts.notices ?? []) push(entry, 'stderr', `[strado] ${notice}`, opts.key, false);
 
@@ -564,15 +564,14 @@ export function createProcessManager(
       } else run = spawnPiped(entry, opts, env);
     } catch (err) {
       entry.info.status = 'crashed';
-      emitProcess(entry, opts.key);
+      emitProcess(entry);
       push(entry, 'stderr', `[strado] could not start: ${(err as Error).message}`, opts.key, false);
       throw err;
     }
-    entry.run = run;
     entry.info.pid = run.pid;
     // Still 'starting': a pid is not a server. The readiness watch (or a URL
     // in the output) promotes it to running once something is listening.
-    emitProcess(entry, opts.key);
+    emitProcess(entry);
     // Not the default: no port to wait for. Up is running.
     if (!entry.primary) markRunning(entry, opts.key);
     else watchReadiness(entry, opts.key, run, opts.port);
@@ -607,9 +606,7 @@ export function createProcessManager(
       return pids;
     },
     isRunning(key) {
-      const entry = entries.get(key);
-      if (!entry) return false;
-      return isLive(entry.info.status);
+      return isLive(entries.get(key)?.info.status ?? 'idle');
     },
     runningOnPort(port) {
       const keys: string[] = [];
