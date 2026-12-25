@@ -21,8 +21,6 @@ export type InstallEvent =
   | { type: 'output'; data: { id: string; line: string } }
   | { type: 'done'; data: { id: string; ok: boolean; message: string | null; tool: ToolStatus | null } };
 
-type Running = { kill: () => void };
-
 export type ToolInstaller = {
   /** Starts an install; returns false when one is already running for this id. */
   start(id: string): boolean;
@@ -31,14 +29,15 @@ export type ToolInstaller = {
 };
 
 export function createToolInstaller(bus: EventBus): ToolInstaller {
-  const running = new Map<string, Running>();
+  /** How to stop each one under way. */
+  const running = new Map<string, () => void>();
 
   const emit = (evt: InstallEvent) => bus.emit(INSTALL_CHANNEL, evt);
 
   return {
     isRunning: (id) => running.has(id),
     cancel(id) {
-      running.get(id)?.kill();
+      running.get(id)?.();
     },
     start(id) {
       if (running.has(id)) return false;
@@ -55,17 +54,12 @@ export function createToolInstaller(bus: EventBus): ToolInstaller {
       });
 
       let killed = false;
-      const timer = setTimeout(() => {
+      const stop = () => {
         killed = true;
         child.kill('SIGKILL');
-      }, TIMEOUT_MS);
-
-      running.set(id, {
-        kill: () => {
-          killed = true;
-          child.kill('SIGKILL');
-        },
-      });
+      };
+      const timer = setTimeout(stop, TIMEOUT_MS);
+      running.set(id, stop);
 
       // npm writes progress to stderr, so both streams are the same log here.
       // Partial chunks are buffered: a line split across two reads would
@@ -89,7 +83,10 @@ export function createToolInstaller(bus: EventBus): ToolInstaller {
       if (child.stdout) pump(child.stdout);
       if (child.stderr) pump(child.stderr);
 
+      let finished = false;
       const finish = async (message: string | null) => {
+        if (finished) return; // a failed spawn is an 'error' and then a 'close'
+        finished = true;
         clearTimeout(timer);
         running.delete(id);
         // Re-probe rather than trusting the exit code: a zero exit whose binary

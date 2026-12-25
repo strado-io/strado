@@ -118,6 +118,15 @@ describe.each(BACKENDS)('activityWatcher [$name]', ({ platform }) => {
     expect(watcher.version(wt)).toBeNull();
   });
 
+  it('removing a worktree during its first scan does not hold up the next one', async () => {
+    const [gone, next] = [tmpWorktree(), tmpWorktree()];
+    const watcher = watching([]);
+    watcher.ensure([gone, next]);
+    watcher.remove(gone);
+    await settle(() => watcher.version(next) !== null);
+    expect(watcher.version(next)).toBe(0);
+  });
+
   it('skips paths that do not exist instead of throwing', () => {
     const touched: string[] = [];
     expect(() => watching(touched).ensure(['/definitely/not/a/dir'])).not.toThrow();
