@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { createEventBus, type BusEvent } from '../events/bus.js';
 import type { AgentRegistry, Execution } from './agentRegistry.js';
@@ -69,6 +70,13 @@ describe('agentSpawnSpec', () => {
     // Both launch forms carry the same flags.
     expect(agentSpawnSpec('codex', '1', '/w')!.args[2]).toBe(`codex ${flags} resume --last || codex ${flags}`);
     expect(agentSpawnSpec('codex', '2', '/w')!.args[2]).toBe(`codex ${flags}`);
+  });
+
+  it('survives a worktree path with a quote in it', () => {
+    const wt = `/Users/x/Bob's "app"`;
+    const words = execFileSync('sh', ['-c', `printf '%s\\n' ${codexConfigFlags(wt)}`], { encoding: 'utf8' }).split('\n');
+    const notify = words.find((w) => w.startsWith('notify='))!;
+    expect(JSON.parse(notify.slice('notify='.length))).toEqual(['node', expect.any(String), expect.any(String), wt]);
   });
 
   it('resumes the directory conversation for the primary codex, opencode and pi tabs only', () => {

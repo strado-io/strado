@@ -8,6 +8,7 @@ import { refreshHookPlugin } from './extras/hookPlugin.js';
 import { opencodeStandaloneKnown, probeOpencodeStandalone } from './opencodeLaunch.js';
 import { antigravityCommand, prepareAntigravity, type AntigravityLaunch } from './antigravityLaunch.js';
 import { defaultShell } from './platform.js';
+import { shQuote } from './sshSetup/session.js';
 import { sessionKeyFor, sessionsPayload, type AgentMode, type LiveSession, type SpawnSpec, type TerminalManager } from './terminalManager.js';
 
 // The agent-tab spawn the terminal WebSocket route has always done, lifted
@@ -32,13 +33,14 @@ export const CODEX_MCP_ENV_VARS = [
  * (Codex's config.toml is a global, user-owned file Strado never writes). */
 export function codexConfigFlags(worktreePath: string): string {
   const port = Number(process.env.PORT ?? 7777);
+  // A JSON string or array of strings is valid TOML, quotes and backslashes escaped.
   const overrides = [
-    `notify=["node","${codexNotifyScriptPath()}","${port}","${worktreePath}"]`,
+    `notify=${JSON.stringify(['node', codexNotifyScriptPath(), String(port), worktreePath])}`,
     'mcp_servers.strado.command="node"',
-    `mcp_servers.strado.args=["${path.join(hooksDir(), 'strado-mcp.mjs')}"]`,
-    `mcp_servers.strado.env_vars=[${CODEX_MCP_ENV_VARS.map((n) => `"${n}"`).join(',')}]`,
+    `mcp_servers.strado.args=${JSON.stringify([path.join(hooksDir(), 'strado-mcp.mjs')])}`,
+    `mcp_servers.strado.env_vars=${JSON.stringify(CODEX_MCP_ENV_VARS)}`,
   ];
-  return overrides.map((o) => `-c '${o}'`).join(' ');
+  return overrides.map((o) => `-c ${shQuote(o)}`).join(' ');
 }
 
 /** The command a harness tab runs. `handoff` prompts belong to the route (and
