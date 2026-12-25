@@ -244,6 +244,26 @@ describe('fd handoff', () => {
     b.close();
   }, 30000);
 
+  it('a tab closed just before the handoff still gets its SIGKILL', async () => {
+    const predecessor = await startDaemon();
+    const a = await connect(sock);
+    const { shellPid } = await openShell(a, 'stubborn', 'trap "" HUP; printf stubborn; while :; do sleep 0.1; done');
+    a.send({ type: 'close', id: '/tmp\0shell' });
+    const b = await handOff(a);
+    // On Linux the predecessor is gone by now; on macOS it lingers, timer and all.
+    predecessor.kill('SIGKILL');
+    const start = Date.now();
+    for (;;) {
+      try { process.kill(shellPid, 0); } catch { break; }
+      if (Date.now() - start > 5000) {
+        process.kill(shellPid, 'SIGKILL');
+        throw new Error('the closed shell survived the handoff');
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    b.close();
+  }, 30000);
+
   // macOS ties privacy grants to the "responsible process" fixed at spawn; the
   // successor (and its shells) inherit the predecessor's pid, so the
   // predecessor must outlive the handoff or every shell is attributed to a

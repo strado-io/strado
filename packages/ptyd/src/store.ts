@@ -16,6 +16,8 @@ export interface Session {
   bufferBytes: number;
   exited: boolean;
   exitCode: number | null;
+  /** Asked to close: SIGHUP sent, SIGKILL due. A handoff passes this on. */
+  closing?: boolean;
 }
 
 const DEFAULT_BUFFER_CAP = 2 * 1024 * 1024;

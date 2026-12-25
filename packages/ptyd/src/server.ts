@@ -287,7 +287,10 @@ export class PtydServer {
       }
       case 'close': {
         const s = this.store.get(msg.id) as LiveSession | undefined;
-        if (s && !s.exited) s.pty.kill();
+        if (s && !s.exited) {
+          s.closing = true;
+          s.pty.kill();
+        }
         return;
       }
       case 'list': {
@@ -445,6 +448,7 @@ export class PtydServer {
           rows: s.pty.rows,
           fdIndex: FD_BASE + i,
           buffer: this.store.replay(s),
+          closing: s.closing,
         });
         // Freeze the stream for the handoff window: bytes stay in the kernel
         // pty buffer for the successor instead of being drained (and lost) by
@@ -628,6 +632,11 @@ export class PtydServer {
           // snapshot from a daemon with a larger cap must not raise ours).
           if (s.buffer.byteLength > 0) this.store.appendOutput(session, s.buffer);
           this.wireSession(session);
+          // The predecessor's own SIGKILL timer may die with it: start over.
+          if (s.closing) {
+            session.closing = true;
+            pty.kill();
+          }
         } catch (err) {
           pty.closeLocal?.();
           throw err;

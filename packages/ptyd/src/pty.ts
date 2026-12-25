@@ -53,8 +53,8 @@ function signalGroupKill(pid: number): void {
 function escalatingKill(pid: number, sighup: () => void, isExited: () => boolean): void {
   sighup();
   // Timer stays ref'd: a daemon that exits before the escalation lands
-  // would leak the survivor. (Known gap: a handoff exits the predecessor
-  // mid-grace and drops the escalation — documented in the plan.)
+  // would leak the survivor. A handoff mid-grace starts it again in the
+  // successor (Session.closing).
   setTimeout(() => {
     if (!isExited()) signalGroupKill(pid);
   }, KILL_GRACE_MS);
