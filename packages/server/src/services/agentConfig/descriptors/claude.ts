@@ -6,7 +6,6 @@ const PROJECT_SETTINGS = '<worktree>/.claude/settings.json';
 export const claudeDescriptor: AgentDescriptor = {
   id: 'claude',
   label: 'Claude',
-  toolCheckId: 'claude',
   surfaces: [
     {
       id: 'mcp', label: 'MCP servers', group: 'MCP', kind: 'mcp-list',

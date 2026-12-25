@@ -17,11 +17,6 @@ export const SKIP_DIRS: ReadonlySet<string> = new Set([
 
 export const MAX_FILES = 2000;
 
-// Ceiling on the stderr buffered from a single `git check-ignore` run, applied
-// as data arrives — not just at log time — so a runaway process can't hold an
-// unbounded string in memory for the life of the child.
-const CHECK_IGNORE_STDERR_LIMIT = 2000;
-
 const MARKDOWN_EXT = new Set(['.md', '.mdx', '.markdown']);
 
 export function isMarkdownPath(p: string): boolean {
@@ -40,7 +35,7 @@ async function gitIgnoredPaths(
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn('git', ['check-ignore', '-z', '--stdin'], { cwd: worktreePath });
+      child = spawn('git', ['check-ignore', '-z', '--stdin'], { cwd: worktreePath, env: { ...process.env, LC_ALL: 'C' } });
     } catch (err) {
       debugLog?.log('kb', `git check-ignore failed to spawn for ${worktreePath}: ${(err as Error).message}`);
       resolve(new Set());
@@ -49,21 +44,22 @@ async function gitIgnoredPaths(
     let out = '';
     let errOut = '';
     child.stdout.on('data', (b) => (out += b.toString()));
-    // Buffered (not discarded) so a bad-exit-code log line below has a reason,
-    // not just a numeric code. Capped as it fills so a pathological git error
-    // can't hold an unbounded string in memory; the log line below trims and
-    // slices it again to a tighter budget when it's actually written.
-    child.stderr.on('data', (b) => {
-      if (errOut.length >= CHECK_IGNORE_STDERR_LIMIT) return;
-      errOut += b.toString().slice(0, CHECK_IGNORE_STDERR_LIMIT - errOut.length);
-    });
+    // Kept, so a bad exit code has a reason; only its start, however much there is.
+    child.stderr.on('data', (b) => { errOut = (errOut + b.toString()).slice(0, 2000); });
     child.on('error', (err) => {
       debugLog?.log('kb', `git check-ignore errored for ${worktreePath}: ${(err as Error).message}`);
       resolve(new Set());
     });
     child.on('close', (code) => {
       if (code !== 0 && code !== 1) {
-        const reason = errOut.trim().slice(0, 500) || '(no stderr)';
+        // One path in a submodule fails the whole run: ask again without that submodule's.
+        const submodule = /is in submodule '(.+)'/.exec(errOut)?.[1];
+        const rest = submodule ? relPaths.filter((p) => !p.startsWith(`${submodule}/`)) : relPaths;
+        if (rest.length < relPaths.length) {
+          resolve(gitIgnoredPaths(worktreePath, rest, debugLog));
+          return;
+        }
+        const reason = errOut.trim() || '(no stderr)';
         debugLog?.log('kb', `git check-ignore exited ${code} for ${worktreePath}: ${reason}`);
         resolve(new Set());
         return;

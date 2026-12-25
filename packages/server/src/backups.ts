@@ -58,3 +58,11 @@ export async function backupBeforeWrite(
     // best-effort only
   }
 }
+
+/** Keeps a damaged file's bytes beside it and says where. Named by content, so
+ *  a file that is read again and again is still copied once. */
+export async function keepCorrupt(filePath: string, raw: string): Promise<string> {
+  const copy = `${filePath}.corrupt-${crypto.createHash('sha256').update(raw).digest('hex').slice(0, 12)}`;
+  await fsp.copyFile(filePath, copy).catch(() => undefined);
+  return copy;
+}

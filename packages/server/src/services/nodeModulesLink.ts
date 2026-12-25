@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../errors.js';
-import { compareLockfiles } from '../lockfile.js';
+import { sameLockfile } from '../lockfile.js';
 
 export type LinkOptions = {
   sourceProjectDir: string;
@@ -38,11 +38,11 @@ export async function linkNodeModules({ sourceProjectDir, targetProjectDir, repl
 
   await fsp.symlink(sourceNm, targetNm, 'dir');
 
-  const cmp = await compareLockfiles(
+  const same = await sameLockfile(
     path.join(sourceProjectDir, 'package-lock.json'),
     path.join(targetProjectDir, 'package-lock.json'),
   );
-  const warnings = cmp.equal ? [] : ['LOCKFILE_MISMATCH'];
+  const warnings = same ? [] : ['LOCKFILE_MISMATCH'];
   return { symlink: targetNm, source: sourceNm, warnings };
 }
 

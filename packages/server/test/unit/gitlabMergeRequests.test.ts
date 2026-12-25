@@ -1,11 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthError } from '../../src/errors';
 import { mergeRequestsForBranch, createMergeRequest, mergeMergeRequest, invalidateMrCache } from '../../src/services/gitlab';
 
 const mrJson = (over: Record<string, unknown> = {}) => ({
   iid: 412, title: 'T1 FE Safety', state: 'opened', web_url: 'https://gl/mr/412',
   source_branch: 'FD-28207', target_branch: 'master', updated_at: '2026-07-23T10:00:00Z',
-  head_pipeline: { status: 'success' }, ...over,
+  ...over,
 });
+
+/** GitLab by URL: the list has no pipeline, only the single-MR endpoint does. */
+function mockGitlab(over: { list?: unknown[]; approvals?: () => Response } = {}) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.includes('/merge_requests?')) return new Response(JSON.stringify(over.list ?? [mrJson()]), { status: 200 });
+    if (url.endsWith('/approvals')) return over.approvals?.() ?? new Response(JSON.stringify({ approvals_required: 2, approved_by: [{}] }), { status: 200 });
+    if (url.endsWith('/merge_requests/412')) return new Response(JSON.stringify(mrJson({ head_pipeline: { status: 'failed' } })), { status: 200 });
+    throw new Error(`unexpected request ${url}`);
+  });
+}
 
 function mockFetchSequence(handlers: Array<(url: string) => Response>) {
   let i = 0;
@@ -19,16 +31,14 @@ beforeEach(() => vi.resetModules());
 afterEach(() => vi.restoreAllMocks());
 
 describe('mergeRequestsForBranch', () => {
-  it('normalizes an open MR and fetches approvals', async () => {
-    mockFetchSequence([
-      (u) => { expect(u).toContain('source_branch=FD-28207'); return new Response(JSON.stringify([mrJson()]), { status: 200 }); },
-      (u) => { expect(u).toContain('/merge_requests/412/approvals'); return new Response(JSON.stringify({ approvals_required: 2, approved_by: [{}] }), { status: 200 }); },
-    ]);
+  it('normalizes an open MR and fetches its approvals and pipeline', async () => {
+    const fetchMock = mockGitlab();
     const [mr] = await mergeRequestsForBranch('gitlab.com', 't', 'g/p', 'FD-28207', { force: true });
     expect(mr).toMatchObject({
-      number: 412, state: 'open', pipeline: 'success', webUrl: 'https://gl/mr/412',
+      number: 412, state: 'open', pipeline: 'failed', webUrl: 'https://gl/mr/412',
       sourceBranch: 'FD-28207', targetBranch: 'master', approvals: { given: 1, required: 2 },
     });
+    expect(String(fetchMock.mock.calls[0]![0])).toContain('source_branch=FD-28207');
   });
 
   it('maps merged state and does not fetch approvals for it', async () => {
@@ -50,12 +60,10 @@ describe('mergeRequestsForBranch', () => {
   });
 
   it('degrades to approvals:null when the approvals endpoint 404s (CE)', async () => {
-    mockFetchSequence([
-      () => new Response(JSON.stringify([mrJson()]), { status: 200 }),
-      () => new Response('not found', { status: 404 }),
-    ]);
+    mockGitlab({ approvals: () => new Response('not found', { status: 404 }) });
     const [mr] = await mergeRequestsForBranch('gitlab.com', 't', 'g/p', 'FD-28207', { force: true });
     expect(mr.approvals).toBeNull();
+    expect(mr.pipeline).toBe('failed');
   });
 
   it('maps a hung request (timeout abort) to a friendly VALIDATION error', async () => {
@@ -107,6 +115,13 @@ describe('createMergeRequest', () => {
       sourceBranch: 's', targetBranch: 'master', title: 'T',
     })).rejects.toMatchObject({ code: 'VALIDATION', message: expect.stringContaining('already exists') });
   });
+
+  it('names the missing scope when the token is read-only, instead of asking to reconnect', async () => {
+    mockFetchSequence([() => new Response(JSON.stringify({ message: '403 Forbidden' }), { status: 403 })]);
+    const err = await createMergeRequest('gitlab.com', 't', 'g/p', { sourceBranch: 's', targetBranch: 'master', title: 'T' }).catch((e) => e);
+    expect(err).not.toBeInstanceOf(AuthError);
+    expect(err.message).toContain('"api" scope');
+  });
 });
 
 describe('mergeMergeRequest', () => {
@@ -119,6 +134,18 @@ describe('mergeMergeRequest', () => {
     ]);
     const mr = await mergeMergeRequest('gitlab.com', 't', 'g/p', 412);
     expect(mr.state).toBe('merged');
+  });
+
+  it('a 401 for a working token is a missing permission, not a rejected token', async () => {
+    const answer = (userStatus: number) => vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      new Response(JSON.stringify({ message: '401 Unauthorized' }), { status: String(input).endsWith('/user') ? userStatus : 401 }));
+    answer(200);
+    const err = await mergeMergeRequest('gitlab.com', 't', 'g/p', 412).catch((e) => e);
+    expect(err).not.toBeInstanceOf(AuthError);
+    expect(err).toMatchObject({ code: 'VALIDATION', message: expect.stringContaining('not allowed') });
+    vi.restoreAllMocks();
+    answer(401);
+    await expect(mergeMergeRequest('gitlab.com', 't', 'g/p', 412)).rejects.toBeInstanceOf(AuthError);
   });
 
   it('maps a 405 refusal to VALIDATION and keeps the message', async () => {

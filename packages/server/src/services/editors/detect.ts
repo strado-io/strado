@@ -41,14 +41,19 @@ export async function findEditor(spec: EditorSpec, deps: EditorDetectDeps): Prom
   if (cli === '/usr/bin/xed' && !(await (deps.developerDir ?? selectedDeveloperDir)())?.includes('.app/')) cli = null;
   let app: string | null = null;
   if (spec.macApp && (deps.platform ?? process.platform) === 'darwin') {
-    for (const dir of deps.appDirs ?? defaultAppDirs()) {
-      if (await isDir(path.join(dir, `${spec.macApp}.app`))) {
-        app = spec.macApp;
-        break;
-      }
-    }
+    if (await macAppPath(spec, deps.appDirs)) app = spec.macApp;
   }
   return { spec, cli, app, available: cli !== null || app !== null };
+}
+
+/** The editor's app bundle, where macOS keeps them, or null. */
+export async function macAppPath(spec: EditorSpec, dirs = defaultAppDirs()): Promise<string | null> {
+  if (!spec.macApp) return null;
+  for (const dir of dirs) {
+    const app = path.join(dir, `${spec.macApp}.app`);
+    if (await isDir(app)) return app;
+  }
+  return null;
 }
 
 /** The label shown: 'system' is named for what it is on this OS. */

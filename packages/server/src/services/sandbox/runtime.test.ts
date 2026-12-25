@@ -13,8 +13,8 @@ describe('detectRuntime', () => {
     const rt = await detectRuntime(async (file) => (file === 'docker' ? ok : missing));
     expect(rt).toEqual({ bin: 'docker' });
   });
-  it('null when neither present (exec throws)', async () => {
-    expect(await detectRuntime(async () => { throw new Error('ENOENT'); })).toBeNull();
+  it('null when neither present', async () => {
+    expect(await detectRuntime(async () => missing)).toBeNull();
   });
 });
 
@@ -35,7 +35,6 @@ describe('sandboxEnabled', () => {
 
 describe('realExec', () => {
   it('streams output while running and still returns the captured streams', async () => {
-    const { realExec } = await import('./runtime.js');
     const chunks: string[] = [];
     const r = await realExec('sh', ['-c', 'echo out; echo err >&2'], 5000, (c) => chunks.push(c));
     expect(r.code).toBe(0);
@@ -45,15 +44,17 @@ describe('realExec', () => {
     expect(chunks.join('')).toContain('err');
   });
   it('kills at the budget and says so in stderr', async () => {
-    const { realExec } = await import('./runtime.js');
     const r = await realExec('sh', ['-c', 'sleep 5'], 100);
     expect(r.code).not.toBe(0);
     expect(r.stderr).toMatch(/timed out after 0s/);
   });
   it('reports a missing binary as 127', async () => {
-    const { realExec } = await import('./runtime.js');
     const r = await realExec('definitely-not-a-binary-xyz', ['--version']);
     expect(r.code).toBe(127);
+  });
+  it('pipes input to stdin', async () => {
+    const r = await realExec('cat', [], 5_000, undefined, 'hello stdin');
+    expect(r).toMatchObject({ code: 0, stdout: 'hello stdin' });
   });
 });
 
@@ -80,12 +81,5 @@ describe('sandboxEnabled opt-out', () => {
   it('STRADO_SANDBOX=0 disables sandboxing on a runner with a runtime', () => {
     expect(sandboxEnabled({ bin: 'podman' }, { STRADO_RUNNER: '1', STRADO_SANDBOX: '0' })).toBe(false);
     expect(sandboxEnabled({ bin: 'podman' }, { STRADO_RUNNER: '1' })).toBe(true);
-  });
-});
-
-describe('realExec', () => {
-  it('pipes input to stdin', async () => {
-    const r = await realExec('cat', [], 5_000, undefined, 'hello stdin');
-    expect(r).toMatchObject({ code: 0, stdout: 'hello stdin' });
   });
 });

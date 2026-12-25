@@ -4,8 +4,8 @@
 // VS Code's own CLI cache (~/.vscode/cli) is VS Code's and is never touched.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
+import { stateFile } from '../stateFiles.js';
 
 export type CleanupDeps = {
   home?: string;
@@ -47,7 +47,7 @@ async function readPids(file: string): Promise<number[]> {
 
 /** Never throws: a failure here must not stop the server starting. */
 export async function cleanupServeWeb(deps: CleanupDeps = {}): Promise<{ stopped: number[] }> {
-  const home = deps.home ?? (process.env.STRADO_HOME || path.join(os.homedir(), '.strado'));
+  const home = deps.home ?? stateFile();
   const alive = deps.alive ?? isAlive;
   const command = deps.command ?? commandOf;
   const kill = deps.kill ?? ((pid: number, sig: NodeJS.Signals) => process.kill(pid, sig));

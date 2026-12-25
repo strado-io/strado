@@ -4,7 +4,7 @@
 // asks it to carry out.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { FILES_LIMITS } from '../files/types.js';
 
 /** JSON-RPC "method not found". */
@@ -13,8 +13,10 @@ const METHOD_NOT_FOUND = -32601;
 const MAX_BODY = 64 * 1024 * 1024;
 /** Documents kept open on the server; the least recently used is closed. */
 const MAX_OPEN_DOCS = 50;
-/** How much of the server's stderr is kept, to explain a failure. */
-const STDERR_TAIL = 2048;
+/** How much of the server's stderr is kept, to explain a failure. Several times
+ *  what the manager shows of it: a secret cut in two here can't be recognized,
+ *  so the cut must lie outside the shown part. */
+const STDERR_TAIL = 16_384;
 
 /** Server → client requests we answer; everything else (workspace/applyEdit,
  *  workspace/executeCommand, window/showDocument, …) is refused. */
@@ -56,6 +58,9 @@ export class LspClient {
   private progressWaiters: (() => void)[] = [];
   /** uri → { version, mtimeMs, size } of what the server was last told. */
   private docs = new Map<string, { version: number; mtimeMs: number; size: number }>();
+
+  /** Document updates run one at a time: two at once for one file would both open it. */
+  private lastUpdate: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly o: LspClientOptions) {
     this.root = o.root;
@@ -120,53 +125,75 @@ export class LspClient {
     this.notify('initialized', {});
   }
 
-  /** Tells the server about the file (didOpen), or that it changed on disk
-   *  since (didChange, full text). Unchanged since last time: nothing sent. */
-  async sync(abs: string, languageId: string): Promise<string> {
-    const uri = pathToFileURL(abs).href;
-    const st = await fs.stat(abs);
-    // The Files tab never shows a file this big; it is not worth a server's memory.
-    if (st.size > FILES_LIMITS.readBytes) throw new LspError('file too large', 'rpc');
-    const known = this.docs.get(uri);
-    // Re-inserted on every use: the Map's order is least recently used first.
-    this.docs.delete(uri);
-    if (known && known.mtimeMs === st.mtimeMs && known.size === st.size) {
-      this.docs.set(uri, known);
-      return uri;
-    }
-    const text = await fs.readFile(abs, 'utf8');
-    if (!known) {
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.lastUpdate.then(work, work);
+    this.lastUpdate = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Tells the server about the file (didOpen), and about every open one that
+   *  changed on disk since: agents edit through their own tools, and a server
+   *  answers from its copy of an open document, not from the disk. */
+  sync(abs: string, languageId: string): Promise<string> {
+    return this.inTurn(async () => {
+      const uri = pathToFileURL(abs).href;
+      const st = await fs.stat(abs);
+      // The Files tab never shows a file this big; it is not worth a server's memory.
+      if (st.size > FILES_LIMITS.readBytes) throw new LspError('file too large', 'rpc');
+      await Promise.all([...this.docs.keys()].map((open) => this.refresh(open)));
+      const known = this.docs.get(uri);
+      if (known) {
+        // Re-inserted on every use: the Map's order is least recently used first.
+        this.docs.delete(uri);
+        this.docs.set(uri, known);
+        return uri;
+      }
+      const text = await fs.readFile(abs, 'utf8');
       if (!this.docs.size && !this.progressSeen) this.awaitingFirstLoad = true;
       this.notify('textDocument/didOpen', { textDocument: { uri, languageId, version: 1, text } });
       this.docs.set(uri, { version: 1, mtimeMs: st.mtimeMs, size: st.size });
-    } else {
-      const version = known.version + 1;
-      this.notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text }] });
-      this.docs.set(uri, { version, mtimeMs: st.mtimeMs, size: st.size });
-    }
-    while (this.docs.size > MAX_OPEN_DOCS) {
-      const oldest = this.docs.keys().next().value!;
-      this.docs.delete(oldest);
-      this.notify('textDocument/didClose', { textDocument: { uri: oldest } });
-    }
-    return uri;
+      while (this.docs.size > MAX_OPEN_DOCS) this.close(this.docs.keys().next().value!);
+      return uri;
+    });
+  }
+
+  /** Sends an open document's new text (didChange, full text) if the file
+   *  changed; one that is gone or grew too big is closed. */
+  private async refresh(uri: string): Promise<void> {
+    const known = this.docs.get(uri)!;
+    const abs = fileURLToPath(uri);
+    const st = await fs.stat(abs).catch(() => null);
+    if (st?.mtimeMs === known.mtimeMs && st.size === known.size) return;
+    const text = st && st.size <= FILES_LIMITS.readBytes ? await fs.readFile(abs, 'utf8').catch(() => null) : null;
+    if (!st || text === null) return this.close(uri);
+    this.change(uri, known.version + 1, text, st);
+  }
+
+  private change(uri: string, version: number, text: string, st: { mtimeMs: number; size: number }): void {
+    this.notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text }] });
+    this.docs.set(uri, { version, mtimeMs: st.mtimeMs, size: st.size });
+  }
+
+  private close(uri: string): void {
+    this.docs.delete(uri);
+    this.notify('textDocument/didClose', { textDocument: { uri } });
   }
 
   /** The Files tab saved this file: if the server has it open, it gets the
    *  new text (didChange) and the save (didSave). A file it never opened is
    *  left alone. True when told. */
-  async saved(abs: string): Promise<boolean> {
-    const uri = pathToFileURL(abs).href;
-    const known = this.docs.get(uri);
-    if (!known || this.exited) return false;
-    const st = await fs.stat(abs);
-    if (st.size > FILES_LIMITS.readBytes) return false;
-    const text = await fs.readFile(abs, 'utf8');
-    const version = known.version + 1;
-    this.notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text }] });
-    this.notify('textDocument/didSave', { textDocument: { uri }, text });
-    this.docs.set(uri, { version, mtimeMs: st.mtimeMs, size: st.size });
-    return true;
+  saved(abs: string): Promise<boolean> {
+    return this.inTurn(async () => {
+      const uri = pathToFileURL(abs).href;
+      const known = this.docs.get(uri);
+      if (!known || this.exited) return false;
+      const st = await fs.stat(abs);
+      if (st.size > FILES_LIMITS.readBytes) return false;
+      const text = await fs.readFile(abs, 'utf8');
+      this.change(uri, known.version + 1, text, st);
+      this.notify('textDocument/didSave', { textDocument: { uri }, text });
+      return true;
+    });
   }
 
   /** Resolves once no progress is running (a server answers from a half-loaded
@@ -193,8 +220,9 @@ export class LspClient {
         this.progressWaiters.push(check);
       });
     if (this.awaitingFirstLoad) {
-      this.awaitingFirstLoad = false;
       await waitFor(() => this.progressSeen, Math.min(deadline, Date.now() + graceMs));
+      // Only now: a second request in the meantime has to wait for the load too.
+      this.awaitingFirstLoad = false;
     }
     await waitFor(() => this.progress.size === 0, deadline);
   }

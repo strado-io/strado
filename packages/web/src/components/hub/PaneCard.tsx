@@ -25,9 +25,8 @@ export function PaneCard({
   onActivate: () => void;
   /** A floating pane moves by its header. */
   onHeaderPointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
-  /** Each split gets the button it was asked from (its menu anchors there). */
-  onSplitRight?: (anchor: HTMLElement) => void;
-  onSplitDown?: (anchor: HTMLElement) => void;
+  onSplitRight?: () => void;
+  onSplitDown?: () => void;
   onFullTab?: () => void;
   /** Lift this pane out into a floating card. */
   onFloat?: () => void;
@@ -122,7 +121,7 @@ function GroupGap() {
 }
 
 /** `active`: a mode that's on (zoomed, floating), lit; pressed again turns it off. */
-function PaneButton({ label, onClick, active, children }: { label: string; onClick: (el: HTMLElement) => void; active?: boolean; children: React.ReactNode }) {
+function PaneButton({ label, onClick, active, children }: { label: string; onClick: () => void; active?: boolean; children: React.ReactNode }) {
   return (
     <button
       type="button"
@@ -130,7 +129,7 @@ function PaneButton({ label, onClick, active, children }: { label: string; onCli
       title={label}
       aria-pressed={active === undefined ? undefined : active}
       onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => onClick(e.currentTarget)}
+      onClick={onClick}
       className={`flex h-6 w-6 items-center justify-center rounded-md ${active
         ? 'text-sky-400 hover:bg-zinc-800/70 hover:text-sky-300'
         // Idle ones stay quiet until the card is hovered; a lit one always shows.

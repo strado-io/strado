@@ -1,7 +1,6 @@
-import os from 'node:os';
-import path from 'node:path';
 import fsp from 'node:fs/promises';
 import { z } from 'zod';
+import { stateFile } from './stateFiles.js';
 
 // Shared reader for ~/.strado/license.json. Two ways to be activated now:
 // an invite code (7 of these are live in the field) or a login. `code` is
@@ -27,8 +26,7 @@ export const LicenseSchema = z
 export type License = z.infer<typeof LicenseSchema>;
 
 export function licensePath(): string {
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'license.json');
+  return stateFile('license.json');
 }
 
 export async function readLicense(): Promise<License | null> {

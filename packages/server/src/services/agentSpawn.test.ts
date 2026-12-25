@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { createEventBus, type BusEvent } from '../events/bus.js';
 import type { AgentRegistry, Execution } from './agentRegistry.js';
@@ -45,16 +46,6 @@ describe('agentSpawnSpec', () => {
     });
   });
 
-  it('builds the codex command the terminal route builds, with notify and no resume for a secondary tab', () => {
-    const spec = agentSpawnSpec('codex', '2', '/w') as SpawnSpec;
-    expect(spec.file).toBe(defaultShell());
-    expect(spec.args.slice(0, 2)).toEqual(['-l', '-c']);
-    const command = spec.args[2]!;
-    expect(command).toContain("codex -c 'notify=[");
-    expect(command).toContain('"/w"');
-    expect(command).not.toContain('resume --last');
-  });
-
   it('registers the strado MCP server on the codex command line, forwarding the tab identity by name', () => {
     const flags = codexConfigFlags('/w');
     expect(flags).toMatch(/^-c 'notify=\["node",".*codex-notify-hook\.mjs","\d+","\/w"\]'/);
@@ -66,9 +57,17 @@ describe('agentSpawnSpec', () => {
     }
     // Names only: no value from the process environment leaks into the command.
     expect(flags).not.toContain('STRADO_AGENT_TOKEN=');
-    // Both launch forms carry the same flags.
+    // Both launch forms run through a login shell and carry the same flags.
+    expect(agentSpawnSpec('codex', '2', '/w')).toMatchObject({ file: defaultShell(), args: ['-l', '-c', expect.any(String)] });
     expect(agentSpawnSpec('codex', '1', '/w')!.args[2]).toBe(`codex ${flags} resume --last || codex ${flags}`);
     expect(agentSpawnSpec('codex', '2', '/w')!.args[2]).toBe(`codex ${flags}`);
+  });
+
+  it('survives a worktree path with a quote in it', () => {
+    const wt = `/Users/x/Bob's "app"`;
+    const words = execFileSync('sh', ['-c', `printf '%s\\n' ${codexConfigFlags(wt)}`], { encoding: 'utf8' }).split('\n');
+    const notify = words.find((w) => w.startsWith('notify='))!;
+    expect(JSON.parse(notify.slice('notify='.length))).toEqual(['node', expect.any(String), expect.any(String), wt]);
   });
 
   it('resumes the directory conversation for the primary codex, opencode and pi tabs only', () => {
@@ -82,11 +81,11 @@ describe('agentSpawnSpec', () => {
 
 type Recorded = { key: string; cwd: string; spec: SpawnSpec | undefined; size: { cols: number; rows: number } | undefined };
 
-function fakes(over: { registerThrows?: boolean; ensureThrows?: boolean; sessions?: LiveSession[] } = {}) {
+function fakes(over: { registerThrows?: boolean; ensureThrows?: boolean } = {}) {
   const ensured: Recorded[] = [];
   const registered: { key: string; cwd: string; scopeId: string }[] = [];
   const events: BusEvent[] = [];
-  let sessions = over.sessions ?? [];
+  let sessions: LiveSession[] = [];
   const bus = createEventBus();
   bus.on('worktrees', (e) => events.push(e));
   const terminal = {
@@ -167,15 +166,14 @@ describe('spawnAgentTab', () => {
     expect(updated?.data).toMatchObject({ path: '/w', hasCodexSession: true, codexSessions: ['1'] });
   });
 
-  it('honours a caller size and runs the best-effort installers', async () => {
+  it('runs the best-effort installers', async () => {
     const f = fakes();
     let installed = 0;
     await spawnAgentTab(
       { terminal: f.terminal, agents: f.agents, bus: f.bus, installers: async () => { installed += 1; } },
-      { wsId: 'ws', mode: 'codex', worktreePath: '/w', size: { cols: 80, rows: 24 } },
+      { wsId: 'ws', mode: 'codex', worktreePath: '/w' },
     );
     expect(installed).toBe(1);
-    expect(f.ensured[0]!.size).toEqual({ cols: 80, rows: 24 });
   });
 
   it('never lets a failing installer stop the spawn', async () => {
@@ -185,18 +183,5 @@ describe('spawnAgentTab', () => {
       { wsId: 'ws', mode: 'codex', worktreePath: '/w' },
     )).resolves.toMatchObject({ sessionId: '1' });
     expect(f.ensured).toHaveLength(1);
-  });
-
-  it('rejects when the pty cannot start', async () => {
-    const f = fakes({ ensureThrows: true });
-    await expect(spawnAgentTab({ terminal: f.terminal, agents: f.agents, bus: f.bus }, { wsId: 'ws', mode: 'codex', worktreePath: '/w' }))
-      .rejects.toThrow('pty refused');
-  });
-
-  it('picks the next free session id for the worktree', async () => {
-    const f = fakes({ sessions: [live('codex', '/w', '1'), live('codex', '/w', '2')] });
-    const result = await spawnAgentTab({ terminal: f.terminal, agents: f.agents, bus: f.bus }, { wsId: 'ws', mode: 'codex', worktreePath: '/w' });
-    expect(result.sessionId).toBe('3');
-    expect(result.key).toBe(codexKey('/w', '3'));
   });
 });

@@ -1,7 +1,6 @@
-import os from 'node:os';
-import path from 'node:path';
 import fsp from 'node:fs/promises';
 import { z } from 'zod';
+import { stateFile, writePrivateFile } from './stateFiles.js';
 
 // Device-global user profile — name + how agents should address you, plus the
 // telemetry opt-out. Plain JSON under ~/.strado (the renderer can't write
@@ -17,11 +16,8 @@ const ProfileSchema = z.object({
 
 export type Profile = z.infer<typeof ProfileSchema>;
 
-const DEFAULTS: Profile = { fullName: '', callMe: '', telemetryOptOut: false, jarvisLocalOnly: false };
-
 export function profilePath(): string {
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'profile.json');
+  return stateFile('profile.json');
 }
 
 export async function readProfile(): Promise<Profile> {
@@ -29,15 +25,13 @@ export async function readProfile(): Promise<Profile> {
     const raw = await fsp.readFile(profilePath(), 'utf8');
     return ProfileSchema.parse(JSON.parse(raw));
   } catch {
-    return { ...DEFAULTS };
+    return ProfileSchema.parse({});
   }
 }
 
 export async function writeProfile(patch: Partial<Profile>): Promise<Profile> {
   const current = await readProfile();
   const merged = ProfileSchema.parse({ ...current, ...patch });
-  const file = profilePath();
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(file, JSON.stringify(merged, null, 2), { mode: 0o600 });
+  await writePrivateFile(profilePath(), JSON.stringify(merged, null, 2));
   return merged;
 }

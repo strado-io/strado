@@ -1,8 +1,8 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
+import { createIssueCache, KEY_PATTERN } from './tickets/issueCache.js';
+import { stateFile, writePrivateFile } from './stateFiles.js';
 
 // Credentials live OUTSIDE the repo on purpose — the API token must never
 // end up in git. Saved to ~/.strado/jira.json via the Jira Connection
@@ -32,13 +32,18 @@ export type JiraIssue = {
   remainingSeconds: number | null;
 };
 
-const KEY_PATTERN = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+const cache = createIssueCache<JiraIssue>();
+
+class JiraBadRequest extends AppError {
+  constructor() {
+    super('SHELL_FAILED', 'Jira responded 400');
+  }
+}
 
 export function jiraConfigPath(): string {
   // Honors the same override as the rest of the machine-local state so
   // isolated instances (fresh-user testing) don't see the real credentials.
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'jira.json');
+  return stateFile('jira.json');
 }
 
 export async function readJiraConfig(): Promise<JiraConfig | null> {
@@ -55,9 +60,8 @@ export async function readJiraConfig(): Promise<JiraConfig | null> {
 export async function writeJiraConfig(input: unknown): Promise<{ accountName: string }> {
   const cfg = ConfigSchema.parse(input);
   const me = (await jiraFetch(cfg, '/rest/api/3/myself')) as { displayName?: string };
-  const file = jiraConfigPath();
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(file, JSON.stringify(cfg, null, 2), { mode: 0o600 });
+  await writePrivateFile(jiraConfigPath(), JSON.stringify(cfg, null, 2));
+  cache.clear();
   return { accountName: me?.displayName ?? cfg.email };
 }
 
@@ -113,6 +117,7 @@ async function jiraFetch(cfg: JiraConfig, pathname: string, init?: RequestInit):
   if (res.status === 401 || res.status === 403) {
     throw new AppError('VALIDATION', 'Jira rejected the credentials — update them in Jira Connection settings');
   }
+  if (res.status === 400) throw new JiraBadRequest();
   if (!res.ok) throw new AppError('SHELL_FAILED', `Jira responded ${res.status}`);
   if (res.status === 204) return undefined; // e.g. transition POST has no body
   return res.json();
@@ -121,13 +126,13 @@ async function jiraFetch(cfg: JiraConfig, pathname: string, init?: RequestInit):
 // The New Worktree dialog's ticket picker: the caller's open issues,
 // freshest first. One JQL call, no caching — it's fetched on dialog open.
 export async function getMyOpenIssues(cfg: JiraConfig): Promise<JiraIssue[]> {
+  return searchIssues(cfg, 'assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC', 50);
+}
+
+async function searchIssues(cfg: JiraConfig, jql: string, maxResults: number): Promise<JiraIssue[]> {
   const body = (await jiraFetch(cfg, '/rest/api/3/search/jql', {
     method: 'POST',
-    body: JSON.stringify({
-      jql: 'assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC',
-      fields: ['summary', 'status', 'assignee', 'priority', 'timetracking'],
-      maxResults: 50,
-    }),
+    body: JSON.stringify({ jql, fields: ['summary', 'status', 'assignee', 'priority', 'timetracking'], maxResults }),
   })) as { issues?: { key: string; fields?: IssueFields }[] };
   return (body.issues ?? []).map((it) => toIssue(it.key, it.fields));
 }
@@ -173,7 +178,7 @@ export async function doTransition(cfg: JiraConfig, key: string, transitionId: s
     body: JSON.stringify({ transition: { id: transitionId } }),
   });
   const issue = await getIssue(cfg, key);
-  cache.set(issue.key, { at: Date.now(), issue });
+  cache.put(issue);
   return issue;
 }
 
@@ -186,61 +191,34 @@ export async function getIssue(cfg: JiraConfig, key: string): Promise<JiraIssue>
   return toIssue(body.key ?? key, body.fields);
 }
 
-// Batch lookup for dashboard rows. Hits are cached briefly so the 60s
-// browser poll (possibly from several tabs) doesn't hammer Jira; misses are
-// cached much longer — worktrees whose ticket ids aren't real Jira issues
-// would otherwise force the per-issue fallback on every poll, forever.
-const cache = new Map<string, { at: number; issue: JiraIssue | null }>();
-const HIT_TTL_MS = 45_000;
-const MISS_TTL_MS = 10 * 60_000;
-
 export type BatchResult = { issues: Record<string, JiraIssue>; missing: string[] };
 
+/** Batch lookup for dashboard rows. A key is `missing` only when Jira says so;
+ *  one whose lookup failed is in neither list, and asked for again next time. */
 export async function getIssues(cfg: JiraConfig, keys: string[]): Promise<BatchResult> {
-  const valid = [...new Set(keys.map((k) => k.toUpperCase()))].filter((k) => KEY_PATTERN.test(k)).slice(0, 100);
-  const now = Date.now();
-  const issues: Record<string, JiraIssue> = {};
-  const missing: string[] = [];
-  const unknown: string[] = [];
-  for (const k of valid) {
-    const hit = cache.get(k);
-    if (hit && hit.issue && now - hit.at < HIT_TTL_MS) issues[k] = hit.issue;
-    else if (hit && hit.issue === null && now - hit.at < MISS_TTL_MS) missing.push(k);
-    else unknown.push(k);
+  const { issues, missing, unknown } = cache.split(keys);
+  if (unknown.length === 0) return { issues, missing };
+  const failed = new Set<string>();
+  const found = (issue: JiraIssue) => {
+    cache.put(issue);
+    issues[issue.key] = issue;
+  };
+  try {
+    (await searchIssues(cfg, `key in (${unknown.join(',')})`, unknown.length)).forEach(found);
+  } catch (err) {
+    if (!(err instanceof JiraBadRequest)) throw err;
+    // `key in (...)` 400s if ANY key is unknown to Jira (deleted ticket,
+    // typo'd branch name). Fall back to per-issue fetches and skip misses.
+    const settled = await Promise.allSettled(unknown.map((k) => getIssue(cfg, k)));
+    settled.forEach((s, i) => {
+      if (s.status === 'fulfilled') found(s.value);
+      else if (!(s.reason instanceof AppError && s.reason.code === 'NOT_FOUND')) failed.add(unknown[i]!);
+    });
   }
-  if (unknown.length > 0) {
-    try {
-      const body = (await jiraFetch(cfg, '/rest/api/3/search/jql', {
-        method: 'POST',
-        body: JSON.stringify({
-          jql: `key in (${unknown.join(',')})`,
-          fields: ['summary', 'status', 'assignee', 'priority', 'timetracking'],
-          maxResults: unknown.length,
-        }),
-      })) as { issues?: { key: string; fields?: IssueFields }[] };
-      for (const it of body.issues ?? []) {
-        const issue = toIssue(it.key, it.fields);
-        cache.set(issue.key, { at: now, issue });
-        issues[issue.key] = issue;
-      }
-    } catch {
-      // `key in (...)` 400s if ANY key is unknown to Jira (deleted ticket,
-      // typo'd branch name). Fall back to per-issue fetches and skip misses.
-      const settled = await Promise.allSettled(unknown.map((k) => getIssue(cfg, k)));
-      for (const s of settled) {
-        if (s.status === 'fulfilled') {
-          cache.set(s.value.key, { at: now, issue: s.value });
-          issues[s.value.key] = s.value;
-        }
-      }
-    }
-    // Everything we asked about and didn't get back is confirmed missing.
-    for (const k of unknown) {
-      if (!issues[k]) {
-        cache.set(k, { at: now, issue: null });
-        missing.push(k);
-      }
-    }
+  for (const k of unknown) {
+    if (issues[k] || failed.has(k)) continue;
+    cache.putMissing(k);
+    missing.push(k);
   }
   return { issues, missing };
 }

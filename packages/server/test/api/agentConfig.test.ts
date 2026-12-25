@@ -367,6 +367,18 @@ describe('raw file routes — allowlist enforcement', () => {
     expect(res.json()).toMatchObject({ file, text: '{"theme":"dark"}' });
   });
 
+  it.skipIf(process.getuid?.() === 0)('refuses to show or replace a file it cannot read', async () => {
+    const file = path.join(home, '.claude/settings.json');
+    await fs.writeFile(file, '{"custom":true}');
+    await fs.chmod(file, 0o000);
+    const read = await app.inject({ method: 'GET', url: `/api/agent-config/claude/raw?file=${encodeURIComponent(file)}` });
+    const write = await app.inject({ method: 'PUT', url: '/api/agent-config/claude/raw', payload: { file, text: '{}' } });
+    await fs.chmod(file, 0o600);
+    expect(read.statusCode).toBe(400);
+    expect(write.statusCode).not.toBe(200);
+    expect(await fs.readFile(file, 'utf8')).toBe('{"custom":true}');
+  });
+
   it('refuses a raw write outside the allowlist with PATH_FORBIDDEN and does not touch the filesystem', async () => {
     const outside = path.join(tmp, 'not-managed.json');
     const res = await app.inject({

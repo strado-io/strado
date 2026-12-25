@@ -49,7 +49,7 @@ export function isLocked(surface: SurfaceValue, overridden: boolean): boolean {
 // (start a local override, empty).
 //
 // Reset is only for `source === 'set'`, which has something to reset. It
-// stages/commits `undefined` (letting the write path's `jsonDriver.remove`
+// stages/commits `undefined` (letting the write path's `jsonDriver.set`
 // delete the key) rather than `surface.inheritedValue`, which used to
 // convert an inherited value into an explicitly-set identical copy instead
 // of actually reverting.
@@ -89,7 +89,7 @@ export function InheritedBadge({
 
 // A JSON object surface (mcp-list, plugin-list, kv, ...) whose last entry was
 // just removed must write `undefined` — so the write path's
-// `jsonDriver.remove` deletes the key entirely — rather than `{}`, which
+// `jsonDriver.set` deletes the key entirely — rather than `{}`, which
 // leaves an explicitly-empty object sitting at this scope forever (and, for
 // an inherited surface, would have silently materialized a "no servers"
 // override no one asked for).

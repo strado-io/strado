@@ -15,8 +15,6 @@ import { linearConfigPath } from '../../src/services/tickets/linear';
 const entMock = vi.hoisted(() => ({ hasFeature: vi.fn(async () => true) }));
 vi.mock('../../src/services/entitlements', () => ({
   hasFeature: entMock.hasFeature,
-  orgFeatures: async () => ({}),
-  resetEntitlementsCache: () => {},
 }));
 beforeEach(() => {
   entMock.hasFeature.mockReset();

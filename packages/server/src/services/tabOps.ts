@@ -109,14 +109,12 @@ export function createTabOps(app: FastifyInstance) {
 
   /** Run one line in a shell tab; ShellRunError becomes a readable error result. */
   async function runCommand(key: string, command: string, timeoutMs = SPAWN_COMMAND_TIMEOUT_MS): Promise<CommandResult> {
-    let result: CommandResult;
     try {
-      result = await app.deps.shellRunner.run(key, command, { timeoutMs });
+      return await app.deps.shellRunner.run(key, command, { timeoutMs });
     } catch (err) {
       if (!(err instanceof ShellRunError)) throw err;
-      result = { error: err.code === 'NOT_RUNNING' ? 'the shell is not running' : err.code === 'BUSY' ? 'a run is already in progress on that tab' : 'someone is typing in that tab' };
+      return { error: err.code === 'NOT_RUNNING' ? 'the shell is not running' : err.code === 'BUSY' ? 'a run is already in progress on that tab' : 'someone is typing in that tab' };
     }
-    return result;
   }
 
   /** Type the first prompt once the harness is ready. Claude: after SessionStart
@@ -195,5 +193,3 @@ export function createTabOps(app: FastifyInstance) {
 
   return { assertWorktree, spawnTab, shellSettled, settleIfFresh, runCommand, deliverPrompt, liveTab, busy, interrupt, close };
 }
-
-export type TabOps = ReturnType<typeof createTabOps>;

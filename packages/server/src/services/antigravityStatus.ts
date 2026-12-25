@@ -41,7 +41,6 @@ export function createAntigravityReports(deps: {
   store: ClaudeStatusStore;
   /** A turn began or ended in this tab, or it is at its prompt for the first time. */
   onTurn: (key: string, now: 'started' | 'ended' | 'ready') => void;
-  settleMs?: number;
 }): AntigravityReports {
   const rests = new Map<string, string>();
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
@@ -73,7 +72,7 @@ export function createAntigravityReports(deps: {
       if (rest) rests.set(key, rest); else rests.delete(key);
       if (!state) return;
       clearTimeout(pending.get(key));
-      const timer = setTimeout(() => apply(key, state), deps.settleMs ?? REPORT_SETTLE_MS);
+      const timer = setTimeout(() => apply(key, state), REPORT_SETTLE_MS);
       timer.unref?.();
       pending.set(key, timer);
     },

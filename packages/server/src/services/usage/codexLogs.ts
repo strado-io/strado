@@ -1,5 +1,3 @@
-import fsp from 'node:fs/promises';
-import path from 'node:path';
 import { isRecord, num, readLines, type ReadResult, type UsageEvent } from './claudeLogs.js';
 
 /** The quota picture an agent's own logs report, as the CLI would show it. */
@@ -57,25 +55,6 @@ function metaModel(payload: Record<string, unknown>): string | null {
   const provenance = instructions && isRecord(instructions.provenance) ? instructions.provenance : null;
   if (provenance && typeof provenance.model === 'string') return provenance.model;
   return null;
-}
-
-export async function codexRolloutFiles(root: string): Promise<string[]> {
-  const found: string[] = [];
-  async function visit(dir: string): Promise<void> {
-    let entries: import('node:fs').Dirent[];
-    try {
-      entries = await fsp.readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) await visit(full);
-      else if (entry.isFile() && entry.name.endsWith('.jsonl')) found.push(full);
-    }
-  }
-  await visit(root);
-  return found;
 }
 
 /**

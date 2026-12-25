@@ -52,7 +52,7 @@ const percent = (s: unknown) => {
 
 async function psPodman(deps: ContainerDeps): Promise<Raw[]> {
   const r = await deps.exec(deps.rt.bin, ['ps', '-a', '--filter', `name=^${PREFIX}`, '--format', 'json'], 15_000);
-  if (r.code !== 0) return [];
+  if (r.code !== 0) throw new Error('ps failed');
   const list = JSON.parse(r.stdout || '[]') as {
     Names?: string[];
     State?: string;
@@ -75,7 +75,7 @@ async function psDocker(deps: ContainerDeps): Promise<Raw[]> {
   // Tab-separated: a worktree path may hold commas, which docker's .Labels joins with.
   const fmt = `{{.Names}}\t{{.State}}\t{{.Image}}\t{{.CreatedAt}}\t{{.Label "${LABEL}"}}`;
   const r = await deps.exec(deps.rt.bin, ['ps', '-a', '--filter', `name=^${PREFIX}`, '--format', fmt], 15_000);
-  if (r.code !== 0) return [];
+  if (r.code !== 0) throw new Error('ps failed');
   return r.stdout.split('\n').filter(Boolean).map((line) => {
     const [name = '', state = '', image = '', created = '', label = ''] = line.split('\t');
     // "2026-10-24 08:19:40 +0000 UTC"
@@ -106,14 +106,9 @@ async function stats(deps: ContainerDeps): Promise<Map<string, { cpu: number | n
   return out;
 }
 
+/** Throws when the runtime can't list: that is not the same as having none. */
 export async function listContainers(deps: ContainerDeps): Promise<SandboxRow[]> {
-  let raws: Raw[];
-  try {
-    raws = deps.rt.bin === 'podman' ? await psPodman(deps) : await psDocker(deps);
-  } catch {
-    return [];
-  }
-  raws = raws.filter((c) => c.name.startsWith(PREFIX));
+  const raws = (await (deps.rt.bin === 'podman' ? psPodman(deps) : psDocker(deps))).filter((c) => c.name.startsWith(PREFIX));
   if (!raws.length) return [];
   const [usage, changed] = await Promise.all([stats(deps), deps.changedAt().catch((): Partial<Record<Agent, number>> => ({}))]);
   return Promise.all(

@@ -15,15 +15,15 @@ const BIN = `${HOME}/.strado/runner/bin/strado-runner`;
 
 function facts(over: Partial<RemoteFacts> = {}): RemoteFacts {
   return {
-    system: 'Linux', machine: 'x86_64', glibc: '2.39', musl: false, machineId: 'abc', home: HOME, user: 'u', uid: 1000,
+    system: 'Linux', machine: 'x86_64', glibc: '2.39', musl: false, machineId: 'abc', home: HOME, uid: 1000,
     hostname: 'box', freeKiB: 50_000_000, tools: { curl: true, tar: true, sha256sum: true }, releaseReachable: true,
     systemdUser: true, linger: true, runner: { version: null, pairedRunnerId: null },
-    podman: { version: '4.9.3', rootless: true, subuid: true, newuidmap: true, cgroup2: true }, docker: false,
+    podman: { version: '4.9.3', rootless: true, subuid: true, newuidmap: true }, docker: false,
     distro: 'ubuntu', gh: 'signed-in', ...over,
   };
 }
 
-const noPodman: RemoteFacts['podman'] = { version: null, rootless: null, subuid: false, newuidmap: false, cgroup2: true };
+const noPodman: RemoteFacts['podman'] = { version: null, rootless: null, subuid: false, newuidmap: false };
 
 type Call = { kind: 'run' | 'exec'; what: string; stdin?: string };
 
@@ -230,6 +230,17 @@ describe('runSshSetup', () => {
     await h.go();
     expect(h.questions).toEqual([]);
     expect(h.frames.some((f) => (f.data as { detail?: string }).detail === 'installing 0.1.32')).toBe(true);
+  });
+
+  it("a failed install shows the installer's own reason above the fixed error", async () => {
+    const h = harness({ installCode: 1 });
+    const run = h.session.run;
+    h.session.run = async (script, ...rest) => {
+      const res = await run(script, ...rest);
+      return script.includes('install-runner.sh') ? { ...res, stderr: 'warming up\nerror: sha256 mismatch\n' } : res;
+    };
+    await expect(h.go()).rejects.toThrow('install failed — see the output above');
+    expect(h.run.transcript).toEqual(expect.arrayContaining(['warming up', 'error: sha256 mismatch']));
   });
 
   it('already paired to this account → no new pair code, same runner id', async () => {

@@ -26,10 +26,6 @@ export function requestJson({ socketPath, port, method = 'POST', urlPath, body, 
       timeout: timeoutMs,
       ...(socketPath ? { socketPath } : { host: '127.0.0.1', port: Number(port) }),
     };
-    let settled = false;
-    const once = (fn) => (v) => { if (!settled) { settled = true; fn(v); } };
-    const ok = once(resolve);
-    const fail = once(reject);
     const req = request(opts, (res) => {
       let data = '';
       res.setEncoding('utf8');
@@ -37,13 +33,13 @@ export function requestJson({ socketPath, port, method = 'POST', urlPath, body, 
       res.on('end', () => {
         let json = null;
         try { json = data ? JSON.parse(data) : null; } catch { json = null; }
-        ok({ status: res.statusCode ?? 0, json });
+        resolve({ status: res.statusCode ?? 0, json });
       });
-      res.on('error', fail);
+      res.on('error', reject);
     });
     req.on('timeout', () => req.destroy(new Error(`request to ${urlPath} timed out after ${timeoutMs}ms`)));
-    req.on('error', fail);
-    req.on('close', () => fail(new Error(`connection closed before a response to ${urlPath}`))); // backstop
+    req.on('error', reject);
+    req.on('close', () => reject(new Error(`connection closed before a response to ${urlPath}`))); // backstop
     req.end(body === undefined ? undefined : body);
   });
 }

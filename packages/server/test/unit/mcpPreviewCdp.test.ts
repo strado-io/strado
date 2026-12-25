@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error plain ESM module without types
-import { Cdp } from '../../hooks/mcp/preview.mjs';
+import { Cdp, previewTools } from '../../hooks/mcp/preview.mjs';
 
 /** A CDP endpoint that accepts the connection and never answers. */
 class SilentSocket {
@@ -55,5 +55,17 @@ describe('Cdp', () => {
     const settled = expect(call).rejects.toThrow(/timed out after 30 s/);
     await vi.advanceTimersByTimeAsync(30_000);
     await settled;
+  });
+});
+
+describe('preview tools on a Node without WebSocket', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('say that Node is too old, not that the tab is stale', async () => {
+    (globalThis as { WebSocket?: unknown }).WebSocket = undefined;
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ targets: [{ path: '/w', tabId: '1', targetId: 't', cdpPort: 1 }] })));
+    const tools = previewTools({ STRADO_WORKTREE: '/w' }) as { name: string; run: (a: object) => Promise<{ content: { text: string }[] }> }[];
+    const run = (name: string) => tools.find((t) => t.name === name)!.run({});
+    await expect(run('preview_status')).rejects.toThrow(/Node 22 or newer/);
+    expect((await run('preview_tabs')).content[0]!.text).toMatch(/Node 22 or newer/);
   });
 });

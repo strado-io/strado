@@ -3,6 +3,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { SkillAgentId } from './types.js';
+import { mainCheckout } from '../extras/read.js';
 import type { Root } from './facts.js';
 import { inside, scanRoot, type Gate, type Scan } from './scan.js';
 import { isObj, readJson, strings, type ClaudeSettings, type CodexSettings, type Json } from './settings.js';
@@ -48,10 +49,12 @@ export async function claudePlugins(home: string, worktree: string | undefined, 
   type Plugin = { dir: string; name?: string; id: (name: string) => string; needsYes: boolean; declared: string[]; why?: string };
   const plugins: Plugin[] = [];
 
+  const main = worktree && await mainCheckout(worktree);
   const installed = (await readJson(path.join(home, '.claude/plugins/installed_plugins.json'))).plugins;
   for (const [id, installs] of Object.entries(isObj(installed) ? installed : {})) {
-    // An install for one project is no install anywhere else.
-    const here = (Array.isArray(installs) ? installs : []).filter(isObj).filter((i) => !i.projectPath || i.projectPath === worktree);
+    // An install for one project counts there and in its linked worktrees only.
+    const here = (Array.isArray(installs) ? installs : []).filter(isObj)
+      .filter((i) => !i.projectPath || i.projectPath === worktree || i.projectPath === main);
     const use = here.find((i) => i.projectPath) ?? here[0];
     if (typeof use?.installPath !== 'string') continue;
     const entry: Json = isObj(use.entryDeclarations) ? use.entryDeclarations : {};

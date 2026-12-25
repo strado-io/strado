@@ -209,6 +209,21 @@ describe('Pi', () => {
     expect((await find(id))!.enabled).toBe(true);
     await expect(removePlugin({ home }, id)).rejects.toMatchObject({ code: 'VALIDATION' });
   });
+  it('switches a file on again when its rule is written with ~', async () => {
+    const id = `pi:${at('.pi/agent/extensions/x.ts')}`;
+    await put(at('.pi/agent/extensions/x.ts'), '');
+    await put(at(settings), { extensions: ['-~/.pi/agent/extensions/x.ts'] });
+    expect((await find(id))!.enabled).toBe(false);
+    await switchPlugin({ home }, id, true);
+    expect((await find(id))!.enabled).toBe(true);
+  });
+  it('switches one when the settings file is empty', async () => {
+    const id = `pi:${at('.pi/agent/extensions/x.ts')}`;
+    await put(at('.pi/agent/extensions/x.ts'), '');
+    await put(at(settings), '');
+    expect((await switchPlugin({ home }, id, false)).results[0]!.ok).toBe(true);
+    expect(await read()).toEqual({ extensions: ['-extensions/x.ts'] });
+  });
   it('removes with its own command, naming a folder in full', async () => {
     await fake('pi', ':');
     await put(at(settings), { packages: ['../../lp', 'git:github.com/acme/tools@v1'] });

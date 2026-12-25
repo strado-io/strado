@@ -9,6 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { requestJson } from './lib/transport.mjs';
 
 const hooksRoot = path.dirname(fileURLToPath(import.meta.url));
 const launcherBin = path.join(hooksRoot, 'bin');
@@ -18,53 +19,15 @@ function shellSessionId() {
   return id ? `shell:${id}` : undefined;
 }
 
-function postOverSocket(socketPath, urlPath, body) {
-  return new Promise((resolve) => {
-    import('node:http').then(({ request }) => {
-      const req = request(
-        {
-          socketPath,
-          path: urlPath,
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          timeout: 1000,
-        },
-        (res) => res.resume(),
-      );
-      req.on('timeout', () => req.destroy());
-      req.on('error', resolve);
-      req.on('close', resolve);
-      req.end(body);
-    }, resolve).catch(resolve);
-  });
-}
-
 async function report(agent, status) {
   const cwd = process.env.STRADO_WORKTREE;
   const sessionId = shellSessionId();
   if (!cwd || !sessionId) return;
   const body = JSON.stringify({ cwd, status, sessionId });
-  const route = `/api/${agent}/status`;
   const socketPath = process.env.STRADO_SERVER_SOCKET;
-  if (socketPath) {
-    await postOverSocket(socketPath, route, body);
-    return;
-  }
   const port = process.env.STRADO_STATUS_PORT || '7777';
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1000);
-  try {
-    await fetch(`http://127.0.0.1:${port}${route}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body,
-      signal: controller.signal,
-    });
-  } catch {
-    // Agent launch must never depend on the dashboard being reachable.
-  } finally {
-    clearTimeout(timer);
-  }
+  // Agent launch must never depend on the dashboard being reachable.
+  await requestJson({ socketPath, port, urlPath: `/api/${agent}/status`, body }).catch(() => {});
 }
 
 function realPathEnv() {
@@ -84,16 +47,17 @@ const NOT_A_SESSION = { pi: PI_COMMANDS, antigravity: AGY_COMMANDS };
 // The mode is what Strado calls it, the program what is typed.
 const PROGRAM = { antigravity: 'agy' };
 
-async function passThrough(agent, argv) {
-  const child = spawn(agent, argv, { env: { ...process.env, PATH: realPathEnv() }, stdio: 'inherit' });
+/** Runs the real program in this terminal until it ends; its exit code. */
+function runChild(program, argv, env) {
+  const child = spawn(program, argv, { env, stdio: 'inherit' });
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     process.on(signal, () => {
       try { child.kill(signal); } catch { /* child already exited */ }
     });
   }
-  process.exitCode = await new Promise((resolve) => {
+  return new Promise((resolve) => {
     child.once('error', (err) => {
-      process.stderr.write(`[strado] could not start ${agent}: ${err.message}\n`);
+      process.stderr.write(`[strado] could not start ${program}: ${err.message}\n`);
       resolve(127);
     });
     child.once('exit', (exitCode) => resolve(exitCode ?? 1));
@@ -101,21 +65,16 @@ async function passThrough(agent, argv) {
 }
 
 function opencodeHasStandalone(env) {
-  try {
-    const r = spawnSync('opencode', ['--help'], { env, encoding: 'utf8', timeout: 5000 });
-    return /--standalone\b/.test(`${r.stdout ?? ''}${r.stderr ?? ''}`);
-  } catch {
-    return false;
-  }
+  const r = spawnSync('opencode', ['--help'], { env, encoding: 'utf8', timeout: 5000 });
+  return /--standalone\b/.test(`${r.stdout ?? ''}${r.stderr ?? ''}`);
 }
 
 export async function launchAgent(agent) {
-  if (!['claude', 'codex', 'opencode', 'pi', 'antigravity'].includes(agent)) {
-    throw new Error(`unsupported agent launcher: ${agent}`);
-  }
   const program = PROGRAM[agent] ?? agent;
-  if (NOT_A_SESSION[agent]?.has(process.argv[2] ?? '')) {
-    await passThrough(program, process.argv.slice(2));
+  const env = { ...process.env, PATH: realPathEnv() };
+  const argv = process.argv.slice(2);
+  if (NOT_A_SESSION[agent]?.has(argv[0] ?? '')) {
+    process.exitCode = await runChild(program, argv, env);
     return;
   }
 
@@ -123,8 +82,6 @@ export async function launchAgent(agent) {
   // prompt/turn hook will move to working; closed clears the registration.
   await report(agent, 'idle');
 
-  const env = { ...process.env, PATH: realPathEnv() };
-  const argv = process.argv.slice(2);
   if (agent === 'codex') {
     const port = process.env.STRADO_STATUS_PORT || '7777';
     const cwd = process.env.STRADO_WORKTREE || process.cwd();
@@ -152,20 +109,7 @@ export async function launchAgent(agent) {
     argv.unshift('-e', path.join(hooksRoot, 'strado-pi-status.ts'));
   }
 
-  const child = spawn(program, argv, { env, stdio: 'inherit' });
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.on(signal, () => {
-      try { child.kill(signal); } catch { /* child already exited */ }
-    });
-  }
-
-  const code = await new Promise((resolve) => {
-    child.once('error', (err) => {
-      process.stderr.write(`[strado] could not start ${program}: ${err.message}\n`);
-      resolve(127);
-    });
-    child.once('exit', (exitCode) => resolve(exitCode ?? 1));
-  });
+  const code = await runChild(program, argv, env);
   await report(agent, 'closed');
   process.exitCode = code;
 }

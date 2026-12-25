@@ -29,9 +29,13 @@ export function resolveRunCommand(repo: RepoConfig, runId: string | null, overri
   const envFile = ('envFile' in run ? run.envFile : null) ?? null;
   if (!isDefault || !override) return { id: run.id, name: run.name, command: run.command, envFile, isDefault };
   const named = /\{ENV_FILE\}/.test(override);
+  // A repo whose env file was written into its command at migration has no envFile left to name.
+  if (named && !envFile) {
+    throw new AppError('VALIDATION', `this worktree's start command says {ENV_FILE}, but the run command "${run.name}" has no env file — write the file's path instead`);
+  }
   return {
     id: run.id, name: run.name, isDefault,
-    command: named && envFile ? override.replace(/\{ENV_FILE\}/g, envFile) : override,
+    command: envFile ? override.replace(/\{ENV_FILE\}/g, envFile) : override,
     envFile: named ? null : envFile,
   };
 }

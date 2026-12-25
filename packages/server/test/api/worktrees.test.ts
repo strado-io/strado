@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exec } from '../../src/shell';
 import { buildApp, buildDeps } from '../../src/app';
 
@@ -199,6 +199,7 @@ describe('DELETE /api/w/default/worktrees/:encodedPath', () => {
     const target = list.json().worktrees.find((w: any) => w.meta?.ticketId === 'FD-2').path;
     const encoded = encodeURIComponent(target);
 
+    const forget = vi.spyOn(app.deps, 'forgetSandboxActivity');
     const del = await app.inject({ method: 'DELETE', url: `/api/w/default/worktrees/${encoded}` });
     expect(del.statusCode).toBe(202);
     const final = await app.deps.jobs.wait(del.json().jobId);
@@ -207,6 +208,8 @@ describe('DELETE /api/w/default/worktrees/:encodedPath', () => {
     await expect(fs.stat(target)).rejects.toThrow();
     const defaultStores = await app.deps.registry.get('default');
     expect(await defaultStores.state.get(target)).toBeNull();
+    // A worktree made again at this path must not start with the old one's idle time.
+    expect(forget).toHaveBeenCalledWith(target);
   });
 
   it('deletes the branch the worktree is on, whatever its title says now', async () => {
@@ -495,6 +498,13 @@ describe('PATCH + adopt', () => {
       payload: { name: 'x.png', dataBase64: Buffer.from('x').toString('base64') },
     });
     expect(res.statusCode).toBe(404);
+  });
+
+  it("answers a body Fastify itself refuses with its own 4xx, not a 500", async () => {
+    const send = (type: string, payload: string) => app.inject({ method: 'POST', url: '/api/w/default/worktrees', headers: { 'content-type': type }, payload });
+    const bad = await send('application/json', '{"half');
+    expect([bad.statusCode, bad.json().error.code]).toEqual([400, 'VALIDATION']);
+    expect((await send('text/csv', 'a,b')).statusCode).toBe(415);
   });
 
   it('upload rejects a path-traversal target (..)', async () => {

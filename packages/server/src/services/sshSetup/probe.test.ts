@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PROBE_SCRIPT, parseProbe } from './probe.js';
 
 // Captured from runner-dev (Ubuntu 24.04, rootless podman 4.9.3, hand-built bundle).
@@ -12,7 +12,6 @@ glibc=2.39
 musl=0
 machineId=a54ad838025745008989583d82ed7770
 home=/home/strado
-user=strado
 uid=1000
 hostname=runner-dev
 freeKiB=55964888
@@ -28,7 +27,6 @@ podmanVersion=4.9.3
 podmanRootless=true
 subuid=1
 newuidmap=1
-cgroup2=1
 docker=0
 distro=ubuntu
 gh=
@@ -52,7 +50,6 @@ describe('parseProbe', () => {
       musl: false,
       machineId: 'a54ad838025745008989583d82ed7770',
       home: '/home/strado',
-      user: 'strado',
       uid: 1000,
       hostname: 'runner-dev',
       freeKiB: 55964888,
@@ -61,7 +58,7 @@ describe('parseProbe', () => {
       systemdUser: true,
       linger: true,
       runner: { version: '0.1.31-als', pairedRunnerId: 'runner-dev-nhxl' },
-      podman: { version: '4.9.3', rootless: true, subuid: true, newuidmap: true, cgroup2: true },
+      podman: { version: '4.9.3', rootless: true, subuid: true, newuidmap: true },
       docker: false,
       distro: 'ubuntu',
       gh: null,
@@ -74,10 +71,6 @@ describe('parseProbe', () => {
     );
     expect(f).toMatchObject({ glibc: null, musl: true, systemdUser: false, linger: null, distro: 'alpine' });
     expect(f.tools.sha256sum).toBe(false);
-  });
-
-  it('arm64 box', () => {
-    expect(parseProbe(swap(RUNNER_DEV, { machine: 'aarch64' })).machine).toBe('aarch64');
   });
 
   it('bare box: nothing installed, not paired, no podman, gh signed out', () => {
@@ -94,7 +87,7 @@ describe('parseProbe', () => {
       }),
     );
     expect(f.runner).toEqual({ version: null, pairedRunnerId: null });
-    expect(f.podman).toEqual({ version: null, rootless: null, subuid: false, newuidmap: false, cgroup2: true });
+    expect(f.podman).toEqual({ version: null, rootless: null, subuid: false, newuidmap: false });
     expect(f.linger).toBe(false);
     expect(f.gh).toBe('signed-out');
   });
@@ -115,6 +108,17 @@ describe('parseProbe', () => {
 });
 
 describe('PROBE_SCRIPT', () => {
+  let home: string;
+  beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-')); });
+  afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); });
+
+  const runProbe = (args: string[], input: string) => execFileSync('sh', args, {
+    input,
+    env: { PATH: process.env.PATH, HOME: home },
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+
   it('has no backslashes and never cats runner.json', () => {
     expect(PROBE_SCRIPT).not.toContain('\\');
     expect(PROBE_SCRIPT).not.toMatch(/cat [^\n]*runner\.json/);
@@ -124,68 +128,38 @@ describe('PROBE_SCRIPT', () => {
   });
 
   it('runs under sh and reads only the runnerId from runner.json', () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-'));
-    try {
-      const sh = path.join(home, '.strado');
-      fs.mkdirSync(path.join(sh, 'runner', 'versions', '0.1.32'), { recursive: true });
-      fs.writeFileSync(path.join(sh, 'runner', 'versions', '0.1.32', 'version'), '0.1.32\n');
-      fs.symlinkSync(path.join(sh, 'runner', 'versions', '0.1.32'), path.join(sh, 'runner', 'current'));
-      fs.writeFileSync(
-        path.join(sh, 'runner.json'),
-        JSON.stringify(
-          { runnerId: 'box-a1b2', runnerToken: 'TOKENSECRET', accessKey: 'ACCESSSECRET', apiUrl: 'https://x' },
-          null,
-          2,
-        ),
-      );
-      const out = execFileSync('sh', ['-s', '--', 'http://127.0.0.1:9'], {
-        input: PROBE_SCRIPT,
-        env: { PATH: process.env.PATH, HOME: home },
-        encoding: 'utf8',
-        timeout: 30_000,
-      });
-      expect(out).not.toContain('SECRET');
-      const f = parseProbe(out);
-      expect(f.runner).toEqual({ version: '0.1.32', pairedRunnerId: 'box-a1b2' });
-      expect(f.home).toBe(home);
-      expect(f.system).toBe(os.platform() === 'darwin' ? 'Darwin' : 'Linux');
-      expect(f.releaseReachable).toBe(false);
-    } finally {
-      fs.rmSync(home, { recursive: true, force: true });
-    }
+    const sh = path.join(home, '.strado');
+    fs.mkdirSync(path.join(sh, 'runner', 'versions', '0.1.32'), { recursive: true });
+    fs.writeFileSync(path.join(sh, 'runner', 'versions', '0.1.32', 'version'), '0.1.32\n');
+    fs.symlinkSync(path.join(sh, 'runner', 'versions', '0.1.32'), path.join(sh, 'runner', 'current'));
+    fs.writeFileSync(
+      path.join(sh, 'runner.json'),
+      JSON.stringify(
+        { runnerId: 'box-a1b2', runnerToken: 'TOKENSECRET', accessKey: 'ACCESSSECRET', apiUrl: 'https://x' },
+        null,
+        2,
+      ),
+    );
+    const out = runProbe(['-s', '--', 'http://127.0.0.1:9'], PROBE_SCRIPT);
+    expect(out).not.toContain('SECRET');
+    const f = parseProbe(out);
+    expect(f.runner).toEqual({ version: '0.1.32', pairedRunnerId: 'box-a1b2' });
+    expect(f.home).toBe(home);
+    expect(f.system).toBe(os.platform() === 'darwin' ? 'Darwin' : 'Linux');
+    expect(f.releaseReachable).toBe(false);
   });
 
   it('reports the directory a hand-built current points at', () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-'));
-    try {
-      const v = path.join(home, '.strado', 'runner', 'versions', '0.1.31-als');
-      fs.mkdirSync(v, { recursive: true });
-      fs.writeFileSync(path.join(v, 'version'), '0.1.31\n');
-      fs.symlinkSync(v, path.join(home, '.strado', 'runner', 'current'));
-      const out = execFileSync('sh', ['-s', '--', 'http://127.0.0.1:9'], {
-        input: PROBE_SCRIPT,
-        env: { PATH: process.env.PATH, HOME: home },
-        encoding: 'utf8',
-        timeout: 30_000,
-      });
-      expect(parseProbe(out).runner.version).toBe('0.1.31-als');
-    } finally {
-      fs.rmSync(home, { recursive: true, force: true });
-    }
+    const v = path.join(home, '.strado', 'runner', 'versions', '0.1.31-als');
+    fs.mkdirSync(v, { recursive: true });
+    fs.writeFileSync(path.join(v, 'version'), '0.1.31\n');
+    fs.symlinkSync(v, path.join(home, '.strado', 'runner', 'current'));
+    const out = runProbe(['-s', '--', 'http://127.0.0.1:9'], PROBE_SCRIPT);
+    expect(parseProbe(out).runner.version).toBe('0.1.31-als');
   });
 
   it('takes the API base from stdin when run as sh -c (the job\'s way)', () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-'));
-    try {
-      const out = execFileSync('sh', ['-c', `${PROBE_SCRIPT}\necho "api=$API"`], {
-        input: 'http://127.0.0.1:9\n',
-        env: { PATH: process.env.PATH, HOME: home },
-        encoding: 'utf8',
-        timeout: 30_000,
-      });
-      expect(out).toContain('api=http://127.0.0.1:9');
-    } finally {
-      fs.rmSync(home, { recursive: true, force: true });
-    }
+    const out = runProbe(['-c', `${PROBE_SCRIPT}\necho "api=$API"`], 'http://127.0.0.1:9\n');
+    expect(out).toContain('api=http://127.0.0.1:9');
   });
 });

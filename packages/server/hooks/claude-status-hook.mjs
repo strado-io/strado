@@ -6,31 +6,6 @@
 
 import { jsonOrNull, readStdinPayload } from './lib/hook.mjs';
 
-// Inside a sandbox there is no route to the host's loopback; the server is
-// reachable over a bind-mounted unix socket instead, whose path the container
-// wrapper exports as STRADO_SERVER_SOCKET. Only status routes are forwarded on
-// the other end. Best-effort like the fetch below: resolves on any failure.
-function postOverSocket(socketPath, urlPath, body) {
-  return new Promise((resolve) => {
-    import('node:http').then(({ request }) => {
-      const req = request(
-        {
-          socketPath,
-          path: urlPath,
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          timeout: 1000,
-        },
-        (res) => res.resume(),
-      );
-      req.on('timeout', () => req.destroy());
-      req.on('error', resolve);
-      req.on('close', resolve);
-      req.end(body);
-    }, resolve).catch(resolve); // a throw inside the then() must still settle
-  });
-}
-
 // Intercom passive delivery (step 4). SessionStart/UserPromptSubmit: ask the
 // server for this tab's inbox, print it as additionalContext, then confirm the
 // batch — only after the stdout write completed, which is the one moment we
@@ -101,24 +76,7 @@ async function main() {
   });
 
   const socketPath = process.env.STRADO_SERVER_SOCKET;
-  if (socketPath) {
-    await postOverSocket(socketPath, '/api/claude/status', body);
-  } else {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1000);
-    try {
-      await fetch(`http://127.0.0.1:${port}/api/claude/status`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body,
-        signal: controller.signal,
-      });
-    } catch {
-      // Server down/slow — never block Claude.
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  await jsonOrNull({ socketPath, port, urlPath: '/api/claude/status', body });
   await deliverIntercom({ payload, port, socketPath });
 }
 

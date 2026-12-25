@@ -10,6 +10,7 @@ import type { ClaudeStatusStore } from './claudeStatusStore.js';
 import type { EventBus } from '../events/bus.js';
 import { AppError } from '../errors.js';
 import { ASK_TIMEOUT_MAX_MS, HUMAN_AGENT_ID, STRADO_SENDER_ID, WORKING_STALE_OUTPUT_MS } from './intercomSchema.js';
+import { writeFileAtomic } from './stateFiles.js';
 
 export type Execution = {
   key: string;
@@ -20,13 +21,7 @@ export type Execution = {
   spawnedAt: string;
 };
 
-/** `needs_input` is only ever reported for Claude, whose Notification hook
- * marks a real permission or elicitation prompt. The other harnesses post
- * `waiting` when a turn finishes (Codex `agent-turn-complete`, OpenCode
- * `session.idle`, Pi `agent_settled`), which is what the dashboard's amber
- * "waiting for you" dot wants but in intercom terms means "idle at the
- * prompt"; Pi's blocking `ui_prompt_start` posts the same word and cannot be
- * told apart here, so it reads as idle too. */
+/** `needs_input` is a real prompt, in any harness; a finished turn is `idle`. */
 export type AgentLifecycle = 'starting' | 'ready' | 'working' | 'needs_input' | 'idle' | 'offline';
 
 export type AgentSummary = {
@@ -113,26 +108,14 @@ async function readJson<T>(file: string, empty: T): Promise<T> {
   } catch (err) {
     // The file exists but is unreadable/unparseable — the only on-disk copy
     // of a credentials-bearing file. Never let the caller's fresh write
-    // silently discard it: back it aside first, same convention as
-    // handoffStore.ts. Unlike handoffStore we do not throw — agent identity
-    // is optional for the server to run, so boot must still succeed with an
-    // empty in-memory state.
+    // silently discard it: back it aside first. We do not throw — agent
+    // identity is optional for the server to run, so boot must still succeed
+    // with an empty in-memory state.
     const backup = `${file}.corrupt-${Date.now()}`;
     await fsp.copyFile(file, backup).catch(() => undefined);
     console.error(`[agentRegistry] ${file} is corrupt, backed up to ${backup}: ${(err as Error).message}`);
     return empty;
   }
-}
-
-async function writeJson(file: string, value: unknown, mode: number): Promise<void> {
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fsp.writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode });
-  await fsp.rename(tmp, file);
-  // rename keeps the tmp file's mode, but an existing target created by an
-  // older version could be wider — clamp it. This enforces the 0600
-  // requirement, so a failure here must reject the write, not be swallowed.
-  await fsp.chmod(file, mode);
 }
 
 export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<AgentRegistry> {
@@ -145,7 +128,7 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
   }
   // Ensure the file exists with the right mode even when nothing was loaded.
   if (!fs.existsSync(deps.executionsFile) || (loaded.executions?.length ?? 0) === 0) {
-    await writeJson(deps.executionsFile, { executions: [...executions.values()] }, 0o600);
+    await writeFileAtomic(deps.executionsFile, JSON.stringify({ executions: [...executions.values()] }, null, 2) + '\n', 0o600);
   }
 
   let queue: Promise<void> = Promise.resolve();
@@ -155,7 +138,7 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
     return next;
   };
   const persistExecutions = () =>
-    writeJson(deps.executionsFile, { executions: [...executions.values()] }, 0o600);
+    writeFileAtomic(deps.executionsFile, JSON.stringify({ executions: [...executions.values()] }, null, 2) + '\n', 0o600);
 
   // Same channel the intercom store publishes on (INTERCOM_CHANNEL); the
   // literal avoids pulling the SQLite store into the registry module.
@@ -187,7 +170,7 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
   const names: NamesFile = await readJson<NamesFile>(deps.namesFile, { aliases: [], slugs: [] });
   if (!Array.isArray(names.aliases)) names.aliases = [];
   if (!Array.isArray(names.slugs)) names.slugs = [];
-  const persistNames = () => writeJson(deps.namesFile, names, 0o644);
+  const persistNames = () => writeFileAtomic(deps.namesFile, JSON.stringify(names, null, 2) + '\n', 0o644);
 
   /** One slug per (scope, worktree), assigned on first sight and kept
    * forever, so deleting an earlier same-basename worktree never renumbers
@@ -203,6 +186,15 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
     names.slugs.push({ scopeId, worktreePath: wt, slug });
     await persistNames();
     return slug;
+  };
+
+  const mint = (key: string, scopeId: string, slug: string): Execution => {
+    const ex = {
+      key, scopeId, agentId: agentIdFor(key, slug),
+      executionId: randomUUID(), token: mintToken(), spawnedAt: new Date().toISOString(),
+    };
+    executions.set(key, ex);
+    return ex;
   };
 
   const register: AgentRegistry['register'] = ({ key, cwd, scopeId }) =>
@@ -224,15 +216,7 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
         return rescoped;
       }
       const slug = await slugFor(scopeId, cwd);
-      const ex: Execution = {
-        key,
-        scopeId,
-        agentId: agentIdFor(key, slug),
-        executionId: randomUUID(),
-        token: mintToken(),
-        spawnedAt: new Date().toISOString(),
-      };
-      executions.set(key, ex);
+      const ex = mint(key, scopeId, slug);
       await persistExecutions();
       emitPeer('peer.registered', ex);
       return ex;
@@ -289,10 +273,7 @@ export async function createAgentRegistry(deps: AgentRegistryDeps): Promise<Agen
         const key = keyOf(s);
         if (executions.has(key)) continue;
         const slug = await slugFor('default', s.path);
-        executions.set(key, {
-          key, scopeId: 'default', agentId: agentIdFor(key, slug),
-          executionId: randomUUID(), token: mintToken(), spawnedAt: new Date().toISOString(),
-        });
+        mint(key, 'default', slug);
         changed = true;
         // This session was live with no execution on record (server restart,
         // or a spawn that raced register() to completion) — filed under the

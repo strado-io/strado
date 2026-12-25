@@ -6,10 +6,7 @@ export type DirEntry = { name: string; hasSkillMd: boolean };
 
 const BACKUPS = '.backups';
 
-function assertSimpleName(name: unknown): void {
-  if (typeof name !== 'string') {
-    throw new AppError('VALIDATION', `skill name must be a string`);
-  }
+function assertSimpleName(name: string): void {
   if (name === '' || name.includes('/') || name.includes('\\') || name === '..' || name === '.' || name === BACKUPS) {
     throw new AppError('VALIDATION', `invalid skill name "${name}"`);
   }
@@ -17,14 +14,8 @@ function assertSimpleName(name: unknown): void {
 
 export const dirDriver = {
   async list(dir: string): Promise<DirEntry[]> {
-    let entries: import('node:fs').Dirent[];
-    try {
-      entries = await fsp.readdir(dir, { withFileTypes: true });
-    } catch {
-      return [];
-    }
     const out: DirEntry[] = [];
-    for (const e of entries) {
+    for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
       if (!e.isDirectory() || e.name === BACKUPS) continue;
       const hasSkillMd = await fsp
         .stat(path.join(dir, e.name, 'SKILL.md'))

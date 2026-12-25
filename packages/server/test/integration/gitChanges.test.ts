@@ -202,6 +202,15 @@ describe('mergeRequestUrl', () => {
     expect(url).toBe('https://github.com/acme/widgets/compare/main...main?expand=1');
   });
 
+  it.each([
+    ['ssh://git@git.example.com:2222/team/app.git', 'https://git.example.com/team/app/-/merge_requests/new'],
+    ['https://user:TOKEN@bitbucket.org/x/y.git', 'https://bitbucket.org/x/y/pull-requests/new'],
+    ['https://git.example.com:8443/team/app.git', 'https://git.example.com:8443/team/app/-/merge_requests/new'],
+  ])('leaves the ssh port and any token out of the page for %s', async (remote, page) => {
+    await git('remote', 'add', 'origin', remote);
+    expect((await svc.mergeRequestUrl(repo, 'main')).url.split('?')[0]).toBe(page);
+  });
+
   it('rejects bad targets', async () => {
     await git('remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
     await expect(svc.mergeRequestUrl(repo, '--evil')).rejects.toMatchObject({ code: 'VALIDATION' });
@@ -391,6 +400,13 @@ describe('bulk stage / unstage / discard', () => {
     await expect(fs.access(path.join(repo, 'junkdir'))).rejects.toThrow();
   });
 
+  it('discardAll removes untracked files when nothing is tracked yet', async () => {
+    await git('rm', '-q', 'a.txt');
+    await fs.writeFile(path.join(repo, 'junk.txt'), 'junk\n');
+    await svc.discardAll(repo);
+    await expect(fs.access(path.join(repo, 'junk.txt'))).rejects.toThrow();
+  });
+
   it('discardAll on a clean tree is a no-op', async () => {
     await svc.discardAll(repo);
     expect((await svc.listWorktreeChanges(repo)).files).toEqual([]);
@@ -402,6 +418,12 @@ describe('listBranches / base override', () => {
     await git('checkout', '-q', '-b', 'feature');
     const { branches } = await svc.listBranches(repo);
     expect(branches).toEqual(expect.arrayContaining(['main', 'feature']));
+  });
+
+  it("leaves out the remote's HEAD, which git shortens to its name", async () => {
+    await git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    expect((await svc.listBranches(repo)).branches).toEqual(['main', 'origin/main']);
   });
 
   it('reports the currently checked-out branch, live', async () => {

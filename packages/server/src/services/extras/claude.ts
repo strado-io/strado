@@ -5,9 +5,10 @@
 //   settings.local.json. `disableAllHooks` turns off all of them.
 // - plugins: ~/.claude/plugins/installed_plugins.json says what is installed and
 //   where; `enabledPlugins` in the settings files says what is on, the closest
-//   file winning, then the plugin's own `defaultEnabled`.
+//   file winning. One it doesn't name is off: installing writes the entry.
 // - <name>@skills-dir (a plugin kept in a skills folder) and <name>@synced (from
-//   the claude.ai account) load without an install record.
+//   the claude.ai account) load without an install record, and unnamed go by
+//   their own `defaultEnabled`.
 // Not shown: what Claude carries inside itself (@builtin), managed policy
 // settings, and hooks in the frontmatter of a skill or agent.
 import path from 'node:path';
@@ -69,7 +70,8 @@ export async function claudeExtras(r: Reader, worktree?: string): Promise<Pick<E
     // Without a plugin.json, the marketplace's own entry is the manifest.
     const manifest = inFolder ?? entry ?? {};
     const setting = own(enabled, p.id);
-    const on = typeof setting === 'boolean' ? setting : (entry?.defaultEnabled ?? manifest.defaultEnabled) !== false;
+    // An installed plugin needs its yes; one that loads by itself is on until told otherwise.
+    const on = typeof setting === 'boolean' ? setting : p.from !== undefined && manifest.defaultEnabled !== false;
     const bundled = await pluginHooks(r, p.root, manifest);
     const hasSkills = await r.isDir(path.join(p.root, 'skills'));
     const skillDirs = [...(hasSkills ? ['skills'] : []), ...paths(manifest.skills)];

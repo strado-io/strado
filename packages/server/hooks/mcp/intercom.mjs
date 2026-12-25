@@ -11,9 +11,9 @@ const TIMEOUT_MS = 5000;
 const RUN_DEFAULT_TIMEOUT_MS = 15000;
 const PULL_LIMIT = 50;
 
-// Mirrors of the server's ask-timeout constants (src/services/intercomSchema.ts):
-// hooks are plain .mjs and cannot import TS, so these are kept in sync by hand.
 export const ASK_POLL_MS = 2000;
+// Mirrors the server's constant (src/services/intercomSchema.ts): hooks are
+// plain .mjs and cannot import TS, so this is kept in sync by hand.
 export const ASK_DEFAULT_TIMEOUT_MS = 120000;
 
 export class NoTab extends Error {}
@@ -238,7 +238,6 @@ export function intercomTools(env = process.env) {
         const timeoutMs = Math.min(600000, Math.max(5000, a.timeoutMs ?? ASK_DEFAULT_TIMEOUT_MS));
         const title = String(a.body).split('\n')[0].slice(0, 200) || 'question';
         const { escalation } = await call('POST', '/api/intercom/escalations', { title, body: a.body, to: a.to, timeoutMs });
-        if (/[\s/%?#]/.test(escalation.id)) throw new Error('bad escalation id');
         const deadline = Date.now() + timeoutMs + ASK_POLL_MS;
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, ASK_POLL_MS));

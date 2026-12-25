@@ -134,6 +134,18 @@ describe('plugins, built in and synced', () => {
     expect(use(list[1]!, 'codex')).toMatchObject({ on: false, fixed: expect.stringContaining('plugin') });
   });
 
+  it("lists the main checkout's plugins in its linked worktree", async () => {
+    await put('proj/.git/worktrees/linked/HEAD', '');
+    await put('linked/.git', `gitdir: ${worktree}/.git/worktrees/linked\n`);
+    await skill('home/.claude/plugins/cache/m/p/1/skills/a');
+    await put('home/.claude/plugins/installed_plugins.json', JSON.stringify({ plugins: {
+      'p@m': [{ scope: 'local', projectPath: worktree, installPath: path.join(home, '.claude/plugins/cache/m/p/1') }],
+    } }));
+    await put('proj/.claude/settings.local.json', '{"enabledPlugins":{"p@m":true}}');
+    expect(on(await one('a', path.join(tmp, 'linked')))).toEqual(['claude']);
+    expect(await all()).toEqual([]);
+  });
+
   it('treats a plugin kept in ~/.claude/skills as a plugin', async () => {
     await put('home/.claude/skills/kit/.claude-plugin/plugin.json', '{"name":"kit"}'); await skill('home/.claude/skills/kit/skills/a');
     expect(await all()).toMatchObject([{ name: 'a', source: 'plugin', from: 'kit' }]);

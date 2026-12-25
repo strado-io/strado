@@ -15,6 +15,7 @@
 //   .mcp.json. A hooks.json at the plugin's root is not read.
 // Not shown: /etc/codex and managed requirements, which are not the person's.
 import path from 'node:path';
+import { activeVersion } from '../skills/plugins.js';
 import type { AgentHook, AgentPlugin, ExtrasList } from './types.js';
 import { declared, readHooks, toHook, type RawHook } from './hooks.js';
 import { APPROVE, approved, record, sourcesOf } from './codexTrust.js';
@@ -24,11 +25,6 @@ import { isObj, list, mainCheckout, obj, own, str, type Obj, type Reader } from 
 /** Plugins picked on the ChatGPT account; whether they are on is only known there. */
 const ACCOUNT_MARKET = 'openai-curated-remote';
 const runs = (h: RawHook) => /^[A-Z]/.test(h.event) && (h.type === 'command' || h.type === 'mcp_tool');
-
-function newest(versions: string[]): string | undefined {
-  if (versions.includes('local')) return 'local';
-  return [...versions].sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0];
-}
 
 export async function codexExtras(r: Reader, worktree?: string): Promise<Pick<ExtrasList, 'hooks' | 'plugins'>> {
   const root = path.join(r.home, '.codex');
@@ -84,7 +80,7 @@ export async function codexExtras(r: Reader, worktree?: string): Promise<Pick<Ex
     if (cut < 1 || !isObj(table) || /[\\/]/.test(id)) continue;
     const [name, market] = [id.slice(0, cut), id.slice(cut + 1)];
     const cache = path.join(root, 'plugins', 'cache', market, name);
-    const version = newest((await r.dir(cache)).filter((e) => e.dir).map((e) => e.name));
+    const version = activeVersion((await r.dir(cache)).filter((e) => e.dir).map((e) => e.name));
     if (!version) { r.problems.add(`The Codex plugin ${id} is in config.toml, but it isn't installed.`); continue; }
     const at = path.join(cache, version);
     let file = path.join(at, '.codex-plugin', 'plugin.json');

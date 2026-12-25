@@ -55,8 +55,8 @@ export function parseUiCommand(cmd: UiCommand): { ok: true; cmd: ParsedUiCommand
   return { ok: false, reason: 'unsupported_op' };
 }
 
-/** Browser tab 1 lives on the open flag; extras take the lowest free id. */
-export function nextBrowserId(primaryOpen: boolean, extraIds: string[]): string {
+/** Browser or Knowledge Base tab 1 lives on the open flag; extras take the lowest free id. */
+export function nextTabId(primaryOpen: boolean, extraIds: string[]): string {
   if (!primaryOpen) return '1';
   const used = new Set(['1', ...extraIds]);
   let n = 1;
@@ -88,7 +88,7 @@ export function applyStoredBrowserOpen(cmd: BrowserOpenCmd): UiCommandAck {
   const path = cmd.worktreePath;
   const primaryOpen = readBrowserTabs().has(path);
   const extras = readBrowserTabIds()[path] ?? [];
-  const id = nextBrowserId(primaryOpen, extras);
+  const id = nextTabId(primaryOpen, extras);
   if (id === '1') rememberBrowserTab(path, true);
   else rememberBrowserTabIds(path, [...extras, id].sort((a, b) => Number(a) - Number(b)));
   rememberBrowserUrl(previewKey(path, id), cmd.url);

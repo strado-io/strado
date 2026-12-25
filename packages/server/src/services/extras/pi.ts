@@ -13,14 +13,13 @@
 // (`pi -e`), so no file lists it; the one that runs the hooks added in Strado
 // (hookPlugin.ts) shows as those hooks.
 import path from 'node:path';
+import { wildcard } from '../skills/settings.js';
 import type { AgentPlugin, ExtrasList } from './types.js';
 import { maskSecrets } from './mask.js';
 import { countMarkdown, countSkills, paths } from './bundle.js';
 import { isObj, list, obj, own, str, type Obj, type Reader } from './read.js';
 import { isHookPlugin, pluginHooks } from './hookPlugin.js';
 import { packageInfo, splitPackage } from './opencode.js';
-
-const glob = (pattern: string) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*{2,}\/?|\*|\?/g, (m) => (m === '*' ? '[^/]*' : m === '?' ? '[^/]' : '.*'))}$`);
 
 /** Where a package's source puts it, and what to call where it came from. */
 function locate(source: string, base: string, home: string): { at: string; from: string; name: string } | undefined {
@@ -103,7 +102,7 @@ export async function piExtras(r: Reader, worktree?: string): Promise<Pick<Extra
     const at = (p: string) => path.resolve(base, p.replace(/^~(?=$|\/)/, r.home));
     const on = (file: string) => {
       const same = (p: string) => at(p) === file || p === path.relative(base, file);
-      let yes = !rules.some((x) => x.startsWith('!') && [path.relative(base, file), path.basename(file), file].some((f) => glob(x.slice(1).replace(/^\.\//, '')).test(f)));
+      let yes = !rules.some((x) => x.startsWith('!') && [path.relative(base, file), path.basename(file), file].some((f) => wildcard(x.slice(1).replace(/^\.\//, ''), true).test(f)));
       if (rules.some((x) => x.startsWith('+') && same(x.slice(1)))) yes = true;
       if (rules.some((x) => x.startsWith('-') && same(x.slice(1)))) yes = false;
       return yes;

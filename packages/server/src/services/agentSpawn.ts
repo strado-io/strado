@@ -8,11 +8,12 @@ import { refreshHookPlugin } from './extras/hookPlugin.js';
 import { opencodeStandaloneKnown, probeOpencodeStandalone } from './opencodeLaunch.js';
 import { antigravityCommand, prepareAntigravity, type AntigravityLaunch } from './antigravityLaunch.js';
 import { defaultShell } from './platform.js';
+import { shQuote } from '../shell.js';
 import { sessionKeyFor, sessionsPayload, type AgentMode, type LiveSession, type SpawnSpec, type TerminalManager } from './terminalManager.js';
 
 // The agent-tab spawn the terminal WebSocket route has always done, lifted
 // out of the route so agent_spawn can open a tab with no client attached.
-// The route still owns the socket, the handoff branch and the reattach path;
+// The route still owns the socket and the reattach path;
 // everything here is what BOTH callers need to agree on, byte for byte.
 
 export type { AgentMode } from './terminalManager.js';
@@ -32,17 +33,17 @@ export const CODEX_MCP_ENV_VARS = [
  * (Codex's config.toml is a global, user-owned file Strado never writes). */
 export function codexConfigFlags(worktreePath: string): string {
   const port = Number(process.env.PORT ?? 7777);
+  // A JSON string or array of strings is valid TOML, quotes and backslashes escaped.
   const overrides = [
-    `notify=["node","${codexNotifyScriptPath()}","${port}","${worktreePath}"]`,
+    `notify=${JSON.stringify(['node', codexNotifyScriptPath(), String(port), worktreePath])}`,
     'mcp_servers.strado.command="node"',
-    `mcp_servers.strado.args=["${path.join(hooksDir(), 'strado-mcp.mjs')}"]`,
-    `mcp_servers.strado.env_vars=[${CODEX_MCP_ENV_VARS.map((n) => `"${n}"`).join(',')}]`,
+    `mcp_servers.strado.args=${JSON.stringify([path.join(hooksDir(), 'strado-mcp.mjs')])}`,
+    `mcp_servers.strado.env_vars=${JSON.stringify(CODEX_MCP_ENV_VARS)}`,
   ];
-  return overrides.map((o) => `-c '${o}'`).join(' ');
+  return overrides.map((o) => `-c ${shQuote(o)}`).join(' ');
 }
 
-/** The command a harness tab runs. `handoff` prompts belong to the route (and
- * to the branch that deletes them), so this is the plain-launch form only.
+/** The command a harness tab runs.
  * `codexFlags` is the full `-c …` override string from `codexConfigFlags`;
  * `flags` the person's own, from `launchFlagsFor` (quoted, with a leading space);
  * `agy` what `prepareAntigravity` found, for an Antigravity tab. */
@@ -141,16 +142,11 @@ export type SpawnAgentTabInput = {
   /** `shell` opens a plain shell tab (app control's `agent_spawn mode=shell`). */
   mode: AgentMode | 'shell';
   worktreePath: string;
-  size?: { cols: number; rows: number };
   /** The person's launch flags (`launchFlagsFor`). Left out when an agent opens the tab: "skip all permissions" is not its to pass on. */
   flags?: string;
 };
 
 export type SpawnAgentTabResult = { key: string; sessionId: string; execution: Execution };
-
-/** A caller-visible alias for the injectable spawn: `spawnAgentTab` bound to
- * its process-wide dependencies. */
-export type SpawnAgentTab = (input: SpawnAgentTabInput) => Promise<SpawnAgentTabResult>;
 
 // No client is attached when agent_spawn opens a tab, so there is no fitted size to
 // honour. 120x40 is a readable default that every harness TUI lays out at.
@@ -188,7 +184,7 @@ export async function spawnAgentTab(deps: SpawnAgentTabDeps, input: SpawnAgentTa
     const installers = deps.installers ?? (() => agentSpawnInstallers(input.mode, input.worktreePath));
     try { await installers(); } catch { /* best-effort, exactly like the route */ }
     try {
-      await deps.terminal.ensure(key, input.worktreePath, spec, input.size ?? { ...SPAWN_DEFAULT_SIZE });
+      await deps.terminal.ensure(key, input.worktreePath, spec, { ...SPAWN_DEFAULT_SIZE });
     } catch (err) {
       await deps.agents.release(key);
       throw err;

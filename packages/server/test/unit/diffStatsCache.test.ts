@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DiffStats } from '../../src/services/gitChanges';
 import { createDiffStatsCache } from '../../src/services/diffStatsCache';
 
 const dirs: string[] = [];
@@ -26,7 +27,7 @@ function repo(): string {
 
 function setup(opts: { version?: number | null; now?: () => number } = {}) {
   let version: number | null = opts.version === undefined ? 0 : opts.version;
-  const shortStat = vi.fn(async () => ({ additions: 1, deletions: 0, files: 1 }));
+  const shortStat = vi.fn(async (): Promise<DiffStats | null> => ({ additions: 1, deletions: 0, files: 1 }));
   const cache = createDiffStatsCache({ shortStat, version: () => version, now: opts.now });
   return { cache, shortStat, bump: () => { version = (version ?? 0) + 1; } };
 }
@@ -90,6 +91,16 @@ describe('diffStatsCache', () => {
     t = 5 * 60_000;
     await cache.get(wt);
     expect(shortStat).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries soon after git gave no answer', async () => {
+    const wt = repo();
+    let t = 0;
+    const { cache, shortStat } = setup({ now: () => t });
+    shortStat.mockResolvedValueOnce(null);
+    expect(await cache.get(wt)).toBeNull();
+    t = 30_000;
+    expect(await cache.get(wt)).toMatchObject({ additions: 1 });
   });
 
   it('shares one git run between concurrent listings', async () => {

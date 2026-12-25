@@ -40,8 +40,8 @@ describe('PaneCard: one pane as its own card', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Split Shell down' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Shell as full tab' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close Shell' }));
-    expect(p.onSplitRight).toHaveBeenCalledWith(screen.getByRole('button', { name: 'Split Shell right' }));
-    expect(p.onSplitDown).toHaveBeenCalledWith(screen.getByRole('button', { name: 'Split Shell down' }));
+    expect(p.onSplitRight).toHaveBeenCalled();
+    expect(p.onSplitDown).toHaveBeenCalled();
     expect(p.onFullTab).toHaveBeenCalled();
     expect(p.onClose).toHaveBeenCalled();
   });

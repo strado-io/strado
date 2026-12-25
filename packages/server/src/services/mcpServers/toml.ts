@@ -222,7 +222,12 @@ function write(v: TomlValue): string {
 }
 
 const under = (path: string[], parent: string[]) => path.length >= parent.length && parent.every((k, n) => path[n] === k);
-const same = (a: string[], b: string[]) => a.length === b.length && under(a, b);
+export const same = (a: string[], b: string[]) => a.length === b.length && under(a, b);
+/** Takes a part out, without leaving two blank lines where it was. */
+export const cut = (text: string, from: number, to: number) => {
+  const before = text.slice(0, from), after = text.slice(to);
+  return before + (/(^|\n)\r?\n$/.test(before) || before === '' ? after.replace(/^(\r?\n)+/, '') : after);
+};
 
 /** Sets one value, or removes it (undefined). A table that isn't there yet is added at the end of the file. */
 export function setToml(text: string, path: string[], value: TomlValue | undefined): string {
@@ -257,10 +262,7 @@ export function setToml(text: string, path: string[], value: TomlValue | undefin
       cuts.push([s.start, statements.reduce((end, x) => (x.header === s ? x.end : end), s.end)]);
     }
     let out = text;
-    for (const [from, to] of cuts.sort((a, b) => b[0] - a[0])) {
-      const before = out.slice(0, from), after = out.slice(to);
-      out = before + (/(^|\n)\r?\n$/.test(before) || before === '' ? after.replace(/^(\r?\n)+/, '') : after);
-    }
+    for (const [from, to] of cuts.sort((a, b) => b[0] - a[0])) out = cut(out, from, to);
     return value === undefined ? out : setToml(out, path, value);
   }
   if (value === undefined) return text;

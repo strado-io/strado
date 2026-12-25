@@ -1,7 +1,6 @@
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
-import path from 'node:path';
 import { parseSessionKey, type AgentMode } from './terminalManager.js';
+import { writeFileAtomic } from './stateFiles.js';
 
 // Tracks hands-on time per worktree from activity heartbeats (terminal
 // keystrokes, agent status changes). Consecutive beats closer than the idle
@@ -63,14 +62,12 @@ export function createActivityTracker(
 
   // Totals are read once at boot; the tracker is the sole writer of this file.
   try {
-    if (fs.existsSync(filePath)) {
-      const data = JSON.parse(fs.readFileSync(filePath, 'utf8')) as FileShape;
-      for (const [p, v] of Object.entries(data.worktrees ?? {})) {
-        totals.set(p, v.seconds);
-      }
+    const data = JSON.parse(fs.readFileSync(filePath, 'utf8')) as FileShape;
+    for (const [p, v] of Object.entries(data.worktrees ?? {})) {
+      totals.set(p, v.seconds);
     }
   } catch {
-    // unreadable file — start from zero rather than refusing to boot
+    // missing or unreadable file — start from zero rather than refusing to boot
   }
 
   async function flush(): Promise<void> {
@@ -86,10 +83,7 @@ export function createActivityTracker(
       };
     }
     try {
-      await fsp.mkdir(path.dirname(filePath), { recursive: true });
-      const tmp = `${filePath}.${process.pid}.tmp`;
-      await fsp.writeFile(tmp, JSON.stringify(data, null, 2));
-      await fsp.rename(tmp, filePath);
+      await writeFileAtomic(filePath, JSON.stringify(data, null, 2));
     } catch {
       // best-effort persistence; losing a beat is better than crashing
     }

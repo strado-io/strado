@@ -3,7 +3,7 @@
 // back) and from the shared HOME volume (so running sandboxes lose it too).
 //
 // Claude: the stored token (it reaches sandboxes only via env at create).
-// Codex: its auth.json, when Strado put it there (a synced key or a Connect).
+// Codex: its auth.json, when a Connect made it or it still holds the synced key.
 // OpenCode / Pi: the entries this runner was sent, while they still hold
 // exactly what was sent, plus the ids a Connect logged in (store `managed`).
 // A login made on the runner by hand is never touched.
@@ -18,8 +18,6 @@ export type DisconnectDeps = {
   readStore(): Promise<RunnerAgentLogins>;
   writeStore(next: RunnerAgentLogins): Promise<void>;
 };
-
-const FAILED = 'disconnect failed';
 
 /** A Disconnect sticks: the sync route skips listed agents. */
 const withAgent = (s: RunnerAgentLogins, agent: ConnectionAgent) => [...new Set([...(s.disconnected ?? []), agent])];
@@ -43,10 +41,16 @@ process.stdin.on('end', () => {
   const f = FILES[agent];
   const done = (ok) => process.stdout.write(JSON.stringify({ ok }) + '\n');
   try {
-    if (agent === 'codex') { fs.rmSync(f, { force: true }); return done(true); }
+    const remove = () => { fs.rmSync(f, { force: true }); done(true); };
+    // Nothing synced: a Connect made the login, so it goes whatever it now holds.
+    if (agent === 'codex' && !synced) return remove();
     let cur;
     try { cur = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return done(e && e.code === 'ENOENT'); }
     if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return done(false);
+    if (agent === 'codex') {
+      const byKey = cur.auth_mode ? cur.auth_mode === 'apikey' : !cur.tokens;
+      return byKey && cur.OPENAI_API_KEY === synced.apiKey ? remove() : done(true);
+    }
     const next = { ...cur };
     for (const [name, entry] of Object.entries(synced || {})) if (same(next[name], entry)) delete next[name];
     // A Connect's login refreshes in place, so it is removed by id.
@@ -62,23 +66,15 @@ process.stdin.on('end', () => {
 `;
 
 export async function disconnectAgent(agent: ConnectionAgent, deps: DisconnectDeps): Promise<void> {
-  let store: RunnerAgentLogins;
-  try {
-    store = await deps.readStore();
-  } catch {
-    throw new AppError('SHELL_FAILED', FAILED);
-  }
+  const store = await deps.readStore();
 
   if (agent === 'claude') {
-    try {
-      await deps.writeStore(markChanged({ ...store, claudeToken: undefined, disconnected: withAgent(store, agent) }, [agent]));
-    } catch {
-      throw new AppError('SHELL_FAILED', FAILED);
-    }
+    await deps.writeStore(markChanged({ ...store, claudeToken: undefined, disconnected: withAgent(store, agent) }, [agent]));
     return;
   }
 
-  const synced = agent === 'codex' ? null : store.volume?.[agent]?.providers ?? {};
+  const synced = agent !== 'codex' ? store.volume?.[agent]?.providers ?? {}
+    : store.managed?.codex ? null : store.volume?.codex ?? null;
   const drop = agent === 'opencode' ? store.managed?.opencode ?? [] : [];
   const ours =
     agent === 'codex'
@@ -100,16 +96,12 @@ export async function disconnectAgent(agent: ConnectionAgent, deps: DisconnectDe
     } catch {
       /* ok stays false */
     }
-    if (!ok) throw new AppError('SHELL_FAILED', FAILED);
+    if (!ok) throw new AppError('SHELL_FAILED', 'disconnect failed');
   }
 
   const volume = { ...store.volume };
   delete volume[agent];
   const managed = { ...store.managed };
   if (agent === 'codex' || agent === 'opencode') delete managed[agent];
-  try {
-    await deps.writeStore(markChanged({ ...store, volume, managed, disconnected: withAgent(store, agent) }, [agent]));
-  } catch {
-    throw new AppError('SHELL_FAILED', FAILED);
-  }
+  await deps.writeStore(markChanged({ ...store, volume, managed, disconnected: withAgent(store, agent) }, [agent]));
 }
