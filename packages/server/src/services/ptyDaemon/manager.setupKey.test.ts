@@ -29,11 +29,6 @@ afterEach(() => {
   manager2 = null;
   manager.destroy();
   releasePtyDaemon(stateDir);
-  const manifest = path.join(stateDir, 'ptyd', 'manifest.json');
-  if (fs.existsSync(manifest)) {
-    const { pid } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-    try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ }
-  }
   fs.rmSync(stateDir, { recursive: true, force: true });
 });
 

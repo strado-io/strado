@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { defaultSchedule, type Schedule } from './schedule.js';
 
 // Server → window command channel for app control. Splits, focus and Browser
 // tabs are client-only state (localStorage in the hub), so the server cannot
@@ -12,10 +13,9 @@ export const UI_ACK_TIMEOUT_MS = 3000;
  * stream is open), but loses every focus tie-break to one that has. */
 export const UI_STATE_STALE_MS = 60_000;
 
-/** `jarvis.action`: a registry action ({ action, args }), run by the window's own executor (services/windowActions.ts). */
 /** `app.action`: one action from services/actions.ts ({ action, args, confirm }),
  * run by the window the way its ⌘K box runs it — any agent driving the app over MCP. */
-export type UiOp = 'place' | 'browser.open' | 'jarvis.action' | 'app.action';
+export type UiOp = 'place' | 'browser.open' | 'app.action';
 
 export type UiCommand = { id: string; op: UiOp; args: Record<string, unknown> };
 
@@ -57,9 +57,8 @@ export type UiClients = {
    * so another window writing it to storage would be overwritten), then the
    * most recently focused. */
   pick(wsId: string, preferKey?: string | null, preferWorktree?: string | null): UiClient | null;
-  /** `opts.clientId`: only that window (closed → `window_closed`, no fallback);
-   *  `opts.timeoutMs`: a longer ack wait for commands that do real work. */
-  dispatch(wsId: string, op: UiOp, args: Record<string, unknown>, preferKey?: string | null, preferWorktree?: string | null, opts?: { clientId?: string; timeoutMs?: number }): Promise<UiDispatchResult>;
+  /** `opts.timeoutMs`: a longer ack wait for commands that do real work. */
+  dispatch(wsId: string, op: UiOp, args: Record<string, unknown>, preferKey?: string | null, preferWorktree?: string | null, opts?: { timeoutMs?: number }): Promise<UiDispatchResult>;
   list(wsId: string): UiClient[];
 };
 
@@ -68,14 +67,8 @@ export type UiClientsDeps = {
   ackTimeoutMs?: number;
   /** Relay/remote windows are skipped unless this says otherwise. */
   allowRemote?: () => boolean;
-  schedule?: (fn: () => void, ms: number) => { cancel(): void };
+  schedule?: Schedule;
   newId?: () => string;
-};
-
-const defaultSchedule: NonNullable<UiClientsDeps['schedule']> = (fn, ms) => {
-  const t = setTimeout(fn, ms);
-  t.unref?.();
-  return { cancel: () => clearTimeout(t) };
 };
 
 type Entry = UiClient & { send: (cmd: UiCommand) => void };
@@ -156,11 +149,8 @@ export function createUiClients(deps: UiClientsDeps = {}): UiClients {
     },
     pick,
     dispatch(wsId, op, args, preferKey, preferWorktree, opts = {}) {
-      const named = opts.clientId !== undefined ? clients.get(keyOf(wsId, opts.clientId)) ?? null : null;
-      const target = opts.clientId !== undefined
-        ? (named && (!named.remote || allowRemote()) ? named : null)
-        : pick(wsId, preferKey, preferWorktree) as Entry | null;
-      if (!target) return Promise.resolve({ applied: false, reason: opts.clientId !== undefined ? 'window_closed' : 'no_window' });
+      const target = pick(wsId, preferKey, preferWorktree) as Entry | null;
+      if (!target) return Promise.resolve({ applied: false, reason: 'no_window' });
       const id = newId();
       return new Promise<UiDispatchResult>((resolve) => {
         const timer = schedule(() => settle(id, { applied: false, reason: 'timeout', clientId: target.clientId }), opts.timeoutMs ?? ackTimeoutMs);

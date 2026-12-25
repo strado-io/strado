@@ -43,11 +43,7 @@ export function createCloudApi(): CloudApi {
         // want the message (runners.ts) are unaffected since the message
         // itself is unchanged below.
         let details: unknown;
-        try {
-          details = text ? JSON.parse(text) : undefined;
-        } catch {
-          details = undefined;
-        }
+        try { if (text) details = JSON.parse(text); } catch { /* not JSON */ }
         // Surface the cloud's own reason (revoked token, unknown runner) rather
         // than a generic failure the user can't act on.
         throw new AppError('VALIDATION', `strado-api ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`, details);

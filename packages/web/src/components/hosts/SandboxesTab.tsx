@@ -6,9 +6,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { subscribeJob } from '../../eventStream';
 import type { SandboxAction, SandboxList, SandboxRow } from '../../types';
+import { RUNNER_AGENT_NAME } from './ConnectionsTab';
 
 const POLL_MS = 10_000;
-const AGENT: Record<SandboxRow['staleLogins'][number], string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' };
 const STATUS: Record<SandboxRow['status'], { text: string; dot: string }> = {
   running: { text: 'Running', dot: 'bg-emerald-500' },
   stopped: { text: 'Stopped', dot: 'bg-zinc-600' },
@@ -32,7 +32,7 @@ export function bytes(n: number): string {
 
 /** "Claude was" / "Claude and Codex were" / "Claude, Codex and Pi were". */
 export function staleText(agents: SandboxRow['staleLogins']): string {
-  const names = agents.map((a) => AGENT[a]);
+  const names = agents.map((a) => RUNNER_AGENT_NAME[a]);
   const list = names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   return `Created before ${list} ${names.length > 1 ? 'were' : 'was'} connected`;
 }

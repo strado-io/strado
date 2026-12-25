@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { exec } from '../shell.js';
 import { AppError, AuthError } from '../errors.js';
 import { assertPathUnder } from '../paths.js';
-import { parseRemoteUrl, isGitlabHost, isGithubHost, resolveSshAlias } from '../services/gitProviders.js';
+import { classifyHost, parseRemoteUrl, resolveSshAlias, type Provider } from '../services/gitProviders.js';
 import {
   readGitlabConfig, writeGitlabHost, removeGitlabHost, testGitlabConfig, gitlabHostToken, mergeRequestsForBranch,
   mergeRequestsForProject, mergeRequestCountsForProject, mergeRequestChanges, mergeRequestDiscussion,
@@ -22,6 +22,7 @@ import { createCloudApi } from '../services/cloudApi.js';
 import { runnerGitCredential } from '../services/runnerGitCredential.js';
 import { resolveSandboxGitBrokerToken } from '../services/sandboxGitBroker.js';
 import { warmHost } from '../services/providerHealth.js';
+import { mapConcurrent } from '../services/providerHttp.js';
 
 async function originUrl(repoPath: string): Promise<string | null> {
   try {
@@ -58,37 +59,9 @@ export async function warmProviderHosts(deps: {
   for (const host of hosts) warmHost(host);
 }
 
-export type Provider = 'gitlab' | 'github';
-
-// Explicit configuration beats heuristics (a user who saved github.corp.io
-// under the GitLab config chose that), and gitlab config is checked first.
-function classifyHost(
-  host: string,
-  gitlabHosts: Set<string>,
-  githubHosts: Set<string>,
-): Provider | null {
-  if (gitlabHosts.has(host)) return 'gitlab';
-  if (githubHosts.has(host)) return 'github';
-  if (isGitlabHost(host, gitlabHosts)) return 'gitlab';
-  if (isGithubHost(host, githubHosts)) return 'github';
-  return null;
-}
-
-// Pure classification: origin url + each provider's configured hosts →
-// provider + parsed project, or null when neither claims the host.
-export function resolveProvider(
-  url: string | null,
-  gitlabHosts: Set<string>,
-  githubHosts: Set<string>,
-): { provider: Provider; host: string; projectPath: string } | null {
-  const parsed = url ? parseRemoteUrl(url) : null;
-  if (!parsed) return null;
-  const provider = classifyHost(parsed.host, gitlabHosts, githubHosts);
-  return provider ? { provider, host: parsed.host, projectPath: parsed.projectPath } : null;
-}
-
-// Like resolveProvider, but when an SSH remote's host is unrecognized, ask
-// OpenSSH whether it's a ~/.ssh/config alias (git@github-strado:… →
+// Origin url + each provider's configured hosts → provider + parsed project,
+// or null when neither claims the host. When an SSH remote's host is
+// unrecognized, ask OpenSSH whether it's a ~/.ssh/config alias (git@github-strado:… →
 // github.com) and classify the REAL hostname. Multi-account setups live on
 // exactly these aliases. HTTPS remotes never carry aliases — no probe.
 export async function resolveProviderAliased(
@@ -250,22 +223,6 @@ const AGGREGATE_MAX_ITEMS = 100;
 // time — enough to stay quick, low enough to not stampede the provider.
 const BATCH_MAX_PATHS = 200;
 const BATCH_CONCURRENCY = 6;
-
-async function mapConcurrent<T, R>(
-  items: T[], limit: number, worker: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const output = new Array<R>(items.length);
-  let cursor = 0;
-  const run = async () => {
-    for (;;) {
-      const index = cursor++;
-      if (index >= items.length) return;
-      output[index] = await worker(items[index]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
-  return output;
-}
 
 type BranchMergeRequests =
   | { kind: 'absent' }

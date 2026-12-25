@@ -5,6 +5,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../../errors.js';
 import { claudeMcpEntry } from '../claudeMcp.js';
+import { mainCheckout } from '../extras/read.js';
+import { activeVersion } from '../skills/plugins.js';
 import { decode, encode, equal, extrasOf, isObject, isOn, nameProblem, revise, turn, type Raw } from './agents.js';
 import { at, editDoc, parseDoc, readDoc, setEntry, tilde, type File } from './files.js';
 import { setJson } from './jsonEdit.js';
@@ -161,7 +163,7 @@ async function pluginEntries(dir: string, manifest: string): Promise<[string, un
   }
   return [...new Map(maps.filter(isObject).flatMap((m) => Object.entries(m))).entries()].filter(([, v]) => isObject(v));
 }
-async function pluginServers(home: string, problems: string[]): Promise<McpServer[]> {
+async function pluginServers(home: string, worktree: string | undefined, problems: string[]): Promise<McpServer[]> {
   const out: McpServer[] = [];
   const add = async (agent: McpAgentId, id: string, dir: string, manifest: string, enabled: boolean, off: (name: string) => boolean) => {
     const from = id.split('@')[0]!;
@@ -177,10 +179,17 @@ async function pluginServers(home: string, problems: string[]): Promise<McpServe
   const quiet = (file: File) => readDoc(file).catch(() => ({} as Raw));
 
   const settings = await quiet(claudeSettings(home));
+  const main = worktree && await mainCheckout(worktree);
+  // Closest file last: it has the last word on what is on.
+  const nearer = await Promise.all((worktree ? [`${worktree}/.claude/settings.json`, `${main}/.claude/settings.local.json`, `${worktree}/.claude/settings.local.json`] : [])
+    .map((p) => quiet({ path: path.normalize(p), format: 'jsonc' })));
+  const switches: Raw = Object.assign({}, ...[settings, ...nearer].map((s) => (isObject(s.enabledPlugins) ? s.enabledPlugins : {})));
   const installed = (await quiet({ path: path.join(home, '.claude/plugins/installed_plugins.json'), format: 'json' })).plugins;
   for (const [id, installs] of isObject(installed) ? Object.entries(installed) : []) {
-    const dir = [installs].flat().map((i) => (isObject(i) ? i.installPath : null)).find((d) => typeof d === 'string');
-    const enabled = isObject(settings.enabledPlugins) && settings.enabledPlugins[id] === true;
+    // An install for one project is no install anywhere else; there, it comes first.
+    const here = [installs].flat().filter(isObject).filter((i) => !i.projectPath || (worktree && (i.projectPath === worktree || i.projectPath === main)));
+    const dir = (here.find((i) => i.projectPath) ?? here[0])?.installPath;
+    const enabled = switches[id] === true;
     if (typeof dir === 'string') await add('claude', id, dir, '.claude-plugin/plugin.json', enabled, (n) => denials(settings).some(denies(`plugin:${id.split('@')[0]}:${n}`)));
   }
   const config = await quiet(PERSONAL.codex(home)[0]!.file);
@@ -188,9 +197,9 @@ async function pluginServers(home: string, problems: string[]): Promise<McpServe
     const cut = id.lastIndexOf('@');
     const root = path.join(home, '.codex/plugins/cache', id.slice(cut + 1), id.slice(0, cut));
     if (cut < 1 || !root.startsWith(path.join(home, '.codex/plugins/cache') + path.sep)) continue;
-    // Old versions can stay in the cache; the newest is the one in use.
-    const versions = await Promise.all((await fsp.readdir(root).catch(() => [])).map(async (v) => ({ dir: path.join(root, v), at: (await fsp.stat(path.join(root, v)).catch(() => null))?.mtimeMs ?? 0 })));
-    const dir = versions.sort((a, b) => b.at - a.at)[0]?.dir;
+    // Old versions can stay in the cache.
+    const version = activeVersion((await fsp.readdir(root, { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name));
+    const dir = version && path.join(root, version);
     if (dir) await add('codex', id, dir, '.codex-plugin/plugin.json', isObject(set) && set.enabled !== false, (n) => at(set, ['mcp_servers', n, 'enabled']) === false);
   }
   return out;
@@ -201,7 +210,7 @@ export async function listMcp({ home, worktree }: McpCtx, installed: (id: McpAge
   const problems: string[] = [];
   const notes = new Map<string, string>();
   const project = worktree ? await projectServers(home, worktree, problems, notes) : [];
-  const plugins = await pluginServers(home, problems);
+  const plugins = await pluginServers(home, worktree, problems);
 
   const names = [...new Set(MCP_AGENTS.flatMap((id) => [...personal[id].hits.keys()]))];
   const yours = names.map((name): McpServer => {

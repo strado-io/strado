@@ -30,6 +30,9 @@ describe('maskSecrets', () => {
     `mysql -u root -p${S} db`,
     `sshpass -p ${S} ssh x`,
     `docker login -u bob -p ${S}`,
+    `curl -b sid=${S} u`,
+    `curl -s -b "sid=${S}; b=2" u`,
+    `aws configure set aws_secret_access_key ${S}`,
   ])('hides the secret in %s', (command) => {
     const out = maskSecrets(command);
     expect(out).not.toContain(S);
@@ -51,6 +54,7 @@ describe('maskSecrets', () => {
     'TOKEN=$(pass show x) run',
     'run --max-tokens 4000 --token-file /run/x',
     'node "/Users/x/Library/Application Support/App/node-v22.23.2-darwin-arm64/bin/node" hook.mjs',
+    'curl -b cookies.txt u; git checkout -b a=b',
     'cat tokens.json; ssh-add ~/.ssh/id_ed25519',
   ])('leaves %s alone', (command) => { expect(maskSecrets(command)).toBe(command); });
 

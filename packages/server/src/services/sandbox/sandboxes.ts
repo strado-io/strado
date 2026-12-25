@@ -50,8 +50,8 @@ export function createSandboxService(
   /**
    * How the container's `node` user lines up with the host user, so files
    * written in the bind-mounted worktree come out owned by the runner user
-   * and the 0600 hook socket is readable inside. uid 1000 was assumed before;
-   * a second user or a dedicated service account got a read-only worktree.
+   * and the 0600 hook socket is readable inside. Assuming uid 1000 would give a
+   * second user or a dedicated service account a read-only worktree.
    *
    * podman (rootless): map the host user onto uid 1000 inside. Plain keep-id
    * when the host user IS 1000 (works on every podman); the `uid=` form
@@ -85,7 +85,11 @@ export function createSandboxService(
         ['run', '--rm', '--user', '0:0', '-v', `${HOME_VOLUME}:${IMAGE_HOME}`, image, 'chown', '-R', `${ids.uid}:${ids.gid}`, IMAGE_HOME],
         2 * 60_000,
       );
-      if (chown.code !== 0) throw new Error(`sandbox home volume chown failed: ${chown.stderr.slice(-2000)}`);
+      if (chown.code !== 0) {
+        // Left behind, the volume would pass for a finished one and stay unwritable.
+        await exec(rt.bin, ['volume', 'rm', HOME_VOLUME]);
+        throw new Error(`sandbox home volume chown failed: ${chown.stderr.slice(-2000)}`);
+      }
     }
   }
 
@@ -174,11 +178,11 @@ export function createSandboxService(
      * container holding a bind mount on a deleted path is worth a line. */
     async stop(slug: string): Promise<{ ok: boolean; error: string | null }> {
       const r = await exec(rt.bin, ['stop', '-t', '10', containerName(slug)], 30_000);
-      return { ok: r.code === 0, error: r.code === 0 ? null : r.stderr.trim().split('\n').pop() ?? `exit ${r.code}` };
+      return { ok: r.code === 0, error: r.code === 0 ? null : r.stderr.trim().split('\n').pop() || `exit ${r.code}` };
     },
     async remove(slug: string): Promise<{ ok: boolean; error: string | null }> {
       const r = await exec(rt.bin, ['rm', '-f', containerName(slug)], 60_000);
-      return { ok: r.code === 0, error: r.code === 0 ? null : r.stderr.trim().split('\n').pop() ?? `exit ${r.code}` };
+      return { ok: r.code === 0, error: r.code === 0 ? null : r.stderr.trim().split('\n').pop() || `exit ${r.code}` };
     },
 
     /** Which worktree a container belongs to, from the label `create` set.

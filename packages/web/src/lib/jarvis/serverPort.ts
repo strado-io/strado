@@ -60,8 +60,7 @@ export function createJarvisServerPort(wsId: string): JarvisServer {
       return p;
     },
     cachedScripts: (worktreePath) => loaded.get(worktreePath) ?? null,
-    // The box places the tab first, then runs the command (run below): the
-    // spawn route's own command option only answers once the command settles.
+    // The box places the tab first, then runs its command (run below).
     spawn: async ({ mode, worktreePath, prompt, behalf, byAgent }) => {
       const r = await call<JarvisSpawnResult>('/spawn', { mode, worktreePath, ...(prompt ? { prompt } : {}), ...(behalf ? { behalf } : {}), ...(byAgent ? { byAgent } : {}) });
       const { agentId, mode: m, worktreePath: path, sessionId, executionId } = r.agent;

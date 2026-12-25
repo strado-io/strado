@@ -10,6 +10,8 @@ import { createTurnDiary, splitTurns, stripInjected, type TurnDiary } from './tu
 import { TURN_PROMPT_MAX, TURN_REPLY_MAX, TURN_SETTLE_MS } from './intercomSchema.js';
 
 const NOW = 1_700_000_000_000;
+// Recent: turns past the retention window are not recorded.
+const DAY = new Date().toISOString().slice(0, 10);
 const u = (content: string, over: Partial<ConversationMessage> = {}): ConversationMessage => ({ role: 'user', content, timestamp: null, meta: false, ...over });
 const a = (content: string, over: Partial<ConversationMessage> = {}): ConversationMessage => ({ role: 'assistant', content, timestamp: null, meta: false, ...over });
 const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
@@ -90,7 +92,7 @@ describe('createTurnDiary', () => {
     const dir = path.join(home, '.claude', 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'));
     await fs.mkdir(dir, { recursive: true });
     transcript = path.join(dir, 'sid.jsonl');
-    await fs.writeFile(transcript, line('user', 'fix login', '2026-09-06T10:00:00.000Z') + line('assistant', "I'll investigate", '2026-09-06T10:00:01.000Z'));
+    await fs.writeFile(transcript, line('user', 'fix login', `${DAY}T10:00:00.000Z`) + line('assistant', "I'll investigate", `${DAY}T10:00:01.000Z`));
     store = await createIntercomStore({ file: path.join(home, 'intercom.sqlite'), bus: createEventBus() });
     getGate = null;
     getCalls = 0;
@@ -117,10 +119,10 @@ describe('createTurnDiary', () => {
     expect(await diary.refresh('claude', cwd, '2', 'working')).toBe(1);
     expect(replies()).toEqual(["I'll investigate"]);
     expect(await diary.refresh('claude', cwd, '2', 'working')).toBe(0);
-    await fs.appendFile(transcript, line('assistant', 'Fixed: the redirect.', '2026-09-06T10:00:09.000Z'));
+    await fs.appendFile(transcript, line('assistant', 'Fixed: the redirect.', `${DAY}T10:00:09.000Z`));
     expect(await diary.refresh('claude', cwd, '2', 'working')).toBe(1);
     const [t] = store.listTurns('ws', 'claude-2@proj', { limit: 10 });
-    expect(t).toMatchObject({ reply: 'Fixed: the redirect.', endedAt: Date.parse('2026-09-06T10:00:09.000Z'), turnIndex: 0 });
+    expect(t).toMatchObject({ reply: 'Fixed: the redirect.', endedAt: Date.parse(`${DAY}T10:00:09.000Z`), turnIndex: 0 });
   });
 
   it('an agent launched inside a Shell tab is looked up under shellKey, not a per-mode key', async () => {
@@ -142,7 +144,7 @@ describe('createTurnDiary', () => {
     getGate = () => {};                                  // arm: the first get() blocks until released
     const first = diary.refresh('claude', cwd, '2', 'working');
     await new Promise((r) => setTimeout(r, 5));          // let refresh reach the gate
-    await fs.appendFile(transcript, line('assistant', 'Final answer', '2026-09-06T10:00:09.000Z'));
+    await fs.appendFile(transcript, line('assistant', 'Final answer', `${DAY}T10:00:09.000Z`));
     const second = diary.refresh('claude', cwd, '2', 'working');
     expect(second).toBe(first);                          // coalesced onto the in-flight promise
     const release = getGate as unknown as () => void;
@@ -159,7 +161,7 @@ describe('createTurnDiary', () => {
     expect(scheduled.map((s) => s.ms)).toEqual([TURN_SETTLE_MS]);
     await diary.refresh('claude', cwd, '2', 'idle');
     expect(scheduled.map((s) => s.cancelled)).toEqual([true, false]);
-    await fs.appendFile(transcript, line('assistant', 'Flushed after Stop', '2026-09-06T10:00:09.000Z'));
+    await fs.appendFile(transcript, line('assistant', 'Flushed after Stop', `${DAY}T10:00:09.000Z`));
     scheduled[1]!.fn();
     await diary.settle();
     expect(replies()).toEqual(['Flushed after Stop']);
@@ -175,14 +177,14 @@ describe('createTurnDiary', () => {
 
   it('considers only the newest 50 turns on every refresh, never backfilling older ones', async () => {
     let raw = '';
-    for (let i = 0; i < 60; i++) raw += line('user', `q${i}`, '2026-09-06T10:00:00.000Z') + line('assistant', `a${i}`, '2026-09-06T10:00:01.000Z');
+    for (let i = 0; i < 60; i++) raw += line('user', `q${i}`, `${DAY}T10:00:00.000Z`) + line('assistant', `a${i}`, `${DAY}T10:00:01.000Z`);
     await fs.writeFile(transcript, raw);
     expect(await diary.refresh('claude', cwd, '2', 'working')).toBe(50);
     const idx = () => store.listTurns('ws', 'claude-2@proj', { limit: 100 }).map((t) => t.turnIndex);
     expect(idx()[0]).toBe(59);
     expect(idx()).toHaveLength(50);
     expect(idx().includes(9)).toBe(false);
-    await fs.appendFile(transcript, line('user', 'q60', '2026-09-06T10:00:00.000Z') + line('assistant', 'a60', '2026-09-06T10:00:01.000Z'));
+    await fs.appendFile(transcript, line('user', 'q60', `${DAY}T10:00:00.000Z`) + line('assistant', 'a60', `${DAY}T10:00:01.000Z`));
     expect(await diary.refresh('claude', cwd, '2', 'working')).toBe(1);
     expect(idx()).toHaveLength(51);
     expect(idx().includes(60)).toBe(true);

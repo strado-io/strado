@@ -42,10 +42,6 @@ export function renameSession(path: string, mode: NamedSessionMode, id: string, 
   window.dispatchEvent(new Event(EVENT));
 }
 
-export function renameShell(path: string, id: string, name: string): void {
-  renameSession(path, 'shell', id, name);
-}
-
 export function useShellNames(): Record<string, string> {
   const [names, setNames] = useState<Record<string, string>>(readShellNames);
   useEffect(() => {

@@ -10,6 +10,7 @@ import type { AgentHook, HookMoment, HookTools } from './types.js';
 import { EVENT } from './moments.js';
 import { toHook, type RawHook } from './hooks.js';
 import { isObj, list, str, type Obj, type Reader } from './read.js';
+import { writeFileAtomic } from '../stateFiles.js';
 
 export type PluginAgent = 'opencode' | 'pi';
 const FOLDER: Record<PluginAgent, string[]> = { opencode: ['.config', 'opencode', 'plugin'], pi: ['.pi', 'agent', 'extensions'] };
@@ -52,11 +53,8 @@ export async function installHookPlugin(home: string, agent: PluginAgent, v2: bo
   const [now, next] = await Promise.all([fs.readFile(file, 'utf8').catch(() => null), code(agent, v2)]);
   if (now === next) return false;
   if (now !== null && !now.startsWith(OURS)) throw new Refusal(`${LABELS[agent]} already has a plugin of yours called ${NAME}. Rename it first.`);
-  await fs.mkdir(path.dirname(file), { recursive: true });
   // Renamed into place: OpenCode reads it again the moment it changes.
-  const temp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(temp, next);
-  await fs.rename(temp, file);
+  await writeFileAtomic(file, next);
   return now === null;
 }
 

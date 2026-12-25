@@ -17,14 +17,6 @@ export type TicketIssue = {
   remainingSeconds: number | null;
 };
 
-export type TicketSprint = {
-  id: string;                // Jira numeric id stringified; Linear cycle UUID
-  name: string;
-  state: 'active' | 'future';
-  startDate: string | null;  // yyyy-mm-dd
-  endDate: string | null;
-};
-
 export type TicketTransition = {
   id: string;
   name: string;
@@ -39,9 +31,6 @@ export interface TicketProvider {
   readonly label: string;
   configured(): Promise<boolean>;
   getMyOpenIssues(): Promise<TicketIssue[]>;
-  // project: Jira project key; ignored by Linear (cycles come from all teams)
-  getSprints(project?: string): Promise<TicketSprint[]>;
-  getSprintIssues(sprintId: string, onlyMine: boolean): Promise<TicketIssue[]>;
   getIssue(key: string): Promise<TicketIssue>;
   getIssues(keys: string[]): Promise<TicketBatchResult>;
   getTransitions(key: string): Promise<TicketTransition[]>;

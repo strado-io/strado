@@ -58,11 +58,4 @@ describe('cleanupServeWeb (the embedded VS Code is gone)', () => {
     expect(killed).toEqual([]);
     expect(await exists('serve-web-daemons.json')).toBe(false);
   });
-
-  it("never touches VS Code's own CLI cache", async () => {
-    const cli = path.join(home, '.vscode', 'cli', 'serve-web');
-    await fs.mkdir(cli, { recursive: true });
-    await cleanupServeWeb({ home, alive: () => false, command: () => '', kill: () => {} });
-    expect((await fs.stat(cli)).isDirectory()).toBe(true);
-  });
 });

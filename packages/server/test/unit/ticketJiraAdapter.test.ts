@@ -39,17 +39,6 @@ describe('jira ticket provider adapter', () => {
     expect(issue.category).toBe('new');
   });
 
-  it('stringifies sprint ids', async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(200, { values: [{ id: 7 }] }))
-      .mockResolvedValueOnce(jsonResponse(200, {
-        values: [{ id: 42, name: 'Sprint 9', state: 'active', startDate: '2026-08-01T00:00:00Z' }],
-      }));
-    const p = createJiraTicketProvider();
-    const sprints = await p.getSprints('FD');
-    expect(sprints).toEqual([{ id: '42', name: 'Sprint 9', state: 'active', startDate: '2026-08-01', endDate: null }]);
-  });
-
   it('configured() reflects the config file', async () => {
     const p = createJiraTicketProvider();
     expect(await p.configured()).toBe(true);

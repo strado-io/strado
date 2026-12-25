@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isRunning, matchesQuery } from './filters';
+import { isRunning } from './filters';
 import type { Worktree } from '../types';
 
 function wt(over: Partial<Worktree> & { path: string }): Worktree {
@@ -15,12 +15,5 @@ describe('filters', () => {
   it('isRunning true for running/starting/external', () => {
     expect(isRunning(wt({ path: '/a', process: { status: 'running' } as any }))).toBe(true);
     expect(isRunning(wt({ path: '/b', process: { status: 'idle' } as any }))).toBe(false);
-  });
-  it('matchesQuery checks ticket/title/branch/path', () => {
-    const w = wt({ path: '/repo/FD-9', branch: 'feat/x' });
-    expect(matchesQuery(w, 'fd-1')).toBe(true);  // ticketId FD-1
-    expect(matchesQuery(w, 'feat')).toBe(true);
-    expect(matchesQuery(w, 'zzz')).toBe(false);
-    expect(matchesQuery(w, '')).toBe(true);
   });
 });

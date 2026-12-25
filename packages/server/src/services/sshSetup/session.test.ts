@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
-import { openSession, parseDestination, shQuote, type ExecFn } from './session.js';
+import { shQuote } from '../../shell.js';
+import { openSession, parseDestination, type ExecFn } from './session.js';
 
 const SAFE = ['-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes', '-o', 'PermitLocalCommand=no'];
 

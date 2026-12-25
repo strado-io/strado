@@ -3,7 +3,6 @@ import { api } from '../api';
 import type { RepoConfig, Workspace, Worktree } from '../types';
 
 export type SpaceSnapshot = { repos: RepoConfig[]; worktrees: Worktree[] } | null;
-export type Neighbour = { space: Workspace; data: SpaceSnapshot } | null;
 
 /**
  * Repos + worktrees for the spaces either side of the active one, so the

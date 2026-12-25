@@ -21,6 +21,8 @@ export interface SnapshotSession {
   /** stdio slot in the successor where this session's master fd was placed. */
   fdIndex: number;
   buffer: Buffer;
+  /** Closed by the user, its SIGKILL still due (absent from older daemons). */
+  closing?: boolean;
 }
 
 export interface HandoffSnapshot {
@@ -29,7 +31,7 @@ export interface HandoffSnapshot {
 }
 
 interface HeaderMsg { type: 'handoff-header'; version: number; sessionCount: number }
-interface SessionMsg { type: 'handoff-session'; id: string; pid: number; cols: number; rows: number; fdIndex: number }
+interface SessionMsg { type: 'handoff-session'; id: string; pid: number; cols: number; rows: number; fdIndex: number; closing?: boolean }
 
 export function writeSnapshot(filePath: string, snapshot: HandoffSnapshot): void {
   const header: HeaderMsg = {
@@ -39,7 +41,7 @@ export function writeSnapshot(filePath: string, snapshot: HandoffSnapshot): void
   };
   const parts: Buffer[] = [encodeFrame(header)];
   for (const s of snapshot.sessions) {
-    const msg: SessionMsg = { type: 'handoff-session', id: s.id, pid: s.pid, cols: s.cols, rows: s.rows, fdIndex: s.fdIndex };
+    const msg: SessionMsg = { type: 'handoff-session', id: s.id, pid: s.pid, cols: s.cols, rows: s.rows, fdIndex: s.fdIndex, closing: s.closing };
     parts.push(encodeFrame(msg, s.buffer.byteLength > 0 ? s.buffer : undefined));
   }
   const tmp = `${filePath}.tmp`;
@@ -75,7 +77,7 @@ export function readSnapshot(filePath: string): HandoffSnapshot {
     ) {
       throw new Error(`malformed handoff snapshot at ${filePath}: bad session frame ${i}`);
     }
-    sessions.push({ id: m.id, pid: m.pid, cols: m.cols, rows: m.rows, fdIndex: m.fdIndex, buffer: frames[i]!.payload ?? Buffer.alloc(0) });
+    sessions.push({ id: m.id, pid: m.pid, cols: m.cols, rows: m.rows, fdIndex: m.fdIndex, buffer: frames[i]!.payload ?? Buffer.alloc(0), closing: m.closing });
   }
   return { version: SNAPSHOT_VERSION, sessions };
 }

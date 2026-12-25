@@ -1,6 +1,11 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { SpawnSpec } from '../terminalManager.js';
 import { createSetupRun, runSshSetup, type SetupDeps } from './job.js';
+import { podmanInstallCommand } from './podman.js';
 import type { ExecResult, SshSession } from './session.js';
 import { SSH_SETUP_KEY_PREFIX, type RemoteFacts, type SshSetupQuestion } from './types.js';
 
@@ -10,13 +15,15 @@ const BIN = `${HOME}/.strado/runner/bin/strado-runner`;
 
 function facts(over: Partial<RemoteFacts> = {}): RemoteFacts {
   return {
-    system: 'Linux', machine: 'x86_64', glibc: '2.39', musl: false, machineId: 'abc', home: HOME, user: 'u', uid: 1000,
+    system: 'Linux', machine: 'x86_64', glibc: '2.39', musl: false, machineId: 'abc', home: HOME, uid: 1000,
     hostname: 'box', freeKiB: 50_000_000, tools: { curl: true, tar: true, sha256sum: true }, releaseReachable: true,
     systemdUser: true, linger: true, runner: { version: null, pairedRunnerId: null },
-    podman: { version: '4.9.3', rootless: true, subuid: true, newuidmap: true, cgroup2: true }, docker: false,
+    podman: { version: '4.9.3', rootless: true, subuid: true, newuidmap: true }, docker: false,
     distro: 'ubuntu', gh: 'signed-in', ...over,
   };
 }
+
+const noPodman: RemoteFacts['podman'] = { version: null, rootless: null, subuid: false, newuidmap: false };
 
 type Call = { kind: 'run' | 'exec'; what: string; stdin?: string };
 
@@ -30,9 +37,8 @@ function harness(o: {
   pairOut?: string;
   onlineAfter?: number;
   installCode?: number;
-  refusal?: string | null;
-  podmanNeeded?: boolean;
-  podmanCmd?: string | null;
+  installLines?: string[];
+  restartCode?: number;
 } = {}) {
   const calls: Call[] = [];
   const ptySpecs: SpawnSpec[] = [];
@@ -50,7 +56,8 @@ function harness(o: {
     run: vi.fn(async (script: string, stdin?: string, onLine?: (l: string) => void) => {
       calls.push({ kind: 'run', what: script, stdin });
       if (script === 'PROBE') return ok('probe-out');
-      if (script.includes('install-runner.sh')) { onLine?.('installing 0.1.32'); return { code: o.installCode ?? 0, stdout: '', stderr: '' }; }
+      if (script.includes('install-runner.sh')) { (o.installLines ?? ['installing 0.1.32']).forEach((l) => onLine?.(l)); return { ...ok(), code: o.installCode ?? 0 }; }
+      if (script.includes('systemctl --user restart')) return { ...ok(), code: o.restartCode ?? 0 };
       return ok();
     }),
     exec: vi.fn(async (argv: string[], stdin?: string) => {
@@ -86,10 +93,6 @@ function harness(o: {
     feedVersion: async () => (o.feed === undefined ? '0.1.32' : o.feed),
     probeScript: 'PROBE',
     parseProbe: () => o.facts ?? facts(),
-    refusal: () => o.refusal ?? null,
-    warnings: () => [],
-    podmanNeeded: () => o.podmanNeeded ?? false,
-    podmanInstallCommand: () => (o.podmanCmd === undefined ? 'sudo apt-get install -y podman uidmap slirp4netns' : o.podmanCmd),
     recordHost: vi.fn(async () => {}),
     sleep: async () => {},
     pollTimeoutMs: 120_000,
@@ -125,7 +128,6 @@ describe('runSshSetup', () => {
     expect(h.frames.some((f) => (f.data as { terminal?: { key: string } }).terminal?.key === `${SSH_SETUP_KEY_PREFIX}job1`)).toBe(true);
     const probe = h.calls.find((c) => c.what === 'PROBE')!;
     expect(probe.stdin).toBe('https://api.test\n');
-    expect(h.calls.find((c) => c.what.includes('install-runner.sh'))!.what).toBe('read api; curl -fsSL "$api/install-runner.sh" | STRADO_API_URL="$api" sh');
     const pair = h.calls.find((c) => c.what.includes(' pair '))!;
     expect(pair.what).toBe(`${BIN} pair --code - --api https://api.test --name box`);
     expect(pair.stdin).toBe(`${PAIR_CODE}\n`);
@@ -151,10 +153,51 @@ describe('runSshSetup', () => {
   });
 
   it('a refusal stops at check, before anything is installed', async () => {
-    const h = harness({ refusal: 'this box is arm64; runners need x86_64' });
-    await expect(h.go()).rejects.toThrow('this box is arm64; runners need x86_64');
+    const h = harness({ facts: facts({ machine: 'aarch64' }) });
+    await expect(h.go()).rejects.toThrow('The runner supports x86_64 only; this box is aarch64.');
     expect(h.calls.some((c) => c.what.includes('install-runner.sh'))).toBe(false);
     expect(h.closed()).toBe(1);
+  });
+
+  it('the install command fails when the installer cannot be downloaded, and runs it when it can', async () => {
+    const h = harness();
+    await h.go();
+    const command = h.calls.find((c) => c.what.includes('install-runner.sh'))!.what;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strado-curl-'));
+    const install = (curl: string) => {
+      fs.writeFileSync(path.join(dir, 'curl'), `#!/bin/sh\n${curl}\n`, { mode: 0o755 });
+      return spawnSync('/bin/sh', ['-c', command], { input: 'https://api.test\n', encoding: 'utf8', env: { PATH: `${dir}:/usr/bin:/bin` } });
+    };
+    try {
+      expect(install('exit 22').status).not.toBe(0);
+      expect(install(`echo 'echo "from $STRADO_API_URL"; exit 3'`)).toMatchObject({ status: 3, stdout: 'from https://api.test\n' });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('no systemd user session: setup starts the runner itself, once podman is in', async () => {
+    const h = harness({ facts: facts({ systemdUser: false, podman: noPodman }), onlineAfter: 2, answers: { podman: true } });
+    const res = await h.go();
+    const starts = h.calls.filter((c) => c.what.includes('nohup'));
+    expect(starts).toHaveLength(1);
+    expect(starts[0]!.what).toContain(BIN);
+    expect(h.calls.some((c) => c.what.includes('systemctl'))).toBe(false);
+    expect(res.sandboxes).toBe(true);
+  });
+
+  it('no systemd user session, runner already up: left alone; new podman needs a restart we cannot do', async () => {
+    const h = harness({ facts: facts({ systemdUser: false, podman: noPodman }), answers: { podman: true } });
+    const res = await h.go();
+    expect(h.calls.some((c) => c.what.includes('nohup'))).toBe(false);
+    expect(res.sandboxes).toBe(false);
+  });
+
+  it('podman installed but the runner restart failed → sandboxes false, a warning, still done', async () => {
+    const h = harness({ facts: facts({ podman: noPodman }), answers: { podman: true }, restartCode: 1 });
+    const res = await h.go();
+    expect(res.sandboxes).toBe(false);
+    expect(res.warnings.join(' ')).toMatch(/restart/);
   });
 
   it('same version installed → install skipped', async () => {
@@ -189,9 +232,15 @@ describe('runSshSetup', () => {
     expect(h.frames.some((f) => (f.data as { detail?: string }).detail === 'installing 0.1.32')).toBe(true);
   });
 
-  it('a failed install is a fixed error', async () => {
+  it("a failed install shows the installer's own reason above the fixed error", async () => {
     const h = harness({ installCode: 1 });
-    await expect(h.go()).rejects.toThrow('install failed');
+    const run = h.session.run;
+    h.session.run = async (script, ...rest) => {
+      const res = await run(script, ...rest);
+      return script.includes('install-runner.sh') ? { ...res, stderr: 'warming up\nerror: sha256 mismatch\n' } : res;
+    };
+    await expect(h.go()).rejects.toThrow('install failed — see the output above');
+    expect(h.run.transcript).toEqual(expect.arrayContaining(['warming up', 'error: sha256 mismatch']));
   });
 
   it('already paired to this account → no new pair code, same runner id', async () => {
@@ -241,20 +290,21 @@ describe('runSshSetup', () => {
   });
 
   it('podman needed: yes runs the exact command in the pty, then exactly one runner restart', async () => {
-    const h = harness({ podmanNeeded: true, answers: { podman: true } });
+    const h = harness({ facts: facts({ podman: noPodman }), answers: { podman: true } });
     const res = await h.go();
     const q = h.questions.find((x) => x.kind === 'podman')!;
-    expect(q.command).toBe('sudo apt-get install -y podman uidmap slirp4netns');
+    expect(q.command).toBe(podmanInstallCommand(facts()));
     expect(h.ptySpecs.at(-1)).toEqual({ file: 'ssh', args: ['tty', q.command] });
     expect(h.calls.filter((c) => c.what.includes('systemctl --user restart strado-runner'))).toHaveLength(1);
     expect(res.sandboxes).toBe(true);
   });
 
   it('podman yes but the install fails in the terminal → sandboxes false, a warning, still done', async () => {
-    const h = harness({ podmanNeeded: true, answers: { podman: true }, ptyCodes: [0, 1] });
+    const h = harness({ facts: facts({ podman: noPodman }), answers: { podman: true }, ptyCodes: [0, 1] });
     const res = await h.go();
     expect(res.sandboxes).toBe(false);
     expect(res.warnings.length).toBe(1);
+    expect(h.calls.some((c) => c.what.includes('systemctl --user restart'))).toBe(false);
   });
 
   it('the ssh master dying mid-run is a fixed error; pty killed, session closed', async () => {
@@ -264,14 +314,6 @@ describe('runSshSetup', () => {
     expect(err!.message).toBe('could not check the machine');
     expect(h.deps.terminal.kill).toHaveBeenCalled();
     expect(h.closed()).toBe(1);
-  });
-
-  it('podman declined or failed → no restart', async () => {
-    const declined = harness({ podmanNeeded: true, answers: { podman: false } });
-    await declined.go();
-    const failed = harness({ podmanNeeded: true, answers: { podman: true }, ptyCodes: [0, 1] });
-    await failed.go();
-    for (const h of [declined, failed]) expect(h.calls.some((c) => c.what.includes('systemctl --user restart'))).toBe(false);
   });
 
   it('a probe that never answers is a fixed error (the probe gets a timeout)', async () => {
@@ -315,14 +357,15 @@ describe('runSshSetup', () => {
   });
 
   it('podman declined → sandboxes false with a warning', async () => {
-    const h = harness({ podmanNeeded: true, answers: { podman: false } });
+    const h = harness({ facts: facts({ podman: noPodman }), answers: { podman: false } });
     const res = await h.go();
     expect(res.sandboxes).toBe(false);
     expect(res.warnings.join(' ')).toMatch(/sandbox/i);
+    expect(h.calls.some((c) => c.what.includes('systemctl --user restart'))).toBe(false);
   });
 
   it('podman needed on an unknown distro → no question, sandboxes false, warning', async () => {
-    const h = harness({ podmanNeeded: true, podmanCmd: null });
+    const h = harness({ facts: facts({ podman: noPodman, distro: 'slackware' }) });
     const res = await h.go();
     expect(h.questions).toEqual([]);
     expect(res.sandboxes).toBe(false);
@@ -389,12 +432,11 @@ describe('runSshSetup: the transcript', () => {
   });
 
   it('probe warnings are listed; an existing runner and its pairing are named', async () => {
-    const h = harness({ facts: facts({ runner: { version: '0.1.32', pairedRunnerId: 'r-old' } }), runners: ['r-old'] });
-    h.deps.warnings = () => ['low disk space'];
+    const h = harness({ facts: facts({ freeKiB: 1024 * 1024, runner: { version: '0.1.32', pairedRunnerId: 'r-old' } }), runners: ['r-old'] });
     await h.go();
     const t = lines(h.frames);
     expect(t).toContain('strado-runner: 0.1.32 · paired to your account');
-    expect(t).toContain('⚠ low disk space');
+    expect(t).toContain(`⚠ Only 1.0 GB free in ${HOME}; the sandbox image needs about 3 GB.`);
     expect(t).toContain('Already paired to your account as r-old');
   });
 
@@ -414,15 +456,7 @@ describe('runSshSetup: the transcript', () => {
   });
 
   it('never the pair code or raw pair output; box output is stripped of escapes and cut', async () => {
-    const h = harness({ pairOut: `SECRET-PAIR-STDOUT\nrunnerId=r-new\n` });
-    (h.session.run as ReturnType<typeof vi.fn>).mockImplementation(async (script: string, _stdin?: string, onLine?: (l: string) => void) => {
-      if (script === 'PROBE') return { code: 0, stdout: 'probe-out', stderr: '' };
-      if (script.includes('install-runner.sh')) {
-        onLine?.(`\x1b[32mok\x1b[0m\x07 ${'x'.repeat(900)}`);
-        return { code: 0, stdout: '', stderr: '' };
-      }
-      return { code: 0, stdout: '', stderr: '' };
-    });
+    const h = harness({ pairOut: `SECRET-PAIR-STDOUT\nrunnerId=r-new\n`, installLines: [`\x1b[32mok\x1b[0m\x07 ${'x'.repeat(900)}`] });
     await h.go();
     const all = JSON.stringify(h.run.transcript);
     expect(all).not.toContain(PAIR_CODE);
@@ -433,12 +467,7 @@ describe('runSshSetup: the transcript', () => {
   });
 
   it('the ring keeps the last 2000 lines', async () => {
-    const h = harness();
-    (h.session.run as ReturnType<typeof vi.fn>).mockImplementation(async (script: string, _stdin?: string, onLine?: (l: string) => void) => {
-      if (script === 'PROBE') return { code: 0, stdout: 'probe-out', stderr: '' };
-      if (script.includes('install-runner.sh')) for (let i = 0; i < 2500; i++) onLine?.(`line ${i}`);
-      return { code: 0, stdout: '', stderr: '' };
-    });
+    const h = harness({ installLines: Array.from({ length: 2500 }, (_, i) => `line ${i}`) });
     await h.go();
     expect(h.run.transcript).toHaveLength(2000);
     expect(h.run.transcript.at(-1)).toBe('Online as box');

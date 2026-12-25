@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claudeAgentHookCommand, claudeHookCommand, codexNotifyScriptPath } from '../claudeHooks.js';
+import { codexHash } from './codexTrust.js';
 import { listExtras } from './index.js';
 import { MOMENTS } from './moments.js';
 
@@ -217,6 +218,14 @@ describe('Codex', () => {
       ['notify', 'When the agent finishes', 'node', 'strado', undefined],
     ]);
     expect(problems).toEqual(['Codex skips 1 of its hooks until you approve it. Type /hooks in Codex to look at it.']);
+  });
+
+  it('an approval holds for a hook in config.toml that has a timeout', async () => {
+    const hash = codexHash({ event: 'Stop', group: 0, index: 0, type: 'command', command: 'a', entry: { type: 'command', command: 'a', timeout: 5 } });
+    await config(`[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "a"\ntimeout = 5\n[hooks.state."${path.join(home, '.codex', 'config.toml')}:stop:0:0"]\ntrusted_hash = "${hash}"\n`);
+    const { hooks, problems } = await list();
+    expect(hooks.map((h) => [h.command, h.waiting])).toEqual([['a', undefined]]);
+    expect(problems).toEqual([]);
   });
 
   it("reads a project's own only once Codex trusts it, from the main checkout", async () => {

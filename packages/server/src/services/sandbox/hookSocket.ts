@@ -15,6 +15,7 @@ import fsp from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import type { Socket } from 'node:net';
+import { RUN_TIMEOUT_MAX_MS } from '../intercomSchema.js';
 
 /** Method + path pairs a sandboxed hook may reach. Every entry answers behind
  * its own bearer token, never the socket's own authority — a hook reports, or
@@ -28,31 +29,29 @@ export const ALLOW: { method: string; path: string; prefix: boolean }[] = [
   { method: 'POST', path: '/api/opencode/', prefix: true },
   { method: 'POST', path: '/api/pi/', prefix: true },
   { method: 'POST', path: '/api/antigravity/', prefix: true },
-  // Intercom (step 4): hook delivery + confirm, and the reply hint's send.
+  // Intercom: hook delivery + confirm, and the reply hint's send.
   { method: 'POST', path: '/api/intercom/hook', prefix: false },
   { method: 'POST', path: '/api/intercom/hook/confirm', prefix: false },
   // Mission control: a permission request held for the box, and the agent's live tool line.
   { method: 'POST', path: '/api/intercom/hook/permission', prefix: false },
   { method: 'POST', path: '/api/intercom/hook/activity', prefix: false },
   { method: 'POST', path: '/api/intercom/messages', prefix: false },
-  // Intercom (step 4b): peers read another tab's turn diary. The only GET on
-  // the wall until step 6 added two more below.
+  // Intercom: peers read another tab's turn diary.
   { method: 'GET', path: '/api/intercom/diary', prefix: false },
-  // Intercom (step 6): the `strado` CLI (pull, ack, peers) and the shell
+  // Intercom: the `strado` CLI (pull, ack, peers) and the shell
   // adapters an agent tab calls from inside its sandbox (run, read).
   { method: 'POST', path: '/api/intercom/pull', prefix: false },
   { method: 'POST', path: '/api/intercom/messages/', prefix: true },
   { method: 'GET', path: '/api/intercom/peers', prefix: false },
   { method: 'POST', path: '/api/intercom/shell/run', prefix: false },
   { method: 'GET', path: '/api/intercom/tabs/', prefix: true },
-  // Intercom (step 8): shared tasks and escalations. Workspace-wide by
+  // Intercom: shared tasks and escalations. Workspace-wide by
   // design, so no per-worktree boundary check applies to these rows.
   { method: 'POST', path: '/api/intercom/tasks', prefix: false },
   { method: 'GET', path: '/api/intercom/tasks', prefix: false },
   { method: 'POST', path: '/api/intercom/tasks/', prefix: true },
   { method: 'POST', path: '/api/intercom/escalations', prefix: false },
   { method: 'GET', path: '/api/intercom/escalations/', prefix: true },
-  { method: 'POST', path: '/api/intercom/escalations/', prefix: true },
   // App control: spawn/place only inside the caller's own worktree (the
   // routes enforce it); state and agent status are reads. Browser tabs stay
   // host-only — /api/intercom/ui/browser is deliberately absent.
@@ -65,10 +64,10 @@ export const ALLOW: { method: string; path: string; prefix: boolean }[] = [
   // worktree-scoped HMAC broker token; the forwarded route validates it before
   // minting a one-hour, one-repository GitHub credential.
   { method: 'POST', path: '/api/git/credential', prefix: false },
-  // The plan also named POST /api/events. No route answers it — the SSE
-  // streams are GETs under /events/ — so allowing it would only pre-open a
-  // path for whatever gets mounted there later. test/api/hookAllowlist.test.ts
-  // holds both halves of that reasoning against the real app.
+  // Not POST /api/events: no route answers it — the SSE streams are GETs under
+  // /events/ — so allowing it would only pre-open a path for whatever gets
+  // mounted there later. test/api/hookAllowlist.test.ts holds both halves of
+  // that reasoning against the real app.
 ];
 
 /** A sandboxed caller must not get to pick the client address the server sees:
@@ -113,6 +112,8 @@ function withUmask(mask: number): number | undefined {
  */
 /** How long a held permission request may sit idle (just over Claude's 600s hook timeout). */
 const PERMISSION_HOLD_MS = 610_000;
+/** The longest a shell command may run before its route answers, plus a margin. */
+const SHELL_RUN_HOLD_MS = RUN_TIMEOUT_MAX_MS + 10_000;
 
 export async function startHookSocket(opts: {
   socketPath: string;
@@ -135,8 +136,10 @@ export async function startHookSocket(opts: {
     }
     // A permission request is held open while the agent's own dialog waits
     // for the person (up to Claude's 600s hook limit): it may sit idle longer
-    // than any other hook post, so only it gets the long deadline.
+    // than any other hook post. A shell command answers only once it settles
+    // or hits its own cap.
     if (req.url === '/api/intercom/hook/permission') req.socket.setTimeout(PERMISSION_HOLD_MS);
+    if (req.url === '/api/intercom/shell/run') req.socket.setTimeout(SHELL_RUN_HOLD_MS);
     const headers: http.OutgoingHttpHeaders = { host: `127.0.0.1:${opts.targetPort}` };
     for (const [k, v] of Object.entries(req.headers)) {
       if (k !== 'host' && !STRIPPED.has(k)) headers[k] = v;

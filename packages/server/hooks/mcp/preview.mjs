@@ -1,4 +1,4 @@
-// preview_* tools: per-worktree browser context for agents (moved from packages/desktop/preview-mcp.cjs).
+// preview_* tools: per-worktree browser context for agents.
 //
 // A stdio MCP server that exposes ONLY the Browser-preview page belonging to
 // the worktree it runs in — the agent cannot see or touch other worktrees'

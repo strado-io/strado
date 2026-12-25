@@ -9,7 +9,6 @@ export const WORKTREE_DRAG = 'application/x-strado-worktrees';
 export type WorktreeDrag = { wsId: string; pinIds: string[]; fromFocus: string | null };
 
 let current: WorktreeDrag | null = null;
-export const currentDrag = () => current;
 
 export function dragSource(drag: () => WorktreeDrag) {
   return {

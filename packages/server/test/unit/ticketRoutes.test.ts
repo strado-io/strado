@@ -15,8 +15,6 @@ import { linearConfigPath } from '../../src/services/tickets/linear';
 const entMock = vi.hoisted(() => ({ hasFeature: vi.fn(async () => true) }));
 vi.mock('../../src/services/entitlements', () => ({
   hasFeature: entMock.hasFeature,
-  orgFeatures: async () => ({}),
-  resetEntitlementsCache: () => {},
 }));
 beforeEach(() => {
   entMock.hasFeature.mockReset();
@@ -28,8 +26,6 @@ function makeProvider(id: 'jira' | 'linear', overrides: Partial<import('../../sr
     id, label: id === 'jira' ? 'Jira' : 'Linear',
     configured: async () => true,
     getMyOpenIssues: async () => [],
-    getSprints: async () => [],
-    getSprintIssues: async () => [],
     getIssue: vi.fn(), getIssues: vi.fn(), getTransitions: async () => [], doTransition: vi.fn(),
     ...overrides,
   } as import('../../src/services/tickets/types').TicketProvider;

@@ -107,11 +107,6 @@ export function focusHolding(wsId: string, memberId: string): Focus | null {
   return holders.reduce<Focus | null>((best, f) => (!best || f.lastActiveAt > best.lastActiveAt ? f : best), null);
 }
 
-/** Refetch the list now: a change made on the server (an action adding a worktree) has no push. */
-export function refreshFocuses(wsId: string): Promise<void> {
-  return load(wsId, true);
-}
-
 /** Make sure the list is loaded (for callers outside React, like the Dashboard's open path). */
 export function ensureFocusesLoaded(wsId: string): Promise<void> {
   return snapshots.get(wsId)?.fresh ? Promise.resolve() : load(wsId);

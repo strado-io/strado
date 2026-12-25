@@ -67,9 +67,8 @@ async function realpathOrSelf(p: string): Promise<string> {
 // declared paths (or something that resolves to the same real file), nothing
 // else.
 /**
- * Same check as `assertAllowedFile`, but returns the path it validated
- * against instead of discarding it — specifically, the DESCRIPTOR's own
- * declared spelling for the matching surface (one of `allowedFiles`'
+ * Refuses a file the descriptor doesn't declare, and returns the path it
+ * validated against — specifically, the DESCRIPTOR's own declared spelling for the matching surface (one of `allowedFiles`'
  * entries), never the caller's own string and never a realpath of either.
  *
  * That distinction matters for a caller that goes on to WRITE the file
@@ -106,12 +105,4 @@ export async function resolveAllowedFile(
     target: file,
     allowedRoots: allowed,
   });
-}
-
-export async function assertAllowedFile(
-  descriptor: AgentDescriptor,
-  file: string,
-  ctx: ResolveCtx,
-): Promise<void> {
-  await resolveAllowedFile(descriptor, file, ctx);
 }

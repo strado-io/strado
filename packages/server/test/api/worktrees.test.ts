@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exec } from '../../src/shell';
 import { buildApp, buildDeps } from '../../src/app';
 
@@ -199,6 +199,7 @@ describe('DELETE /api/w/default/worktrees/:encodedPath', () => {
     const target = list.json().worktrees.find((w: any) => w.meta?.ticketId === 'FD-2').path;
     const encoded = encodeURIComponent(target);
 
+    const forget = vi.spyOn(app.deps, 'forgetSandboxActivity');
     const del = await app.inject({ method: 'DELETE', url: `/api/w/default/worktrees/${encoded}` });
     expect(del.statusCode).toBe(202);
     const final = await app.deps.jobs.wait(del.json().jobId);
@@ -207,6 +208,8 @@ describe('DELETE /api/w/default/worktrees/:encodedPath', () => {
     await expect(fs.stat(target)).rejects.toThrow();
     const defaultStores = await app.deps.registry.get('default');
     expect(await defaultStores.state.get(target)).toBeNull();
+    // A worktree made again at this path must not start with the old one's idle time.
+    expect(forget).toHaveBeenCalledWith(target);
   });
 
   it('drops the sandbox identity as soon as the container is gone, even if the rest of the delete fails', async () => {

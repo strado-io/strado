@@ -41,6 +41,8 @@ jobs:
         if: matrix.part == 1
       - run: npm run test -w packages/runner
         if: matrix.part == 1
+      - run: npm run test -w packages/desktop
+        if: matrix.part == 1
       # terminal.test.ts passes, then node-pty's native teardown aborts the
       # whole run (Napi::Error, exit 134) on GitHub's macOS runners — 4/4
       # crashes right after this file across runs. CI skips it; it runs in

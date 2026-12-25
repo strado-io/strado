@@ -56,6 +56,11 @@ const placeProps = {
 
 export function appTools(env = process.env) {
   const call = makeCall(env);
+  // Per agent, the end of the last turn the caller already has, so agent_wait
+  // can tell a turn that finished before the wait began from an old one. For a
+  // spawn that is the time of the spawn: agent ids are reused, and an earlier
+  // tab's turns are still on record.
+  const seenTurn = new Map();
   return [
     {
       name: 'agent_spawn',
@@ -76,6 +81,7 @@ export function appTools(env = process.env) {
         required(a, 'mode');
         if (a.anchor && badRef(a.anchor)) throw new Error('anchor must be an agent id or alias');
         const place = placeOf(a);
+        const spawnedAt = Date.now();
         const r = await call('POST', '/api/intercom/agents/spawn', {
           mode: a.mode,
           ...(a.command ? { command: a.command } : {}),
@@ -84,6 +90,7 @@ export function appTools(env = process.env) {
           place,
           idempotencyKey: randomUUID(),
         }, SPAWN_HTTP_TIMEOUT_MS);
+        seenTurn.set(r.agent.agentId, spawnedAt);
         const name = r.agent.alias || r.agent.agentId;
         const lines = [`opened ${name} (${r.agent.mode}) in ${r.agent.worktreePath}; ${renderPlacement(r.placement, place)}`];
         if (r.command) {
@@ -210,13 +217,14 @@ export function appTools(env = process.env) {
         const status = () => call('GET', `/api/intercom/agents/${a.agent}/status`);
         const first = await status();
         if (first.mode === 'shell') return text(`${a.agent} is a shell; it has no turns to wait on — use read_tab or run_in_shell`);
-        const startTurn = first.lastTurn ? first.lastTurn.endedAt : 0;
+        const startTurn = seenTurn.get(first.agentId) ?? (first.lastTurn ? first.lastTurn.endedAt : 0);
         const deadline = Date.now() + timeoutMs;
         let s = first;
         while (Date.now() < deadline) {
           if (!s.live) return text(`[${a.agent} is no longer running]${s.lastTurn ? `\n${s.lastTurn.reply}` : ''}`);
           const newTurn = s.lastTurn && s.lastTurn.endedAt > startTurn;
           if (newTurn && s.lifecycle !== 'working') {
+            seenTurn.set(first.agentId, s.lastTurn.endedAt);
             return text(`${s.lastTurn.reply}${s.lastTurn.replyTruncated ? '\n[truncated — see intercom_diary]' : ''}`);
           }
           await new Promise((r) => setTimeout(r, WAIT_POLL_MS));

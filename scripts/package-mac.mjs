@@ -19,13 +19,9 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { ROOT, assembleApp, run, step } from './pack-common.mjs';
 
-const ROOT = process.cwd();
 const PACK = path.join(ROOT, 'build', 'pack');
-const run = (cmd, args, opts = {}) =>
-  execFileSync(cmd, args, { stdio: 'inherit', cwd: ROOT, ...opts });
-
-const step = (name) => console.log(`\n\x1b[36m▸ ${name}\x1b[0m`);
 
 /**
  * Refuse to ship a Node the tester's machine cannot run.
@@ -71,62 +67,9 @@ function assertSelfContainedNode(binary) {
   console.log(`  node ${version}, ${(size / 1e6).toFixed(1)} MB, no foreign dylibs`);
 }
 
-fs.rmSync(PACK, { recursive: true, force: true });
-fs.mkdirSync(PACK, { recursive: true });
-for (const dir of ['app', 'server', 'web', 'bin']) fs.mkdirSync(path.join(PACK, dir));
-
-step('build web + server (tsc/vite)');
-run('npm', ['run', 'build']);
-
-step('bundle server → single minified file');
-run('npx', [
-  'esbuild', 'packages/server/dist/index.js',
-  '--bundle', '--minify', '--platform=node', '--format=esm',
-  '--external:node-pty',
-  // jsonc-parser's CJS entry is a UMD wrapper that calls require() through a
-  // factory parameter, which esbuild cannot follow — the './impl/*' requires
-  // survived into 0.1.53's bundle and the server died on MODULE_NOT_FOUND
-  // at launch. Point the bundler at the package's ESM build instead.
-  '--alias:jsonc-parser=jsonc-parser/lib/esm/main.js',
-  // CJS externals under an ESM bundle need a require shim
-  `--banner:js=import{createRequire}from'node:module';const require=createRequire(import.meta.url);`,
-  `--outfile=${path.join(PACK, 'server', 'server.js')}`,
-]);
-fs.writeFileSync(
-  path.join(PACK, 'server', 'package.json'),
-  JSON.stringify({ name: 'strado-server', private: true, type: 'module', version: '0.0.0' }),
-);
-fs.cpSync(path.join(ROOT, 'packages/server/hooks'), path.join(PACK, 'server', 'hooks'), { recursive: true });
-
-step('bundle strado-forward (port forwarding child)');
-run('npx', [
-  'esbuild', 'packages/server/dist/forwardMain.js',
-  '--bundle', '--minify', '--platform=node', '--format=esm', '--target=node20',
-  `--banner:js=import{createRequire}from'node:module';const require=createRequire(import.meta.url);`,
-  `--outfile=${path.join(PACK, 'server', 'forward.js')}`,
-]);
-
-step('bundle ptyd daemon');
-run('npx', ['esbuild', 'packages/ptyd/src/main.ts',
-  '--bundle', '--minify', '--platform=node', '--format=cjs', '--target=node20',
-  '--external:node-pty',
-  `--outfile=${path.join(PACK, 'server', 'ptyd.cjs')}`,
-]);
-const ptydPkg = JSON.parse(fs.readFileSync('packages/ptyd/package.json', 'utf8'));
-fs.writeFileSync(path.join(PACK, 'server', 'ptyd.version'), ptydPkg.version);
-
-step('vendor node-pty (prebuilt, N-API) + node-addon-api');
-for (const mod of ['node-pty', 'node-addon-api']) {
-  fs.cpSync(path.join(ROOT, 'node_modules', mod), path.join(PACK, 'server', 'node_modules', mod), {
-    recursive: true,
-    dereference: true,
-  });
-}
+assembleApp(PACK);
 const spawnHelper = path.join(PACK, 'server', 'node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper');
 if (fs.existsSync(spawnHelper)) fs.chmodSync(spawnHelper, 0o755);
-
-step('copy web dist');
-fs.cpSync(path.join(ROOT, 'packages/web/dist'), path.join(PACK, 'web'), { recursive: true });
 
 step('pin the Node runtime');
 const bundledNode = path.join(PACK, 'bin', 'node');
@@ -147,18 +90,6 @@ step('compile strado-speech (voice)');
 // from the helper too when it asks for the mic and speech recognition.
 run('swiftc', ['-O', 'packages/desktop/speech.swift', '-o', path.join(PACK, 'bin', 'strado-speech'),
   '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', 'packages/desktop/speech-Info.plist']);
-
-step('bundle desktop main/preload + strado MCP (minified)');
-run('npx', ['esbuild', 'packages/desktop/main.cjs', '--bundle', '--minify', '--platform=node', '--format=cjs', '--external:electron', `--outfile=${path.join(PACK, 'app', 'main.cjs')}`]);
-run('npx', ['esbuild', 'packages/desktop/preload.cjs', '--bundle', '--minify', '--platform=node', '--format=cjs', '--external:electron', `--outfile=${path.join(PACK, 'app', 'preload.cjs')}`]);
-run('npx', ['esbuild', 'packages/server/hooks/strado-mcp.mjs', '--bundle', '--minify', '--platform=node', '--format=cjs', `--outfile=${path.join(PACK, 'bin', 'strado-mcp.cjs')}`]);
-// One-release shim: configs still naming the old strado-preview server keep working.
-fs.writeFileSync(path.join(PACK, 'bin', 'preview-mcp.cjs'), "require('./strado-mcp.cjs');\n");
-const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-fs.writeFileSync(
-  path.join(PACK, 'app', 'package.json'),
-  JSON.stringify({ name: 'strado', productName: 'Strado', private: true, version: rootPkg.version, main: 'main.cjs' }),
-);
 
 // --- signing env contract (see header) ---
 const SIGN_ENV = ['STRADO_MAC_SIGNING_IDENTITY', 'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER'];
@@ -195,10 +126,7 @@ if (SIGNING) {
 }
 run('npx', builderArgs);
 
-// Boot the assembled app's server with its own bundled Node before anything
-// is signed or uploaded. 0.1.53 packaged, signed, notarized and published a
-// server.js that could not load — nothing between esbuild and the user ever
-// ran it. Fails the build on a non-starting bundle.
+// Fails the build when the bundled server does not start (why: see the script).
 step('smoke: the packaged server boots and answers /api/health');
 run('node', ['scripts/smoke-packaged-server.mjs', path.join(ROOT, 'release', 'mac-arm64', 'Strado.app', 'Contents', 'Resources')]);
 
@@ -214,7 +142,8 @@ if (SIGNING) {
 
 console.log(`\n\x1b[32m✓ DMG in release/ (${SIGNING ? 'signed + notarized' : 'unsigned ad-hoc'})\x1b[0m`);
 
-const dmgPath = path.join(ROOT, 'release', `Strado-${rootPkg.version}-arm64.dmg`);
+const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const dmgPath = path.join(ROOT, 'release', `Strado-${version}-arm64.dmg`);
 if (fs.existsSync(dmgPath)) {
   const buf = fs.readFileSync(dmgPath);
   console.log(`sha256: ${crypto.createHash('sha256').update(buf).digest('hex')}`);

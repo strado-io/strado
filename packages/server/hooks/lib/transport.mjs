@@ -43,3 +43,14 @@ export function requestJson({ socketPath, port, method = 'POST', urlPath, body, 
     req.end(body === undefined ? undefined : body);
   });
 }
+
+/** One API call as this tab. Resolves with the JSON answer; anything but a 2xx
+ * rejects with the server's own message. */
+export async function callApi({ server, token, method, urlPath, body, timeoutMs = 5000 }) {
+  const res = await requestJson({ ...server, method, urlPath, token, timeoutMs, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (res.status < 200 || res.status >= 300) {
+    const message = res.json?.error?.message;
+    throw new Error(typeof message === 'string' ? message : `HTTP ${res.status}`);
+  }
+  return res.json;
+}

@@ -3,7 +3,7 @@ import type { RepoConfig, Worktree } from '../../types';
 export type RecentWorktree = { worktree: Worktree; name: string; repo: string; openedAt: number | null };
 
 /** The home screen's Recent: worktrees you have opened here, newest first
- * (the same LRU the sidebar and the Worktrees page date their rows by). */
+ * (the same LRU the sidebar dates its rows by). */
 export function recentWorktrees(worktrees: Worktree[], repos: RepoConfig[], lru: Record<string, number>, limit = 5): RecentWorktree[] {
   const byPath = new Map(worktrees.map((w) => [w.path, w]));
   return Object.entries(lru)

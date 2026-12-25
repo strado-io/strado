@@ -41,15 +41,14 @@ vi.mock('./TerminalView', () => ({ TerminalView: () => <div data-testid="inline-
 
 import { api } from '../api';
 import { Dashboard } from './Dashboard';
-import { openSidebarIfHome, showSidebarOnHome } from './dashboardTestHome';
 
 const noop = vi.fn();
 function dashboard(remoteRefreshKey = 0) {
   return (
     <Dashboard
       remoteRefreshKey={remoteRefreshKey}
-      onNewWorktree={noop} onShowLogs={noop}
-      onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
+      onNewWorktree={noop}
+      onMenu={noop} onOpenDiff={noop}
       onCloseOverlays={noop} onDeleteWorktree={noop}
       update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
     />
@@ -59,7 +58,6 @@ function renderDashboard(remoteRefreshKey = 0) {
   const view = render(
     dashboard(remoteRefreshKey),
   );
-  showSidebarOnHome();
   return view;
 }
 
@@ -92,14 +90,13 @@ describe('Dashboard runner loading state', () => {
     current.workspace = { ...current.workspace, id: 'ws-b', name: 'B' };
     view.rerender(
       <Dashboard
-        onNewWorktree={noop} onShowLogs={noop}
-        onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
+        onNewWorktree={noop}
+        onMenu={noop} onOpenDiff={noop}
         onCloseOverlays={noop} onDeleteWorktree={noop}
         update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
       />,
     );
     await act(async () => {}); // ws-b local load lands; its remote fetch hangs
-    openSidebarIfHome(); // home hides it again in the new workspace
 
     expect(screen.getByText('Checking runners…')).toBeInTheDocument();
   });

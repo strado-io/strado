@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cloneRepo, defaultReposDir, parseCloneUrl } from '../../src/services/repoClone.js';
+import { explainCloneFailure } from '../../src/services/cloneAuthHint.js';
 import { exec } from '../../src/shell.js';
 
 let tmp: string;
@@ -73,6 +74,16 @@ describe('cloneRepo', () => {
     });
   });
 
+  it('does not take another repository of the same name for this one', async () => {
+    const dest = path.join(tmp, 'api');
+    fs.mkdirSync(dest);
+    await exec('git', ['init', '-q', '-b', 'main', '.'], { cwd: dest });
+    await exec('git', ['remote', 'add', 'origin', 'git@github-work:a/api.git'], { cwd: dest });
+    await expect(cloneRepo({ url: 'https://github.com/b/api.git', dest })).rejects.toThrow(/already a clone of git@github-work:a\/api\.git/);
+    // The same repo by another URL (an ssh alias) is still the same repo.
+    await expect(cloneRepo({ url: 'https://github.com/a/api.git', dest })).resolves.toEqual({ path: dest, alreadyPresent: true });
+  });
+
   it('refuses to clone over a non-empty directory that is not a repo', async () => {
     const dest = path.join(tmp, 'occupied');
     fs.mkdirSync(dest);
@@ -93,7 +104,10 @@ describe('cloneRepo', () => {
     const dest = path.join(tmp, 'nope');
     try {
       const url = `http://127.0.0.1:${(host.address() as AddressInfo).port}/o/private.git`;
-      await expect(cloneRepo({ url, dest, timeoutMs: 10_000 })).rejects.toThrow(/clone failed: .* has no credentials for/);
+      const err = await cloneRepo({ url, dest, timeoutMs: 10_000 }).then(() => null, (e: Error) => e);
+      expect(err?.message).toMatch(/clone failed: .* has no credentials for/);
+      // On a runner the route turns this into the Settings → Integrations hint.
+      expect(explainCloneFailure(err, url)?.message).toContain('Settings → Integrations');
     } finally {
       vi.unstubAllEnvs();
       host.close();

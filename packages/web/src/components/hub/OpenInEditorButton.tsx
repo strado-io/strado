@@ -96,7 +96,7 @@ export function OpenInEditorButton({ editors, chosen, onOpen, shortcut = '⌘O' 
   return (
     <div className="relative flex h-7 shrink-0 self-center rounded-md border border-zinc-800 text-zinc-300 hover:border-zinc-600">
       <button type="button" aria-label={mainLabel} title={`${mainLabel} (${shortcut})`} onClick={() => onOpen(chosen.id === 'system' ? 'finder' : chosen.id)} className={`${half} rounded-l-[5px] px-2`}>
-        <EditorAppIcon id={chosen.id} size={15} />
+        <EditorAppIcon key={chosen.id} id={chosen.id} size={15} />
       </button>
       <span aria-hidden className="my-1 w-px bg-current opacity-20" />
       <button

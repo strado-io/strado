@@ -95,24 +95,6 @@ describe('OrganizationSection', () => {
     expect(screen.getByRole('button', { name: /decline/i })).toBeInTheDocument();
   });
 
-  it('clicking Invite calls api.org.invite with the typed address', async () => {
-    orgGet.mockResolvedValue(ownerView);
-    licenseGet.mockResolvedValue(licenseAs('owner@x.io'));
-    orgInvite.mockResolvedValue({ ok: true, emailed: true });
-
-    render(<OrganizationSection />);
-    await screen.findByText(/owner@x\.io/);
-
-    const input = screen.getByLabelText(/invite by email/i);
-    await userEvent.type(input, 'new-teammate@x.io');
-    await userEvent.click(screen.getByRole('button', { name: /^invite$/i }));
-
-    await waitFor(() => expect(orgInvite).toHaveBeenCalledWith('new-teammate@x.io'));
-    // sendInvite() re-fetches the view afterward — let that settle too, so no
-    // state update lands after this test has already torn down.
-    await waitFor(() => expect(orgGet).toHaveBeenCalledTimes(2));
-  });
-
   it('shows a status line confirming the invite was emailed', async () => {
     orgGet.mockResolvedValue(ownerView);
     licenseGet.mockResolvedValue(licenseAs('owner@x.io'));
@@ -126,8 +108,9 @@ describe('OrganizationSection', () => {
     await userEvent.click(screen.getByRole('button', { name: /^invite$/i }));
 
     await screen.findByText('Invitation sent to new-teammate@x.io.');
-    // Let sendInvite()'s trailing refresh() settle too, same reasoning as the
-    // "clicking Invite" test above.
+    expect(orgInvite).toHaveBeenCalledWith('new-teammate@x.io');
+    // sendInvite() re-fetches the view afterward — let that settle too, so no
+    // state update lands after this test has already torn down.
     await waitFor(() => expect(orgGet).toHaveBeenCalledTimes(2));
   });
 

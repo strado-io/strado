@@ -3,7 +3,9 @@ import type { JobContext } from '../jobs.js';
 import { stepReporter } from '../jobSteps.js';
 import type { SpawnSpec, TerminalManager } from '../terminalManager.js';
 import { isNewer } from '../version.js';
+import { refusal, warnings as boxWarnings } from './checks.js';
 import type { SshHost } from './hosts.js';
+import { podmanInstallCommand, podmanNeeded } from './podman.js';
 import type { Destination, SshSession } from './session.js';
 import {
   SSH_SETUP_KEY_PREFIX, SSH_SETUP_STEPS,
@@ -31,10 +33,6 @@ export type SetupDeps = {
   feedVersion(): Promise<string | null>;
   probeScript: string;
   parseProbe(out: string): RemoteFacts;
-  refusal(f: RemoteFacts): string | null;
-  warnings(f: RemoteFacts): string[];
-  podmanNeeded(f: RemoteFacts): boolean;
-  podmanInstallCommand(f: RemoteFacts): string | null;
   recordHost(runnerId: string, host: SshHost): Promise<void>;
   sleep(ms: number): Promise<void>;
   pollTimeoutMs: number;
@@ -165,9 +163,9 @@ export async function runSshSetup(
     const probed = await guard(session.run(deps.probeScript, `${deps.apiUrl}\n`, undefined, 30_000));
     if (probed.code !== 0) throw fail('could not check the machine');
     const facts = deps.parseProbe(probed.stdout);
-    const refused = deps.refusal(facts);
+    const refused = refusal(facts);
     if (refused) throw fail(refused);
-    warnings.push(...deps.warnings(facts));
+    warnings.push(...boxWarnings(facts));
     const paired = facts.runner.pairedRunnerId;
     const mine = await guard(deps.cloud.listRunnerIds());
     const needsPair = !(paired && mine.includes(paired));
@@ -209,12 +207,18 @@ export async function runSshSetup(
       const res = await guard(session.run(
         // The script installs from STRADO_API_URL: without it a dev or staging
         // api would fetch the script from itself but the runner from prod.
-        'read api; curl -fsSL "$api/install-runner.sh" | STRADO_API_URL="$api" sh',
+        // Downloaded first: piped, a failed download is an empty script that "succeeds".
+        'read api; script=$(curl -fsSL "$api/install-runner.sh") || { echo "could not download the installer"; exit 1; }; '
+          + 'printf "%s\\n" "$script" | STRADO_API_URL="$api" sh',
         `${deps.apiUrl}\n`,
         (line) => say(line),
         10 * 60_000,
       ));
-      if (res.code !== 0) throw fail('install failed — see the output above');
+      if (res.code !== 0) {
+        // The installer names its reason on stderr, which run() does not stream.
+        for (const line of res.stderr.split('\n')) if (line.trim()) say(line);
+        throw fail('install failed — see the output above');
+      }
       installedVersion = feed;
       say(feed ? `Installed ${feed}` : 'Installed');
     }
@@ -250,7 +254,7 @@ export async function runSshSetup(
     step('service');
     if (!facts.systemdUser) {
       warnings.push('no systemd user session on this box: the runner will not survive logout or reboot');
-      say('No systemd user session — service skipped');
+      say('No systemd user session — service skipped, the runner is started directly');
     } else {
       const res = await guard(session.exec([bin, 'install-service'], undefined, 60_000));
       if (res.code !== 0) throw fail('could not install the runner service');
@@ -270,8 +274,8 @@ export async function runSshSetup(
 
     step('podman');
     let sandboxes = true;
-    if (deps.podmanNeeded(facts)) {
-      const command = deps.podmanInstallCommand(facts);
+    if (podmanNeeded(facts)) {
+      const command = podmanInstallCommand(facts);
       const yes = command !== null && await run.ask(ctx, {
         kind: 'podman',
         message: 'Sandboxes need podman 4.3 or newer on this box. Install it now? This runs with sudo.',
@@ -280,8 +284,12 @@ export async function runSshSetup(
       if (yes) say('Installing podman — answer any sudo prompt in the terminal');
       if (yes && (await inTerminal(session.ttySpec(command!))) === 0) {
         // The runner detects its container runtime once, at boot.
-        await guard(session.run('systemctl --user restart strado-runner', undefined, undefined, 30_000));
-        say('podman installed; runner restarted — sandboxes on');
+        // Without systemd a runner that is not up yet is started below.
+        sandboxes = facts.systemdUser
+          ? (await guard(session.run('systemctl --user restart strado-runner', undefined, undefined, 30_000))).code === 0
+          : !(await guard(deps.cloud.isOnline(runnerId)));
+        if (!sandboxes) warnings.push('podman is installed, but the runner could not be restarted: sandboxes stay off until you restart it');
+        say(sandboxes ? 'podman installed — sandboxes on' : 'podman installed; sandboxes off until the runner is restarted');
       } else {
         sandboxes = false;
         warnings.push(command === null
@@ -294,12 +302,17 @@ export async function runSshSetup(
     }
 
     step('online');
+    const log = `${facts.home}/.strado/runner/runner.log`;
+    if (!facts.systemdUser && !(await guard(deps.cloud.isOnline(runnerId)))) {
+      await guard(session.exec(['sh', '-c', 'nohup "$0" </dev/null >"$1" 2>&1 &', bin, log], undefined, 30_000));
+    }
     const polls = Math.ceil(deps.pollTimeoutMs / deps.pollIntervalMs);
     for (let i = 0; ; i++) {
       if (await guard(deps.cloud.isOnline(runnerId))) break;
       say(`waiting for the runner to come online… (${i + 1})`);
       if (i >= polls) {
-        throw fail(`runner did not come online in 2 minutes — check: ssh ${input.dest.target} journalctl --user -u strado-runner -n 50`);
+        throw fail(`runner did not come online in 2 minutes — check: ssh ${input.dest.target} ${
+          facts.systemdUser ? 'journalctl --user -u strado-runner -n 50' : `tail -n 50 ${log}`}`);
       }
       await guard(deps.sleep(deps.pollIntervalMs));
     }

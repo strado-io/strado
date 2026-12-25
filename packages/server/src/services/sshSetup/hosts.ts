@@ -1,8 +1,6 @@
 import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { z } from 'zod';
-import { writePrivateFile } from '../agentLogins/store.js';
+import { createSerial, stateFile, writePrivateFile } from '../stateFiles.js';
 
 // Runners this laptop set up over ssh, keyed by runnerId, so a row can later
 // offer "Reinstall over SSH". Where and what only: never a key, a password, or
@@ -17,8 +15,7 @@ const HostsSchema = z.record(z.string(), HostSchema);
 export type SshHost = z.infer<typeof HostSchema>;
 
 export function sshHostsPath(): string {
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'ssh-hosts.json');
+  return stateFile('ssh-hosts.json');
 }
 
 export async function readSshHosts(): Promise<Record<string, SshHost>> {
@@ -29,13 +26,11 @@ export async function readSshHosts(): Promise<Record<string, SshHost>> {
   }
 }
 
-let chain: Promise<unknown> = Promise.resolve();
+const serial = createSerial();
 
 export function recordSshHost(runnerId: string, host: SshHost): Promise<void> {
-  const run = chain.then(async () => {
+  return serial(async () => {
     const hosts = await readSshHosts();
     await writePrivateFile(sshHostsPath(), JSON.stringify({ ...hosts, [runnerId]: host }, null, 2));
   });
-  chain = run.catch(() => undefined);
-  return run;
 }

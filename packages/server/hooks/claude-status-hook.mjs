@@ -4,42 +4,7 @@
 // Worktree dir comes from CLAUDE_PROJECT_DIR (fallback: `cwd` in stdin JSON).
 // Never blocks Claude: ~1s timeout, errors swallowed, always exits 0.
 
-import { requestJson as transportRequest } from './lib/transport.mjs';
-
-function readStdinPayload() {
-  return new Promise((resolve) => {
-    if (process.stdin.isTTY) return resolve(null);
-    let data = '';
-    const timer = setTimeout(() => resolve(null), 200);
-    process.stdin.on('data', (c) => (data += c));
-    process.stdin.on('end', () => {
-      clearTimeout(timer);
-      try {
-        const parsed = JSON.parse(data);
-        resolve(parsed && typeof parsed === 'object' ? parsed : null);
-      } catch {
-        resolve(null);
-      }
-    });
-    process.stdin.on('error', () => {
-      clearTimeout(timer);
-      resolve(null);
-    });
-  });
-}
-
-// One JSON request to the server, over the sandbox socket when present, else
-// loopback. Resolves the parsed JSON body on a 2xx, null on anything else
-// (timeout, connection error, non-2xx, unparsable). Never throws: the shared
-// transport rejects on transport errors, and this adapter swallows that.
-async function requestJson({ socketPath, port, urlPath, body, token }) {
-  try {
-    const { status, json } = await transportRequest({ socketPath, port, urlPath, body, token });
-    return status >= 200 && status < 300 ? json : null;
-  } catch {
-    return null;
-  }
-}
+import { jsonOrNull, readStdinPayload } from './lib/hook.mjs';
 
 // Intercom passive delivery (step 4). SessionStart/UserPromptSubmit: ask the
 // server for this tab's inbox, print it as additionalContext, then confirm the
@@ -52,7 +17,7 @@ async function deliverIntercom({ payload, port, socketPath }) {
   if (!token || !event) return;
   if (event !== 'SessionStart' && event !== 'UserPromptSubmit' && event !== 'Stop') return;
   const transport = socketPath ? 'socket' : 'port';
-  const res = await requestJson({
+  const res = await jsonOrNull({
     socketPath, port, urlPath: '/api/intercom/hook', token,
     body: JSON.stringify({ event, transport }),
   });
@@ -68,7 +33,7 @@ async function deliverIntercom({ payload, port, socketPath }) {
   process.stdout.on('error', () => {});
   const written = await new Promise((resolve) => process.stdout.write(line, (err) => resolve(!err)));
   if (!written || typeof res.batchId !== 'string') return;
-  await requestJson({
+  await jsonOrNull({
     socketPath, port, urlPath: '/api/intercom/hook/confirm', token,
     body: JSON.stringify({ batchId: res.batchId }),
   });
@@ -79,10 +44,10 @@ async function main() {
   const port = process.argv[3] || '7777';
   if (!status) return;
   // Intercom delivery below reads hook_event_name off this payload, so it
-  // depends on stdin arriving inside readStdinPayload's 200ms timer; a payload
+  // depends on stdin arriving inside the 200ms given here; a payload
   // that lands late means this turn pulls nothing from the inbox — no message
   // is lost, the next turn's hook invocation just retries the pull.
-  const payload = await readStdinPayload();
+  const payload = await readStdinPayload(200);
   const cwd = process.env.CLAUDE_PROJECT_DIR || payload?.cwd;
   if (!cwd) return;
 
@@ -111,7 +76,7 @@ async function main() {
   });
 
   const socketPath = process.env.STRADO_SERVER_SOCKET;
-  await requestJson({ socketPath, port, urlPath: '/api/claude/status', body });
+  await jsonOrNull({ socketPath, port, urlPath: '/api/claude/status', body });
   await deliverIntercom({ payload, port, socketPath });
 }
 

@@ -109,7 +109,7 @@ export async function readSurfaces(
   return out;
 }
 
-// Symlinks are followed by policy (see targets.ts assertAllowedFile): a
+// Symlinks are followed by policy (see targets.ts resolveAllowedFile): a
 // declared config file being a symlink (dotfiles managed by chezmoi/stow/
 // yadm, say) is legitimate, and the write must land on — and preserve the
 // mode of — whatever it points to, never replace a link itself with a
@@ -300,7 +300,8 @@ export async function editFileGuarded(
   });
 }
 
-async function writeAtomic(file: string, text: string, mode: number): Promise<void> {
+/** The folder must exist. */
+export async function writeAtomic(file: string, text: string, mode: number): Promise<void> {
   // The temp name no longer depends on `Date.now()` alone (three writers in
   // the same millisecond really did collide on it) — uniqueness now comes
   // from `randomUUID`, decoupled from whatever provides serialization.

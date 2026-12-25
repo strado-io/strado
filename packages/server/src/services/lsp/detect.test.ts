@@ -60,13 +60,6 @@ describe('createDetect', () => {
     const d = createDetect({ env: { PATH: `${path.join(tmp, 'p')}:rel` }, home, npmBin: async () => null });
     expect(await d.which('zls')).toBeNull();
   });
-
-  it('an absolute argv[0] is checked as is; a relative path never', async () => {
-    const bin = await exe(path.join(tmp, 'x'), 'srv');
-    const d = createDetect({ env: { PATH: '' }, home: tmp, npmBin: async () => null });
-    expect(await d.which(bin)).toBe(bin);
-    expect(await d.which('x/srv')).toBeNull();
-  });
 });
 
 describe('installOptions', () => {

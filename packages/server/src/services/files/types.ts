@@ -110,41 +110,18 @@ export const FILES_ROUTES = {
   read: '/worktrees/:encodedPath/files/read',
   marks: '/worktrees/:encodedPath/files/marks',
   blame: '/worktrees/:encodedPath/files/blame',
-  /** POST FileWriteBody → FileWriteResult (200) | 409 FileWriteConflict.
-   * Behind assertLocalHub. Same path rules as read, plus: the file must exist,
-   * be a regular text file within FILES_LIMITS.readBytes, and stay within it. */
+  /** POST { path, text, baseVersion, force? } → FileWriteResult (200) | 409
+   * FileWriteConflict. `baseVersion`: the FileContent.version the edit started
+   * from; `force`: write even if the file changed on disk since. Behind
+   * assertLocalHub. Same path rules as read, plus: the file must exist, be a
+   * regular text file within FILES_LIMITS.readBytes, and stay within it. */
   write: '/worktrees/:encodedPath/files/write',
-  /** POST FileCreateBody → FileWriteResult (200) | 409 CONFLICT (something is
+  /** POST { path, text? } → FileWriteResult (200) | 409 CONFLICT (something is
    * already there). Behind assertLocalHub. Same path rules as read; missing
    * folders on the way are made (inside the worktree only). */
   create: '/worktrees/:encodedPath/files/create',
 } as const;
 
-export type FileCreateBody = {
-  /** The new file, relative to the worktree root; "a/b/c.ts" also makes a/ and a/b/. */
-  path: string;
-  /** Starting text; empty when left out. */
-  text?: string;
-};
-
-export type FileWriteBody = {
-  path: string;
-  text: string;
-  /** The FileContent.version this edit started from. */
-  baseVersion: string;
-  /** Write even if the file changed on disk (the person chose Overwrite). */
-  force?: boolean;
-};
 export type FileWriteResult = { path: string; version: string; size: number };
 /** 409: the file on disk is not baseVersion any more. */
 export type FileWriteConflict = { error: 'conflict'; path: string; version: string };
-
-/** What "Ask an agent about these lines" sends over the intercom (as the message context). */
-export type FileAskContext = {
-  worktreePath: string;
-  path: string;
-  from: number;
-  to: number;
-  /** The selected text, capped at 8 KB. */
-  snippet: string;
-};

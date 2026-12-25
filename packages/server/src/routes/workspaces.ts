@@ -34,17 +34,6 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
     return reply.code(200).send(created);
   });
 
-  app.patch<{ Params: { wsId: string } }>('/api/workspaces/:wsId', async (req) => {
-    const patch = { ...(req.body as Record<string, unknown>) };
-    // The worktree location is no longer a setting — everything goes under
-    // `<home>/worktrees/<repoId>`. Old clients may still send the field;
-    // dropping it here keeps their whole patch from failing.
-    delete patch.worktreeRoot;
-    const updated = await app.deps.workspaces.patch(req.params.wsId, patch);
-    app.deps.bus.emit('workspaces', { type: 'workspace.updated', data: updated });
-    return updated;
-  });
-
   // Order is the array order in workspaces.json — the same order the sidebar
   // dots and the swipe run through. The whole list is sent, not a move, so a
   // stale client can't half-apply a rearrangement.

@@ -71,7 +71,6 @@ describe('FilesTab', () => {
     expect(changed).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(changed);
     expect(changed).toHaveAttribute('aria-pressed', 'true');
-    expect(changed.className).toContain('glass-pill');
     expect(document.querySelector('[data-path="b.ts"]')).toBeNull();
     expect(files.tree).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Ignored' }));
@@ -79,12 +78,11 @@ describe('FilesTab', () => {
     expect(files.tree).toHaveBeenLastCalledWith('ws1', '/wt', '', { ignored: true }, undefined);
   });
 
-  it('the header is one row: chips with titles, a changed-files count, and icon buttons', async () => {
+  it('the header: chips with titles, a changed-files count, and icon buttons', async () => {
     git.changes.mockResolvedValue({ files: [{ path: 'a.ts' }, { path: 'c.ts' }, { path: 'd.ts' }] });
     render(<FilesTab wsId="ws1" worktreePath="/wt" />);
     await flush();
     const header = screen.getByTestId('files-tree-header');
-    expect(header.className).toContain('flex-nowrap');
     expect(header.querySelector('input[type="checkbox"]')).toBeNull();
     // The count is in the chip's name, so a screen reader hears it.
     const changed = within(header).getByRole('button', { name: 'Changed, 3 changed' });

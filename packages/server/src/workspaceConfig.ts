@@ -35,7 +35,6 @@ export type WorkspaceConfigStore = {
   list(): Promise<Workspace[]>;
   get(id: string): Promise<Workspace | null>;
   add(ws: Workspace): Promise<Workspace>;
-  patch(id: string, patch: Partial<Omit<Workspace, 'id'>> & { id?: never }): Promise<Workspace>;
   remove(id: string): Promise<void>;
   getActive(): Promise<Workspace | null>;
   setActive(id: string): Promise<Workspace>;
@@ -81,20 +80,6 @@ export function createWorkspaceConfigStore(filePath: string): WorkspaceConfigSto
           activeWorkspaceId: state.activeWorkspaceId ?? parsed.data.id,
         };
         return { state: nextState, result: parsed.data };
-      }),
-    patch: (id, patch) =>
-      run(async (state) => {
-        if ('id' in patch && patch.id !== undefined && patch.id !== id) {
-          throw new AppError('VALIDATION', 'id is not patchable');
-        }
-        const idx = state.workspaces.findIndex((w) => w.id === id);
-        if (idx === -1) throw new AppError('NOT_FOUND', `workspace ${id} not found`);
-        const merged = { ...state.workspaces[idx]!, ...patch, id };
-        const parsed = WorkspaceSchema.safeParse(merged);
-        if (!parsed.success) throw new AppError('VALIDATION', parsed.error.message);
-        const next = [...state.workspaces];
-        next[idx] = parsed.data;
-        return { state: { ...state, workspaces: next }, result: parsed.data };
       }),
     remove: (id) =>
       run(async (state) => {

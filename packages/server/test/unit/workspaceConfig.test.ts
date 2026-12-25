@@ -78,22 +78,6 @@ describe('WorkspaceConfigStore', () => {
     expect(await store.getActive()).toMatchObject({ id: 'default' });
   });
 
-  it('patches editable fields', async () => {
-    const store = createWorkspaceConfigStore(file);
-    await store.add(DEFAULT);
-    const updated = await store.patch('default', { color: '#ff0000', icon: 'X' });
-    expect(updated.color).toBe('#ff0000');
-    expect(updated.icon).toBe('X');
-  });
-
-  it('forbids patching id', async () => {
-    const store = createWorkspaceConfigStore(file);
-    await store.add(DEFAULT);
-    await expect(
-      store.patch('default', { id: 'newid' } as unknown as Partial<typeof DEFAULT>),
-    ).rejects.toMatchObject({ code: 'VALIDATION' });
-  });
-
   it('setActive on unknown id throws', async () => {
     const store = createWorkspaceConfigStore(file);
     await store.add(DEFAULT);
@@ -118,12 +102,5 @@ describe('WorkspaceConfigStore', () => {
     await store.add({ id: 'default', name: 'Acme', color: '#3b82f6', icon: 'F',
       defaultPortBase: 8080, logDir: null });
     expect(await store.get('nope')).toBeNull();
-  });
-
-  it('patch on unknown id throws NOT_FOUND', async () => {
-    const store = createWorkspaceConfigStore(file);
-    await store.add({ id: 'default', name: 'Acme', color: '#3b82f6', icon: 'F',
-      defaultPortBase: 8080, logDir: null });
-    await expect(store.patch('nope', { name: 'X' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });

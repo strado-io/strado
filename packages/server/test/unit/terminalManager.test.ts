@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { antigravityKey, claudeKey, codexKey, opencodeKey, parseSessionKey, piKey, sessionKeyFor, sessionEnv, sessionsPayload, shellKey, TAB_MODES, tabModeOf } from '../../src/services/terminalManager';
+import { antigravityKey, claudeKey, codexKey, opencodeKey, parseSessionKey, piKey, runKey, sessionKeyFor, sessionEnv, sessionsPayload, shellKey, TAB_MODES, tabModeOf } from '../../src/services/terminalManager';
 
 describe('opencodeKey', () => {
   it('uses the legacy suffix-only key for opencode id 1', () => {
@@ -120,6 +120,14 @@ describe('sessionEnv', () => {
     expect(sessionEnv('/wt/a', '/wt/a').STRADO_SESSION_ID).toBe('1');
     expect(sessionEnv('/wt/a\0claude:2', '/wt/a').STRADO_SESSION_ID).toBe('2');
     expect(sessionEnv('/wt/a\0shell:3', '/wt/a').STRADO_SESSION_ID).toBe('3');
+  });
+
+  it('a Run terminal is no tab: an agent typed there must not report as tab 1 or as Shell 2', () => {
+    // An id the status routes refuse; without one they take the agent for tab 1.
+    for (const key of [runKey('/wt/a'), runKey('/wt/a', 'db2')]) {
+      const env = sessionEnv(key, '/wt/a');
+      expect([env.STRADO_SESSION_ID, env.STRADO_SESSION_MODE]).toEqual(['run', 'run']);
+    }
   });
 
   it('keeps the worktree and status-port vars', () => {

@@ -72,19 +72,17 @@ vi.mock('./TerminalView', () => ({ TerminalView: () => <div data-testid="inline-
 
 import { Dashboard } from './Dashboard';
 import { __resetFocuses } from '../hooks/useFocuses';
-import { openSidebarIfHome, showSidebarOnHome } from './dashboardTestHome';
 
 const noop = vi.fn();
 function renderDashboard() {
   const view = render(
     <Dashboard
-      onNewWorktree={noop} onShowLogs={noop}
-      onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
+      onNewWorktree={noop}
+      onMenu={noop} onOpenDiff={noop}
       onCloseOverlays={noop} onDeleteWorktree={noop}
       update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
     />,
   );
-  showSidebarOnHome();
   return view;
 }
 
@@ -120,14 +118,13 @@ describe('Dashboard poll vs workspace switch', () => {
     current.workspace = { ...current.workspace, id: 'ws-b', name: 'B' };
     view.rerender(
       <Dashboard
-        onNewWorktree={noop} onShowLogs={noop}
-        onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
+        onNewWorktree={noop}
+        onMenu={noop} onOpenDiff={noop}
         onCloseOverlays={noop} onDeleteWorktree={noop}
         update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
       />,
     );
     await act(async () => {}); // ws-b's own load lands
-    openSidebarIfHome(); // home hides it again in the new workspace
     expect(within(workingOn()).getByText('B-1')).toBeInTheDocument();
 
     // Old workspace's poll finally answers — it must be dropped, not painted.
@@ -149,8 +146,8 @@ describe('Dashboard poll vs workspace switch', () => {
     current.workspace = { ...current.workspace, id: 'ws-b', name: 'B' };
     view.rerender(
       <Dashboard
-        onNewWorktree={noop} onShowLogs={noop}
-        onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
+        onNewWorktree={noop}
+        onMenu={noop} onOpenDiff={noop}
         onCloseOverlays={noop} onDeleteWorktree={noop}
         update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
       />,

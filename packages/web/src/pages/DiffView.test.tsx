@@ -421,13 +421,6 @@ describe('DiffView', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('the toolbar is the worktree and its branch: no "vs base", no Changes / PRs switch', async () => {
-    render(<DiffView worktree={worktree} onClose={() => {}} />);
-    await screen.findByText('a.ts');
-    expect(screen.queryByRole('button', { name: 'vs base' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^(Changes|PRs|MRs)/ })).toBeNull();
-  });
-
   describe('in-app create-MR dialog', () => {
     // Deterministic current branch across these tests (default mock's
     // `branches` response has no `current`, so it would otherwise settle

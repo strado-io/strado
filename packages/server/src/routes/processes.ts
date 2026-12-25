@@ -110,7 +110,7 @@ export async function registerProcessRoutes(app: FastifyInstance) {
         throw new AppError('CONFLICT', 'the run tab is running something: stop it, or run anyway', { reason: 'run_tab_busy' });
       }
       const cwd = repo.projectSubdir ? path.join(target, repo.projectSubdir) : target;
-      const env = await resolveStartEnv({ cwd, envFile: run.envFile, interpolated: false, worktreeEnv: meta?.env ?? {} });
+      const env = await resolveStartEnv({ cwd, envFile: run.envFile, worktreeEnv: meta?.env ?? {} });
 
       const { warning } = await launch({ target, repo, meta, state, cwd, run, env });
 

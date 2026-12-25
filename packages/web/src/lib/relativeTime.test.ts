@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { relativeTime, shortRelativeTime } from './relativeTime';
+import { formatActiveTime, relativeTime, shortRelativeTime } from './relativeTime';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -20,4 +20,14 @@ describe('shortRelativeTime', () => {
     expect(shortRelativeTime(undefined)).toBe('');
     expect(shortRelativeTime('garbage')).toBe('');
   });
+});
+
+it('formatActiveTime hides sub-minute noise and never rolls hours into days', () => {
+  expect(formatActiveTime(undefined)).toBeNull();
+  expect(formatActiveTime(0)).toBeNull();
+  expect(formatActiveTime(59)).toBeNull();
+  expect(formatActiveTime(60)).toBe('1m');
+  expect(formatActiveTime(45 * 60)).toBe('45m');
+  expect(formatActiveTime(2 * 3600)).toBe('2h');
+  expect(formatActiveTime(26 * 3600 + 600)).toBe('26h 10m');
 });

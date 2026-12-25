@@ -12,8 +12,8 @@ export type QuotaWindow = { label: string; usedPercent: number; resetsAt: number
 export type AccountCard = {
   agent: 'claude' | 'codex' | 'antigravity';
   /**
-   * When these numbers were measured. Live for Claude (an API call per refresh);
-   * for Codex it is the last snapshot its CLI wrote, which only happens while a
+   * When these numbers were measured: just now, unless Codex could not be asked.
+   * Then it is the last snapshot its CLI wrote, which only happens while a
    * session runs — so the UI says how old it is.
    */
   measuredAt: number | null;
@@ -25,14 +25,14 @@ export type AccountCard = {
   credentialSource: string;
   windows: QuotaWindow[];
   /**
-   * 'official' means the numbers came from the vendor (an API call for Claude, a
-   * rate-limit snapshot the CLI wrote for Codex). 'unavailable' means we have
+   * 'official' means the numbers came from the vendor (an API call, `agy`, or the
+   * rate-limit snapshot Codex's CLI wrote). 'unavailable' means we have
    * none — the UI says so rather than showing a guess as if it were a limit.
    */
   quotaStatus: 'official' | 'unavailable';
 };
 
-/** Claude Code's `/usage` endpoint; see the design doc for how it is reached. */
+/** Claude Code's `/usage` endpoint. */
 const CLAUDE_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 const CLAUDE_OAUTH_BETA = 'oauth-2025-04-20';
 const KEYCHAIN_SERVICE = 'Claude Code-credentials';
@@ -140,9 +140,7 @@ export type QuotaService = { accounts(opts?: { fresh?: boolean }): Promise<Accou
 const asPercent = (value: unknown): number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
   // The usage endpoint reports a 0-100 percentage everywhere (`utilization:
-  // 4.0`, `percent: 1`). An earlier guess treated anything at or below 1 as a
-  // 0-1 share, which rendered a model-scoped window sitting at exactly 1% as
-  // 100%. Read it as a percentage and only clamp.
+  // 4.0`, `percent: 1` is 1%), never a 0-1 share.
   return Math.min(100, Math.max(0, value));
 };
 
@@ -228,29 +226,22 @@ function claudePlan(account: Record<string, unknown>): string | null {
   return null;
 }
 
+function accessTokenFrom(credentials: string): string {
+  const parsed: unknown = JSON.parse(credentials);
+  const oauth = isRecord(parsed) && isRecord(parsed.claudeAiOauth) ? parsed.claudeAiOauth : null;
+  if (typeof oauth?.accessToken !== 'string' || !oauth.accessToken) throw new Error('no accessToken in the Claude credentials');
+  return oauth.accessToken;
+}
+
 async function keychainToken(): Promise<string> {
   const { stdout } = await run('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-w']);
   const raw = stdout.trim();
-  // The Keychain item holds the credentials JSON, not a bare token.
-  try {
-    const parsed = JSON.parse(raw);
-    const oauth = isRecord(parsed) && isRecord(parsed.claudeAiOauth) ? parsed.claudeAiOauth : null;
-    const token = oauth && typeof oauth.accessToken === 'string' ? oauth.accessToken : null;
-    if (!token) throw new Error('no accessToken in keychain item');
-    return token;
-  } catch (err) {
-    if (raw.startsWith('{')) throw err as Error;
-    return raw;
-  }
+  // The credentials JSON; anything else is taken for a bare token.
+  return raw.startsWith('{') ? accessTokenFrom(raw) : raw;
 }
 
 async function fileToken(agentHomeDir: string): Promise<string> {
-  const raw = await fsp.readFile(path.join(agentHomeDir, '.claude', '.credentials.json'), 'utf8');
-  const parsed = JSON.parse(raw);
-  const oauth = isRecord(parsed) && isRecord(parsed.claudeAiOauth) ? parsed.claudeAiOauth : null;
-  const token = oauth && typeof oauth.accessToken === 'string' ? oauth.accessToken : null;
-  if (!token) throw new Error('no accessToken in credentials file');
-  return token;
+  return accessTokenFrom(await fsp.readFile(path.join(agentHomeDir, '.claude', '.credentials.json'), 'utf8'));
 }
 
 /**
@@ -281,9 +272,9 @@ function decodeJwtClaims(token: string): Record<string, unknown> | null {
  * Account identity and quota for every agent signed in on this machine.
  *
  * Identity is always local: Claude Code keeps it in `~/.claude.json` and Codex
- * in its id token. Quota is not — Codex writes rate-limit snapshots into its
- * rollout logs, but Claude Code has to be asked, so that one call is cached and
- * every failure degrades to `quotaStatus: 'unavailable'` instead of throwing.
+ * in its id token. Quota is not: the vendors are asked (Codex's rollout logs hold
+ * a snapshot to fall back on), so the answer is cached, and every failure
+ * degrades to `quotaStatus: 'unavailable'` instead of throwing.
  */
 export function createQuotaService({
   agentHomeDir,
@@ -313,6 +304,7 @@ export function createQuotaService({
           'anthropic-beta': CLAUDE_OAUTH_BETA,
           accept: 'application/json',
         },
+        signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) return [];
       payload = await res.json();

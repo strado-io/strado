@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { widgetFor } from './index';
-import type { SurfaceKind, SurfaceValue } from '../../../../api';
+import { widgetFor, type ShownKind } from './index';
+import type { SurfaceValue } from '../../../../api';
 
 const base = {
   id: 'x', label: 'X', group: 'G', readOnly: false,
@@ -11,7 +11,7 @@ const base = {
 
 describe('widgetFor', () => {
   it('returns a component for every kind', () => {
-    for (const kind of ['mcp-list','skill-list','plugin-list','hook-list','permissions','kv','enum','toggle','markdown','raw'] as const) {
+    for (const kind of ['mcp-list','hook-list','permissions','kv','enum','toggle','markdown','raw'] as const) {
       expect(widgetFor(kind)).toBeTruthy();
     }
   });
@@ -217,46 +217,6 @@ describe('widgetFor', () => {
     });
   });
 
-  it('PluginList toggles a plugin immediately', async () => {
-    const onChange = vi.fn().mockResolvedValue(undefined);
-    const Widget = widgetFor('plugin-list');
-    const surface = { ...base, kind: 'plugin-list' as const, value: { 'foo@bar': false } };
-    render(<Widget surface={surface as SurfaceValue} onChange={onChange} />);
-    await userEvent.click(screen.getByRole('checkbox'));
-    expect(onChange).toHaveBeenCalledWith({ 'foo@bar': true });
-  });
-
-  // Removing the last plugin must delete `enabledPlugins` entirely on Save
-  // (`undefined`, so `jsonDriver.set` runs) rather than leaving an
-  // explicit `{}` sitting there forever.
-  it('PluginList sends undefined, not {}, when the last plugin is removed', async () => {
-    const onChange = vi.fn().mockResolvedValue(undefined);
-    const Widget = widgetFor('plugin-list');
-    const surface = { ...base, kind: 'plugin-list' as const, value: { 'foo@bar': false } };
-    render(<Widget surface={surface as SurfaceValue} onChange={onChange} />);
-    await userEvent.click(screen.getByLabelText('Remove foo@bar'));
-    expect(onChange).toHaveBeenCalledWith(undefined);
-  });
-
-  // Final review fix #2: `onChange` PATCHes `surfaceId`, which the server
-  // always rejects for a directory surface ("use the skills route") — so
-  // Remove must go through the dedicated `onRemoveSkill` callback (the new
-  // DELETE route) instead, named by the skill's own name.
-  it('SkillList removes a skill via onRemoveSkill (the dedicated skills route), never onChange', async () => {
-    const onChange = vi.fn().mockResolvedValue(undefined);
-    const onRemoveSkill = vi.fn().mockResolvedValue(undefined);
-    const Widget = widgetFor('skill-list');
-    const surface = { ...base, kind: 'skill-list' as const, value: [
-      { name: 'brainstorming', hasSkillMd: true },
-      { name: 'orphan', hasSkillMd: false },
-    ]};
-    render(<Widget surface={surface as SurfaceValue} onChange={onChange} onRemoveSkill={onRemoveSkill} />);
-    expect(screen.getByText('no SKILL.md')).toBeInTheDocument();
-    await userEvent.click(screen.getByLabelText('Remove orphan'));
-    expect(onRemoveSkill).toHaveBeenCalledWith('orphan');
-    expect(onChange).not.toHaveBeenCalled();
-  });
-
   it('KvTable stages an edited value rather than committing', async () => {
     const onStage = vi.fn();
     const onChange = vi.fn();
@@ -378,7 +338,7 @@ describe('widgetFor', () => {
   // and interactive, then renders read-only and asserts it's gone/disabled.
   describe('readOnly suppresses controls for every remaining kind', () => {
     const cases: Array<{
-      kind: SurfaceKind;
+      kind: ShownKind;
       value: unknown;
       options?: string[];
       assertEditable: () => void;
@@ -422,18 +382,6 @@ describe('widgetFor', () => {
         value: true,
         assertEditable: () => expect(screen.getByRole('checkbox')).not.toBeDisabled(),
         assertLocked: () => expect(screen.getByRole('checkbox')).toBeDisabled(),
-      },
-      {
-        kind: 'plugin-list',
-        value: { 'foo@bar': false },
-        assertEditable: () => {
-          expect(screen.getByRole('checkbox')).not.toBeDisabled();
-          expect(screen.getByLabelText('Remove foo@bar')).toBeInTheDocument();
-        },
-        assertLocked: () => {
-          expect(screen.getByRole('checkbox')).toBeDisabled();
-          expect(screen.queryByLabelText('Remove foo@bar')).toBeNull();
-        },
       },
       {
         kind: 'hook-list',

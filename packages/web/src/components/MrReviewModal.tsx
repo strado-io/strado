@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
 import type { MergeRequest, Worktree } from '../types';
+import { useEscape } from '../hooks/useDismiss';
 import { MrReview } from './MrReview';
 
 // MR review in a centered modal — same shell as DiffView (backdrop click or
@@ -10,13 +10,7 @@ export function MrReviewModal({ worktree, mr, onClose }: {
   mr: MergeRequest;
   onClose: () => void;
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>

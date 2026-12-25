@@ -88,17 +88,8 @@ export async function sampleMachine({
   memProbe = defaultMemProbe,
 }: MachineOptions = {}): Promise<MachineSample> {
   const before = cpuTotals();
-  const disk = await (async () => {
-    try {
-      return parseDf(await diskProbe());
-    } catch {
-      return null;
-    }
-  })();
-  // The disk probe usually covers the window on its own; top it up when it
-  // returned instantly so the CPU delta is still meaningful.
-  const elapsed = Math.max(0, windowMs - 5);
-  if (elapsed > 0) await new Promise((resolve) => setTimeout(resolve, elapsed));
+  const disk = await diskProbe().then(parseDf).catch(() => null);
+  await new Promise((resolve) => setTimeout(resolve, windowMs));
   const after = cpuTotals();
 
   const totalDelta = after.total - before.total;
@@ -109,13 +100,7 @@ export async function sampleMachine({
 
   const memTotalBytes = os.totalmem();
   const available = process.platform === 'darwin'
-    ? await (async () => {
-      try {
-        return parseVmStat(await memProbe());
-      } catch {
-        return null;
-      }
-    })()
+    ? await memProbe().then(parseVmStat).catch(() => null)
     : null;
   return {
     cpuPercent,

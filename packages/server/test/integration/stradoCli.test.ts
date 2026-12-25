@@ -99,8 +99,7 @@ describe('strado CLI', () => {
     const reqId = req.json().id;
     const r = await cli(['send', 'claude-1@repo', '--reply-to', reqId, 'all', 'green'], {});
     expect(r.code).toBe(0);
-    const receipt = await app.inject({ method: 'GET', url: `/api/intercom/messages/${reqId}`, headers: auth(tokClaude) });
-    expect(receipt.json().replyId).toBe(r.stdout.split(' ')[1]);
+    expect(app.deps.intercom.receipt('default', 'claude-1@repo', reqId).replyId).toBe(r.stdout.split(' ')[1]);
     const both = await cli(['send', 'claude-1@repo', '--request', '--reply-to', reqId, 'x'], {});
     expect(both.code).toBe(2);
     expect(both.stderr).toContain('usage:');
@@ -190,7 +189,7 @@ describe('strado CLI', () => {
     const answer = await pending;
     expect(answer.code).toBe(0);
     expect(answer.stdout).toBe('yes\n');
-    const t = await cli(['ask', 'claude-1@repo', 'again?', '--timeout', '5'], {});
+    const t = await cli(['ask', 'claude-1@repo', '\nagain?', '--timeout', '5'], {}); // a message may start with a newline
     expect(t.code).toBe(3);
     expect(t.stderr).toContain('no reply after 5 s');
   }, 20_000);

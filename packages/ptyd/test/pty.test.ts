@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -33,13 +33,7 @@ function collect(pty: ReturnType<typeof spawnPty>): { data: () => Buffer } {
   return { data: () => Buffer.concat(chunks) };
 }
 
-const waitFor = async (cond: () => boolean, ms = 5000) => {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('timeout');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-};
+const waitFor = (cond: () => boolean, timeout = 5000) => vi.waitUntil(cond, { timeout, interval: 25 });
 
 describe('spawnPty', () => {
   it('spawns, echoes raw bytes, exits', async () => {
@@ -112,16 +106,6 @@ describe('spawnPty', () => {
     pty.onExit(() => { exited = true; });
     await waitFor(() => exited);
     expect(() => pty.resize(100, 30)).not.toThrow();
-  });
-});
-
-describe('getMasterFd', () => {
-  it('exposes a real master fd on spawned ptys', async () => {
-    const pty = spawnPty({ shell: SH, argv: ['-c', 'sleep 5'], cwd: '/tmp', cols: 80, rows: 24 });
-    const fd = pty.getMasterFd();
-    expect(Number.isInteger(fd)).toBe(true);
-    expect(fd).toBeGreaterThanOrEqual(0);
-    pty.killNow();
   });
 });
 

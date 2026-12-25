@@ -84,25 +84,14 @@ describe('uiClients', () => {
     expect(ui.ack('ws', 'a', 'cmd-1', { applied: true })).toBe(false);
   });
 
-  it('a named window gets it even when another is focused, with its own ack wait; a closed one is window_closed, never another', async () => {
+  it('a command that does real work can wait longer for its ack', async () => {
     const { ui, sent, open, state, timers } = harness();
-    open('a'); open('b');
-    state('a', { focused: true }); state('b');
-    const p = ui.dispatch('ws', 'jarvis.action', { action: 'tab.open', args: {} }, null, null, { clientId: 'b', timeoutMs: 60_000 });
-    expect(sent.get('a')).toEqual([]);
-    expect(sent.get('b')).toEqual([{ id: 'cmd-1', op: 'jarvis.action', args: { action: 'tab.open', args: {} } }]);
+    open('a'); state('a', { focused: true });
+    const p = ui.dispatch('ws', 'app.action', { action: 'tab.open', args: {} }, null, null, { timeoutMs: 60_000 });
+    expect(sent.get('a')).toEqual([{ id: 'cmd-1', op: 'app.action', args: { action: 'tab.open', args: {} } }]);
     expect(timers.at(-1)!.ms).toBe(60_000);
-    ui.ack('ws', 'b', 'cmd-1', { applied: true, result: { ok: true } });
-    expect(await p).toEqual({ applied: true, result: { ok: true }, clientId: 'b' });
-    expect(await ui.dispatch('ws', 'jarvis.action', {}, null, null, { clientId: 'gone' })).toEqual({ applied: false, reason: 'window_closed' });
-    expect(sent.get('a')).toEqual([]);
-  });
-
-  it('a named remote window is not a target unless remote windows are allowed', async () => {
-    const { ui, sent, open } = harness();
-    open('r', { remote: true });
-    expect(await ui.dispatch('ws', 'jarvis.action', {}, null, null, { clientId: 'r' })).toEqual({ applied: false, reason: 'window_closed' });
-    expect(sent.get('r')).toEqual([]);
+    ui.ack('ws', 'a', 'cmd-1', { applied: true, result: { ok: true } });
+    expect(await p).toEqual({ applied: true, result: { ok: true }, clientId: 'a' });
   });
 
   it('settles pending commands when the window closes', async () => {

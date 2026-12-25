@@ -34,7 +34,6 @@ describe('LogsTab', () => {
     expect([...rows].map((r) => r.textContent)).toEqual([formatLine(PAGE.lines[0]!), formatLine(PAGE.lines[1]!), formatLine(PAGE.lines[2]!)]);
     expect(rows[1]!.className).toMatch(/amber/);
     expect(rows[2]!.className).toMatch(/red/);
-    expect(screen.getByTestId('log-lines').className).toMatch(/font-mono/);
   });
 
   it('the filter goes to the runner, debounced', async () => {

@@ -1,7 +1,6 @@
 import { AppError } from '../../errors.js';
 import {
-  readJiraConfig, getIssue, getIssues, getMyOpenIssues, getOpenSprints,
-  getSprintIssues, getTransitions, doTransition,
+  readJiraConfig, getIssue, getIssues, getMyOpenIssues, getTransitions, doTransition,
   type JiraConfig, type JiraIssue,
 } from '../jira.js';
 import type { TicketIssue, TicketProvider, TicketBatchResult } from './types.js';
@@ -24,17 +23,6 @@ export function createJiraTicketProvider(): TicketProvider {
     getMyOpenIssues: async () => {
       const cfg = await requireConfig();
       return (await getMyOpenIssues(cfg)).map((i) => decorate(cfg, i));
-    },
-    getSprints: async (project) => {
-      const cfg = await requireConfig();
-      if (!project) throw new AppError('VALIDATION', 'Jira sprints need a project key');
-      return (await getOpenSprints(cfg, project)).map((s) => ({ ...s, id: String(s.id) }));
-    },
-    getSprintIssues: async (sprintId, onlyMine) => {
-      const cfg = await requireConfig();
-      const n = Number(sprintId);
-      if (!Number.isInteger(n) || n <= 0) throw new AppError('VALIDATION', `invalid sprint id: ${sprintId}`);
-      return (await getSprintIssues(cfg, n, onlyMine)).map((i) => decorate(cfg, i));
     },
     getIssue: async (key) => {
       const cfg = await requireConfig();

@@ -68,7 +68,6 @@ function setup(opts: { model?: boolean; toPlan?: () => Plan; stations?: StationD
       onOpenSettings: vi.fn(),
     } } : {}),
   };
-  const onClose = vi.fn();
   const barRef: { current: CommandBarHandle | null } = { current: null };
   function Board() {
     return (
@@ -77,7 +76,7 @@ function setup(opts: { model?: boolean; toPlan?: () => Plan; stations?: StationD
         <div data-pane-key="claude:1"><textarea aria-label="claude 1 terminal" /></div>
         <CommandPalette barRef={barRef} stations={opts.stations} hero={opts.hero} voice={opts.voice} dialogOpen={opts.dialogOpen} repos={[] as RepoConfig[]} worktrees={[{ path: P, branch: 'FD-1', meta: { ticketId: 'FD-1' }, process: { status: 'idle' } } as unknown as Worktree]}
           workspaces={[{ id: 'default', name: 'Personal' }] as Workspace[]} activeWorkspaceId="default"
-          onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} onClose={onClose} jarvis={jarvis} />
+          onOpenWorktree={vi.fn()} onGoRepo={vi.fn()} onSwitchWorkspace={vi.fn()} jarvis={jarvis} />
       </div>
     );
   }
@@ -87,7 +86,7 @@ function setup(opts: { model?: boolean; toPlan?: () => Plan; stations?: StationD
   const claudePane = screen.getByLabelText('claude 1 terminal');
   const type = (v: string) => fireEvent.change(input, { target: { value: v } });
   const key = (k: string, mods: Record<string, boolean> = {}) => fireEvent.keyDown(input, { key: k, ...mods });
-  return { input, shellPane, claudePane, type, key, hub, server, ctx, asks, onClose, jarvis, view, barRef, where };
+  return { input, shellPane, claudePane, type, key, hub, server, ctx, asks, jarvis, view, barRef, where };
 }
 
 beforeEach(() => localStorage.clear());
@@ -149,12 +148,6 @@ describe('CommandPalette: talk to Strado (push-to-talk)', () => {
     expect(v.bridge.start).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(m.button);
     m.remove();
-  });
-
-  it('no mic button: talking is the keys only (hold Space in the box, ⌥Space anywhere)', () => {
-    setup({ voice: fakeVoice().bridge });
-    expect(screen.queryByRole('button', { name: /talk to strado/i })).not.toBeInTheDocument();
-    expect(screen.queryByText('🎤')).not.toBeInTheDocument();
   });
 
   it('hold ⌥Space anywhere (even in a terminal): listening with a meter, partials fill the box, release puts the final in the box; ⏎ sends it as typed', async () => {
@@ -585,11 +578,6 @@ describe('CommandPalette as the always-visible command bar', () => {
     s.type('now open one more below this');
     s.key('Enter');
     expect(s.asks[1]!.ctx.focused).toEqual(ref('shell', '4'));
-  });
-
-  it('no browse mode: the handle only focuses (the Dock\'s location is a label now)', () => {
-    const s = setup();
-    expect(s.barRef.current).not.toHaveProperty('browse');
   });
 
   describe('the @ picker', () => {

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createEventBus } from '../../src/events/bus';
-import { createAgentStatusStore, createClaudeStatusStore } from '../../src/services/claudeStatusStore';
+import { createAgentStatusStore } from '../../src/services/claudeStatusStore';
 
 describe('claudeStatusStore', () => {
   it('stores status and emits a worktree.updated event with the per-session map', () => {
     const bus = createEventBus();
     const events: any[] = [];
     bus.on('worktrees', (e) => events.push(e));
-    const store = createClaudeStatusStore(bus);
+    const store = createAgentStatusStore(bus, 'claudeStatus');
 
     store.set('/wt/a', 'working');
     expect(store.get('/wt/a')).toBe('working');
@@ -21,7 +21,7 @@ describe('claudeStatusStore', () => {
     const bus = createEventBus();
     const events: any[] = [];
     bus.on('worktrees', (e) => events.push(e));
-    const store = createClaudeStatusStore(bus);
+    const store = createAgentStatusStore(bus, 'claudeStatus');
 
     store.set('/wt/a', 'working');
     store.set('/wt/a', 'waiting', '2');
@@ -35,7 +35,7 @@ describe('claudeStatusStore', () => {
 
   it('aggregates across sessions: any working wins, then any waiting', () => {
     const bus = createEventBus();
-    const store = createClaudeStatusStore(bus);
+    const store = createAgentStatusStore(bus, 'claudeStatus');
 
     store.set('/wt/a', 'waiting', '1');
     store.set('/wt/a', 'working', '2');
@@ -52,7 +52,7 @@ describe('claudeStatusStore', () => {
     const bus = createEventBus();
     const events: any[] = [];
     bus.on('worktrees', (e) => events.push(e));
-    const store = createClaudeStatusStore(bus);
+    const store = createAgentStatusStore(bus, 'claudeStatus');
 
     store.set('/wt/a', 'working', '1');
     store.set('/wt/a', 'working', '2');
@@ -62,7 +62,7 @@ describe('claudeStatusStore', () => {
   });
 
   it('tracks whether a namespaced Shell agent is currently open', () => {
-    const store = createClaudeStatusStore(createEventBus());
+    const store = createAgentStatusStore(createEventBus(), 'claudeStatus');
     expect(store.active('/wt/a', 'shell:2')).toBe(false);
     store.set('/wt/a', 'waiting', 'shell:2');
     expect(store.active('/wt/a', 'shell:2')).toBe(true);
@@ -75,7 +75,7 @@ describe('claudeStatusStore', () => {
 
   it('remove drops the session from the listing and announces it', () => {
     const bus = createEventBus();
-    const store = createClaudeStatusStore(bus);
+    const store = createAgentStatusStore(bus, 'claudeStatus');
     const events: any[] = [];
     bus.on('worktrees', (e) => events.push(e));
     store.set('/wt/a', 'working', '1');
@@ -92,7 +92,7 @@ describe('claudeStatusStore', () => {
 describe('claudeStatusStore.sessions', () => {
   it('returns the per-session map for the worktrees listing', () => {
     const bus = createEventBus();
-    const store = createClaudeStatusStore(bus);
+    const store = createAgentStatusStore(bus, 'claudeStatus');
     store.set('/wt/a', 'working', '1');
     store.set('/wt/a', 'waiting', '2');
     expect(store.sessions('/wt/a')).toEqual({ '1': 'working', '2': 'waiting' });

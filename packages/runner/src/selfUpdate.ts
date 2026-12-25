@@ -12,6 +12,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { RunnerPaths } from './paths.js';
+import { renderUnit, systemctl, unitPath, writeUnit } from './systemd.js';
 
 const POLL_INTERVAL_MS = 15 * 60 * 1000;
 /** Back off after repeated failures instead of hot-looping the feed. */
@@ -28,7 +29,8 @@ export interface RunnerRelease {
 
 export async function fetchRunnerRelease(apiUrl: string): Promise<RunnerRelease | null> {
   const res = await fetch(`${apiUrl}/v1/release`, { signal: AbortSignal.timeout(FEED_TIMEOUT_MS) });
-  if (res.status === 204 || !res.ok) return null;
+  if (res.status === 204) return null; // nothing published
+  if (!res.ok) throw new Error(`release feed answered ${res.status}`);
   const feed = (await res.json()) as { runner?: RunnerRelease };
   const runner = feed.runner;
   if (!runner?.version || !runner.url || !runner.sha256) return null;
@@ -64,14 +66,9 @@ export async function download(url: string, dest: string): Promise<string> {
   await pipeline(
     // Tee the bytes through the hasher so we never read the file twice.
     (async function* () {
-      const reader = res.body!.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          hash.update(value);
-          yield value;
-        }
+      for await (const chunk of res.body!) {
+        hash.update(chunk);
+        yield chunk;
       }
     })(),
     file,
@@ -79,9 +76,9 @@ export async function download(url: string, dest: string): Promise<string> {
   return hash.digest('hex');
 }
 
-function run(cmd: string, args: string[]): Promise<void> {
+function run(cmd: string, args: string[], timeout = 0): Promise<void> {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, (err) => (err ? reject(err) : resolve()));
+    execFile(cmd, args, { timeout }, (err) => (err ? reject(err) : resolve()));
   });
 }
 
@@ -138,8 +135,13 @@ export async function applyUpdate(release: RunnerRelease, paths: RunnerPaths, lo
   // Refresh the systemd unit from the NEW bundle, preserving the captured
   // PATH. Without this, unit-level fixes never reach existing installs —
   // exactly what happened with KillMode=process, whose absence killed every
-  // agent session on restart.
-  await refreshUnit(target, log);
+  // agent session on restart. The new bundle has to do it: this process only
+  // has the old template.
+  try {
+    await run(path.join(target, 'bin', 'node'), [path.join(target, 'runner.mjs'), 'refresh-unit'], 30_000);
+  } catch (err) {
+    log(`could not refresh the systemd unit: ${(err as Error).message}`);
+  }
 
   // systemd restarts us; the exit code says "intentional".
   try {
@@ -157,12 +159,11 @@ export async function applyUpdate(release: RunnerRelease, paths: RunnerPaths, lo
  * Environment=PATH line (it was captured from the user's login shell and must
  * not be re-derived from systemd's minimal env).
  */
-async function refreshUnit(_versionDir: string, log: (l: string) => void): Promise<void> {
-  const { renderUnit, unitPath, writeUnit, systemctl } = await import('./systemd.js');
+export function refreshUnit(log: (l: string) => void): void {
   const file = unitPath();
   let existing: string;
   try {
-    existing = await fsp.readFile(file, 'utf8');
+    existing = fs.readFileSync(file, 'utf8');
   } catch {
     return; // not systemd-managed
   }

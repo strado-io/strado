@@ -131,5 +131,10 @@ describe('dev proxy routes', () => {
     // a stopped worktree answers 502 instead of hanging
     await app.inject({ method: 'POST', url: `/api/w/default/worktrees/${enc(worktrees[1]!)}/stop` });
     expect((await get(proxyPort, 'fd-2-beta.dev.strado.test')).status).toBe(502);
+
+    // deleting it frees its hostname for another worktree
+    const del = await app.inject({ method: 'DELETE', url: `/api/w/default/worktrees/${enc(worktrees[1]!)}?force=true` });
+    await app.deps.jobs.wait(del.json().jobId);
+    expect((await get(proxyPort, 'fd-2-beta.dev.strado.test')).status).toBe(404);
   }, 30_000);
 });

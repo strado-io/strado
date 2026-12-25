@@ -1,12 +1,9 @@
 import { execFile } from 'node:child_process';
-import fsp from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { promisify } from 'node:util';
-import { z } from 'zod';
-import { parseRemoteUrl, isGithubHost, isGitlabHost } from './gitProviders.js';
+import { classifyHost, parseRemoteUrl } from './gitProviders.js';
 import { readGithubConfig, githubTokenFor, type GithubConfig } from './github.js';
 import { readGitlabConfig, gitlabHostToken, type GitlabConfig } from './gitlab.js';
+import { secretFile } from './stateFiles.js';
 
 // The user's own Anthropic API key. It is what agents inside a runner sandbox
 // bill against — the runner has no Claude subscription, only the raw API. Stored
@@ -14,32 +11,9 @@ import { readGitlabConfig, gitlabHostToken, type GitlabConfig } from './gitlab.j
 // the renderer can't write files, and this never leaves the device (it is
 // threaded into the sandbox's 0600 env-file, never into our cloud, an image, or
 // any argv). Honors STRADO_HOME so throwaway instances stay isolated.
-const CredentialSchema = z.object({ anthropicApiKey: z.string().min(1) });
-
-export function modelCredentialPath(): string {
-  const home = process.env.STRADO_HOME || path.join(os.homedir(), '.strado');
-  return path.join(home, 'model-credential.json');
-}
-
-export async function readModelCredential(): Promise<string | null> {
-  try {
-    return CredentialSchema.parse(JSON.parse(await fsp.readFile(modelCredentialPath(), 'utf8'))).anthropicApiKey;
-  } catch {
-    return null;
-  }
-}
-
-/** Passing null (or a blank string) clears the credential. */
-export async function writeModelCredential(key: string | null): Promise<void> {
-  const trimmed = key?.trim() ?? '';
-  const file = modelCredentialPath();
-  if (!trimmed) {
-    await fsp.rm(file, { force: true });
-    return;
-  }
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(file, JSON.stringify({ anthropicApiKey: trimmed }, null, 2), { mode: 0o600 });
-}
+export const {
+  path: modelCredentialPath, read: readModelCredential, write: writeModelCredential,
+} = secretFile('model-credential.json', 'anthropicApiKey');
 
 /** What the GET route may reveal: that a key exists and its last four — never
  *  the key itself. A distinct pure function so the "no leak" guarantee is
@@ -83,16 +57,6 @@ const defaultDeps: SandboxEnvDeps = {
   readGithub: readGithubConfig,
   readGitlab: readGitlabConfig,
 };
-
-// Same precedence as routes/gitProvider.ts classifyHost: an explicitly
-// configured host wins over the other provider's heuristic.
-function classifyHost(host: string, gitlabHosts: Set<string>, githubHosts: Set<string>): 'gitlab' | 'github' | null {
-  if (gitlabHosts.has(host)) return 'gitlab';
-  if (githubHosts.has(host)) return 'github';
-  if (isGitlabHost(host, gitlabHosts)) return 'gitlab';
-  if (isGithubHost(host, githubHosts)) return 'github';
-  return null;
-}
 
 export type CloneCredential = {
   /** The HTTPS form of the remote, which is what a token can authenticate. */
@@ -169,27 +133,12 @@ export async function sandboxEnvForRepo(
     env.GIT_COMMITTER_EMAIL = email;
   }
 
-  const parsed = repo.cloneUrl ? parseRemoteUrl(repo.cloneUrl) : null;
-  if (parsed) {
-    const [ghCfg, glCfg] = await Promise.all([deps.readGithub(), deps.readGitlab()]);
-    const githubHosts = new Set(Object.keys(ghCfg).map((k) => k.split('/')[0] ?? k));
-    const gitlabHosts = new Set(Object.keys(glCfg));
-    const provider = classifyHost(parsed.host, gitlabHosts, githubHosts);
-    if (provider === 'github') {
-      const token = githubTokenFor(ghCfg, parsed.host, parsed.projectPath.split('/')[0] ?? '');
-      if (token) {
-        env.GITHUB_TOKEN = token;
-        env.GIT_ASKPASS = '/usr/local/bin/strado-askpass';
-        env.GIT_HTTP_USER = 'x-access-token';
-      }
-    } else if (provider === 'gitlab') {
-      const token = gitlabHostToken(glCfg, parsed.host);
-      if (token) {
-        env.GITLAB_TOKEN = token;
-        env.GIT_ASKPASS = '/usr/local/bin/strado-askpass';
-        env.GIT_HTTP_USER = 'oauth2';
-      }
-    }
+  const clone = await cloneCredentialForRepo({ cloneUrl: repo.cloneUrl }, deps);
+  if (clone) {
+    const { username, password } = clone.credential;
+    env[username === 'x-access-token' ? 'GITHUB_TOKEN' : 'GITLAB_TOKEN'] = password;
+    env.GIT_ASKPASS = '/usr/local/bin/strado-askpass';
+    env.GIT_HTTP_USER = username;
   }
 
   return env;

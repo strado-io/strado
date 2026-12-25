@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { StationDto } from '../../api';
-import { cardAgent, decideApproval, focusWorktreesOf, missionStations, pendingApprovals } from './mission';
+import { cardAgent, focusWorktreesOf, missionStations } from './mission';
 
 const st = (over: Partial<StationDto> = {}): StationDto => ({
   agentId: 'claude-1@app', alias: null, name: 'claude-1', mode: 'claude', worktreePath: '/wt/a', worktreeName: 'a', sessionId: '1',
@@ -36,17 +36,5 @@ describe('mission rows', () => {
   it('cardAgent for a shell: the running command when known, else nothing (never "done: …")', () => {
     expect(cardAgent(st({ mode: 'shell', lifecycle: 'working', activity: { text: 'npm test', at: 1 } }))).toMatchObject({ mode: 'shell', detail: 'npm test' });
     expect(cardAgent(st({ mode: 'shell', lifecycle: 'idle', lastResult: { text: 'ok', at: 1 } }))).toMatchObject({ mode: 'shell', state: 'idle', detail: null });
-  });
-  it('pendingApprovals: every scoped station\'s, oldest first, with the agent named', () => {
-    const r = pendingApprovals([st({ agentId: 'c@x', name: 'codex-2', approvals: [ap('2', 20)] }), st({ agentId: 'p@x', alias: 'pi', approvals: [ap('1', 10), ap('3', 30)] }), st()]);
-    expect(r.map((a) => [a.id, a.agentName, a.agentId])).toEqual([['1', 'pi', 'p@x'], ['2', 'codex-2', 'c@x'], ['3', 'pi', 'p@x']]);
-  });
-  it('decideApproval: ok, or "gone" when the tab answered first; other errors throw', async () => {
-    const answer = vi.fn(async () => ({ ok: true as const }));
-    expect(await decideApproval(answer, 'w1', 'a', 'allow')).toBe('ok');
-    expect(answer).toHaveBeenCalledWith('w1', 'a', 'allow');
-    const gone = Object.assign(new Error('gone'), { code: 'gone', details: { reason: 'gone' } });
-    expect(await decideApproval(async () => { throw gone; }, 'w1', 'a', 'deny')).toBe('gone');
-    await expect(decideApproval(async () => { throw new Error('down'); }, 'w1', 'a', 'deny')).rejects.toThrow('down');
   });
 });

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEventBus } from '../../src/events/bus';
 import { createProcessManager, type ProcessManager } from '../../src/services/processManager';
 import { createTerminalManager, runKey, type TerminalManager } from '../../src/services/terminalManager';
@@ -31,14 +31,7 @@ const freePort = () => new Promise<number>((resolve) => {
   s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => resolve(p)); });
 });
 
-async function waitFor(predicate: () => boolean, timeoutMs = 8_000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (predicate()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  throw new Error('timeout');
-}
+const waitFor = (cond: () => boolean, timeout = 8_000) => vi.waitUntil(cond, { timeout, interval: 50 });
 
 beforeEach(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'proc-pty-'));
@@ -95,6 +88,41 @@ describe('process manager: the start command in a real terminal', () => {
     expect(pm.status(KEY).status).toBe('stopped');
     await waitFor(() => term.status(runKey(KEY)).status === 'exited');
     expect(pm.isRunning(KEY)).toBe(false);
+  });
+
+  it('Stop pressed before the terminal is up still stops the run', async () => {
+    const started = start(await freePort());
+    await pm.stop(KEY);
+    await started;
+    expect(pm.status(KEY).status).toBe('stopped');
+    await waitFor(() => term.status(runKey(KEY)).status === 'exited');
+  });
+
+  it('a port clash with another worktree\'s run stops that run cleanly, then retries', async () => {
+    const OTHER = '/path/run-b';
+    const port = await freePort();
+    await fs.writeFile(path.join(tmp, 'hard.js'), `require('node:net').createServer().listen(${port}, () => console.log('listening'));`);
+    const hard = (key: string) => pm.start({ key, cwd: tmp, command: '/bin/bash', args: ['--norc', '-ic', 'node hard.js; exit $?'], env: {}, port: port + 1 });
+    try {
+      await hard(OTHER);
+      await waitFor(() => pm.status(OTHER).status === 'running');
+      await hard(KEY);
+      await waitFor(() => pm.snapshot(KEY).includes('listening'), 15_000);
+      expect(pm.status(OTHER).status).toBe('stopped');
+    } finally { await pm.stop(OTHER); }
+  }, 25_000);
+
+  it('an escape code or the exit marker split across two chunks never reaches the log', async () => {
+    let feed: (data: string) => void = () => {};
+    const fake = {
+      status: () => ({ status: 'exited', pid: null, exitCode: null }), ensure: async () => ({ status: 'running', pid: 1, exitCode: null }),
+      subscribe: (_key: string, cb: (data: string) => void) => { feed = cb; return () => {}; }, onExit: () => () => {}, kill: () => {},
+    } as unknown as TerminalManager;
+    const m = createProcessManager(createEventBus(), undefined, undefined, () => fake);
+    await m.start({ key: KEY, cwd: tmp, command: '/bin/sh', args: ['-c', 'x'], env: {}, port: 0, primary: false, shell: { file: '/bin/sh', args: [] } });
+    for (const chunk of ['\x1b[3', '2mok\n', 'a\x1b', '[0mb\n', 'last', '\x1b]777;strado-r', 'un-exit;0\x07']) feed(chunk);
+    expect(m.snapshot(KEY)).toEqual(['ok', 'ab', 'last']);
+    expect(m.status(KEY).status).toBe('stopped');
   });
 
   it('Ctrl-C typed in the tab stops it (stopped, not crashed)', async () => {

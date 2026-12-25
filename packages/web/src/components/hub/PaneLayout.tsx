@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import type React from 'react';
 import { leafKeys, type PaneNode } from '../../hooks/paneLayout';
-import { beginLayoutMotion } from '../../lib/layoutMotion';
+import { beginLayoutMotion, reducedMotion } from '../../lib/layoutMotion';
 
 /** How long a pane takes to grow open (a spring, settling with a small overshoot). */
 export const PANE_MOTION_MS = 320;
@@ -11,8 +11,6 @@ const EASE = 'cubic-bezier(0.2, 0, 0, 1)';
 // A stiff, well-damped spring (about 4% overshoot): quick out of the gate, a
 // small bounce past the mark, settled well before the end. As macOS moves windows.
 const SPRING = 'linear(0, 0.2 6%, 0.51 13%, 0.78 21%, 0.95 29%, 1.03 37%, 1.04 44%, 1.025 52%, 1.008 62%, 0.999 74%, 1)';
-
-const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // The tiled pane tree: splits, with the resize handle in the gap between two
 // cards (invisible until hovered). Leaves are drawn by the caller (a PaneCard);

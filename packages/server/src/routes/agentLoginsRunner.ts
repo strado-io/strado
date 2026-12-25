@@ -24,6 +24,7 @@ import {
 import { writeHomeVolume, type VolumePayload } from '../services/agentLogins/volumeWriter.js';
 import {
   AGENT_LOGIN_PATHS,
+  LOGIN_AGENTS,
   type AgentLoginBundle,
   type AgentName,
   type AgentOutcome,
@@ -66,8 +67,6 @@ const Bundle: z.ZodType<AgentLoginBundle> = z.object({
   pi: z.object({ providers: StaticProviders }).optional(),
   connect: z.enum(['claude', 'codex', 'opencode', 'pi']).optional(),
 });
-
-const AGENTS: AgentName[] = ['claude', 'codex', 'opencode', 'pi'];
 
 /** Any built sandbox image will do: the writer only needs `node`. */
 export async function anySandboxImage(rt: SandboxRuntime, exec: ExecFn): Promise<string | null> {
@@ -167,11 +166,11 @@ export async function registerAgentLoginsRunnerRoutes(
       }
     }
 
-    const agents = Object.fromEntries(AGENTS.map((a) => [a, 'skipped'])) as Record<AgentName, AgentOutcome>;
+    const agents = Object.fromEntries(LOGIN_AGENTS.map((a) => [a, 'skipped'])) as Record<AgentName, AgentOutcome>;
     // Disconnected agents are skipped: an auto-sync re-sends everything, and
     // a Disconnect must stick. Only an explicit Connect of that agent (named
     // inside the signed body) brings it back.
-    let present = AGENTS.filter((a) => bundle[a]);
+    let present = LOGIN_AGENTS.filter((a) => bundle[a]);
 
     // Store first, before any container work: the laptop waits seconds, not
     // the minutes a fresh runner's image build takes, and every sandbox

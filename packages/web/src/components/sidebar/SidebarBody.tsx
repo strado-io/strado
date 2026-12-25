@@ -111,7 +111,7 @@ rowProps: DragProps;
     ...extraItems,
     ...(onRemove ? [{ text: removeLabel, onClick: onRemove }] : []),
     ...(unsandboxed && onRebuildSandbox ? [{ text: 'Rebuild sandbox', onClick: () => onRebuildSandbox(w) }] : []),
-    ...(!w.isRepoRoot && onDeleteRemoteWorktree
+    ...(onDeleteRemoteWorktree
       ? [{ text: 'Delete worktree', danger: true, onClick: () => onDeleteRemoteWorktree(w) }]
       : []),
   ];

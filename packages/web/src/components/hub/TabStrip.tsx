@@ -4,6 +4,7 @@ import { PlusIcon } from './icons';
 import { tabKeyOf } from '../../hooks/tabOrder';
 import type { NamedSessionMode } from '../../hooks/shellNames';
 import { stateWord } from '../../lib/dock/stations';
+import { reducedMotion } from '../../lib/layoutMotion';
 import { BREATHE, TAB_TONE, urgentState, type TabAgentState } from './agentTone';
 import { TabTile, TileStack, groupTitle } from './TabTile';
 
@@ -15,25 +16,19 @@ export type StripEntry<T extends StripTab> = { tab: T; label: string; icon: Reac
 export type TabRename = { path: string; mode: NamedSessionMode; id: string; value: string };
 
 const RENAMABLE = new Set(['shell', 'claude', 'codex', 'opencode', 'pi', 'antigravity']);
-/** Tabs with an agent (or a shell) behind them: they can be messaged from the box. */
 /** A split layout drawn as one segment. `name` null: the members' labels, joined. */
 export type TabGroup = { layoutIndex: number; keys: string[]; name: string | null; active: boolean };
-// Dim secondary text ends in a fade, not an ellipsis.
-const FADE = '[mask-image:linear-gradient(to_right,black_70%,transparent)]';
 
 /** The worktree hub's tab strip: one segment per tab (a split layout as one
  * segment when `groups` is given), drag to reorder or split, double-click to
- * rename, + for a new session, then the Focus's other worktrees' agents. A tab
- * wears its agent's state. TerminalView owns every piece of state; this only
- * draws it. */
+ * rename, + for a new session. A tab wears its agent's state. TerminalView
+ * owns every piece of state; this only draws it. */
 export function TabStrip<T extends StripTab>({
-  tabs, isActive, splitGroups, renaming, onRenaming, onRename, tabEl, pointer, justDraggedRef, onActivate, onClose, onAdd, detail,
+  tabs, isActive, renaming, onRenaming, onRename, tabEl, pointer, justDraggedRef, onActivate, onClose, onAdd,
   stateOf, groups, onActivateGroup, onCloseGroup, onRenameGroup,
 }: {
   tabs: StripEntry<T>[];
   isActive: (tab: T) => boolean;
-  /** Each split layout's member keys, in strip order. */
-  splitGroups: { layoutIndex: number; keys: string[] }[];
   renaming: TabRename | null;
   onRenaming: (r: TabRename | null) => void;
   onRename: (r: TabRename) => void;
@@ -50,8 +45,6 @@ export function TabStrip<T extends StripTab>({
   onClose: (tab: T) => void;
   /** The + button: opens the new-session menu under it. */
   onAdd: (anchor: DOMRect) => void;
-  /** Dim text after the title (the branch, a run's name); null for none. */
-  detail?: (tab: T) => string | null;
   /** The state of the agent behind a tab (from its station); null for none. */
   stateOf?: (tab: T) => TabAgentState | null;
   /** Split layouts drawn as one segment each (at their first member's place). */
@@ -62,7 +55,6 @@ export function TabStrip<T extends StripTab>({
   onRenameGroup?: (layoutIndex: number, name: string | null) => void;
 }) {
   const [renamingGroup, setRenamingGroup] = useState<{ index: number; value: string } | null>(null);
-  const groupOf = (key: string) => splitGroups.find((group) => group.keys.includes(key));
   // A tab that just opened slides in. Only one added beside tabs already here:
   // switching worktrees swaps the whole set, and that shouldn't animate.
   const prevKeys = useRef<Set<string> | null>(null);
@@ -92,14 +84,13 @@ export function TabStrip<T extends StripTab>({
   const tone = (state: TabAgentState | null) => (state ? `${TAB_TONE[state] ?? ''} ${BREATHE[state] ?? ''}` : '');
   const surface = (active: boolean, state: TabAgentState | null) =>
     `${active ? 'z-[1] tab-pill' : 'border border-transparent hover:bg-white/[0.04]'} ${tone(state)}`;
-  // A small button that shows on hover/focus (and on the active segment), taking no room while hidden.
   // Literal classes: Tailwind only generates what it can read in the source.
   // The ✕ always holds its room and only fades in: growing it on hover widened
   // the tab and shoved the ones after it, so the cursor slipped off and the
   // hover flickered on and off.
   const reveal = (shown: boolean) =>
-    shown ? 'w-5' : 'w-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100';
-  const closeBtn = 'flex h-5 shrink-0 items-center justify-center overflow-hidden rounded-md text-[11px] text-zinc-500 hover:bg-white/10 hover:text-red-300';
+    shown ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100';
+  const closeBtn = 'flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-md text-[11px] text-zinc-500 hover:bg-white/10 hover:text-red-300';
 
   const tabSegment = ({ tab, label: tabLabel, icon, hint }: StripEntry<T>) => {
     const active = isActive(tab);
@@ -112,17 +103,12 @@ export function TabStrip<T extends StripTab>({
       onRenaming(null);
     };
     const tKey = tabKeyOf(tab);
-    const splitGroup = groupOf(tKey);
-    const isInSplit = !!splitGroup;
     const state = stateOf?.(tab) ?? null;
-    const sub = detail?.(tab) ?? null;
     const tile = <TabTile mode={tab.mode} icon={icon} />;
     return (
       <span
         data-tab-key={tKey}
         data-active={active || undefined}
-        data-in-split={isInSplit || undefined}
-        data-split-group={splitGroup?.layoutIndex}
         data-agent-state={state ?? undefined}
         ref={(el) => { tabEl(tKey, el); enterRef(tKey, el); }}
         onPointerDown={(e) => { if (!isRenaming) pointer.down(e, tKey); }}
@@ -173,7 +159,6 @@ export function TabStrip<T extends StripTab>({
           >
             {tile}
             <span data-testid="tab-title" className={`shrink-0 font-medium ${active ? 'text-zinc-100' : 'text-zinc-400 group-hover:text-zinc-200'}`}>{tabLabel}</span>
-            {sub && <span data-testid="tab-detail" className={`min-w-0 max-w-[10rem] truncate text-zinc-500 ${FADE}`}>{sub}</span>}
           </button>
         )}
         <button
@@ -181,7 +166,6 @@ export function TabStrip<T extends StripTab>({
           onClick={() => onClose(tab)}
           title={`Close ${tabLabel} session`}
           aria-label={`Close ${tabLabel} session`}
-          // Hidden on a flat tab takes no room either (no gap before the divider).
           className={`${closeBtn} ${reveal(active)}`}
         >
           ✕
@@ -278,8 +262,6 @@ export function TabStrip<T extends StripTab>({
     </div>
   );
 }
-
-const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** A new tab grows open from nothing and fades in. */
 function animateTabIn(el: HTMLElement) {

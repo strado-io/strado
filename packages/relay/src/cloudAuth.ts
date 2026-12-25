@@ -14,11 +14,32 @@ export interface CloudAuthOptions {
   log?: (line: string) => void;
 }
 
+/** Remembers verdicts until they expire. Keys carry whatever credential a caller
+ * sent, so expired ones are swept: otherwise wrong tickets grow the relay's
+ * memory for as long as it runs. */
+export function verdictCache(allowTtl: number, denyTtl: number) {
+  const entries = new Map<string, { ok: boolean; until: number }>();
+  let nextSweep = 0;
+  return {
+    get(key: string): boolean | undefined {
+      const hit = entries.get(key);
+      return hit && hit.until > Date.now() ? hit.ok : undefined;
+    },
+    set(key: string, ok: boolean): void {
+      const now = Date.now();
+      if (now >= nextSweep) {
+        for (const [k, entry] of entries) if (entry.until <= now) entries.delete(k);
+        nextSweep = now + denyTtl;
+      }
+      entries.set(key, { ok, until: now + (ok ? allowTtl : denyTtl) });
+    },
+    size: () => entries.size,
+  };
+}
+
 export function cloudAuth(opts: CloudAuthOptions): RelayAuth {
   const log = opts.log ?? (() => {});
-  const allowTtl = opts.allowTtlMs ?? 60_000;
-  const denyTtl = opts.denyTtlMs ?? 10_000;
-  const cache = new Map<string, { ok: boolean; until: number }>();
+  const cache = verdictCache(opts.allowTtlMs ?? 60_000, opts.denyTtlMs ?? 10_000);
 
   const post = async (path: string, body: object): Promise<{ status: number; json: Record<string, unknown> }> => {
     // Bounded: a hung API call here hangs the runner's hello (and with it the
@@ -41,18 +62,14 @@ export function cloudAuth(opts: CloudAuthOptions): RelayAuth {
   return {
     async verifyRunner(runnerId, token) {
       const key = `${runnerId}:${token}`;
-      const hit = cache.get(key);
-      if (hit && hit.until > Date.now()) return hit.ok;
+      const known = cache.get(key);
+      if (known !== undefined) return known;
       const { status, json } = await post('/internal/runners/verify', { runnerId, runnerToken: token });
-      if (status !== 200) {
-        // API errors are not denials: fail closed for this attempt but don't
-        // cache, so the runner's reconnect loop recovers as soon as the API is
-        // back.
-        log(`verify API returned ${status} for ${runnerId}`);
-        return false;
-      }
+      // A denial is a 200 with ok:false. Anything else is API trouble, which
+      // must not read as a revoked runner.
+      if (status !== 200) throw new Error(`verify API returned ${status}`);
       const ok = json.ok === true;
-      cache.set(key, { ok, until: Date.now() + (ok ? allowTtl : denyTtl) });
+      cache.set(key, ok);
       return ok;
     },
 
@@ -69,8 +86,8 @@ export function cloudAuth(opts: CloudAuthOptions): RelayAuth {
       // per attempt. The allow TTL bounds how long a revoked runner's tickets
       // keep working.
       const key = `sock:${runnerId}:${ticket}`;
-      const hit = cache.get(key);
-      if (hit && hit.until > Date.now()) return hit.ok;
+      const known = cache.get(key);
+      if (known !== undefined) return known;
       const { status, json } = await post('/internal/runners/socket-verify', { ticket });
       if (status >= 500) {
         // API trouble is not a denial: fail closed for this attempt without
@@ -79,7 +96,7 @@ export function cloudAuth(opts: CloudAuthOptions): RelayAuth {
         return false;
       }
       const ok = status === 200 && json.runnerId === runnerId;
-      cache.set(key, { ok, until: Date.now() + (ok ? allowTtl : denyTtl) });
+      cache.set(key, ok);
       return ok;
     },
   };

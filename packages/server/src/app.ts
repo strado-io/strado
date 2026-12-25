@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { createEventBus, EventBus } from './events/bus.js';
 import { createJobQueue, JobQueue } from './services/jobs.js';
 import { createGitWorktreeService, GitWorktreeService } from './services/gitWorktree.js';
-import { createNodeModulesLinkService, NodeModulesLinkService } from './services/nodeModulesLink.js';
 import { createProcessManager, ProcessManager } from './services/processManager.js';
 import { createDevProxy, type DevProxy } from './services/devProxy.js';
 import { createDebugLog, DebugLog } from './services/debugLog.js';
@@ -27,7 +26,7 @@ import { createWorktreeWatcher, WorktreeWatcher } from './services/activityWatch
 import { createDiffStatsCache, DiffStatsCache } from './services/diffStatsCache.js';
 import { ZodError } from 'zod';
 import { toResponse, AppError } from './errors.js';
-import { runMigration } from './migration.js';
+import { seedConfig } from './seedConfig.js';
 import { createWorkspaceConfigStore, WorkspaceConfigStore } from './workspaceConfig.js';
 import { createWorkspaceStoreRegistry, WorkspaceStoreRegistry } from './workspaceRegistry.js';
 import { detectRuntime, sandboxEnabled, type SandboxRuntime } from './services/sandbox/runtime.js';
@@ -59,7 +58,6 @@ export type Deps = {
   bus: EventBus;
   jobs: JobQueue;
   git: GitWorktreeService;
-  link: NodeModulesLinkService;
   proc: ProcessManager;
   devProxy: DevProxy;
   terminal: TerminalManager;
@@ -184,7 +182,7 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   const configDir = options.configDir ?? path.join(process.cwd(), 'config');
   const defaultHome = path.join(os.homedir(), '.strado');
   const homeStateDir = options.homeStateDir ?? defaultHome;
-  await runMigration({ configDir, homeStateDir });
+  await seedConfig(configDir);
   const workspaces = createWorkspaceConfigStore(path.join(configDir, 'workspaces.json'));
   const registry = createWorkspaceStoreRegistry(workspaces, configDir);
   const bus = createEventBus();
@@ -408,7 +406,6 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
   shellRunner = createShellRunner({
     terminal: () => liveTerminal,
     activity: ptyActivity,
-    bus,
     log: (message, err) => debugLog.log('intercom', `${message}: ${err instanceof Error ? err.message : String(err)}`),
   });
   const statusKeeper = createStatusKeeper({
@@ -437,7 +434,6 @@ export async function buildDeps(options: AppOptions = {}): Promise<Deps> {
     bus,
     jobs: createJobQueue(bus),
     git: createGitWorktreeService(),
-    link: createNodeModulesLinkService(),
     proc: createProcessManager(
       bus,
       debugLog,
@@ -754,8 +750,6 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     await registerProcessRoutes(scoped);
     const { registerMiscRoutes } = await import('./routes/misc.js');
     await registerMiscRoutes(scoped);
-    const { registerClaudeSessionsRoutes } = await import('./routes/claudeSessions.js');
-    await registerClaudeSessionsRoutes(scoped);
     const { registerUsageRoutes } = await import('./routes/usage.js');
     await registerUsageRoutes(scoped);
     const { registerAgentScopedRoutes } = await import('./routes/agents.js');
@@ -774,12 +768,8 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
   const { registerEventRoutes } = await import('./routes/events.js');
   await registerEventRoutes(app);
 
-  // Token-scoped agent routes stay outside the prefix scope — they resolve
-  // their own scope from the bearer token, not a wsId path param.
-  const { registerAgentRoutes } = await import('./routes/agents.js');
-  await registerAgentRoutes(app);
-
-  // Intercom routes: same token model as /api/agents/me, outside the prefix.
+  // Intercom routes stay outside the prefix scope — they resolve their own
+  // scope from the agent's bearer token, not a wsId path param.
   const { registerIntercomRoutes } = await import('./routes/intercom.js');
   await registerIntercomRoutes(app);
   // App control (agent_spawn, ui_place, preview_open, ui_state) + /events/ui.

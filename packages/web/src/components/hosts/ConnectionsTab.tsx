@@ -16,7 +16,7 @@ import {
 } from '../../types';
 import { KeyField, SetupTokenButton } from '../settings/CommandBoxSection';
 
-const LABEL: Record<ConnectionAgent, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' };
+export const RUNNER_AGENT_NAME: Record<ConnectionAgent, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' };
 const PHASE: Record<ConnectPhase, string> = {
   'opening-browser': 'Opening your browser…',
   'waiting-approval': 'Waiting for you to approve in the browser…',
@@ -215,7 +215,7 @@ export function ConnectionsTab({ runnerId, online, pinnedRunnerFingerprint }: {
   const disconnect = (agent: ConnectionAgent) => {
     const ask = agent === 'claude'
       ? 'Removes Claude from this runner. Your other runners keep it.'
-      : `Disconnect ${LABEL[agent]} on this runner? New sandboxes here stop getting its login.`;
+      : `Disconnect ${RUNNER_AGENT_NAME[agent]} on this runner? New sandboxes here stop getting its login.`;
     if (!confirm(ask)) return;
     void act(agent, () => api.runners.connections.disconnect(runnerId, agent));
   };
@@ -307,7 +307,7 @@ function ConnectionRow({ c, run, online, busy, error, onConnect, onCancel, onChe
     <li className="flex flex-col gap-1.5 px-3 py-2.5" data-testid={`conn-${c.agent}`} data-state={run ? 'connecting' : c.state}>
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
-          <div className="text-sm text-zinc-100">{LABEL[c.agent]}</div>
+          <div className="text-sm text-zinc-100">{RUNNER_AGENT_NAME[c.agent]}</div>
           <div className={`text-[11px] ${tone}`}>
             {status}
             {!run && c.state === 'connected' && c.agent === 'claude' && <span className="text-zinc-500"> · on every runner</span>}

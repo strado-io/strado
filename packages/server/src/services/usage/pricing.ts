@@ -116,7 +116,7 @@ export function normalizeModelId(raw: string): string {
  * variant was cut from prices it at its base rate instead of reporting the turn
  * as free.
  */
-export function rateFor(model: string, table: RateTable): Rate | null {
+function rateFor(model: string, table: RateTable): Rate | null {
   let id = normalizeModelId(model);
   for (;;) {
     const found = table[id];
@@ -127,27 +127,11 @@ export function rateFor(model: string, table: RateTable): Rate | null {
   }
 }
 
-export const promptSize = (tokens: TokenCounts): number =>
+const promptSize = (tokens: TokenCounts): number =>
   tokens.input + tokens.cacheRead + tokens.cacheWrite + tokens.cacheWrite1h;
 
-/**
- * Which price band a request fell in. Decided when the log line is parsed —
- * it is a property of the request, not of today's rates — so cached history
- * reprices correctly when the catalog updates.
- */
-export function bandFor(model: string, tokens: TokenCounts, table: RateTable): 'std' | 'long' {
-  const found = rateFor(model, table);
-  if (!found?.long) return 'std';
-  return promptSize(tokens) > found.long.over ? 'long' : 'std';
-}
-
 function bandRates(found: Rate, which: 'std' | 'long'): Omit<Rate, 'long'> {
-  if (which === 'long' && found.long) {
-    const { over, ...rest } = found.long;
-    void over;
-    return rest;
-  }
-  return found;
+  return which === 'long' && found.long ? found.long : found;
 }
 
 export type Pricer = {
@@ -160,6 +144,11 @@ export type Pricer = {
    */
   fullRate(model: string, tokens: TokenCounts, which?: 'std' | 'long'): number;
   known(model: string): boolean;
+  /**
+   * Which price band a request fell in. Decided when the log line is parsed —
+   * it is a property of the request, not of today's rates — so cached history
+   * reprices correctly when the catalog updates.
+   */
   band(model: string, tokens: TokenCounts): 'std' | 'long';
 };
 
@@ -188,16 +177,8 @@ export function createPricer(table: RateTable = BUILTIN_RATES): Pricer {
       return rateFor(model, table) !== null;
     },
     band(model, tokens) {
-      return bandFor(model, tokens, table);
+      const long = rateFor(model, table)?.long;
+      return long && promptSize(tokens) > long.over ? 'long' : 'std';
     },
   };
 }
-
-const builtin = createPricer();
-
-/** Convenience wrappers over the built-in table, for callers without a catalog. */
-export const priceUsd = (model: string, tokens: TokenCounts, which?: 'std' | 'long') =>
-  builtin.cost(model, tokens, which);
-export const fullRateUsd = (model: string, tokens: TokenCounts, which?: 'std' | 'long') =>
-  builtin.fullRate(model, tokens, which);
-export const isKnownModel = (model: string) => builtin.known(model);

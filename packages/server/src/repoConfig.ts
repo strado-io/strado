@@ -44,7 +44,7 @@ export const RepoConfigSchema = z.object({
   cloneUrl: z.string().min(1).nullable().optional(),
   // `worktreesDir` was removed: a repo's worktrees always live at
   // `<home>/worktrees/<repoId>`, computed from the id. Old repos.json files
-  // still carry the key; read() strips it and rewrites the file once.
+  // still carry the key; parsing drops it.
   projectSubdir: z.string().nullable(),
   // Some repositories are libraries or non-web projects and have no sensible
   // default process. Starting them reports the existing "empty startCommand"
@@ -142,29 +142,18 @@ export function createRepoConfigStore(filePath: string): RepoConfigStore {
   async function read(): Promise<RepoConfig[]> {
     if (!fs.existsSync(filePath)) return [];
     const raw = await fsp.readFile(filePath, 'utf8');
-    let json: unknown;
     let parsed: { repos: RepoConfig[] };
     try {
-      json = JSON.parse(raw);
-      parsed = FileSchema.parse(json);
+      parsed = FileSchema.parse(JSON.parse(raw));
     } catch (err) {
       throw new AppError('VALIDATION', `invalid repos.json: ${(err as Error).message}`);
-    }
-    // One-time cleanup: strip the retired `worktreesDir` key from files written
-    // by older versions. This is the ONLY case where a read writes back — the
-    // parse SUCCEEDED on an existing file, so unlike a bad read (which must
-    // never persist an empty list) this cannot lose data.
-    const entries = (json as { repos?: unknown[] }).repos;
-    if (Array.isArray(entries) && entries.some((r) => r && typeof r === 'object' && 'worktreesDir' in r)) {
-      await store.write(parsed.repos);
     }
     // Run commands are served (and on the next write, stored) for every repo;
     // env profiles become run commands here.
     return parsed.repos.map(normalize);
   }
 
-  const store = createJsonStore(filePath, read, (repos) => ({ repos }));
-  const { view, run } = store;
+  const { view, run } = createJsonStore(filePath, read, (repos) => ({ repos }));
 
   return {
     list: () => view((repos) => repos),

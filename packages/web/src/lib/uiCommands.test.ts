@@ -3,7 +3,7 @@ import { placeLeaf, readPaneLayouts } from '../hooks/paneLayout';
 import { rememberActiveTab } from '../hooks/tabOrder';
 import { readClosedAgents, rememberClosedAgent } from '../hooks/agentTabs';
 import { readBrowserTabIds, readBrowserTabs, readBrowserUrls, rememberBrowserTab } from '../hooks/browserTabs';
-import { applyStoredBrowserOpen, applyStoredPlace, hubKeyOf, nextBrowserId, parseUiCommand } from './uiCommands';
+import { applyStoredBrowserOpen, applyStoredPlace, hubKeyOf, nextTabId, parseUiCommand } from './uiCommands';
 
 const ref = (mode: 'claude' | 'shell' | 'codex' | 'opencode' | 'pi', sessionId: string, worktreePath = '/w/a') => ({ worktreePath, mode, sessionId });
 
@@ -53,10 +53,10 @@ describe('uiCommands', () => {
     expect(parseUiCommand({ id: 'C', op: 'teleport', args: {} })).toEqual({ ok: false, reason: 'unsupported_op' });
   });
 
-  it('nextBrowserId: 1 when the primary is closed, else the lowest free id', () => {
-    expect(nextBrowserId(false, [])).toBe('1');
-    expect(nextBrowserId(true, [])).toBe('2');
-    expect(nextBrowserId(true, ['2', '4'])).toBe('3');
+  it('nextTabId: 1 when the primary is closed, else the lowest free id', () => {
+    expect(nextTabId(false, [])).toBe('1');
+    expect(nextTabId(true, [])).toBe('2');
+    expect(nextTabId(true, ['2', '4'])).toBe('3');
   });
 
   it('applyStoredPlace un-closes a user-closed agent and writes the split into the stored layout', () => {

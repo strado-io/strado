@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { StationDto } from '../../api';
-import { activityLine, lightOf, readStationScope, scopeStations, sortStations, splitStations, stateOf, stateWord, statusText, writeStationScope, type StationState } from './stations';
+import { activityLine, lightOf, scopeStations, sortStations, stateOf, stateWord, statusText, type StationState } from './stations';
 
 const st = (over: Partial<StationDto> = {}): StationDto => ({
   agentId: 'claude-1@app', alias: null, name: 'claude-1', mode: 'claude', worktreePath: '/wt/a', worktreeName: 'a', sessionId: '1',
@@ -26,23 +26,6 @@ describe('lightOf / statusText', () => {
   });
 });
 
-describe('splitStations', () => {
-  it('this worktree gets lights (callers first, then by tab order); the rest is a count, flagged if any of them calls', () => {
-    const here = [st({ agentId: 'shell-2@app', name: 'shell-2', mode: 'shell', sessionId: '2' }), st({ agentId: 'claude-1@app', sessionId: '1' }), st({ agentId: 'claude-2@app', name: 'claude-2', sessionId: '2', calls: [call] })];
-    const away = [st({ agentId: 'claude-1@api', worktreePath: '/wt/b', worktreeName: 'b' }), st({ agentId: 'codex-1@api', worktreePath: '/wt/b', worktreeName: 'b', calls: [call] })];
-    const r = splitStations([...here, ...away], '/wt/a');
-    expect(r.here.map((s) => s.agentId)).toEqual(['claude-2@app', 'claude-1@app', 'shell-2@app']);
-    expect(r.others).toBe(2);
-    expect(r.othersCalling).toBe(1);
-  });
-
-  it('no current worktree (the board): everything is "others"', () => {
-    const r = splitStations([st()], null);
-    expect(r.here).toEqual([]);
-    expect(r.others).toBe(1);
-  });
-});
-
 // Mission Control: one state per station, its live line, the order and the scope.
 const approval = { id: 'a1', kind: 'command' as const, title: 'Run npm test', detail: 'npm test', createdAt: 1 };
 
@@ -57,8 +40,8 @@ describe('stateOf / stateWord', () => {
     expect(stateOf(st({ approvals: [] }))).toBe('idle');
   });
   it('plain words', () => {
-    expect(['needs_you', 'failed', 'limited', 'working', 'idle', 'offline'].map((s) => stateWord(s as StationState)))
-      .toEqual(['needs you', 'failed', 'limited', 'working', 'idle', 'offline']);
+    expect(['needs_you', 'working', 'idle', 'offline'].map((s) => stateWord(s as StationState)))
+      .toEqual(['needs you', 'working', 'idle', 'offline']);
   });
 });
 
@@ -124,24 +107,5 @@ describe('scopeStations', () => {
       expect(r.map((s) => s.agentId)).toEqual(['a1', 'b1', 'b2', 'c1']);
       expect(r.some((s) => s.outside)).toBe(false);
     }
-  });
-});
-
-describe('station scope, remembered per workspace', () => {
-  beforeEach(() => localStorage.clear());
-  it('defaults to focus; each workspace keeps its own choice', () => {
-    expect(readStationScope('w1')).toBe('focus');
-    writeStationScope('w1', 'workspace');
-    expect(readStationScope('w1')).toBe('workspace');
-    expect(readStationScope('w2')).toBe('focus');
-  });
-  it('a junk value, or storage that throws, falls back to focus', () => {
-    localStorage.setItem('strado:station-scope:w1', 'everything');
-    expect(readStationScope('w1')).toBe('focus');
-    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
-    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
-    expect(readStationScope('w1')).toBe('focus');
-    expect(() => writeStationScope('w1', 'workspace')).not.toThrow();
-    get.mockRestore(); set.mockRestore();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bytes, measurementAge, money, percent, pricingNote, shortDate, tokens, untilReset } from './format';
+import { bytes, measurementAge, money, percent, pricingNote, ringTone, shortDate, tokens, untilReset } from './format';
 
 describe('money', () => {
   it('rounds and groups above a thousand', () => {
@@ -14,6 +14,14 @@ describe('money', () => {
   it('marks a non-zero amount too small to show', () => {
     expect(money(0.004)).toBe('<$0.01');
     expect(money(0)).toBe('$0');
+  });
+});
+
+describe('ringTone', () => {
+  it('stays quiet until a limit is worth noticing', () => {
+    expect(ringTone(10)).toContain('zinc');
+    expect(ringTone(75)).toContain('amber');
+    expect(ringTone(95)).toContain('red');
   });
 });
 
