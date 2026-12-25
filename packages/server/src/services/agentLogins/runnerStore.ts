@@ -31,6 +31,9 @@ const StoreSchema = z.object({
       pi: z.object({ providers: StaticProviders }).optional(),
     })
     .optional(),
+  /** Entries the volume may still hold from before a write that did not land.
+   *  A Disconnect removes them, so none are kept for a disconnected agent. */
+  unwritten: z.object({ opencode: StaticProviders, pi: StaticProviders }).partial().optional(),
   /** Agents the user disconnected here: a sync skips them until an explicit
    *  Connect of that agent (or a device login) brings them back. */
   disconnected: z.array(z.enum(['claude', 'codex', 'opencode', 'pi'])).optional(),
@@ -78,10 +81,12 @@ export async function readRunnerAgentLogins(): Promise<RunnerAgentLogins> {
 
 export async function writeRunnerAgentLogins(next: RunnerAgentLogins): Promise<void> {
   const p = runnerAgentLoginsPath();
+  const unwritten = Object.entries(next.unwritten ?? {}).filter(([a]) => !next.disconnected?.includes(a as AgentName));
   const clean: RunnerAgentLogins = {
     ...(next.lastIssuedAt !== undefined ? { lastIssuedAt: next.lastIssuedAt } : {}),
     ...(next.claudeToken?.trim() ? { claudeToken: next.claudeToken.trim() } : {}),
     ...(next.volume && Object.keys(next.volume).length ? { volume: next.volume } : {}),
+    ...(unwritten.length ? { unwritten: Object.fromEntries(unwritten) } : {}),
     ...(next.managed && (next.managed.codex || next.managed.opencode?.length) ? { managed: next.managed } : {}),
     ...(next.disconnected?.length ? { disconnected: [...new Set(next.disconnected)] } : {}),
     ...(next.changedAt && Object.keys(next.changedAt).length ? { changedAt: next.changedAt } : {}),

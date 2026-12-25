@@ -15,7 +15,10 @@ async function setup() {
 describe('/api/workspaces', () => {
   let ctx: Awaited<ReturnType<typeof setup>>;
   beforeEach(async () => { ctx = await setup(); });
-  afterEach(async () => { await ctx.app.close(); });
+  afterEach(async () => {
+    await ctx.app.close();
+    await fs.rm(ctx.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
 
   it('GET returns the default workspace', async () => {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/workspaces' });
@@ -50,6 +53,21 @@ describe('/api/workspaces', () => {
     const res = await ctx.app.inject({ method: 'DELETE', url: '/api/workspaces/strado?confirm=1' });
     expect(res.statusCode).toBe(204);
     await expect(fs.access(path.join(ctx.root, 'config', 'workspaces', 'strado'))).rejects.toBeTruthy();
+  });
+
+  it('DELETE refuses while a dev server runs in a repo\'s main checkout', async () => {
+    await ctx.app.inject({
+      method: 'POST', url: '/api/workspaces',
+      payload: { id: 'strado', name: 'Strado', color: '#10b981', icon: 'S', defaultPortBase: 4000, logDir: null },
+    });
+    const repo = path.join(ctx.root, 'repo');
+    const stores = await ctx.app.deps.registry.get('strado');
+    await stores.repos.add({ id: 'r', name: 'R', path: repo, projectSubdir: null, startCommand: 'true', defaultPort: 4000 });
+    await stores.state.upsert(repo, { repoId: 'r', port: 4000, title: 'main' } as never);
+    ctx.app.deps.proc.runs = (p) => (p === repo ? [{ status: 'running' } as never] : []);
+    const res = await ctx.app.inject({ method: 'DELETE', url: '/api/workspaces/strado?confirm=1' });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.details).toEqual({ runningPaths: [repo] });
   });
 
   it('POST /active changes active workspace', async () => {

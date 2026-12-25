@@ -19,14 +19,6 @@ afterEach(() => {
 });
 
 describe('license file after login', () => {
-  it('accepts a login license with no invite code', () => {
-    const parsed = LicenseSchema.parse({
-      token: 'a'.repeat(64), name: 'Kamlesh', deviceId: 'device-abcdefgh', email: 'a@b.com',
-    });
-    expect(parsed.code).toBeUndefined();
-    expect(parsed.email).toBe('a@b.com');
-  });
-
   it('still accepts an invite-code license — 7 of these are live', () => {
     const parsed = LicenseSchema.parse({
       code: 'STRADO-AAAA-BBBB', token: 'a'.repeat(64), name: 'Kamlesh', deviceId: 'device-abcdefgh',

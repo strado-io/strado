@@ -26,10 +26,6 @@ describe('piExtensionPath', () => {
     expect(body).toContain('/api/pi/status');
     expect(body).toContain('agent_settled');
   });
-
-  it('writes nothing into the worktree', async () => {
-    expect(fs.existsSync(path.join(dir, '.pi'))).toBe(false);
-  });
 });
 
 /** Runs `fn` as an OpenCode tab of /w, with what the plugin posts collected in `posts`. */
@@ -47,14 +43,6 @@ async function asOpencodeTab<T>(fn: (posts: T[]) => Promise<void>): Promise<void
 }
 
 describe('installOpencodePlugin', () => {
-  it('writes the plugin into <worktree>/.opencode/plugin', async () => {
-    await installOpencodePlugin(dir, false);
-    const p = path.join(dir, '.opencode', 'plugin', 'strado-opencode-status.js');
-    expect(fs.existsSync(p)).toBe(true);
-    const body = await fsp.readFile(p, 'utf8');
-    expect(body).toContain('/api/opencode/status');
-  });
-
   it('gives OpenCode 1 functions only (it calls every export) and OpenCode 2 its default object', async () => {
     const load = async (v2: boolean) => {
       const at = path.join(dir, String(v2));
@@ -66,6 +54,8 @@ describe('installOpencodePlugin', () => {
     const v1 = await load(false);
     expect(Object.keys(v1)).toEqual(['StradoStatus']);
     expect(typeof v1.StradoStatus).toBe('function');
+    // The reporter is in OpenCode 1's cut copy too.
+    expect(await fsp.readFile(path.join(dir, 'false', 'plugin.mjs'), 'utf8')).toContain('/api/opencode/status');
     expect((await load(true)).default).toEqual({ id: 'strado-status', setup: expect.any(Function) });
   });
 

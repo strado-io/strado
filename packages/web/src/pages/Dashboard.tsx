@@ -181,6 +181,7 @@ export function remoteAsWorktree(w: RemoteWorktree): Worktree {
     },
     hasClaudeSession: w.hasClaudeSession, claudeStatus: w.claudeStatus,
     claudeStatusById: w.claudeStatusById, claudeSessions: w.claudeSessions,
+    parkedClaudeSessions: w.parkedClaudeSessions,
     hasCodexSession: w.hasCodexSession, codexStatus: w.codexStatus,
     codexStatusById: w.codexStatusById, codexSessions: w.codexSessions,
     hasOpencodeSession: w.hasOpencodeSession, opencodeStatus: w.opencodeStatus,

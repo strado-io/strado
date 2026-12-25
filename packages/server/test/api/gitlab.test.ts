@@ -14,9 +14,9 @@ let app: Awaited<ReturnType<typeof buildApp>>;
 // remote) plus a registered app + workspace so the route's `originUrl` /
 // `currentBranch` helpers see real git state — only `globalThis.fetch`
 // (the GitLab API call) is mocked per-test.
-async function setupRepo(remoteUrl: string, branch = 'feature-x') {
+async function setupRepo(remoteUrl: string, branch = 'feature-x', dir = 'repo') {
   tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'api-gl-')));
-  repo = path.join(tmp, 'repo');
+  repo = path.join(tmp, dir);
   worktreesDir = path.join(tmp, 'home', 'worktrees', 'react-app');
   await fs.mkdir(repo);
   await fs.mkdir(worktreesDir, { recursive: true });
@@ -142,6 +142,54 @@ describe('GET /api/w/:ws/worktrees/:path/merge-requests', () => {
     const res = await app.inject({ method: 'GET', url: mrUrl() });
     expect(res.statusCode).toBe(204);
     expect(res.body).toBe('');
+  });
+});
+
+describe('a repo folder with a percent sign in its name', () => {
+  it('answers on every review route', async () => {
+    await setupRepo('git@gitlab.com:g/p.git', 'feature-x', '100% a%20b');
+    const needsAuth = { needsAuth: true, provider: 'gitlab' };
+    const at = `/api/w/default/worktrees/${encodeURIComponent(repo)}`;
+    for (const route of ['merge-requests', 'merge-requests/1/changes', 'merge-requests/1/discussion', 'merge-requests/1/commits', 'commits/abcdef1/changes']) {
+      expect((await app.inject({ method: 'GET', url: `${at}/${route}` })).json(), route).toEqual(needsAuth);
+    }
+    for (const [route, payload] of [
+      ['merge-requests', { target: 'main', title: 't' }],
+      ['merge-requests/1/review', { event: 'approve' }],
+      ['merge-requests/1/line-comment', { body: 'b', path: 'a', line: 1 }],
+      ['merge-requests/1/merge', {}],
+    ] as const) {
+      expect((await app.inject({ method: 'POST', url: `${at}/${route}`, payload })).json(), route).toEqual(needsAuth);
+    }
+  });
+});
+
+describe('GET /api/w/:ws/merge-requests (every repository)', () => {
+  it('offers a next page when one repository holds all the reviews', async () => {
+    await setupRepo('git@gitlab.com:g/full.git');
+    const other = path.join(tmp, 'other');
+    await exec('git', ['init', '-q', other]);
+    await exec('git', ['remote', 'add', 'origin', 'git@gitlab.com:g/none.git'], { cwd: other });
+    await app.inject({
+      method: 'POST', url: '/api/w/default/repos',
+      payload: { id: 'other', name: 'Other', path: other, projectSubdir: null, startCommand: 'true', defaultPort: 9200 },
+    });
+    const all = Array.from({ length: 50 }, (_, i) => ({
+      iid: 50 - i, title: `MR ${50 - i}`, state: 'merged', source_branch: 'b', updated_at: new Date(1e12 - i * 1000).toISOString(),
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith('/user')) return Response.json({ username: 'k' });
+      const [size, page] = [Number(u.searchParams.get('per_page')), Number(u.searchParams.get('page'))];
+      return Response.json(u.pathname.includes('g%2Ffull') ? all.slice((page - 1) * size, page * size) : []);
+    }));
+    await app.inject({ method: 'POST', url: '/api/gitlab/config', payload: { host: 'gitlab.com', token: 't' } });
+    const get = async (page: number) =>
+      (await app.inject({ method: 'GET', url: `/api/w/default/merge-requests?state=merged&search=MR&page=${page}` })).json();
+
+    const seen = [await get(1), await get(2), await get(3)];
+    expect(seen.map((r) => r.hasMore)).toEqual([true, true, false]);
+    expect(seen.flatMap((r) => r.reviews.map((m: { number: number }) => m.number))).toEqual(all.map((m) => m.iid));
   });
 });
 

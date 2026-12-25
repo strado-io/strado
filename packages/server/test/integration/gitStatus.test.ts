@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { exec } from '../../src/shell';
 import { createGitStatusService } from '../../src/services/gitStatus';
 
+const svc = createGitStatusService();
 let tmp: string;
 let repo: string;
 
@@ -26,7 +27,6 @@ afterEach(async () => {
 
 describe('git status service', () => {
   it('returns branch and clean state', async () => {
-    const svc = createGitStatusService();
     const status = await svc.status(repo);
     expect(status.branch).toBe('main');
     expect(status.dirty).toBe(false);
@@ -34,13 +34,11 @@ describe('git status service', () => {
 
   it('detects dirty tree', async () => {
     await fs.writeFile(path.join(repo, 'a.txt'), '2');
-    const svc = createGitStatusService();
     const status = await svc.status(repo);
     expect(status.dirty).toBe(true);
   });
 
   it('returns 0/0 ahead/behind when no upstream', async () => {
-    const svc = createGitStatusService();
     const status = await svc.status(repo);
     expect(status.ahead).toBe(0);
     expect(status.behind).toBe(0);

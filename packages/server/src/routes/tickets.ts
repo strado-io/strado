@@ -65,12 +65,6 @@ export async function registerTicketRoutes(app: FastifyInstance) {
     return { issues: await getTicketProvider(provider).getMyOpenIssues() };
   });
 
-  app.get<{ Params: { provider: string; key: string } }>('/api/tickets/:provider/issue/:key', async (req, reply) => {
-    const provider = ProviderParam.parse(req.params.provider);
-    if (!(await guardProvider(provider, reply))) return reply;
-    return getTicketProvider(provider).getIssue(req.params.key);
-  });
-
   app.get<{ Params: { provider: string; key: string } }>('/api/tickets/:provider/issue/:key/transitions', async (req, reply) => {
     const provider = ProviderParam.parse(req.params.provider);
     if (!(await guardProvider(provider, reply))) return reply;
