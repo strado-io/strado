@@ -100,11 +100,12 @@ describe('listContainers (podman)', () => {
     ]);
   });
 
-  it('stats failing leaves usage null; ps failing is an empty list', async () => {
+  it('stats failing leaves usage null; ps failing is a failure, not an empty list', async () => {
     const a = fake({ ps: { code: 0, stdout: PODMAN_PS }, stats: { code: 125, stdout: '' } });
     expect((await listContainers(deps(a.exec)))[0]!.cpuPercent).toBeNull();
     const b = fake({ ps: { code: 125, stdout: '' } });
-    expect(await listContainers(deps(b.exec))).toEqual([]);
+    await expect(listContainers(deps(b.exec))).rejects.toThrow();
+    await expect(listContainers(deps(b.exec, { rt: { bin: 'docker' } }))).rejects.toThrow();
   });
 });
 
