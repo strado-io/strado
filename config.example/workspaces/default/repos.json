@@ -7,13 +7,11 @@
       "projectSubdir": null,
       "startCommand": "npm run dev",
       "defaultPort": 5173,
-      "editor": "code",
       "openUrl": null,
-      "envProfiles": [
-        { "name": "DEV", "envFile": ".env.dev" },
-        { "name": "PROD", "envFile": ".env.prod" }
-      ],
-      "defaultEnvProfile": "DEV"
+      "runCommands": [
+        { "id": "dev", "name": "DEV", "command": "npm run dev", "envFile": ".env.dev" },
+        { "id": "prod", "name": "PROD", "command": "npm run dev", "envFile": ".env.prod" }
+      ]
     }
   ]
 }

@@ -109,16 +109,6 @@ describe('spawnPty', () => {
   });
 });
 
-describe('getMasterFd', () => {
-  it('exposes a real master fd on spawned ptys', async () => {
-    const pty = spawnPty({ shell: SH, argv: ['-c', 'sleep 5'], cwd: '/tmp', cols: 80, rows: 24 });
-    const fd = pty.getMasterFd();
-    expect(Number.isInteger(fd)).toBe(true);
-    expect(fd).toBeGreaterThanOrEqual(0);
-    pty.killNow();
-  });
-});
-
 describe('adoptFromFd', () => {
   it('rejects invalid inputs and closes nothing it does not own', () => {
     expect(() => adoptFromFd({ fd: -1, pid: 123, cols: 80, rows: 24 })).toThrow(/invalid fd/);

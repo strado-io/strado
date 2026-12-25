@@ -1,14 +1,14 @@
-// M2 end-to-end: pairing + cloud-backed relay auth.
+// End-to-end: pairing + cloud-backed relay auth.
 // A fake strado-api implements the same internal contract as the cloud service
 // (verify / attach-exchange / online) so this suite pins the wire contract
 // from the relay's side; the cloud service's own test suite pins it from the API's side.
 import { createHash, randomBytes } from 'node:crypto';
-import http from 'node:http';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TunnelClient } from '../src/client.js';
-import { cloudAuth, cloudPresenceReporter } from '../src/cloudAuth.js';
+import { cloudAuth, cloudPresenceReporter, verdictCache } from '../src/cloudAuth.js';
 import { buildRelayApp, type TunnelManager } from '../src/server.js';
+import { request, waitFor } from './helpers.js';
 
 const INTERNAL_SECRET = 'internal-test-secret';
 const DOMAIN = 'relay.test';
@@ -18,6 +18,7 @@ const runnerId = 'runner-dev-ab12';
 const runnerToken = randomBytes(32).toString('hex');
 const tokenHash = createHash('sha256').update(runnerToken).digest('hex');
 let revoked = false;
+let verifyStatus = 200;
 const attachCodes = new Map<string, { runnerId: string; used: boolean }>();
 const onlinePings: string[] = [];
 
@@ -30,31 +31,16 @@ let tunnels: TunnelManager;
 let relayPort = 0;
 let client: TunnelClient;
 
-const waitFor = (cond: () => boolean, timeout = 5000) => vi.waitUntil(cond, { timeout, interval: 25 });
-
-function req(path: string, headers: Record<string, string> = {}): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
-  return new Promise((resolve, reject) => {
-    const r = http.request(
-      { host: '127.0.0.1', port: relayPort, path, headers: { host: `${runnerId}.${DOMAIN}`, ...headers } },
-      (res) => {
-        let body = '';
-        res.on('data', (c) => {
-          body += String(c);
-        });
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
-      },
-    );
-    r.on('error', reject);
-    r.end();
-  });
-}
+const req = (path: string, headers: Record<string, string> = {}) =>
+  request(relayPort, path, { headers: { host: `${runnerId}.${DOMAIN}`, ...headers } });
 
 beforeAll(async () => {
   cloud = Fastify({ logger: false });
   cloud.addHook('preHandler', async (req, reply) => {
     if (req.headers['x-internal-secret'] !== INTERNAL_SECRET) return reply.code(403).send({ error: 'forbidden' });
   });
-  cloud.post('/internal/runners/verify', async (req) => {
+  cloud.post('/internal/runners/verify', async (req, reply) => {
+    if (verifyStatus !== 200) return reply.code(verifyStatus).send({ error: 'internal' });
     const { runnerId: id, runnerToken: token } = req.body as { runnerId: string; runnerToken: string };
     const ok = id === runnerId && !revoked && createHash('sha256').update(token).digest('hex') === tokenHash;
     return ok ? { ok: true, ownerCode: 'STRADO-TEST' } : { ok: false };
@@ -84,6 +70,8 @@ beforeAll(async () => {
     // Tiny allow TTL so the revocation test doesn't wait out the prod cache.
     auth: cloudAuth({ ...authOpts, allowTtlMs: 50, denyTtlMs: 50 }),
     cookieSecret: 'cookie-secret',
+    pingIntervalMs: 40,
+    reverifyIntervalMs: 80,
     onRunnerOnline: cloudPresenceReporter(authOpts),
     log: () => {},
   });
@@ -100,22 +88,44 @@ afterAll(async () => {
   await cloud.close();
 });
 
-async function startClient(token: string): Promise<{ client: TunnelClient; status: () => string }> {
+async function startClient(token: string): Promise<{ client: TunnelClient; status: () => string; logs: string[] }> {
   let status = 'none';
+  const logs: string[] = [];
   const c = new TunnelClient({
     relayUrl: `ws://127.0.0.1:${relayPort}`,
     runnerId,
     token,
     accessKey: 'a'.repeat(32),
     localPort,
-    log: () => {},
+    log: (l) => logs.push(l),
     onStatusChange: (s) => {
       status = s;
     },
   });
   c.start();
-  return { client: c, status: () => status };
+  return { client: c, status: () => status, logs };
 }
+
+describe('verdictCache', () => {
+  it('drops expired verdicts instead of keeping one per credential ever seen', () => {
+    vi.useFakeTimers();
+    try {
+      const cache = verdictCache(1_000, 100);
+      for (let i = 0; i < 50; i++) cache.set(`bad-${i}`, false);
+      cache.set('good', true);
+      expect(cache.get('good')).toBe(true);
+      expect(cache.get('bad-1')).toBe(false);
+      vi.advanceTimersByTime(150);
+      expect(cache.get('bad-1')).toBeUndefined();
+      expect(cache.get('good')).toBe(true);
+      vi.advanceTimersByTime(1_000);
+      cache.set('next', true);
+      expect(cache.size()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('cloud-authed relay', () => {
   it('rejects a runner with a wrong token', async () => {
@@ -132,6 +142,26 @@ describe('cloud-authed relay', () => {
     await waitFor(() => good.status() === 'connected');
     expect(tunnels.list()).toEqual([runnerId]);
     await waitFor(() => onlinePings.includes(runnerId));
+  });
+
+  it('an API error neither closes a live tunnel nor tells a dialing runner it is revoked', async () => {
+    verifyStatus = 500;
+    try {
+      // Several re-verifies past the 50ms allow cache.
+      await new Promise((r) => setTimeout(r, 400));
+      expect(tunnels.list()).toEqual([runnerId]);
+
+      client.stop();
+      await waitFor(() => tunnels.list().length === 0);
+      const again = await startClient(runnerToken);
+      client = again.client;
+      await waitFor(() => again.logs.some((l) => l.includes('tunnel closed 1011')));
+      // It redials within seconds, not after the 60s a rejected credential waits.
+      verifyStatus = 200;
+      await waitFor(() => again.status() === 'connected');
+    } finally {
+      verifyStatus = 200;
+    }
   });
 
   it('one-time attach code: works once, dies after use', async () => {
