@@ -15,7 +15,3 @@ export function createdPinId(result: unknown): string | null {
   if (typeof path !== 'string' || !path) return null;
   return typeof runnerId === 'string' && runnerId ? `remote:${runnerId}:${path}` : `local:${path}`;
 }
-
-export type SidebarEntry =
-  | { kind: 'local'; pinId: string; repoId: string | null; w: Worktree }
-  | { kind: 'remote'; pinId: string; repoId: string | null; w: RemoteWorktree };

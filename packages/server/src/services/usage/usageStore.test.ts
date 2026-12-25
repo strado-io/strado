@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createUsageStore } from './usageStore.js';
 import { BUILTIN_RATES } from './pricing.js';
 import { encodeProjectDir } from './claudeLogs.js';
@@ -258,11 +258,49 @@ describe('createUsageStore', () => {
     expect(second.totals.cost).toBeCloseTo(first.totals.cost, 8);
   });
 
-  it('reports which rate table priced the summary', async () => {
+  it('counts one API call once: across refreshes, across a resumed copy, and across restarts', async () => {
+    const ts = iso(DAY);
+    const file = await writeClaude('/repo/wt-a', [claudeLine({ ts })]);
     const store = createUsageStore({ agentHomeDir: home, stateDir, catalog: offlineCatalog });
+    const tokens = async (s = store) => (await s.summary({ days: 7, worktrees: labels() })).totals.tokens;
+    const once = await tokens();
+    // The same message goes on in a second line, written after that refresh.
+    await fsp.appendFile(file, `${claudeLine({ ts })}\n`);
+    expect(await tokens()).toBe(once);
+    // A resumed session copies the earlier turns into a file of its own, and adds one.
+    await writeClaude('/repo/wt-a', [claudeLine({ ts }), claudeLine({ ts, id: '2' })], 'resumed.jsonl');
+    expect(await tokens(createUsageStore({ agentHomeDir: home, stateDir, catalog: offlineCatalog }))).toBe(once * 2);
+    // A file written anew is counted again from the top, once.
+    await fsp.writeFile(file, `${claudeLine({ ts })}\n`);
+    expect(await tokens()).toBe(once * 2);
+  });
 
-    expect((await store.summary({ days: 7, worktrees: labels() })).pricing)
-      .toEqual({ source: 'builtin', fetchedAt: null });
+  it('a quota read that overlaps the first scan does not hide what the scan found', async () => {
+    await writeClaude('/repo/wt-a', [claudeLine()]);
+    const store = createUsageStore({ agentHomeDir: home, stateDir, catalog: offlineCatalog });
+    const { readFile, writeFile } = fsp;
+    let scanned!: () => void;
+    const untilScanned = new Promise<void>((r) => { scanned = r; });
+    let reads = 0;
+    // The scan's read of the cache file takes a moment; a second read ends once the scan has.
+    vi.spyOn(fsp, 'readFile').mockImplementation((async (...args: Parameters<typeof readFile>) => {
+      if (String(args[0]).endsWith('usage-cache.json')) await (++reads === 1 ? new Promise((r) => setTimeout(r, 20)) : untilScanned);
+      return readFile(...args);
+    }) as typeof readFile);
+    vi.spyOn(fsp, 'writeFile').mockImplementation((async (...args: Parameters<typeof writeFile>) => {
+      scanned();
+      await new Promise((r) => setTimeout(r, 20));
+      return writeFile(...args);
+    }) as typeof writeFile);
+    try {
+      const summary = store.summary({ days: 7, worktrees: labels() });
+      await new Promise((r) => setImmediate(r));
+      const quota = store.codexRateLimits();
+      expect((await summary).totals.tokens).toBeGreaterThan(0);
+      await quota;
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('exposes the newest codex rate-limit snapshot', async () => {

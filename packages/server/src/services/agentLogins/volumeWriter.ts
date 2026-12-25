@@ -10,7 +10,7 @@
 import { randomBytes } from 'node:crypto';
 import type { ExecFn, SandboxRuntime } from '../sandbox/runtime.js';
 import { HOME_VOLUME } from '../sandbox/sandboxes.js';
-import type { AgentName, AgentOutcome, StaticEntry } from './types.js';
+import { LOGIN_AGENTS, type AgentName, type AgentOutcome, type StaticEntry } from './types.js';
 
 /** prev: what this runner was last sent for the agent (the store's record of
  *  synced ids). An id is written only where the file lacks it or still holds
@@ -24,8 +24,6 @@ export type VolumePayload = {
   opencode?: SyncedProviders;
   pi?: SyncedProviders;
 };
-
-const AGENTS: AgentName[] = ['claude', 'codex', 'opencode', 'pi'];
 
 // Runs inside the container (plain node, CommonJS). Every write merges into
 // what is there and never replaces a login the host made itself; an existing
@@ -116,8 +114,8 @@ export async function writeHomeVolume(
   deps: { rt: SandboxRuntime; exec: ExecFn; image: string; userArgs: string[] },
   payload: VolumePayload,
 ): Promise<Record<AgentName, AgentOutcome>> {
-  const present = AGENTS.filter((a) => payload[a]);
-  const result = Object.fromEntries(AGENTS.map((a) => [a, 'skipped'])) as Record<AgentName, AgentOutcome>;
+  const present = LOGIN_AGENTS.filter((a) => payload[a]);
+  const result = Object.fromEntries(LOGIN_AGENTS.map((a) => [a, 'skipped'])) as Record<AgentName, AgentOutcome>;
   if (present.length === 0) return result;
   const failAll = () => {
     for (const a of present) result[a] = 'failed';

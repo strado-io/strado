@@ -46,6 +46,14 @@ fs.writeFileSync(
 );
 fs.cpSync(path.join(ROOT, 'packages/server/hooks'), path.join(PACK, 'server', 'hooks'), { recursive: true });
 
+step('bundle strado-forward (port forwarding child)');
+run('npx', [
+  'esbuild', 'packages/server/dist/forwardMain.js',
+  '--bundle', '--minify', '--platform=node', '--format=esm', '--target=node20',
+  `--banner:js=import{createRequire}from'node:module';const require=createRequire(import.meta.url);`,
+  `--outfile=${path.join(PACK, 'server', 'forward.js')}`,
+]);
+
 step('vendor node-pty (prebuilt, N-API) + node-addon-api');
 for (const mod of ['node-pty', 'node-addon-api']) {
   fs.cpSync(path.join(ROOT, 'node_modules', mod), path.join(PACK, 'server', 'node_modules', mod), {

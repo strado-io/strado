@@ -119,6 +119,16 @@ describe('installClaudeHooks', () => {
     expect(stopCmds.filter((c: string) => c.includes('STRADO_CLAUDE_HOOK'))).toHaveLength(2); // status + mission control
   });
 
+  it('keeps a user\'s hook that sits in the same group as an old Strado one', async () => {
+    await fs.mkdir(path.join(tmp, '.claude'));
+    const legacy = 'node "/old/path/packages/server/hooks/claude-status-hook.mjs" idle 7777';
+    await fs.writeFile(path.join(tmp, '.claude', 'settings.local.json'), JSON.stringify({
+      hooks: { Stop: [{ matcher: 'x', hooks: [{ type: 'command', command: legacy }, { type: 'command', command: 'say done' }] }] },
+    }));
+    await installClaudeHooks(tmp);
+    expect((await readSettings()).hooks.Stop[0]).toEqual({ matcher: 'x', hooks: [{ type: 'command', command: 'say done' }] });
+  });
+
   it('is idempotent — re-install does not duplicate entries', async () => {
     await installClaudeHooks(tmp);
     await installClaudeHooks(tmp);
@@ -141,6 +151,15 @@ describe('installClaudeHooks', () => {
     expect(cmds).toHaveLength(2);
     expect(cmds).toContain('echo mine');
     expect(cmds.some((c: string) => c.includes('claude-agent-hook.mjs" permission'))).toBe(true);
+  });
+
+  it('leaves a settings file it cannot parse exactly as it is', async () => {
+    const file = path.join(tmp, '.claude', 'settings.local.json');
+    await fs.mkdir(path.join(tmp, '.claude'));
+    const typo = '{ "permissions": { "allow": ["Bash(ls:*)"], } }\n';
+    await fs.writeFile(file, typo);
+    await installClaudeHooks(tmp);
+    expect(await fs.readFile(file, 'utf8')).toBe(typo);
   });
 
   it('replaces a malformed array hooks value with an object', async () => {

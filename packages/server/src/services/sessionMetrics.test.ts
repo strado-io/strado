@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { buildSessionMetrics, parsePsOutput, sessionKeyOf, subtreeTotals } from './sessionMetrics.js';
+import { describe, expect, it, vi } from 'vitest';
+import { buildSessionMetrics, parsePsOutput, sampleProcesses, subtreeTotals } from './sessionMetrics.js';
 
 // `ps -Ao pid=,ppid=,%cpu=,rss=` — rss in KB, columns right-aligned.
 const PS = `
@@ -19,6 +19,17 @@ describe('parsePsOutput', () => {
   });
 });
 
+describe('sampleProcesses', () => {
+  it('reads ps the same under a locale with decimal commas', async () => {
+    vi.stubEnv('LC_ALL', 'de_DE.UTF-8');
+    try {
+      expect((await sampleProcesses()).some((p) => p.pid === process.pid)).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 describe('subtreeTotals', () => {
   it('sums the root and every descendant, not siblings', () => {
     const procs = parsePsOutput(PS);
@@ -29,15 +40,6 @@ describe('subtreeTotals', () => {
   });
   it('reports zeros for a pid that is not in the sample', () => {
     expect(subtreeTotals(parsePsOutput(PS), 999)).toEqual({ cpu: 0, rssBytes: 0, processes: 0 });
-  });
-});
-
-describe('sessionKeyOf', () => {
-  it('rebuilds the manager key for legacy id-1 and suffixed sessions', () => {
-    expect(sessionKeyOf({ path: '/wt/a', mode: 'claude', id: '1' })).toBe('/wt/a');
-    expect(sessionKeyOf({ path: '/wt/a', mode: 'shell', id: '1' })).toBe('/wt/a\0shell');
-    expect(sessionKeyOf({ path: '/wt/a', mode: 'shell', id: '2' })).toBe('/wt/a\0shell:2');
-    expect(sessionKeyOf({ path: '/wt/a', mode: 'codex', id: '3' })).toBe('/wt/a\0codex:3');
   });
 });
 

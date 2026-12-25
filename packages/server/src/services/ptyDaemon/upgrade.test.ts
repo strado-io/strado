@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,13 +62,7 @@ afterEach(async () => {
 const shSpec = { file: '/bin/sh', args: ['-c', 'printf ready; cat'] };
 const daemonScript = () => path.join(scriptDir, 'ptyd.cjs');
 
-async function vwait(cond: () => boolean, ms = 10000): Promise<void> {
-  const start = Date.now();
-  while (!cond()) {
-    if (Date.now() - start > ms) throw new Error('vwait timeout');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
+const vwait = (cond: () => boolean, timeout = 10000) => vi.waitUntil(cond, { timeout, interval: 25 });
 
 describe('daemon upgrade at boot', () => {
   it('drift triggers handoff: session survives with same pid, zero exit events', async () => {

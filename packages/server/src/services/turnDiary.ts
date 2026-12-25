@@ -6,6 +6,7 @@ import {
 import type { AgentRegistry } from './agentRegistry.js';
 import type { AgentSessionRegistry } from './agentSessionRegistry.js';
 import type { AgentMode } from './handoffStore.js';
+import { defaultSchedule, type Schedule } from './schedule.js';
 import { cutUtf8 } from './intercomContext.js';
 import { TURN_PROMPT_MAX, TURN_REPLY_MAX, TURN_SETTLE_MS, TURNS_PER_REFRESH_MAX } from './intercomSchema.js';
 import type { IntercomStore, TurnInput } from './intercomStore.js';
@@ -73,7 +74,7 @@ export type TurnDiaryDeps = {
   now?: () => number;
   runOpenCode?: AgentConversationOptions['runOpenCode'];
   /** Test seam for the post-Stop settle timer. Production: setTimeout + unref. */
-  schedule?: (fn: () => void, ms: number) => { cancel(): void };
+  schedule?: Schedule;
   log?: (message: string, err: unknown) => void;
 };
 
@@ -86,12 +87,6 @@ export type TurnDiary = {
 
 const PARSE: Record<AgentMode, (raw: string) => ConversationMessage[]> = {
   claude: parseClaudeMessages, codex: parseCodexMessages, opencode: parseOpenCodeMessages, pi: parsePiMessages,
-};
-
-const defaultSchedule: NonNullable<TurnDiaryDeps['schedule']> = (fn, ms) => {
-  const t = setTimeout(fn, ms);
-  t.unref();
-  return { cancel: () => clearTimeout(t) };
 };
 
 export function createTurnDiary(deps: TurnDiaryDeps): TurnDiary {

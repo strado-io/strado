@@ -118,14 +118,3 @@ export function logFallthrough(text: string): void {
   if (!t || looksSecret(t)) return;
   write(FALLTHROUGH_KEY, [...readFallthrough(), { text: t, at: Date.now() }].slice(-FALLTHROUGH_MAX));
 }
-
-/** "Clear history": this workspace's commands and frecency, plus the (global) fall-through log. */
-export function clearHistory(wsId: string): void {
-  const h = read<Record<string, unknown>>(HISTORY_KEY, {});
-  delete h[wsId];
-  write(HISTORY_KEY, h);
-  const f = read<Record<string, unknown>>(FRECENCY_KEY, {});
-  delete f[wsId];
-  write(FRECENCY_KEY, f);
-  write(FALLTHROUGH_KEY, []);
-}

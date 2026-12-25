@@ -313,7 +313,7 @@ describe('intercom routes through the hook socket', () => {
     expect(isAllowed('GET', '/api/intercom/tasks/01ARZ3NDEKTSV4RRFFQ69G5FAV')).toBe(false);
     expect(isAllowed('POST', '/api/intercom/escalations')).toBe(true);
     expect(isAllowed('GET', '/api/intercom/escalations/01ARZ3NDEKTSV4RRFFQ69G5FAV')).toBe(true);
-    expect(isAllowed('POST', '/api/intercom/escalations/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolve')).toBe(true);
+    expect(isAllowed('POST', '/api/intercom/escalations/01ARZ3NDEKTSV4RRFFQ69G5FAV/resolve')).toBe(false);
     expect(isAllowed('GET', '/api/intercom/escalations')).toBe(false);
     expect(isAllowed('POST', '/api/intercom/tasksx')).toBe(false);
     // The removed fork routes are no longer reachable from a sandbox.

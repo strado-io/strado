@@ -1,4 +1,4 @@
-import fsp from 'node:fs/promises';
+import { writePrivateFile } from './stateFiles.js';
 import { licensePath, readLicense } from './licenseFile.js';
 
 /** Seven days: long enough for a normal offline stretch, short enough that
@@ -32,9 +32,5 @@ export async function recordVerification(now: Date): Promise<void> {
   const license = await readLicense();
   if (!license) return; // nothing to stamp; not an error
   const next = { ...license, lastVerifiedAt: now.toISOString() };
-  // The `mode` option on writeFile only applies when the call creates the file;
-  // this file already exists, so its permissions must be reasserted explicitly
-  // or they'd stay whatever they were (and inherit the process umask if not).
-  await fsp.writeFile(licensePath(), JSON.stringify(next, null, 2));
-  await fsp.chmod(licensePath(), 0o600);
+  await writePrivateFile(licensePath(), JSON.stringify(next, null, 2));
 }

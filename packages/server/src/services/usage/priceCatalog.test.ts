@@ -113,6 +113,7 @@ describe('createPriceCatalog', () => {
 
     expect(provenance.source).toBe('litellm');
     expect(provenance.fetchedAt).not.toBeNull();
+    expect(fetchImpl).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(createPricer(table).cost('gpt-5.6-sol', {
       input: 1_000_000, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, output: 0,
     }).cost).toBeCloseTo(4, 6);

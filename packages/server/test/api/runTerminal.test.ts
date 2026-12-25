@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { exec } from '../../src/shell';
 import { buildApp, buildDeps } from '../../src/app';
@@ -75,11 +75,7 @@ const enc = () => encodeURIComponent(worktree);
 const post = (what: string) => app.inject({ method: 'POST', url: `/api/w/default/worktrees/${enc()}/${what}` });
 const status = async () => (await app.inject({ method: 'GET', url: `/api/w/default/worktrees/${enc()}/status` })).json();
 
-async function waitFor(pred: () => boolean | Promise<boolean>, ms = 10_000) {
-  const t = Date.now();
-  while (Date.now() - t < ms) { if (await pred()) return; await new Promise((r) => setTimeout(r, 50)); }
-  throw new Error('timeout');
-}
+const waitFor = (cond: () => boolean | Promise<boolean>, timeout = 10_000) => vi.waitUntil(cond, { timeout, interval: 50 });
 
 function attach(query = `ws=default&path=${enc()}&cols=100&rows=30`) {
   const ws = new WebSocket(`${baseUrl}/ws/run?${query}`);

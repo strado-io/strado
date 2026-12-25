@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 import * as pty from 'node-pty';
 import { writeClaudeToken } from '../agentLogins/store.js';
 import { defaultShell } from '../platform.js';
@@ -34,7 +35,7 @@ const TIMED_OUT = 'Claude sign-in timed out';
 const NO_TOKEN = 'Claude sign-in finished without a token';
 const NO_START = 'could not start claude setup-token';
 const NO_SAVE = 'could not save the Claude token';
-const NOT_INSTALLED = 'Claude Code is not installed on this Mac';
+const NOT_INSTALLED = 'Claude Code is not installed on this computer';
 /** Every message a capture can fail with; anything else is not ours to show. */
 export const SETUP_TOKEN_ERRORS: ReadonlySet<string> = new Set([CANCELLED, TIMED_OUT, NO_TOKEN, NO_START, NO_SAVE, NOT_INSTALLED]);
 
@@ -73,8 +74,8 @@ export function resolveClaude(): Promise<string | null> {
   return new Promise((resolve) => {
     execFile(defaultShell(), ['-l', '-c', 'command -v claude'], { env: ownEnv(), timeout: 15_000 }, (err, stdout) => {
       if (err) return resolve(null);
-      // rc files may print first; the answer is the last absolute path.
-      const line = String(stdout).split('\n').map((l) => l.trim()).filter((l) => /^\/\S+$/.test(l)).pop();
+      // rc files may print first; the answer is the last line that is a file.
+      const line = String(stdout).split('\n').map((l) => l.trim()).filter((l) => l.startsWith('/') && fs.existsSync(l)).pop();
       resolve(line ?? null);
     });
   });
@@ -86,9 +87,8 @@ export async function captureSetupToken(opts: {
   spawn?: SpawnPty;
   save?: (token: string) => Promise<void>;
   resolve?: () => Promise<string | null>;
-  timeoutMs?: number;
 }): Promise<void> {
-  const { onPhase, signal, spawn = realSpawn, save = writeClaudeToken, resolve = resolveClaude, timeoutMs = TIMEOUT_MS } = opts;
+  const { onPhase, signal, spawn = realSpawn, save = writeClaudeToken, resolve = resolveClaude } = opts;
   if (signal.aborted) throw new Error(CANCELLED);
   const claude = await resolve();
   if (signal.aborted) throw new Error(CANCELLED);
@@ -130,7 +130,7 @@ export async function captureSetupToken(opts: {
         const tok = extractToken(buffer, { final: true });
         finish(tok ? null : new Error(signal.aborted ? CANCELLED : NO_TOKEN), tok ?? undefined);
       });
-      timer = setTimeout(() => finish(new Error(TIMED_OUT)), timeoutMs);
+      timer = setTimeout(() => finish(new Error(TIMED_OUT)), TIMEOUT_MS);
       onAbort = () => finish(new Error(CANCELLED));
       signal.addEventListener('abort', onAbort, { once: true });
     });

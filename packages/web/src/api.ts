@@ -91,6 +91,13 @@ function filesGet<T>(wsId: string, worktreePath: string, route: string, query: R
   return request<T>(`${wsBase(wsId)}${tail}`, init, opts);
 }
 
+/** The runner's own start/stop route for a worktree, through its rpc proxy. */
+function remoteRunUrl(runnerId: string, remoteWsId: string, p: string, action: 'start' | 'stop'): string {
+  return `/api/runners/${encodeURIComponent(runnerId)}/rpc?path=${encodeURIComponent(`/api/w/${encodeURIComponent(remoteWsId)}/worktrees/${encodeURIComponent(p)}/${action}`)}`;
+}
+/** Just over what the local server itself gives a runner for a POST. */
+const REMOTE_RUN_TIMEOUT_MS = 65_000;
+
 /** A navigation request: where the cursor is, and a way to cancel it when a newer one supersedes it. */
 export type NavAt = { path: string; line: number; col: number };
 /** A language server may take up to a minute to start before its first answer. */
@@ -129,7 +136,6 @@ export type JarvisScripts = { packageManager: 'npm' | 'pnpm' | 'yarn' | 'bun'; s
 export type JarvisRunResult = { settled: boolean; output: string; durationMs: number } | { error: string };
 export type JarvisSpawnResult = {
   agent: { agentId: string; alias: string | null; mode: UiTabRef['mode']; worktreePath: string; sessionId: string; executionId?: string };
-  command?: JarvisRunResult;
   prompt?: { status: 'queued' };
 };
 export type UiCommandAck = { applied: boolean; reason?: string; result?: Record<string, unknown> };
@@ -171,7 +177,7 @@ export type StationDto = {
   activity?: { text: string; at: number } | null;
   /** Up to 300 characters of the last assistant message (Stop hook). */
   lastResult?: { text: string; at: number } | null;
-  /** Permission prompts the box can answer too; the tab's own dialog stays, and the first answer wins. */
+  /** Permission prompts waiting in the tab's own dialog. */
   approvals?: StationApprovalDto[];
 };
 type AttentionAgent = { agentId: string; name: string; mode: string; sessionId: string; worktreePath: string; worktreeName: string };
@@ -207,7 +213,6 @@ export type PeerDto = {
 
 export type TicketProviderId = 'jira' | 'linear';
 export type TicketIssueDto = JiraIssueDto & { provider: TicketProviderId; url: string };
-export type TicketSprintDto = { id: string; name: string; state: 'active' | 'future'; startDate: string | null; endDate: string | null };
 export type TicketTransitionDto = { id: string; name: string; toStatus: string; toCategory: 'new' | 'indeterminate' | 'done' };
 
 export type ToolStatus = {
@@ -353,9 +358,6 @@ export const api = {
     peers: (wsId: string) => request<{ peers: PeerDto[] }>(`${wsBase(wsId)}/intercom/peers`).then((b) => b.peers),
     /** orphanCalls: absent from an older server. */
     stations: (wsId: string) => request<{ stations: StationDto[]; orphanCalls?: OrphanCallDto[] }>(`${wsBase(wsId)}/intercom/stations`),
-    /** Answer a permission prompt from the box. No longer waiting (answered in the tab, or expired): 409, rejects with details.reason 'gone'. */
-    answerApproval: (wsId: string, id: string, decision: 'allow' | 'deny') =>
-      request<{ ok: true }>(`${wsBase(wsId)}/intercom/approvals/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify({ decision }) }),
     /** Esc to the agent's tab: it stops its turn. */
     interrupt: (wsId: string, agentId: string) =>
       request<{ ok: true }>(`${wsBase(wsId)}/intercom/agents/${encodeURIComponent(agentId)}/interrupt`, { method: 'POST', body: '{}' }),
@@ -379,10 +381,6 @@ export const api = {
         '/api/tickets/issues', { method: 'POST', body: JSON.stringify({ refs }) }),
     myIssues: (provider: TicketProviderId) =>
       request<{ issues: TicketIssueDto[] }>(`/api/tickets/${provider}/my-issues`).then((b) => b.issues),
-    sprints: (provider: TicketProviderId, project?: string) =>
-      request<{ sprints: TicketSprintDto[] }>(`/api/tickets/${provider}/sprints${project ? `?project=${encodeURIComponent(project)}` : ''}`).then((b) => b.sprints),
-    sprintIssues: (provider: TicketProviderId, sprintId: string, onlyMine = false) =>
-      request<{ issues: TicketIssueDto[] }>(`/api/tickets/${provider}/sprint/${encodeURIComponent(sprintId)}/issues${onlyMine ? '?mine=1' : ''}`).then((b) => b.issues),
     transitions: (provider: TicketProviderId, key: string) =>
       request<{ transitions: TicketTransitionDto[] }>(`/api/tickets/${provider}/issue/${encodeURIComponent(key)}/transitions`).then((b) => b.transitions),
     transition: (provider: TicketProviderId, key: string, transitionId: string) =>
@@ -518,7 +516,7 @@ export const api = {
         { method: 'DELETE' },
       );
     },
-    patch: (wsId: string, p: string, patch: Partial<{ port: number; env: Record<string, string>; title: string; ticketId: string; workflowStatus: WorkflowStatus | null; note: string | null; order: number | null; startCommand: string | null; previewUrl: string | null }>) =>
+    patch: (wsId: string, p: string, patch: Partial<{ port: number; env: Record<string, string>; title: string; ticketId: string; workflowStatus: WorkflowStatus | null; order: number | null; startCommand: string | null; previewUrl: string | null }>) =>
       request(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     adopt: (wsId: string, p: string, payload: { repoId: string; ticketId: string; title: string; port?: number }) =>
       request(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/adopt`, { method: 'POST', body: JSON.stringify(payload) }),
@@ -558,12 +556,6 @@ export const api = {
       request<void>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/kill-external`, { method: 'POST' }),
     status: (wsId: string, p: string) =>
       request<ProcInfo>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/status`),
-    logs: (wsId: string, p: string, tail = 500) =>
-      request<{ lines: string[] }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/logs?tail=${tail}`),
-    openTerminal: (wsId: string, p: string) =>
-      request<void>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/open-terminal`, { method: 'POST' }),
-    resumeClaude: (wsId: string, p: string) =>
-      request<void>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/resume-claude`, { method: 'POST' }),
     refreshGit: (wsId: string, p: string) =>
       request<{ branch: string; dirty: boolean; ahead: number; behind: number }>(
         `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/refresh-git`,
@@ -821,10 +813,6 @@ export const api = {
       request<{ activeWorkspaceId: string | null; workspaces: Workspace[] }>('/api/workspaces'),
     create: (ws: Workspace) =>
       request<Workspace>('/api/workspaces', { method: 'POST', body: JSON.stringify(ws) }),
-    patch: (id: string, patch: Partial<Omit<Workspace, 'id'>>) =>
-      request<Workspace>(`/api/workspaces/${encodeURIComponent(id)}`, {
-        method: 'PATCH', body: JSON.stringify(patch),
-      }),
     remove: (id: string) =>
       request<void>(`/api/workspaces/${encodeURIComponent(id)}?confirm=1`, { method: 'DELETE' }),
     setActive: (id: string) =>
@@ -876,15 +864,6 @@ export const api = {
     launchFlags: (host?: string) => request<{ flags: LaunchFlags }>(`/api/agent-config/launch-flags${host && host !== 'local' ? `?host=${encodeURIComponent(host)}` : ''}`),
     setLaunchFlags: (agent: AgentMode, flags: string, host?: string) =>
       request<{ flags: LaunchFlags }>(`/api/agent-config/launch-flags/${agent}${host && host !== 'local' ? `?host=${encodeURIComponent(host)}` : ''}`, { method: 'PUT', body: JSON.stringify({ flags }) }),
-    // Removes one skill directory at the given scope (moved into
-    // `.backups` server-side, never destroyed — see dirDriver.remove).
-    // Directory surfaces have no JSON key to PATCH, so this is a dedicated
-    // route rather than `patch` with `surfaceId: 'skills'`.
-    removeSkill: (agent: string, name: string, opts: AgentReadOpts) =>
-      request<{ agent: string; scope: AgentScope; surfaces: SurfaceValue[] }>(
-        `/api/agent-config/${encodeURIComponent(agent)}/skills/${encodeURIComponent(name)}?${agentQuery(opts)}`,
-        { method: 'DELETE' },
-      ),
   },
   // The model API key runs on runners. The GET only ever discloses presence and
   // the last four — the server never returns the key itself.
@@ -915,8 +894,6 @@ export const api = {
       save: (key: string | null) =>
         request<ModelCredentialSummary>('/api/agent-logins/claude-token', { method: 'POST', body: JSON.stringify({ key }) }),
     },
-    /** This laptop's signing-key fingerprint, to compare with the runner's "trusted laptop" log line. */
-    senderFingerprint: () => request<{ fingerprint: string }>('/api/agent-logins/sender-fingerprint'),
   },
   voice: {
     /** A short-lived ElevenLabs token for one realtime session (the key stays on the server).
@@ -1057,6 +1034,11 @@ export const api = {
         `${wsBase(wsId)}/remote-worktrees/rebuild-sandbox`,
         { method: 'POST', body: JSON.stringify(payload) },
       ),
+    /** Run a runner worktree's default run command there (as worktrees.start does here). */
+    startRun: (runnerId: string, remoteWsId: string, p: string, opts?: { force?: boolean }) =>
+      request<ProcInfo>(remoteRunUrl(runnerId, remoteWsId, p, 'start'), { method: 'POST', ...(opts?.force ? { body: JSON.stringify({ force: true }) } : {}) }, { timeoutMs: REMOTE_RUN_TIMEOUT_MS }),
+    stopRun: (runnerId: string, remoteWsId: string, p: string) =>
+      request<void>(remoteRunUrl(runnerId, remoteWsId, p, 'stop'), { method: 'POST' }, { timeoutMs: REMOTE_RUN_TIMEOUT_MS }),
     /** Kill a session that lives on a runner. */
     killRemoteSession: (wsId: string, payload: {
       runnerId: string; remoteWsId: string; path: string;
@@ -1223,8 +1205,6 @@ export type RemoteWorktree = {
   branch: string | null;
   head: string;
   remoteRepoId: string | null;
-  /** A repo's main working tree — cannot be removed as a worktree. */
-  isRepoRoot: boolean;
   cloneUrl: string | null;
   /** Local repo this belongs to, or null when the clone URLs can't be matched. */
   localRepoId: string | null;
@@ -1236,17 +1216,12 @@ export type RemoteWorktree = {
    * the row must say so. 'off': the runner does not sandbox at all.
    */
   sandbox?: 'on' | 'fallback' | 'off';
-  // Session state, forwarded by the remote-worktrees proxy so the rail can show
-  // what's alive on a runner without opening the worktree.
-  hasClaudeSession?: boolean; claudeStatus?: 'idle' | 'working' | 'waiting';
-  claudeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; claudeSessions?: string[]; parkedClaudeSessions?: string[];
-  hasCodexSession?: boolean; codexStatus?: 'idle' | 'working' | 'waiting';
-  codexStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; codexSessions?: string[];
-  hasOpencodeSession?: boolean; opencodeStatus?: 'idle' | 'working' | 'waiting';
-  opencodeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; opencodeSessions?: string[];
-  hasPiSession?: boolean; piStatus?: 'idle' | 'working' | 'waiting';
-  hasAntigravitySession?: boolean; antigravityStatus?: 'idle' | 'working' | 'waiting';
-  piStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; piSessions?: string[];
-  antigravityStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; antigravitySessions?: string[];
-  hasShellSession?: boolean; shellSessions?: string[];
-};
+  // And session state, forwarded by the remote-worktrees proxy so the rail can
+  // show what's alive on a runner without opening the worktree.
+} & Pick<Worktree,
+  | 'hasClaudeSession' | 'claudeStatus' | 'claudeStatusById' | 'claudeSessions' | 'parkedClaudeSessions'
+  | 'hasCodexSession' | 'codexStatus' | 'codexStatusById' | 'codexSessions'
+  | 'hasOpencodeSession' | 'opencodeStatus' | 'opencodeStatusById' | 'opencodeSessions'
+  | 'hasPiSession' | 'piStatus' | 'piStatusById' | 'piSessions'
+  | 'hasAntigravitySession' | 'antigravityStatus' | 'antigravityStatusById' | 'antigravitySessions'
+  | 'hasShellSession' | 'shellSessions'>;

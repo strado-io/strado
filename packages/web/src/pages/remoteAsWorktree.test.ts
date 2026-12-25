@@ -9,7 +9,7 @@ function rw(over: Partial<RemoteWorktree> = {}): RemoteWorktree {
   return {
     runnerId: 'run1', runnerName: 'runner-dev', wsBase: 'wss://x', remoteWsId: 'ws1',
     path: '/w/FD-1', name: 'FD-1', branch: 'b', head: 'h',
-    remoteRepoId: 'rr', isRepoRoot: false, cloneUrl: null, localRepoId: 'r',
+    remoteRepoId: 'rr', cloneUrl: null, localRepoId: 'r',
     ...over,
   };
 }

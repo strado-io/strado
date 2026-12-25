@@ -163,6 +163,26 @@ describe('find bar', () => {
     expect(bar!.querySelector('.cm-find-count')!.textContent).toBe('No results');
   });
 
+  it('with replace text typed: closing and opening again, or ⌘F on a selection, keeps the bar', async () => {
+    const { parent, content, bar } = await setUp(vi.fn());
+    await type(bar!.querySelector('input')!, 'fetchGroups');
+    btn(bar!, 'Toggle replace').click();
+    await type(bar!.querySelector<HTMLInputElement>('.cm-find-replace input')!, 'x');
+    btn(bar!, 'Close find').click();
+    key(content, 'f', { ctrlKey: true });
+    await settle();
+    const again = parent.querySelector<HTMLElement>('.cm-find')!;
+    expect(again).not.toBeNull();
+    expect(again.querySelector<HTMLInputElement>('.cm-find-replace input')!.value).toBe('x');
+
+    key(content, 'a', { ctrlKey: true }); // a selection
+    content.focus();
+    key(content, 'f', { ctrlKey: true });
+    await settle();
+    expect(parent.querySelector('.cm-find')).toBe(again);
+    expect(again.querySelector('input')!.value).toContain('const fetchGroups');
+  });
+
   it('theme vars only — no raw hex, only 13px/11px type', () => {
     const src = ['./findPanel.ts', './codeView.ts'].map((f) => readFileSync(fileURLToPath(new URL(f, import.meta.url)), 'utf8')).join('\n');
     expect(src).not.toMatch(/#[0-9a-f]{3,8}\b/i);

@@ -18,7 +18,8 @@ export function findPattern(q: FindSpec): RegExp | null {
   try {
     let src = q.regexp ? q.search : escape(q.search);
     if (q.wholeWord) src = `(?<![\\p{L}\\p{N}_])(?:${src})(?![\\p{L}\\p{N}_])`;
-    return new RegExp(src, `gu${q.caseSensitive ? '' : 'i'}`);
+    // m: ^ and $ are each line's, as in the editor's and the project search.
+    return new RegExp(src, `gmu${q.caseSensitive ? '' : 'i'}`);
   } catch {
     return null;
   }

@@ -132,17 +132,6 @@ describe('linear ticket provider', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('cycles map to sprints with name fallback', async () => {
-    fetchMock.mockResolvedValueOnce(gql(200, { data: { cycles: { nodes: [
-      { id: 'uuid-1', name: null, number: 12, startsAt: '2026-08-03T00:00:00Z', endsAt: '2026-08-17T00:00:00Z', isActive: true, team: { key: 'ENG' } },
-      { id: 'uuid-2', name: 'Polish', number: 13, startsAt: null, endsAt: null, isActive: false, team: { key: 'ENG' } },
-    ] } } }));
-    const sprints = await createLinearTicketProvider().getSprints();
-    expect(sprints[0]).toEqual({ id: 'uuid-1', name: 'ENG Cycle 12', state: 'active', startDate: '2026-08-03', endDate: '2026-08-17' });
-    expect(sprints[1]!.name).toBe('Polish');
-    expect(sprints[1]!.state).toBe('future');
-  });
-
   it('transitions list the team workflow states in position order', async () => {
     fetchMock.mockResolvedValueOnce(gql(200, { data: { issue: { team: { states: { nodes: [
       { id: 's2', name: 'In Progress', type: 'started', position: 2 },

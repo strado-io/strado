@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createNodeModulesLinkService } from '../../src/services/nodeModulesLink';
+import { linkNodeModules, relinkNodeModules, unlinkNodeModules } from '../../src/services/nodeModulesLink';
 
 let tmp: string;
 let source: string;
@@ -26,8 +26,7 @@ afterEach(async () => {
 
 describe('node modules link', () => {
   it('creates symlink from target to source node_modules', async () => {
-    const svc = createNodeModulesLinkService();
-    const result = await svc.link({ sourceProjectDir: source, targetProjectDir: target, replace: false });
+    const result = await linkNodeModules({ sourceProjectDir: source, targetProjectDir: target, replace: false });
     expect(result.warnings).toEqual([]);
     const linkPath = path.join(target, 'node_modules');
     const stat = await fs.lstat(linkPath);
@@ -37,45 +36,49 @@ describe('node modules link', () => {
 
   it('warns when lockfiles differ but still links', async () => {
     await fs.writeFile(path.join(target, 'package-lock.json'), '{"v":2}');
-    const svc = createNodeModulesLinkService();
-    const result = await svc.link({ sourceProjectDir: source, targetProjectDir: target, replace: false });
+    const result = await linkNodeModules({ sourceProjectDir: source, targetProjectDir: target, replace: false });
     expect(result.warnings).toContain('LOCKFILE_MISMATCH');
   });
 
   it('refuses to overwrite existing node_modules without replace', async () => {
     await fs.mkdir(path.join(target, 'node_modules'));
-    const svc = createNodeModulesLinkService();
     await expect(
-      svc.link({ sourceProjectDir: source, targetProjectDir: target, replace: false }),
+      linkNodeModules({ sourceProjectDir: source, targetProjectDir: target, replace: false }),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 
   it('renames existing node_modules to .bak when replace=true', async () => {
     await fs.mkdir(path.join(target, 'node_modules'));
-    const svc = createNodeModulesLinkService();
-    await svc.link({ sourceProjectDir: source, targetProjectDir: target, replace: true });
+    await linkNodeModules({ sourceProjectDir: source, targetProjectDir: target, replace: true });
     const entries = await fs.readdir(target);
     expect(entries.some((e) => e.startsWith('node_modules.bak.'))).toBe(true);
   });
 
   it('unlinks only symlinks', async () => {
-    const svc = createNodeModulesLinkService();
-    await svc.link({ sourceProjectDir: source, targetProjectDir: target, replace: false });
-    await svc.unlink(target);
+    await linkNodeModules({ sourceProjectDir: source, targetProjectDir: target, replace: false });
+    await unlinkNodeModules(target);
     expect(await fs.readdir(target)).not.toContain('node_modules');
   });
 
   it('refuses to unlink a real directory', async () => {
     await fs.mkdir(path.join(target, 'node_modules'));
-    const svc = createNodeModulesLinkService();
-    await expect(svc.unlink(target)).rejects.toMatchObject({ code: 'NOT_SYMLINK' });
+    await expect(unlinkNodeModules(target)).rejects.toMatchObject({ code: 'NOT_SYMLINK' });
+  });
+
+  it('relink keeps the working link when the new source has no node_modules', async () => {
+    await linkNodeModules({ sourceProjectDir: source, targetProjectDir: target, replace: false });
+    const empty = path.join(tmp, 'empty');
+    await fs.mkdir(empty);
+    await expect(
+      relinkNodeModules({ sourceProjectDir: empty, targetProjectDir: target }),
+    ).rejects.toMatchObject({ code: 'SOURCE_MISSING' });
+    expect(await fs.readlink(path.join(target, 'node_modules'))).toBe(path.join(source, 'node_modules'));
   });
 
   it('errors when source node_modules missing', async () => {
     await fs.rm(path.join(source, 'node_modules'), { recursive: true });
-    const svc = createNodeModulesLinkService();
     await expect(
-      svc.link({ sourceProjectDir: source, targetProjectDir: target, replace: false }),
+      linkNodeModules({ sourceProjectDir: source, targetProjectDir: target, replace: false }),
     ).rejects.toMatchObject({ code: 'SOURCE_MISSING' });
   });
 });

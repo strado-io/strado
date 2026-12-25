@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { INTERCOM_EVENT_TYPES, subscribeIntercom, subscribeUi, subscribeWorktrees, worktreesReducer } from './eventStream';
+import { INTERCOM_EVENT_TYPES, subscribeIntercom, subscribeJob, subscribeUi, subscribeWorktrees, worktreesReducer } from './eventStream';
 
 describe('worktreesReducer', () => {
   it('applies worktree.updated by merging fields by path', () => {
@@ -51,6 +51,26 @@ class FakeEventSource {
   }
 }
 
+describe('subscribeJob', () => {
+  it('stops listening once the job is over, so the browser does not reconnect and replay the end', () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    try {
+      const handler = vi.fn();
+      subscribeJob('j1', handler);
+      const es = FakeEventSource.instances.at(-1)!;
+      es.emit('progress', { message: 'x' });
+      es.emitRaw('error', undefined as unknown as string); // the connection dropped: it reconnects
+      expect(es.closed).toBe(false);
+      es.emit('done', { result: 1 });
+      expect(es.closed).toBe(true);
+      expect(handler.mock.calls.map(([e]) => e.type)).toEqual(['progress', 'done']);
+    } finally {
+      vi.unstubAllGlobals();
+      FakeEventSource.instances = [];
+    }
+  });
+});
+
 describe('subscribeIntercom', () => {
   let real: typeof globalThis.EventSource;
   // The stream is shared per workspace: each test lets go of what it took.
@@ -67,12 +87,12 @@ describe('subscribeIntercom', () => {
     (globalThis as unknown as { EventSource: unknown }).EventSource = real;
   });
 
-  it('opens /events/intercom with the encoded workspace id and registers exactly the fourteen event types (an agent answering you is message.queued)', () => {
+  it('opens /events/intercom with the encoded workspace id and registers exactly these event types (an agent answering you is message.queued)', () => {
     sub('a b', vi.fn());
     const es = FakeEventSource.instances[0]!;
     expect(es.url).toBe('/events/intercom?ws=a%20b');
     expect(INTERCOM_EVENT_TYPES).toEqual([
-      'task.created', 'task.claimed', 'task.released', 'task.done', 'task.cancelled', 'task.assigned',
+      'task.created', 'task.claimed', 'task.released', 'task.done',
       'escalation.opened', 'escalation.resolved', 'escalation.dismissed', 'escalation.retargeted',
       'peer.registered', 'peer.dropped', 'feed.changed', 'message.queued', 'station.changed',
     ]);

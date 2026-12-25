@@ -28,6 +28,13 @@ export function percent(value: number): string {
   return `${Math.round(value)}%`;
 }
 
+/** Quiet until a limit is worth noticing, then amber, then red. */
+export function ringTone(used: number): string {
+  if (used >= 90) return 'text-red-400';
+  if (used >= 70) return 'text-amber-400';
+  return 'text-zinc-400';
+}
+
 /** `1h 9m`, `6d 2h`, `12m` — how long until a quota window resets. */
 export function untilReset(resetsAt: number | null, now = Date.now()): string | null {
   if (!resetsAt) return null;

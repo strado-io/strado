@@ -130,8 +130,9 @@ async function gitStatus(root: string, scope: string, allUntracked = false): Pro
   for (let i = 0; i < recs.length; i++) {
     const rec = recs[i]!;
     const xy = rec.slice(0, 2);
-    // A rename or copy carries its source as the next record.
-    if (xy[0] === 'R' || xy[0] === 'C') i++;
+    // A rename or copy, staged or not (` R`, after `git add -N`), carries its
+    // source as the next record.
+    if (/[RC]/.test(xy)) i++;
     let p = rec.slice(3);
     if (!p.startsWith(pre)) continue;
     p = p.slice(pre.length);
@@ -142,7 +143,7 @@ async function gitStatus(root: string, scope: string, allUntracked = false): Pro
     } else {
       st.files.set(p, change);
     }
-    for (let d = path.posix.dirname(p); d !== '.'; d = path.posix.dirname(d)) {
+    for (let d = path.posix.dirname(p); d !== '.' && d !== '/'; d = path.posix.dirname(d)) {
       const set = st.dirs.get(d) ?? new Set<FileChange>();
       set.add(change);
       st.dirs.set(d, set);

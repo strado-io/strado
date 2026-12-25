@@ -1,6 +1,6 @@
 import net from 'node:net';
 import { once } from 'node:events';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createProcessManager, type ProcessManager } from '../../src/services/processManager.js';
 import { createEventBus } from '../../src/events/bus.js';
 
@@ -19,13 +19,7 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-async function until(cond: () => boolean, ms = 10_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > deadline) throw new Error('condition not met in time');
-    await new Promise((r) => setTimeout(r, 100));
-  }
-}
+const until = (cond: () => boolean, timeout = 10_000) => vi.waitUntil(cond, { timeout, interval: 100 });
 
 describe('processManager EADDRINUSE retry', () => {
   let proc: ProcessManager | null = null;

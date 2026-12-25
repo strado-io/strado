@@ -56,12 +56,3 @@ export function replacePin(runnerId: string, from: string, to: string): Promise<
     return true;
   });
 }
-
-export function resetPin(runnerId: string): Promise<void> {
-  return serial(async () => {
-    const pins = await readPins();
-    if (!(runnerId in pins)) return;
-    delete pins[runnerId];
-    await writePins(pins);
-  });
-}

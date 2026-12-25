@@ -160,6 +160,7 @@ export const ASK_TIMEOUT_MIN_MS = 5_000;
 export const ASK_TIMEOUT_MAX_MS = 600_000;
 
 export const TaskStatus = z.enum(['open', 'claimed', 'done', 'cancelled']);
+export type TaskStatus = z.infer<typeof TaskStatus>;
 const TaskId = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
 export const TaskCreateBody = z.object({
   title: z.string().min(1).max(TASK_TITLE_MAX),

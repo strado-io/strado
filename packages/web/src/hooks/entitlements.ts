@@ -6,7 +6,7 @@
 // sees a Pro affordance it can't use. A Pro org flips these to true after the
 // /api/org fetch resolves.
 import { useEffect, useState } from 'react';
-import { api, type Entitlements, type Feature } from '../api';
+import { api, type Entitlements } from '../api';
 
 export const FREE_ENTITLEMENTS: Entitlements = {
   plan: 'free',
@@ -39,9 +39,4 @@ export function useEntitlements(): Entitlements {
     };
   }, []);
   return ent;
-}
-
-/** Convenience: is a single cloud feature available on the active plan? */
-export function useFeature(feature: Feature): boolean {
-  return useEntitlements().features[feature];
 }

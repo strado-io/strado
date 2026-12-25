@@ -97,9 +97,3 @@ export async function writeRunnerAgentLogins(next: RunnerAgentLogins): Promise<v
 export async function readRunnerClaudeToken(): Promise<string | null> {
   return (await readRunnerAgentLogins()).claudeToken ?? null;
 }
-
-/** Passing null (or a blank string) clears the token; the rest is kept. */
-export async function writeRunnerClaudeToken(token: string | null): Promise<void> {
-  const cur = await readRunnerAgentLogins();
-  await writeRunnerAgentLogins({ ...cur, claudeToken: token ?? undefined });
-}

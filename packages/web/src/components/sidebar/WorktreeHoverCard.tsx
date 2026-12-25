@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { MergeRequest, Worktree } from '../../types';
 import { chipStatus, displayLabel, type SessionChip } from '../../hooks/sessions';
+import { useEscape } from '../../hooks/useDismiss';
 import { WORKFLOW_STATUSES } from '../WorkflowStatusSelect';
 import { SESSION_COLOR, SessionAvatarIcon } from './sessionAvatars';
 import { MR_STATE_COLOR, PIPELINE_DETAIL, PrStateIcon, prKind } from './prVisuals';
@@ -90,11 +91,7 @@ export function WorktreeHoverCard({
   onOpenSession, onOpenMr, onOpenDiff, onOpenFiles, onOpenInEditor, editorLabel = 'editor', onOpenShell, onOpenSettings, onClose,
   onPointerEnter, onPointerLeave, onFocus, onBlur,
 }: WorktreeHoverCardProps) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   const sessions = sortSessions(chips);
   const height = Math.min(420, 200 + sessions.length * 30);

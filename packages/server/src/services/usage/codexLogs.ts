@@ -116,10 +116,11 @@ export async function readCodexEvents(
 
     const cacheRead = num(last.cached_input_tokens);
     const cacheWrite = num(last.cache_write_input_tokens);
-    // `input_tokens` already includes the cached share; only the remainder was
-    // billed at the uncached rate.
-    const input = Math.max(0, num(last.input_tokens) - cacheRead);
-    const output = num(last.output_tokens) + num(last.reasoning_output_tokens);
+    // `input_tokens` already includes the cached share, read and written; only
+    // the remainder was billed at the plain rate. `output_tokens` likewise
+    // includes `reasoning_output_tokens`, so that one is never added.
+    const input = Math.max(0, num(last.input_tokens) - cacheRead - cacheWrite);
+    const output = num(last.output_tokens);
     if (input + cacheRead + cacheWrite + output === 0) continue;
 
     events.push({

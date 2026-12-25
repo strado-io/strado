@@ -51,10 +51,7 @@ const SectionLabel = ({ children }: { children: ReactNode }) => (
  * Costs are estimates at full API rate — subscription plans do not bill per
  * token — so every figure here is labelled rather than presented as an invoice.
  */
-export function UsagePage({ wsId, onExpandSidebar }: {
-  wsId: string;
-  onExpandSidebar?: () => void;
-}) {
+export function UsagePage({ wsId }: { wsId: string }) {
   const [tab, setTab] = useState<Tab>('tokens');
   const [days, setDays] = useState<UsageRange>(30);
   const [metric, setMetric] = useState<ChartMetric>('cost');
@@ -76,7 +73,7 @@ export function UsagePage({ wsId, onExpandSidebar }: {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <div className="app-drag sticky top-0 z-10 flex items-center gap-2 border-b border-zinc-900 bg-zinc-950 px-3 py-2">
-        <OpenSidebarButton onClick={onExpandSidebar} />
+        <OpenSidebarButton />
         <Segmented
           label="Usage view"
           value={tab}

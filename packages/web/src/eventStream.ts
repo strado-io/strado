@@ -53,36 +53,22 @@ export function subscribeWorktrees(handler: (evt: WorktreeEvent) => void): Unsub
   };
 }
 
-export type LogEvent = { stream: 'stdout' | 'stderr'; line: string; ts: string };
-
-export function subscribeLogs(worktreePath: string, handler: (evt: LogEvent) => void): Unsub {
-  const url = `/events/logs/${encodeURIComponent(worktreePath)}`;
-  const es = new EventSource(url);
-  const listener = (e: MessageEvent) => {
-    try {
-      handler(JSON.parse(e.data));
-    } catch {
-      // ignore
-    }
-  };
-  es.addEventListener('log', listener as EventListener);
-  return () => {
-    es.removeEventListener('log', listener as EventListener);
-    es.close();
-  };
-}
-
 export type JobEvent = { type: 'progress' | 'done' | 'error'; data: unknown };
 
 export function subscribeJob(jobId: string, handler: (evt: JobEvent) => void): Unsub {
   const es = new EventSource(`/events/jobs/${jobId}`);
   const subscribe = (type: 'progress' | 'done' | 'error') => {
     const listener = (e: MessageEvent) => {
+      let data: unknown;
       try {
-        handler({ type, data: JSON.parse(e.data) });
+        data = JSON.parse(e.data);
       } catch {
-        // ignore
+        return; // EventSource's own 'error' (a dropped connection) has no data
       }
+      // The job is over: without this the browser reconnects every few
+      // seconds and replays the end each time.
+      if (type !== 'progress') es.close();
+      handler({ type, data });
     };
     es.addEventListener(type, listener as EventListener);
     return () => es.removeEventListener(type, listener as EventListener);
@@ -94,49 +80,11 @@ export function subscribeJob(jobId: string, handler: (evt: JobEvent) => void): U
   };
 }
 
-// Resolve when a job finishes, reject if it errors. The /events/jobs SSE
-// replays a terminal state on connect, so this is race-safe even if the job
-// completes before we subscribe.
-export function awaitJob(jobId: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const off = subscribeJob(jobId, (evt) => {
-      if (evt.type === 'done') {
-        off();
-        resolve();
-      } else if (evt.type === 'error') {
-        off();
-        const d = evt.data as { message?: string; error?: string } | null;
-        reject(new Error(d?.message || d?.error || 'Job failed'));
-      }
-    });
-  });
-}
-
-export type WorkspaceListEvent = {
-  type: 'workspace.created' | 'workspace.updated' | 'workspace.deleted' | 'workspace.active-changed';
-  data: unknown;
-};
-
-export function subscribeWorkspaces(handler: (evt: WorkspaceListEvent) => void): Unsub {
-  const es = new EventSource('/events/workspaces');
-  const types: WorkspaceListEvent['type'][] = [
-    'workspace.created', 'workspace.updated', 'workspace.deleted', 'workspace.active-changed',
-  ];
-  const offs: Unsub[] = types.map((t) => {
-    const listener = (e: MessageEvent) => {
-      try { handler({ type: t, data: JSON.parse(e.data) }); } catch { /* ignore */ }
-    };
-    es.addEventListener(t, listener as EventListener);
-    return () => es.removeEventListener(t, listener as EventListener);
-  });
-  return () => { for (const off of offs) off(); es.close(); };
-}
-
 export type EnvInstallEvent =
   | { type: 'output'; data: { id: string; line: string } }
   | { type: 'done'; data: { id: string; ok: boolean; message: string | null; tool: ToolStatus | null } };
 
-export const INTERCOM_EVENT_TYPES = ['task.created', 'task.claimed', 'task.released', 'task.done', 'task.cancelled', 'task.assigned', 'escalation.opened', 'escalation.resolved', 'escalation.dismissed', 'escalation.retargeted', 'peer.registered', 'peer.dropped', 'feed.changed', 'message.queued', 'station.changed'] as const;
+export const INTERCOM_EVENT_TYPES = ['task.created', 'task.claimed', 'task.released', 'task.done', 'escalation.opened', 'escalation.resolved', 'escalation.dismissed', 'escalation.retargeted', 'peer.registered', 'peer.dropped', 'feed.changed', 'message.queued', 'station.changed'] as const;
 export type IntercomEventType = (typeof INTERCOM_EVENT_TYPES)[number];
 export type IntercomEvent = { type: IntercomEventType; data: { scopeId: string; id: string } & Record<string, unknown> };
 

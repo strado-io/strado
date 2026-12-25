@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import type { AgentMode } from '../../hooks/agentTabStatus';
 // Brand/action glyphs used by the terminal hub menus.
 
 export function ClaudeIcon({ className = '', size = 14 }: { className?: string; size?: number }) {
@@ -105,14 +106,6 @@ export function ShellIcon({ className = '', size = 14 }: { className?: string; s
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className={className}>
       <path d="M3 4.5l3.5 3.5L3 11.5M8.5 12H13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-export function LogsIcon({ className = '' }: { className?: string }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" className={className}>
-      <path d="M3 3h10M3 6h10M3 9h7M3 12h10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   );
 }
@@ -233,3 +226,8 @@ export function FolderIcon({ className = '', size = 12 }: { className?: string; 
     </svg>
   );
 }
+
+/** The glyph of a session's kind. */
+export const MODE_ICON: Record<AgentMode | 'shell', typeof ClaudeIcon> = {
+  claude: ClaudeIcon, codex: CodexIcon, opencode: OpencodeIcon, pi: PiIcon, antigravity: AntigravityIcon, shell: ShellIcon,
+};

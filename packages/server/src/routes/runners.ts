@@ -56,7 +56,7 @@ function forwardRemoteSteps(step: ReturnType<typeof stepReporter>, initial: stri
   };
 }
 
-export function pickSessionFields(w: {
+type SessionFields = {
   hasClaudeSession?: boolean; claudeStatus?: 'idle' | 'working' | 'waiting';
   claudeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; claudeSessions?: string[];
   hasCodexSession?: boolean; codexStatus?: 'idle' | 'working' | 'waiting';
@@ -68,7 +68,9 @@ export function pickSessionFields(w: {
   hasAntigravitySession?: boolean; antigravityStatus?: 'idle' | 'working' | 'waiting';
   antigravityStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; antigravitySessions?: string[];
   hasShellSession?: boolean; shellSessions?: string[];
-}) {
+};
+
+export function pickSessionFields(w: SessionFields) {
   return {
     hasClaudeSession: w.hasClaudeSession, claudeStatus: w.claudeStatus,
     claudeStatusById: w.claudeStatusById, claudeSessions: w.claudeSessions,
@@ -311,18 +313,7 @@ export async function registerRunnerRoutes(app: FastifyInstance): Promise<Runner
             runner.fetch<{ worktrees: Array<{
               path: string; repoId: string | null; branch: string | null; head: string;
               meta?: { sandbox?: { slug: string } | null } | null;
-              hasClaudeSession?: boolean; claudeStatus?: 'idle' | 'working' | 'waiting';
-              claudeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; claudeSessions?: string[];
-              hasCodexSession?: boolean; codexStatus?: 'idle' | 'working' | 'waiting';
-              codexStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; codexSessions?: string[];
-              hasOpencodeSession?: boolean; opencodeStatus?: 'idle' | 'working' | 'waiting';
-              opencodeStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; opencodeSessions?: string[];
-              hasPiSession?: boolean; piStatus?: 'idle' | 'working' | 'waiting';
-              piStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; piSessions?: string[];
-              hasAntigravitySession?: boolean; antigravityStatus?: 'idle' | 'working' | 'waiting';
-              antigravityStatusById?: Record<string, 'idle' | 'working' | 'waiting'>; antigravitySessions?: string[];
-              hasShellSession?: boolean; shellSessions?: string[];
-            }> }>(
+            } & SessionFields> }>(
               r.runnerId,
               `/api/w/${encodeURIComponent(remoteWsId)}/worktrees`,
             ),
@@ -363,7 +354,6 @@ export async function registerRunnerRoutes(app: FastifyInstance): Promise<Runner
                 branch: w.branch,
                 head: w.head,
                 remoteRepoId: w.repoId,
-                isRepoRoot: false,
                 cloneUrl: remoteRepo?.cloneUrl ?? null,
                 localRepoId,
                 remoteRepoName:

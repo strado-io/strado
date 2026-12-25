@@ -66,7 +66,6 @@ describe('FileTree', () => {
     expect(onSelect).toHaveBeenCalledWith('README.md');
     rerender(<FileTree load={load} changedOnly={false} selected="README.md" onSelect={onSelect} />);
     expect(item('README.md')).toHaveAttribute('aria-selected', 'true');
-    expect(item('README.md').className).toMatch(/glass-pill/);
     expect(item('docs')).toHaveAttribute('aria-selected', 'false');
   });
 

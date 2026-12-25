@@ -3,7 +3,7 @@
 // Strado tab: identity is the tab's execution token and the server is the
 // sandbox socket or the loopback port, all from the environment the tab was
 // spawned with. Six verbs: send/peers/inbox/task/escalate/ask.
-import { requestJson, serverFromEnv } from './lib/transport.mjs';
+import { callApi, serverFromEnv } from './lib/transport.mjs';
 
 export const USAGE = `usage:
   strado send <agent> <message...> [--request] [--reply-to <id>]
@@ -16,7 +16,6 @@ export const USAGE = `usage:
   strado ask <agent> <message...> [--timeout <seconds>]
 `;
 
-const TIMEOUT_MS = 5000;
 const PULL_LIMIT = 50;
 
 class CliError extends Error {
@@ -84,19 +83,7 @@ export async function main(argv, env = process.env, io = { out: process.stdout, 
   const server = serverFromEnv(env);
   if (!server) { await errLine('error: no Strado server in environment (STRADO_SERVER_SOCKET or STRADO_STATUS_PORT)'); return 2; }
 
-  const call = async (method, urlPath, body) => {
-    let res;
-    try {
-      res = await requestJson({ ...server, method, urlPath, token, timeoutMs: TIMEOUT_MS, body: body === undefined ? undefined : JSON.stringify(body) });
-    } catch (err) {
-      throw new CliError(1, `error: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    if (res.status < 200 || res.status >= 300) {
-      const msg = res.json && res.json.error && typeof res.json.error.message === 'string' ? res.json.error.message : `HTTP ${res.status}`;
-      throw new CliError(1, `error: ${msg}`);
-    }
-    return res.json;
-  };
+  const call = (method, urlPath, body) => callApi({ server, token, method, urlPath, body });
 
   try {
     if (verb === 'send') {
@@ -185,7 +172,7 @@ export async function main(argv, env = process.env, io = { out: process.stdout, 
       if (!agent || words.length === 0 || !Number.isFinite(timeoutS)) throw new CliError(2, USAGE);
       const timeoutMs = Math.min(600000, Math.max(5000, Math.round(timeoutS * 1000)));
       const body = words.join(' ');
-      const { escalation } = await call('POST', '/api/intercom/escalations', { title: body.split('\n')[0].slice(0, 200), body, to: agent, timeoutMs });
+      const { escalation } = await call('POST', '/api/intercom/escalations', { title: body.split('\n')[0].slice(0, 200) || 'question', body, to: agent, timeoutMs });
       const deadline = Date.now() + timeoutMs + ASK_POLL_MS;
       while (Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, ASK_POLL_MS));

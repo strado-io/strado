@@ -289,10 +289,10 @@ describe('runPlan', () => {
     expect(r.messages).toEqual([{ delivered: 'sent', to: { agentId: 'claude-1@a', alias: null }, answered: { callId: 'e1', title: 'Which DB?' } }]);
   });
 
-  it('an older server\'s "typed" reads as "sent"; an unknown delivery is dropped', async () => {
+  it('an unknown delivery is dropped', async () => {
     const { p, server } = ports();
     server.message
-      .mockResolvedValueOnce({ delivered: 'typed', to: { agentId: 'claude-1@a', alias: null } })
+      .mockResolvedValueOnce({ delivered: 'sent', to: { agentId: 'claude-1@a', alias: null } })
       .mockResolvedValueOnce({ delivered: 'teleported', to: { agentId: 'claude-2@a', alias: null } });
     const r = await runPlan(plan(
       step('agent.message', { agentId: 'claude-1@a', text: 'a' }, { where: 'server', risk: 'exec', undoable: false }),
@@ -347,10 +347,10 @@ describe('runPlan', () => {
     expect(r).toMatchObject({ ok: false, failed: { index: 0, reason: 'the layout changed, check the preview again' } });
   });
 
-  it('registry-only actions (agent.wait, ui.state) fail instead of pretending to run', async () => {
+  it('an action it does not know fails instead of pretending to run', async () => {
     const { p } = ports();
-    const r = await runPlan(plan(step('agent.wait', { agentId: 'claude-1@a' }, { where: 'server', risk: 'read' })), p);
-    expect(r).toMatchObject({ ok: false, failed: { index: 0, reason: 'Not available from the command box' } });
+    const r = await runPlan(plan(step('agent.wait' as never, {} as never, { where: 'server', risk: 'read' })), p);
+    expect(r).toMatchObject({ ok: false, failed: { index: 0, reason: 'Unknown action agent.wait' } });
   });
 
   it('pages, Settings and settings go to the app port; without one they fail clearly', async () => {

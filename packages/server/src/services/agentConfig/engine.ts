@@ -118,7 +118,7 @@ export function withFileLock<T>(file: string, fn: () => Promise<T>): Promise<T> 
   return next;
 }
 
-// Symlinks are followed by policy (see targets.ts assertAllowedFile): a
+// Symlinks are followed by policy (see targets.ts resolveAllowedFile): a
 // declared config file being a symlink (dotfiles managed by chezmoi/stow/
 // yadm, say) is legitimate, and the write must land on — and preserve the
 // mode of — whatever it points to, never replace a link itself with a
@@ -312,31 +312,32 @@ export async function editFileGuarded(
   });
 }
 
-async function writeAtomic(file: string, text: string, mode: number): Promise<void> {
+/** The folder must exist. */
+export async function writeAtomic(file: string, text: string, mode: number): Promise<void> {
   // The temp name no longer depends on `Date.now()` alone (three writers in
   // the same millisecond really did collide on it) — uniqueness now comes
   // from `randomUUID`, decoupled from whatever provides serialization.
   const tmp = `${file}.strado-tmp-${process.pid}-${crypto.randomUUID()}`;
-  const handle = await fsp.open(tmp, 'w', mode);
   try {
-    await handle.writeFile(text);
-    // Flush to disk before the rename that makes this the canonical file.
-    // This does not make the directory-entry update itself durable across a
-    // full power loss (that would need an fsync on the directory too), but
-    // it does ensure the temp file's contents are safely on disk before we
-    // ever point the real filename at it — the property this feature
-    // actually needs: no reader ever observes a truncated or garbage
-    // config.
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  // `open`'s mode argument is masked by the process umask (open(2)
-  // semantics) — a `0666` request comes back `0644` under a `022` umask. It
-  // only ever serves as a floor, so `chmod` afterwards to pin the exact mode
-  // we intend (the original file's, or 0600 for a brand-new one).
-  await fsp.chmod(tmp, mode);
-  try {
+    const handle = await fsp.open(tmp, 'w', mode);
+    try {
+      await handle.writeFile(text);
+      // Flush to disk before the rename that makes this the canonical file.
+      // This does not make the directory-entry update itself durable across a
+      // full power loss (that would need an fsync on the directory too), but
+      // it does ensure the temp file's contents are safely on disk before we
+      // ever point the real filename at it — the property this feature
+      // actually needs: no reader ever observes a truncated or garbage
+      // config.
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    // `open`'s mode argument is masked by the process umask (open(2)
+    // semantics) — a `0666` request comes back `0644` under a `022` umask. It
+    // only ever serves as a floor, so `chmod` afterwards to pin the exact mode
+    // we intend (the original file's, or 0600 for a brand-new one).
+    await fsp.chmod(tmp, mode);
     await fsp.rename(tmp, file);
   } catch (err) {
     // A crash or error here must not leave `<file>.strado-tmp-*` behind

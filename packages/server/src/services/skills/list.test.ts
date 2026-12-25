@@ -109,8 +109,8 @@ describe('switched off in an agent\'s own settings', () => {
   });
 
   it('reads config.toml', () => {
-    const c = parseCodexConfig('[plugins."a@m"] # c\nenabled = true\n[plugins.b]\nenabled=false\n[other]\nenabled = true\n');
-    expect([...c.plugins]).toEqual([['a@m', true], ['b', false]]);
+    const c = parseCodexConfig('[plugins."a@m"] # c\nenabled = true\n[plugins.b]\nenabled=false\n[other]\nenabled = true\n[plugins.c]\n');
+    expect([...c.plugins]).toEqual([['a@m', true], ['b', false], ['c', true]]);
   });
 });
 

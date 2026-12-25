@@ -18,8 +18,7 @@ const LOG_TAIL = 40;
 type Install = { lines: string[]; running: boolean; error: string | null; expanded: boolean };
 
 // Stage 0 of onboarding: the sign-in card's chrome, carrying a live environment
-// probe that can also *fix* what it finds. A missing prerequisite used to send
-// the user out to a terminal and back; the Install button runs the same command
+// probe that can also *fix* what it finds: the Install button runs the command
 // here and flips the row green when the re-probe confirms it.
 export function OnboardingWelcome({ onContinue }: { onContinue: () => void }) {
   const [tools, setTools] = useState<ToolStatus[] | null>(null);

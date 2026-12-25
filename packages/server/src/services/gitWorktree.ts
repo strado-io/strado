@@ -57,7 +57,8 @@ export function createGitWorktreeService(): GitWorktreeService {
         if (
           err instanceof AppError &&
           err.code === 'SHELL_FAILED' &&
-          /dirty|modified|uncommitted/i.test(stderr || JSON.stringify(err.details))
+          // Git's own words, not any path it quotes.
+          /contains modified or untracked files|is dirty, use/i.test(stderr)
         ) {
           throw new AppError('GIT_DIRTY', 'worktree has uncommitted changes', err.details);
         }

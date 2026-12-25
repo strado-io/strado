@@ -112,12 +112,13 @@ export async function registerEventRoutes(app: FastifyInstance) {
       // fast failures legible instead of delivering an error with no step list.
       if (existing?.progress) writeEvent(reply, 'progress', existing.progress);
       if (existing && (existing.status === 'done' || existing.status === 'error')) {
-        // Match the live event shape: a raw Error serializes to {}, hiding the
+        // Match the live event shapes (services/jobs.ts): done carries
+        // { result }, and a raw Error serializes to {}, hiding the
         // reason — send the structured { code, message } instead so clients
         // that subscribe after a fast failure still see why it failed.
         const failure = toResponse(existing.error).error;
         const data = existing.status === 'done'
-          ? existing.result
+          ? { result: existing.result }
           : existing.progress ? { ...failure, progress: existing.progress } : failure;
         writeEvent(reply, existing.status, data);
         reply.raw.end();

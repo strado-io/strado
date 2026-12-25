@@ -9,7 +9,6 @@ export type MissionBoxDeps = {
   /** In scope (the strip's). */
   stations: StationDto[];
   selectedAgentId: string | null;
-  onSelect: (agentId: string | null) => void;
   openAgent: (agentId: string) => void;
   message: (agentId: string, text: string) => Promise<unknown>;
   interrupt: (agentId: string) => Promise<unknown>;

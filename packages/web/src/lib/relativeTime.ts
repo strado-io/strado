@@ -32,3 +32,14 @@ export function shortRelativeTime(value: string | number | null | undefined): st
   if (days < 30) return `${days}d`;
   return new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
+
+// Active seconds → compact duration ("45m", "3h 10m"). Hours never roll into
+// days: "26h" is honest hands-on time, "3d 2h" would read like calendar time.
+export function formatActiveTime(seconds: number | undefined): string | null {
+  if (!seconds || seconds < 60) return null;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours}h ${rest}m` : `${hours}h`;
+}

@@ -8,7 +8,7 @@ import { refreshHookPlugin } from './extras/hookPlugin.js';
 import { opencodeStandaloneKnown, probeOpencodeStandalone } from './opencodeLaunch.js';
 import { antigravityCommand, prepareAntigravity, type AntigravityLaunch } from './antigravityLaunch.js';
 import { defaultShell } from './platform.js';
-import { shQuote } from './sshSetup/session.js';
+import { shQuote } from '../shell.js';
 import { sessionKeyFor, sessionsPayload, type AgentMode, type LiveSession, type SpawnSpec, type TerminalManager } from './terminalManager.js';
 
 // The agent-tab spawn the terminal WebSocket route has always done, lifted

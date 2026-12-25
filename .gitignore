@@ -6,10 +6,7 @@ dist/
 *.log
 coverage/
 .vite/
-packages/*/dist/
 packages/*/.cache/
-*.pre-workspace-bak
-config/*.bak
 
 # Live config is machine-local (see config.example/); .backups/ dirs are the
 # app's own rotating safety net.

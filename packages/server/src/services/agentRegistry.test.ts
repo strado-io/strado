@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAgentRegistry, type AgentRegistry, type AgentRegistryDeps } from './agentRegistry.js';
 import { claudeKey, codexKey, opencodeKey, parseSessionKey, piKey, shellKey, type AgentMode, type TerminalManager, type TerminalInfo } from './terminalManager.js';
-import { createClaudeStatusStore, type ClaudeStatusStore } from './claudeStatusStore.js';
+import { createAgentStatusStore, type ClaudeStatusStore } from './claudeStatusStore.js';
 import { createEventBus } from '../events/bus.js';
 import { ASK_TIMEOUT_MAX_MS, WORKING_STALE_OUTPUT_MS } from './intercomSchema.js';
 
@@ -27,7 +27,7 @@ let quietOutput = 0;   // ms since the fake PTY last printed, for the stale-`wor
 let s: Record<AgentMode, ClaudeStatusStore>;   // the status stores of the registry made last
 async function makeRegistry(over: Partial<AgentRegistryDeps> = {}): Promise<AgentRegistry> {
   const bus = over.bus ?? createEventBus();
-  s = { claude: createClaudeStatusStore(bus), codex: createClaudeStatusStore(bus), opencode: createClaudeStatusStore(bus), pi: createClaudeStatusStore(bus), antigravity: createClaudeStatusStore(bus) };
+  s = { claude: createAgentStatusStore(bus, 'claudeStatus'), codex: createAgentStatusStore(bus, 'codexStatus'), opencode: createAgentStatusStore(bus, 'opencodeStatus'), pi: createAgentStatusStore(bus, 'piStatus'), antigravity: createAgentStatusStore(bus, 'antigravityStatus') };
   return createAgentRegistry({
     executionsFile: path.join(dir, 'agent-executions.json'),
     namesFile: path.join(dir, 'agent-names.json'),

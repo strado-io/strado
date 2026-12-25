@@ -52,7 +52,7 @@ import { UsagePage } from '../components/usage/UsagePage';
 import { useCodeReviews } from '../hooks/codeReviews';
 import { requestRunInShell } from '../lib/runInShell';
 import { worktreeLabel } from '../components/sidebar/labels';
-import { FocusJarvisProvider } from '../components/focusJarvis/FocusJarvisHost';
+import { readJsonObject } from '../lib/readJsonObject';
 
 type State = {
   repos: RepoConfig[];
@@ -103,20 +103,17 @@ function reducer(state: State, action: Action): State {
 // Tasks remains the initial destination; code reviews is the second
 // workspace-level view. We intentionally do not restore the old retired view
 // values from `strado:view`.
-// No hub open: the Worktrees page, every repo and worktree in the space.
+// No hub open: the home screen.
 const INITIAL_VIEW: SidebarView = { kind: 'worktrees' };
 
 // Per-Focus memory of the open worktree, so switching Focus (or space) brings
-// back what each Focus had open instead of the Worktrees page (the tab WITHIN
+// back what each Focus had open instead of the home screen (the tab WITHIN
 // a worktree is already remembered per-worktree by TerminalView). Keyed by
 // Focus id, which is unique across spaces; with no Focus active, by the space
 // (looseView). Remote hubs aren't persisted yet.
 const STORE_SELECTED = 'strado:selected-by-focus';
 const looseView = (wsId: string) => `ws:${wsId}`;
-function readSelMap(): Record<string, string> {
-  try { return JSON.parse(localStorage.getItem(STORE_SELECTED) || '{}') as Record<string, string>; }
-  catch { return {}; }
-}
+const readSelMap = () => readJsonObject<string>(STORE_SELECTED);
 function writeSelPath(focusId: string, path: string | null): void {
   try {
     const map = readSelMap();
@@ -139,10 +136,7 @@ type TreeSnap = { repos: RepoConfig[]; worktrees: Worktree[] };
 const STORE_TREE = 'strado:tree-by-ws';
 const treeCache = new Map<string, TreeSnap>();
 let treeCacheSeeded = false;
-function readTreeStore(): Record<string, TreeSnap> {
-  try { return JSON.parse(localStorage.getItem(STORE_TREE) || '{}') as Record<string, TreeSnap>; }
-  catch { return {}; }
-}
+const readTreeStore = () => readJsonObject<TreeSnap>(STORE_TREE);
 function cachedTree(wsId: string): TreeSnap | null {
   if (!treeCacheSeeded) {
     treeCacheSeeded = true;
@@ -208,19 +202,15 @@ export function Dashboard(props: {
   modalOpen?: boolean;
   /** New worktree, optionally in a repo and/or for a ticket (an empty Focus passes its own). `loose`: it joins no Focus, not even the active one. */
   onNewWorktree: (repoId?: string, ticket?: FocusTicket, loose?: boolean) => void;
-  onShowLogs: (w: Worktree) => void;
   onMenu: (w: Worktree) => void;
-  onOpenNote: (w: Worktree) => void;
   onOpenDiff: (w: Worktree) => void;
-  // in-app MR review modal for task-board chip clicks; optional so plain
+  // in-app MR review modal for a row's PR badge; optional so plain
   // renders (tests) fall back to the chip's external link
   onOpenMr?: (w: Worktree, mr: MergeRequest) => void;
   // closes whatever dialog/hub is open (used before a workspace switch — the
   // hub must not stay mounted across it with the old workspace's sessions)
   onCloseOverlays: () => void;
   onDeleteWorktree: (w: Worktree) => void;
-  /** A runner's worktree was clicked — open its hub. */
-  onOpenRemoteWorktree?: (w: RemoteWorktree) => void;
   onDeleteRemoteWorktree?: (w: RemoteWorktree) => void;
   onRebuildSandbox?: (w: RemoteWorktree) => void;
   update: UpdateFooterProps;
@@ -341,8 +331,8 @@ export function Dashboard(props: {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsId]);
-  // The always-visible command bar at the bottom; ⌘K (and the sidebar's
-  // search button) put the cursor in it.
+  // The command bar (home's box, or the bottom one, hidden until ⌘K unless
+  // Settings shows it); ⌘K puts the cursor in it.
   const commandBarRef = useRef<CommandBarHandle | null>(null);
   const focusCommandBar = () => commandBarRef.current?.focus();
   const { showDock } = useHubDisplayPreferences();
@@ -631,9 +621,7 @@ export function Dashboard(props: {
     setSelectedPath(null); // one hub at a time
     setSelectedRemote(w);
     setActiveView(INITIAL_VIEW);
-    props.onOpenRemoteWorktree?.(w);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.onOpenRemoteWorktree]);
+  }, []);
 
   const focusApi = useFocuses(wsId);
   // Jarvis (⌘K commands): the last run's undo toast, and the tab the last
@@ -816,8 +804,7 @@ export function Dashboard(props: {
 
   // Live process/status updates arrive over SSE (subscribeWorktrees). This
   // interval only re-syncs state that SSE can't push: worktrees created/removed
-  // on disk and external-process detection. (We no longer call refreshGit per
-  // worktree — its git ahead/behind/dirty result was never rendered.)
+  // on disk and external-process detection.
   useEffect(() => {
     if (state.loading) return;
     const id = setInterval(async () => {
@@ -845,7 +832,6 @@ export function Dashboard(props: {
   const missionShellRef = useRef<MissionBoxDeps['shell'] | null>(null);
   // The bar's mission stack height: its popover opens above all of it (the strip stays visible).
   const [stackHeight, setStackHeight] = useState(0);
-  // A repo's run-command editor (from the Worktrees page's repo menu).
   const missionScoped = useMemo(
     () => missionStations(stations, 'focus', focusWorktreesOf(focusApi.active ?? null)),
     [stations, focusApi.active],
@@ -869,7 +855,6 @@ export function Dashboard(props: {
     wsId,
     stations: missionScoped,
     selectedAgentId: selectedAgent,
-    onSelect: selectAgent,
     openAgent: (id) => openAgentRef.current?.(id),
     message: (id, text) => missionServer.message(id, text),
     interrupt: (id) => api.intercom.interrupt(wsId, id),
@@ -884,9 +869,6 @@ export function Dashboard(props: {
   });
   // One strip: the hub's tab bar, only this worktree's tabs, each wearing its
   // agent's state. The box keeps only the selected agent's line, while its chip leads.
-  const hubMission = {
-    stations,
-  };
   const agentStrip = missionBox.line
     ? <div data-testid="selected-agent-line" className="min-w-0 px-2 py-0.5">{missionBox.line}</div>
     : null;
@@ -897,7 +879,7 @@ export function Dashboard(props: {
   const dockWorktree = selectedRemote
     ? { repo: repoNameOf(selectedRemote.localRepoId) ?? selectedRemote.remoteRepoName ?? null, name: selectedRemote.branch ?? selectedRemote.name, branch: null }
     : selectedWorktree
-      ? { repo: repoNameOf(selectedWorktree.repoId), name: selectedWorktree.meta?.ticketId || selectedWorktree.branch || selectedWorktree.path.split('/').pop() || selectedWorktree.path, branch: selectedWorktree.branch ?? null }
+      ? { repo: repoNameOf(selectedWorktree.repoId), name: worktreeLabel(selectedWorktree), branch: selectedWorktree.branch ?? null }
       : null;
 
   // The rail spans machines: local worktrees plus every runner's, mapped to the
@@ -1014,7 +996,6 @@ export function Dashboard(props: {
       app={appPort}
       // Real dialogs only (the bar's own popover and hover cards are overlays, not dialogs).
       dialogOpen={!!(props.modalOpen || feedbackOpen || showAddRepo)}
-      embedded={!hero}
       hero={hero}
       // Bottom bar hidden: ⌘K opens the bar as a dialog mid-window, results below it.
       dropDown={!hero && !showDock}
@@ -1070,15 +1051,12 @@ export function Dashboard(props: {
         props.onCloseOverlays();
         void switchTo(id);
       }}
-      onClose={() => {}}
     />
   );
 
   return (
     <UiControlProvider wsId={wsId} openWorktree={openWorktreeForAgent}>
     <RendererOverlayContext.Provider value={overlays.report}>
-    <FocusJarvisProvider wsId={wsId} focus={focusApi.active ?? null} focuses={focusApi.focuses} worktrees={state.worktrees} repos={state.repos}
-      workspaces={allWorkspaces} stations={stations} lastActedOn={jarvisLastActed}>
     <div className="flex h-screen overflow-hidden bg-zinc-950 text-zinc-200">
       {/* Settings is a modal over the app, which stays in view behind it. */}
       <div className="flex min-w-0 flex-1" aria-hidden={settingsSection ? true : undefined}>
@@ -1139,9 +1117,8 @@ export function Dashboard(props: {
               openSoft={openSoft}
               onActiveTab={setHubTab}
               onClose={() => setSelectedRemote(null)}
-              onExpandSidebar={() => setSidebarCollapsed(false)}
               modalOpen={modalOpen}
-              mission={hubMission}
+              stations={stations}
             />
           </div>
         ) : selectedWorktree ? (
@@ -1155,9 +1132,8 @@ export function Dashboard(props: {
               openSoft={openSoft}
               onActiveTab={setHubTab}
               onClose={() => setSelectedPath(null)}
-              onExpandSidebar={() => setSidebarCollapsed(false)}
               modalOpen={modalOpen}
-              mission={hubMission}
+              stations={stations}
             />
           </div>
         ) : activeView.kind === 'reviews' ? (
@@ -1182,13 +1158,11 @@ export function Dashboard(props: {
             onRepoChange={setReviewRepoId}
             onSearchChange={setReviewSearch}
             onPageChange={codeReviews.goToPage}
-            onExpandSidebar={() => setSidebarCollapsed(false)}
           />
         ) : activeView.kind === 'usage' ? (
           <UsagePage
             key={wsId}
             wsId={wsId}
-            onExpandSidebar={() => setSidebarCollapsed(false)}
           />
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
@@ -1228,7 +1202,6 @@ export function Dashboard(props: {
                 onAddRepo={() => { setAddRepoAnchor(null); setShowAddRepo(true); }}
                 onNewWorktree={() => props.onNewWorktree()}
                 onWaiting={selectFirstNeedsYou}
-                onExpandSidebar={() => setSidebarCollapsed(false)}
               />
               </>
             )}
@@ -1331,7 +1304,6 @@ export function Dashboard(props: {
 
       {jarvisRun && <JarvisToast wsId={wsId} run={jarvisRun} onDone={() => setJarvisRun(null)} />}
     </div>
-    </FocusJarvisProvider>
     </RendererOverlayContext.Provider>
     </UiControlProvider>
   );

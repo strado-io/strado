@@ -4,6 +4,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
 import { assertPathUnder } from '../paths.js';
+import { linkNodeModules, relinkNodeModules, unlinkNodeModules } from '../services/nodeModulesLink.js';
 import { detectNodeModules } from '../services/nodeModulesStatus.js';
 import type { WorkspaceStores } from '../workspaceRegistry.js';
 
@@ -50,7 +51,7 @@ export async function registerLinkingRoutes(app: FastifyInstance) {
       const body = LinkBody.parse(req.body);
       const { projectDir, projectSubdir } = await resolveProjectDir(stores, target, app.deps.homeStateDir);
       const source = await resolveProjectDir(stores, body.sourceWorktree, app.deps.homeStateDir);
-      const result = await app.deps.link.link({
+      const result = await linkNodeModules({
         sourceProjectDir: source.projectDir,
         targetProjectDir: projectDir,
         replace: body.replace ?? false,
@@ -69,7 +70,7 @@ export async function registerLinkingRoutes(app: FastifyInstance) {
       const stores = req.workspace!.stores;
       const target = decodeURIComponent(req.params.encodedPath);
       const { projectDir, projectSubdir } = await resolveProjectDir(stores, target, app.deps.homeStateDir);
-      await app.deps.link.unlink(projectDir);
+      await unlinkNodeModules(projectDir);
       await stores.state.patch(target, { linkedFrom: null, linkedAt: null }).catch(() => undefined);
       await emitNodeModulesUpdate(app, target, projectSubdir);
       return reply.code(204).send();
@@ -84,10 +85,9 @@ export async function registerLinkingRoutes(app: FastifyInstance) {
       const body = RelinkBody.parse(req.body);
       const { projectDir, projectSubdir } = await resolveProjectDir(stores, target, app.deps.homeStateDir);
       const source = await resolveProjectDir(stores, body.sourceWorktree, app.deps.homeStateDir);
-      const result = await app.deps.link.relink({
+      const result = await relinkNodeModules({
         sourceProjectDir: source.projectDir,
         targetProjectDir: projectDir,
-        replace: true,
       });
       await stores.state
         .patch(target, { linkedFrom: body.sourceWorktree, linkedAt: new Date().toISOString() })

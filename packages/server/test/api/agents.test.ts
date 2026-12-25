@@ -33,33 +33,6 @@ beforeEach(async () => {
 });
 afterEach(async () => { await app.close(); await fs.rm(tmp, { recursive: true, force: true }); });
 
-describe('GET /api/agents/me', () => {
-  it('401 UNAUTHENTICATED without a bearer token', async () => {
-    const r = await app.inject({ method: 'GET', url: '/api/agents/me' });
-    expect(r.statusCode).toBe(401);
-    expect(r.json().error.code).toBe('UNAUTHENTICATED');
-  });
-
-  it('resolves a minted token to its identity, and stops after release', async () => {
-    const key = claudeKey(repo, '1');
-    const ex = await deps.agents.register({ key, cwd: repo, scopeId: 'default' });
-    const ok = await app.inject({ method: 'GET', url: '/api/agents/me', headers: { authorization: `Bearer ${ex.token}` } });
-    expect(ok.statusCode).toBe(200);
-    expect(ok.json()).toMatchObject({ agentId: `claude-1@repo`, scopeId: 'default', executionId: ex.executionId, alias: null });
-    expect(JSON.stringify(ok.json())).not.toContain(ex.token);
-    await deps.agents.release(key);
-    const gone = await app.inject({ method: 'GET', url: '/api/agents/me', headers: { authorization: `Bearer ${ex.token}` } });
-    expect(gone.statusCode).toBe(401);
-  });
-
-  it('ignores identity supplied in the query', async () => {
-    const ex = await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' });
-    await deps.agents.register({ key: claudeKey(repo, '2'), cwd: repo, scopeId: 'default' });
-    const r = await app.inject({ method: 'GET', url: '/api/agents/me?agentId=claude-2@repo', headers: { authorization: `Bearer ${ex.token}` } });
-    expect(r.json().agentId).toBe('claude-1@repo');
-  });
-});
-
 describe('GET /api/w/:ws/agents', () => {
   it('lists agents in the workspace without tokens', async () => {
     await deps.agents.register({ key: claudeKey(repo, '1'), cwd: repo, scopeId: 'default' });

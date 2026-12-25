@@ -55,14 +55,6 @@ describe('RunnersPanel runner rows expand in place', () => {
     vi.spyOn(api.runners.connections, 'list').mockResolvedValue({ connections: [], stale: false });
   });
 
-  it('rows no longer sync logins or show the laptop key', async () => {
-    vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: [row()] });
-    render(<RunnersPanel />);
-    await screen.findByTestId('runner-r1');
-    expect(screen.queryByRole('button', { name: 'Sync logins' })).not.toBeInTheDocument();
-    expect(screen.queryByTestId('sender-key-row')).not.toBeInTheDocument();
-  });
-
   it('clicking a row expands its Overview · Connections below it, in the list; clicking again collapses', async () => {
     vi.spyOn(api.runners, 'list').mockResolvedValue({ runners: [row()] });
     render(<RunnersPanel />);
@@ -71,9 +63,7 @@ describe('RunnersPanel runner rows expand in place', () => {
     expect(details('r1')).toBeNull();
     fireEvent.click(screen.getByTestId('runner-row-r1'));
     expect(name).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTestId('runner-chevron').className).toMatch(/\brotate-90\b/);
     expect(screen.getByTestId('runners-panel')).toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
     const d = details('r1')!;
     expect(screen.getByTestId('runner-r1')).toContainElement(d);
     expect(d).toBeVisible();
@@ -81,7 +71,6 @@ describe('RunnersPanel runner rows expand in place', () => {
     fireEvent.click(name);
     expect(name).toHaveAttribute('aria-expanded', 'false');
     expect(details('r1')).not.toBeVisible();
-    expect(screen.getByTestId('runner-chevron').className).not.toMatch(/rotate-90/);
   });
 
   it('one runner open at a time: opening another closes the current one', async () => {

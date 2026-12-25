@@ -182,11 +182,3 @@ export function createPricer(table: RateTable = BUILTIN_RATES): Pricer {
     },
   };
 }
-
-const builtin = createPricer();
-
-/** Convenience wrappers over the built-in table, for callers without a catalog. */
-export const priceUsd = (model: string, tokens: TokenCounts, which?: 'std' | 'long') =>
-  builtin.cost(model, tokens, which);
-export const fullRateUsd = (model: string, tokens: TokenCounts, which?: 'std' | 'long') =>
-  builtin.fullRate(model, tokens, which);

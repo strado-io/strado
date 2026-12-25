@@ -1,8 +1,9 @@
 // "Add to focus…" from a worktree card: the Focuses, with a filter, and a new one.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Focus } from '../../api';
 import { useRendererOverlay } from '../../contexts/RendererOverlay';
+import { useEscape } from '../../hooks/useDismiss';
 
 export function AddToFocusDialog({ what, focuses, onPick, onNew, onClose }: {
   /** What is being added: a worktree's name, or "3 worktrees". */
@@ -14,11 +15,7 @@ export function AddToFocusDialog({ what, focuses, onPick, onNew, onClose }: {
 }) {
   useRendererOverlay(true);
   const [query, setQuery] = useState('');
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  useEscape(onClose, { capture: true });
   const q = query.trim().toLowerCase();
   const shown = [...focuses].sort((a, b) => (a.lastActiveAt < b.lastActiveAt ? 1 : -1)).filter((f) => !q || f.name.toLowerCase().includes(q));
   const row = 'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-100';

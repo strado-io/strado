@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { useEscape } from '../hooks/useDismiss';
 
 type Category = 'bug' | 'idea' | 'other';
 const CATEGORIES: { id: Category; label: string }[] = [
@@ -27,11 +28,7 @@ export function FeedbackDialog({
   const [sent, setSent] = useState(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   useEffect(() => {
     if (closeTimer.current) {

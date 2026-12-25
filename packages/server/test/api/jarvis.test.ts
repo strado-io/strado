@@ -81,14 +81,11 @@ describe('jarvis: hub session and guards', () => {
 });
 
 describe('jarvis: actions as the human', () => {
-  it('spawns a shell and runs a command (no spawn guard applies)', async () => {
+  it('spawns shells (no spawn guard applies)', async () => {
     for (let i = 0; i < 7; i += 1) {
-      const res = await post('/jarvis/spawn', { mode: 'shell', worktreePath: repo, ...(i === 0 ? { command: 'echo jarvis-ok' } : {}) });
+      const res = await post('/jarvis/spawn', { mode: 'shell', worktreePath: repo });
       expect(res.statusCode).toBe(201);
-      if (i === 0) {
-        expect(res.json().agent).toMatchObject({ mode: 'shell', worktreePath: repo, sessionId: '1' });
-        expect(res.json().command.output).toContain('jarvis-ok');
-      }
+      expect(res.json().agent).toMatchObject({ mode: 'shell', worktreePath: repo, sessionId: String(i + 1) });
     }
   }, 60_000);
 
@@ -118,7 +115,6 @@ describe('jarvis: actions as the human', () => {
 
   it('validates targets and bodies', async () => {
     expect((await post('/jarvis/run', { target: { worktreePath: repo, mode: 'claude', sessionId: '1' }, command: 'ls' })).statusCode).toBe(400);
-    expect((await post('/jarvis/spawn', { mode: 'claude', worktreePath: repo, command: 'ls' })).statusCode).toBe(400);
     expect((await post('/jarvis/spawn', { mode: 'shell', worktreePath: '/etc' })).statusCode).toBe(400);
     expect((await post('/jarvis/spawn', { mode: 'shell', worktreePath: repo, extra: 1 })).statusCode).toBe(400);
   });
@@ -141,8 +137,9 @@ describe('jarvis: actions as the human', () => {
     deps.shellRunner.run = (key, command, opts) => { typedAt = Date.now(); return realRun(key, command, opts); };
     const started = Date.now();
     silentUntil = started + 1500;
-    const res = await post('/jarvis/spawn', { mode: 'shell', worktreePath: repo, command: 'echo quiet-profile' });
-    expect(res.statusCode).toBe(201);
+    const spawned = (await post('/jarvis/spawn', { mode: 'shell', worktreePath: repo })).json();
+    const res = await post('/jarvis/run', { target: shellRef(spawned.agent.sessionId), command: 'echo quiet-profile' });
+    expect(res.statusCode).toBe(200);
     expect(typedAt - started).toBeGreaterThanOrEqual(1500);
   }, 30_000);
 
@@ -274,7 +271,7 @@ describe('jarvis: actions as the human', () => {
     try {
       await app.inject({ method: 'PUT', url: '/api/profile', payload: { jarvisLocalOnly: true } });
       deps.intercom.recordTurns('default', 'claude-1@repo', 'sid', [
-        { turnIndex: 0, prompt: 'p', promptTruncated: false, reply: 'r', replyTruncated: false, startedAt: 1, endedAt: 2 },
+        { turnIndex: 0, prompt: 'p', promptTruncated: false, reply: 'r', replyTruncated: false, startedAt: Date.now(), endedAt: Date.now() },
       ]);
       const res = await post('/jarvis/recap', { agents: ['claude-1@repo'] });
       expect(res.statusCode).toBe(403);
@@ -484,11 +481,11 @@ describe('action registry contract', () => {
     expect(SECRET_PATTERN_SOURCES()).toEqual(web);
   });
 
-  it('every MCP tool it names exists, and every app-control MCP tool is in it', () => {
+  it('every MCP tool it names exists, and every app-control MCP tool the box has too is in it', () => {
     const tools = new Set([...previewTools({}), ...intercomTools({}), ...appTools({})].map((t: { name: string }) => t.name));
     const named = new Set(ACTIONS.flatMap((a) => a.mcp ?? []));
     for (const n of named) expect(tools.has(n), `registry names missing MCP tool ${n}`).toBe(true);
-    for (const t of ['agent_spawn', 'ui_place', 'preview_open', 'ui_state', 'agent_close', 'shell_interrupt', 'agent_wait']) {
+    for (const t of ['agent_spawn', 'ui_place', 'preview_open', 'agent_close', 'shell_interrupt']) {
       expect(named.has(t), `MCP tool ${t} is not in the action registry`).toBe(true);
     }
   });
