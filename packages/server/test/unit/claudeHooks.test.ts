@@ -53,6 +53,28 @@ describe('installOpencodePlugin', () => {
     expect((await load(true)).default).toEqual({ id: 'strado-status', setup: expect.any(Function) });
   });
 
+  it('OpenCode 1: a helper agent\'s session never reports for the tab', async () => {
+    const { StradoStatus } = await import('../../hooks/strado-opencode-status.js');
+    const posts: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => { const b = JSON.parse(init.body); posts.push(`${b.status} ${b.providerSessionId}`); }));
+    vi.stubEnv('STRADO_STATUS_PORT', '1'); vi.stubEnv('STRADO_WORKTREE', '/w'); vi.stubEnv('STRADO_SERVER_SOCKET', '');
+    try {
+      const client = { session: { get: async ({ path: { id } }: { path: { id: string } }) => {
+        if (id === 'unknown') throw new Error('gone');
+        return { data: id === 'helper' ? { id, parentID: 'main' } : { id } };
+      } } };
+      const plugin = await StradoStatus({ client });
+      const idle = (sessionID: string) => plugin.event({ event: { type: 'session.idle', properties: { sessionID } } });
+      await plugin['chat.message']({ sessionID: 'main' });
+      await vi.waitFor(() => expect(posts).toHaveLength(1));
+      await plugin['chat.message']({ sessionID: 'helper' });
+      await idle('helper');
+      await idle('main');
+      await idle('unknown');
+      expect(posts).toEqual(['working main', 'waiting main', 'waiting unknown']);
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
+
   it('OpenCode 2: works from the first turn started to the last one ended, subagents included, as the first session', async () => {
     const { default: plugin } = await import('../../hooks/strado-opencode-status.js');
     const posts: unknown[] = [];

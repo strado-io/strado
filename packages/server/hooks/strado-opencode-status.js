@@ -83,14 +83,20 @@ function reporter() {
 }
 
 // OpenCode 1.
-export const StradoStatus = async () => {
+export const StradoStatus = async ({ client } = {}) => {
   const report = reporter();
+  // A subagent is a session of its own, with a parent: the tab is the main one's.
+  const mains = new Map();
+  const isMain = (id) => {
+    if (!mains.has(id)) mains.set(id, Promise.resolve().then(() => client.session.get({ path: { id } })).then((s) => !s?.data?.parentID, () => true));
+    return mains.get(id);
+  };
+  const reportMain = async (status, id) => { if (await isMain(id)) await report(status, id); };
   return {
-    'chat.message': async ({ sessionID } = {}) => {
-      await report('working', sessionID);
-    },
+    // Not awaited: the prompt waits for this hook.
+    'chat.message': async ({ sessionID } = {}) => { void reportMain('working', sessionID); },
     event: async ({ event }) => {
-      if (event?.type === 'session.idle') await report('waiting', event.properties?.sessionID);
+      if (event?.type === 'session.idle') await reportMain('waiting', event.properties?.sessionID);
     },
   };
 };
