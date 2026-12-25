@@ -51,6 +51,9 @@ export function TicketStatusSelect({ issue }: { issue: TicketIssue }) {
       close();
     } catch (err) {
       publishTickets({ issues: { [ref]: issue } }); // revert
+      // Closed meanwhile: open it again, or nobody learns the move was refused.
+      setAnchor(anchor);
+      setTransitions(transitions);
       setError((err as Error).message);
     } finally {
       setBusy(false);
