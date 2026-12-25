@@ -120,11 +120,18 @@ export function renderClaudeLight(data: string): string {
   return data.replace(/\x1b\[([0-9;]*)m/g, (sequence, raw: string) => {
     const params = (raw || '0').split(';');
     if (!params.includes('7') && !params.includes('27')) return sequence;
-    const translated = params.flatMap((param) => {
-      if (param === '7') return ['48', '2', '228', '228', '231', '38', '2', '39', '39', '42'];
-      if (param === '27') return ['49', '39'];
-      return [param];
-    });
+    const translated: string[] = [];
+    for (let i = 0; i < params.length; i++) {
+      const param = params[i]!;
+      if (param === '7') translated.push('48', '2', '228', '228', '231', '38', '2', '39', '39', '42');
+      else if (param === '27') translated.push('49', '39');
+      else if (param === '38' || param === '48' || param === '58') {
+        // A colour: its own numbers follow (5;n or 2;r;g;b), and a 7 there is no code.
+        const len = params[i + 1] === '5' ? 3 : params[i + 1] === '2' ? 5 : 1;
+        translated.push(...params.slice(i, i + len));
+        i += len - 1;
+      } else translated.push(param);
+    }
     return `\x1b[${translated.join(';')}m`;
   });
 }
@@ -255,7 +262,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
     },
   }), []);
   const [dragOver, setDragOver] = useState(false);
-  // "Starting zsh…" while the pty comes up — only when it takes longer than
+  // "Starting shell…" while the pty comes up — only when it takes longer than
   // a blink, so switching between live tabs doesn't flash it.
   const [connecting, setConnecting] = useState<PtyTab['mode'] | null>(null);
   const focusedRef = useRef(focused);
@@ -570,6 +577,24 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
       return true;
     };
 
+    // Unexpected drop (server restart, network blip): retry with capped
+    // exponential backoff, indefinitely while this pane stays mounted.
+    const retryLater = () => {
+      attempts += 1;
+      if (attempts === 1) {
+        // Naming the machine matters: a bare "[disconnected]" on a remote tab
+        // reads as "my agent died", when the session is sitting safely on the
+        // runner waiting to be reattached.
+        term.write(
+          remote
+            ? `\r\n[${remote.runnerId} unreachable — reconnecting… the session is still running there]\r\n`
+            : '\r\n[disconnected — reconnecting…]\r\n',
+        );
+      }
+      const delay = Math.min(1000 * 2 ** (attempts - 1), 10000);
+      reconnectTimer = window.setTimeout(() => { if (!disposed) connect(); }, delay);
+    };
+
     const connect = () => {
       if (!remote) {
         open(null);
@@ -580,8 +605,12 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
         try {
           value = await ensureTicket();
         } catch (err) {
-          // No credential means no socket. That is not a transport blip, so say
-          // it plainly instead of spinning in the reconnect loop.
+          if (disposed) return;
+          // Offline (a laptop that just woke): the drop's own retry covers it.
+          const code = (err as { code?: string }).code;
+          if (!code || code === 'CLOUD_UNREACHABLE' || code === 'TIMEOUT') { settled(); retryLater(); return; }
+          // Refused: no credential means no socket. That is not a transport
+          // blip, so say it plainly instead of spinning in the reconnect loop.
           term.write(`\r\n[cannot get access to ${remote.runnerId}: ${(err as Error).message}]\r\n`);
           settled();
           return;
@@ -668,21 +697,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
           connect();
           return;
         }
-        // Unexpected drop (server restart, network blip): retry with capped
-        // exponential backoff, indefinitely while this pane stays mounted.
-        attempts += 1;
-        if (attempts === 1) {
-          // Naming the machine matters: a bare "[disconnected]" on a remote tab
-          // reads as "my agent died", when the session is sitting safely on the
-          // runner waiting to be reattached.
-          term.write(
-            remote
-              ? `\r\n[${remote.runnerId} unreachable — reconnecting… the session is still running there]\r\n`
-              : '\r\n[disconnected — reconnecting…]\r\n',
-          );
-        }
-        const delay = Math.min(1000 * 2 ** (attempts - 1), 10000);
-        reconnectTimer = window.setTimeout(() => { if (!disposed) connect(); }, delay);
+        retryLater();
       };
       // A ws error is always followed by a close, which drives reconnect —
       // just clear the connecting overlay here.
@@ -844,7 +859,7 @@ export function XtermPane({ wsId, tab, focused, visible = true, onFocus, onOpenF
             : connecting === 'opencode' ? 'Starting OpenCode…'
             : connecting === 'pi' ? 'Starting Pi…'
             : connecting === 'antigravity' ? 'Starting Antigravity…'
-            : 'Starting zsh…'}
+            : 'Starting shell…'}
           </span>
         </div>
       )}
