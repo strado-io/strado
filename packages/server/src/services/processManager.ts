@@ -115,6 +115,8 @@ export function afterRunShell(args: string[], shell: { file: string; args: strin
 }
 
 // eslint-disable-next-line no-control-regex
+const OPEN_ESCAPE = /\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?)?$/;
+// eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
 
 /** One start's process, however it was spawned: a piped child (no terminal
@@ -138,6 +140,8 @@ type Entry = {
   primary: boolean;
   info: ProcInfo;
   run: Run | null;
+  /** Settles once a start that is still opening its terminal has its run (or failed). */
+  opening?: Promise<unknown>;
   buffer: string[];
   lastOpts?: StartOptions;
   // one automatic EADDRINUSE eviction+retry per user-initiated start
@@ -274,6 +278,7 @@ export function createProcessManager(
 
   async function stop(key: string): Promise<void> {
     const entry = entries.get(key);
+    await entry?.opening;
     const run = entry?.run;
     if (!entry || !run || !run.pid) return;
     if (entry.info.status === 'stopping') {
@@ -299,15 +304,17 @@ export function createProcessManager(
   // Dev servers don't always bind the port we configured (webpack-dev-server
   // with SSL binds :443 regardless). When a start crashes on EADDRINUSE, read
   // the REAL port from the error output, evict whatever holds it (our own
-  // managed worktrees stop cleanly, matched via process group), retry once.
+  // managed worktrees stop cleanly), retry once.
   async function retryAfterAddrInUse(entry: Entry, key: string, port: number): Promise<void> {
     push(entry, 'stderr', `[strado] port ${port} in use — evicting the listener and retrying`, key);
     for (const pid of await pidsOnPort(port)) {
       if (pid === process.pid) continue;
       const pgid = await pgidOf(pid);
       for (const [otherKey, other] of entries) {
-        if (otherKey === key || other.info.pid === null) continue;
-        if (isLive(other.info.status) && other.info.pid === pgid) await stop(otherKey);
+        if (otherKey === key || other.info.pid === null || !isLive(other.info.status)) continue;
+        // In a terminal the listener is under the run's shell, in a group of its own.
+        const ours = other.run?.pty ? (await processTree(other.info.pid)).includes(pid) : other.info.pid === pgid;
+        if (ours) await stop(otherKey);
       }
     }
     await evictPortListeners(port);
@@ -441,7 +448,12 @@ export function createProcessManager(
     // The terminal's bytes as log lines: colours stripped, a progress line
     // rewritten with \r counts once, as its final text.
     let carry = '';
-    const lines = (text: string) => {
+    let escape = ''; // an escape code this chunk ended inside of: the next one has the rest
+    const lines = (chunk: string) => {
+      const all = escape + chunk;
+      escape = OPEN_ESCAPE.exec(all)?.[0] ?? '';
+      if (escape.length > 4096) escape = ''; // never closed: not a code
+      const text = all.slice(0, all.length - escape.length);
       const parts = (carry + text.replace(ANSI, '')).split('\n');
       carry = parts.pop() ?? '';
       for (const part of parts) {
@@ -453,6 +465,7 @@ export function createProcessManager(
       if (ended) return;
       ended = true;
       unsub();
+      escape = '';
       lines('\n');
       onExit(entry, opts, run, code, null);
       resolveExited();
@@ -544,7 +557,11 @@ export function createProcessManager(
     const env = entry.primary ? { ...opts.env, PORT: String(opts.port) } : { ...opts.env };
     let run: Run;
     try {
-      run = term ? await spawnInTerminal(entry, opts, env, term) : spawnPiped(entry, opts, env);
+      if (term) {
+        const spawned = spawnInTerminal(entry, opts, env, term);
+        entry.opening = spawned.catch(() => undefined);
+        run = await spawned;
+      } else run = spawnPiped(entry, opts, env);
     } catch (err) {
       entry.info.status = 'crashed';
       emitProcess(entry, opts.key);
