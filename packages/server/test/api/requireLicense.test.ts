@@ -40,6 +40,13 @@ describe('license enforcement', () => {
     await app.close();
   });
 
+  it('refuses the same route spelled with escapes', async () => {
+    const app = await makeApp();
+    expect((await app.inject({ method: 'GET', url: '/%61pi/w/default/repos' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: '/%77s/terminal?path=%2Ftmp&mode=shell' })).statusCode).toBe(401);
+    await app.close();
+  });
+
   // registerEventRoutes mounts at /events, not /api/events — easy to miss if
   // the gate only ever checks the /api/ prefix.
   it('refuses the SSE event stream with no license', async () => {

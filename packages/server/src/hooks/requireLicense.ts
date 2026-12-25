@@ -34,8 +34,9 @@ export function registerLicenseEnforcement(app: FastifyInstance): void {
     // worktrees and would otherwise be the biggest hole of all. Everything else
     // is a static asset — the UI itself — and refusing it would serve a blank
     // window instead of the sign-in screen.
-    const gated =
-      url.pathname.startsWith('/api/') || url.pathname.startsWith('/events/') || url.pathname.startsWith('/ws/');
+    // The matched route as well as the path: the router decodes `/%61pi/…` first.
+    const gated = [url.pathname, req.routeOptions.url ?? '']
+      .some((p) => p.startsWith('/api/') || p.startsWith('/events/') || p.startsWith('/ws/'));
     if (!gated) return;
 
     const state = await licenseState(new Date());

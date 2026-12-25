@@ -33,6 +33,13 @@ describe('state store', () => {
     expect(await store.list()).toEqual([]);
   });
 
+  it('copies a corrupt file aside once, however often it is read', async () => {
+    await fs.writeFile(path.join(tmp, 'state.json'), '{not json');
+    const store = createStateStore(path.join(tmp, 'state.json'));
+    for (let i = 0; i < 3; i++) { await expect(store.list()).rejects.toThrow(/corrupt/); await new Promise((r) => setTimeout(r, 2)); }
+    expect((await fs.readdir(tmp)).filter((f) => f.startsWith('state.json.corrupt-'))).toHaveLength(1);
+  });
+
   it('writes and reads a worktree entry', async () => {
     const store = createStateStore(path.join(tmp, 'state.json'));
     await store.upsert('/repos/app/.worktrees/FD-1_thing', sampleMeta());

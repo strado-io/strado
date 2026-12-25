@@ -524,6 +524,11 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
       err instanceof ZodError
         ? new AppError('VALIDATION', 'invalid request body', err.issues)
         : err;
+    // Fastify's own refusals: malformed JSON, a body too large, an unknown content type.
+    const { statusCode = 500 } = mapped as { statusCode?: number };
+    if (!(mapped instanceof AppError) && statusCode >= 400 && statusCode < 500) {
+      return reply.code(statusCode).send(toResponse(new AppError('VALIDATION', mapped.message)));
+    }
     const status = mapped instanceof AppError ? mapped.httpStatus : 500;
     reply.code(status).send(toResponse(mapped));
   });

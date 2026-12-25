@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { backupBeforeWrite } from './backups.js';
+import { backupBeforeWrite, keepCorrupt } from './backups.js';
 import { AppError } from './errors.js';
 
 export type FocusTicket = { provider: string; key: string };
@@ -66,8 +66,7 @@ export function createFocusStore(filePath: string): FocusStore {
     } catch (err) {
       // Same rule as state.json: a corrupt file is never "no focuses" — the
       // next write would persist the empty list and erase every Focus.
-      const backup = `${filePath}.corrupt-${Date.now()}`;
-      await fsp.copyFile(filePath, backup).catch(() => undefined);
+      const backup = await keepCorrupt(filePath, raw);
       throw new Error(`focuses file ${filePath} is corrupt (backed up to ${backup}): ${(err as Error).message}`);
     }
   }

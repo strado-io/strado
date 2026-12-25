@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { backupBeforeWrite } from './backups.js';
+import { backupBeforeWrite, keepCorrupt } from './backups.js';
 
 export type WorktreeMeta = {
   repoId: string;
@@ -54,8 +54,7 @@ export function createStateStore(filePath: string): StateStore {
       // Never treat a corrupt (but present) file as empty: a later write
       // would persist the empty state and destroy every worktree's meta.
       // Preserve the bytes for recovery and fail the operation loudly.
-      const backup = `${filePath}.corrupt-${Date.now()}`;
-      await fsp.copyFile(filePath, backup).catch(() => undefined);
+      const backup = await keepCorrupt(filePath, raw);
       throw new Error(`state file ${filePath} is corrupt (backed up to ${backup}): ${(err as Error).message}`);
     }
   }
