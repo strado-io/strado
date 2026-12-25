@@ -50,6 +50,7 @@ describe('runnerFetch — far-side error code propagation', () => {
     expect((err as AppError).code).toBe('VALIDATION');
     expect((err as AppError).httpStatus).toBe(400);
     expect((err as AppError).message).toBe('runner-1: no such session');
+    expect((err as AppError).details).toEqual({ runnerStatus: 500 });
   });
 
   it.each([

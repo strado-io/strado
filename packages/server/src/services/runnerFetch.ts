@@ -146,7 +146,7 @@ export function createRunnerFetch({ cloud, token, timeoutMs }: RunnerFetchDeps):
         // than proxying it blindly) would otherwise see the wrong one for
         // every remote host.
         const code = runnerErrorCode(detail) ?? 'VALIDATION';
-        throw new AppError(code, runnerErrorMessage(detail, runnerId, res.status));
+        throw new AppError(code, runnerErrorMessage(detail, runnerId, res.status), { runnerStatus: res.status });
       }
       return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
     } catch (err) {
