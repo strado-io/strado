@@ -52,6 +52,7 @@ import { UsagePage } from '../components/usage/UsagePage';
 import { useCodeReviews } from '../hooks/codeReviews';
 import { requestRunInShell } from '../lib/runInShell';
 import { worktreeLabel } from '../components/sidebar/labels';
+import { readJsonObject } from '../lib/readJsonObject';
 
 type State = {
   repos: RepoConfig[];
@@ -112,10 +113,7 @@ const INITIAL_VIEW: SidebarView = { kind: 'worktrees' };
 // (looseView). Remote hubs aren't persisted yet.
 const STORE_SELECTED = 'strado:selected-by-focus';
 const looseView = (wsId: string) => `ws:${wsId}`;
-function readSelMap(): Record<string, string> {
-  try { return JSON.parse(localStorage.getItem(STORE_SELECTED) || '{}') as Record<string, string>; }
-  catch { return {}; }
-}
+const readSelMap = () => readJsonObject<string>(STORE_SELECTED);
 function writeSelPath(focusId: string, path: string | null): void {
   try {
     const map = readSelMap();
@@ -138,10 +136,7 @@ type TreeSnap = { repos: RepoConfig[]; worktrees: Worktree[] };
 const STORE_TREE = 'strado:tree-by-ws';
 const treeCache = new Map<string, TreeSnap>();
 let treeCacheSeeded = false;
-function readTreeStore(): Record<string, TreeSnap> {
-  try { return JSON.parse(localStorage.getItem(STORE_TREE) || '{}') as Record<string, TreeSnap>; }
-  catch { return {}; }
-}
+const readTreeStore = () => readJsonObject<TreeSnap>(STORE_TREE);
 function cachedTree(wsId: string): TreeSnap | null {
   if (!treeCacheSeeded) {
     treeCacheSeeded = true;
@@ -884,7 +879,7 @@ export function Dashboard(props: {
   const dockWorktree = selectedRemote
     ? { repo: repoNameOf(selectedRemote.localRepoId) ?? selectedRemote.remoteRepoName ?? null, name: selectedRemote.branch ?? selectedRemote.name, branch: null }
     : selectedWorktree
-      ? { repo: repoNameOf(selectedWorktree.repoId), name: selectedWorktree.meta?.ticketId || selectedWorktree.branch || selectedWorktree.path.split('/').pop() || selectedWorktree.path, branch: selectedWorktree.branch ?? null }
+      ? { repo: repoNameOf(selectedWorktree.repoId), name: worktreeLabel(selectedWorktree), branch: selectedWorktree.branch ?? null }
       : null;
 
   // The rail spans machines: local worktrees plus every runner's, mapped to the

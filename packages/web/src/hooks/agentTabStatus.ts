@@ -9,6 +9,7 @@ export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity';
 export type StatusById = Record<string, AgentStatusValue> | undefined;
 
 export const AGENT_MODES: AgentMode[] = ['claude', 'codex', 'opencode', 'pi', 'antigravity'];
+export const AGENT_NAME: Record<AgentMode, string> = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity' };
 
 /** Session key a Shell tab's hand-launched agents report under. */
 export function shellAgentKey(shellId: string): string {

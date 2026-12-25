@@ -1,9 +1,10 @@
 // The building blocks a sidebar worktree row is made of: status helpers, the small
 // icons, the hover-only action slot, the PR badge, and the ⋯ menu.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { MergeRequest, Worktree } from '../../types';
 import { chipStatus, sessionChips } from '../../hooks/sessions';
+import { useEscape } from '../../hooks/useDismiss';
 import { SESSION_COLOR, SessionAvatarIcon } from './sessionAvatars';
 import { MR_STATE_COLOR, PIPELINE_DETAIL, PrStateIcon, prKind } from './prVisuals';
 import { useRowHoverCardDismiss } from './WorktreeRowItem';
@@ -113,11 +114,7 @@ export function MenuPopover({ pos, items, anchor, onClose }: {
   anchor: 'left' | 'right';
   onClose: () => void;
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
   // portal: the space carousel's transformed track would otherwise become
   // the containing block for these fixed elements, shoving the popover a
   // pane-width off-screen on every space but the first

@@ -6,7 +6,7 @@
 // Spec: docs/specs/2026-10-17-jarvis-natural-language-design.md (private repo).
 import { looksSecret } from './history';
 import {
-  agentName, callStep, explain, interruptStep, runLabel, steerStep, findWorktree, worktreeLabel, focusedTarget, here, isAgentMode, messageStep, mk, openStep, placeChip, plan, resolveAgent, resolveTarget, runScript, runStep,
+  agentName, callStep, explain, interruptStep, runLabel, steerStep, findWorktree, worktreeLabel, focusedTarget, here, isAgentMode, messageStep, mk, OPEN_MODES, openStep, placeChip, plan, resolveAgent, resolveTarget, runScript, runStep,
   shellCommand, tabStep, targetChip, normaliseUrl, type Resolved,
 } from './parse';
 import { withSafety } from './safety';
@@ -249,7 +249,6 @@ const RECAP_QUESTION_MAX = 2000;
 /** Per Focus in the model context, and agents a Focus-wide recap covers. */
 const FOCUS_MEMBERS_MAX = 30;
 const RECAP_AGENTS_MAX = 20;
-const OPEN_MODES: (AgentMode | 'shell')[] = ['shell', 'claude', 'codex', 'opencode', 'pi', 'antigravity'];
 
 const squash = (s: string): string => s.trim().replace(/\s+/g, ' ');
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

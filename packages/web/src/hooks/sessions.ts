@@ -1,5 +1,5 @@
 import type { Worktree } from '../types';
-import { agentTabStatus, shellHostedAgent } from './agentTabStatus';
+import { AGENT_NAME, agentTabStatus, shellHostedAgent } from './agentTabStatus';
 
 export type SessionChip = {
   path: string;
@@ -126,8 +126,7 @@ export function chipStatus(c: SessionChip): 'idle' | 'working' | 'waiting' | und
 }
 
 const DISPLAY_BASE: Record<SessionChip['mode'], string> = {
-  claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity',
-  shell: 'Shell', browser: 'Browser',
+  ...AGENT_NAME, shell: 'Shell', browser: 'Browser',
 };
 
 export function displayLabel(c: SessionChip): string {

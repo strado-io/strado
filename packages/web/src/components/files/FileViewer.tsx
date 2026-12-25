@@ -14,12 +14,11 @@ import { editBuffer, getBuffer, openBuffer, reloadBuffer, saveBuffer, useBuffer 
 import { lineEndings } from './lineEndings';
 import { OutlinePanel } from './OutlinePanel';
 import { capSnippet, changeStarts } from './changes';
+import { formatBytes } from '../../lib/formatBytes';
 import { filesError } from './errors';
 import type { CodeView, NavKind, Selection } from './codeView';
 
 const loadCodeView = () => import('./codeView');
-
-const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
 
 /** A place in a file, 1-based. */
 export type FileAt = { path: string; line: number; col: number };
@@ -296,7 +295,7 @@ export function FileViewer({ worktreePath, path, line, col, nonce, reloadKey, re
       ) : file.binary ? (
         <Empty title="Binary file" body={`${path} isn’t text, so it isn’t shown here.`} />
       ) : file.tooLarge ? (
-        <Empty title="Too large to show" body={`${path} is ${mb(file.size)}; the viewer shows files up to 1 MB. Open it in your editor from the title bar.`} />
+        <Empty title="Too large to show" body={`${path} is ${formatBytes(file.size)}; the viewer shows files up to 1 MB. Open it in your editor from the title bar.`} />
       ) : editorFailed ? (
         <pre className="min-h-0 flex-1 overflow-auto whitespace-pre p-3 font-mono text-[13px] text-zinc-200" data-testid="plain-text">{text}</pre>
       ) : (

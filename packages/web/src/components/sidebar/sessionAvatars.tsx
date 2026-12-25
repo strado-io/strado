@@ -1,5 +1,5 @@
 import type { SessionChip } from '../../hooks/sessions';
-import { AntigravityIcon, ClaudeIcon, CodexIcon, GlobeIcon, OpencodeIcon, PiIcon, ShellIcon } from '../hub/icons';
+import { GlobeIcon, MODE_ICON } from '../hub/icons';
 
 // One colour per session kind.
 export const SESSION_COLOR: Record<SessionChip['mode'], string> = {
@@ -15,11 +15,7 @@ export const SESSION_COLOR: Record<SessionChip['mode'], string> = {
 export function SessionAvatarIcon({ chip }: { chip: SessionChip }) {
   // A shell someone launched an agent inside wears that agent's face.
   const mode = chip.mode === 'shell' && chip.hostedAgent ? chip.hostedAgent : chip.mode;
-  if (mode === 'claude') return <ClaudeIcon size={12} />;
-  if (mode === 'codex') return <CodexIcon size={12} />;
-  if (mode === 'opencode') return <OpencodeIcon size={12} />;
-  if (mode === 'pi') return <PiIcon size={12} />;
-  if (mode === 'antigravity') return <AntigravityIcon size={12} />;
   if (mode === 'browser') return <GlobeIcon className="h-3 w-3" />;
-  return <ShellIcon size={12} />;
+  const Icon = MODE_ICON[mode];
+  return <Icon size={12} />;
 }

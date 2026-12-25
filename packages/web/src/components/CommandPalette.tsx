@@ -20,6 +20,7 @@ import { readBrowserTabs } from '../hooks/browserTabs';
 import { readKbTabs } from '../hooks/kbTabs';
 import { readWorktreeLru, compareByActivityThenRecency, type RankableWorktree } from '../lib/worktreeLru';
 import { byCreated } from './sidebar/FocusSwitcher';
+import { worktreeLabel } from './sidebar/labels';
 import { JarvisModelRow, JarvisRow, type JarvisRowState, type ModelRowView } from './jarvis/JarvisRow';
 import { createThread, describeRun, modelText, sendable, type ModelStep, type Turn } from '../lib/jarvis/model';
 import type { ModelErrorReason, ModelResult } from '../lib/jarvis/modelClient';
@@ -1078,7 +1079,7 @@ export function CommandPalette({
       const lru = readWorktreeLru();
       return { kind: 'worktrees', rows: rankWorktrees(worktrees.map((w) => ({
         path: w.path,
-        name: w.meta?.ticketId || w.branch || w.path.split('/').pop() || w.path,
+        name: worktreeLabel(w),
         branch: w.branch ?? null,
         ticket: w.meta?.ticketId ?? null,
         repo: repos.find((r) => r.id === w.repoId)?.name ?? '',

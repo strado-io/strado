@@ -5,6 +5,7 @@ import { useJobSteps } from '../hooks/jobSteps';
 import { JobSteps } from './JobSteps';
 import { TicketSourceBadge } from './TicketSourceBadge';
 import { useTickets } from '../hooks/tickets';
+import { useOutsideClick } from '../hooks/useDismiss';
 import { SearchSelect } from './SearchSelect';
 import { useOpenForm } from '../lib/openForm';
 
@@ -163,16 +164,7 @@ export function NewWorktreeDialog({
       .finally(() => { if (mountedRef.current) setTicketsLoading(false); });
   }, [configured, ticketPickerOpen, ticketsLoaded]);
 
-  useEffect(() => {
-    if (!ticketPickerOpen) return;
-    const closeOnOutsideClick = (event: MouseEvent) => {
-      if (ticketPickerRef.current && !ticketPickerRef.current.contains(event.target as Node)) {
-        setTicketPickerOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', closeOnOutsideClick);
-    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
-  }, [ticketPickerOpen]);
+  useOutsideClick(ticketPickerRef, ticketPickerOpen, () => setTicketPickerOpen(false));
 
   const repoOptions = repos.map((r) => ({ id: r.id, name: r.name }));
   const sourceWorktree = selectedRepo?.path ?? '';

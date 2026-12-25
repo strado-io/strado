@@ -1,7 +1,8 @@
 import { SidebarToggleButton, TITLE_BAR_HEIGHT, TrafficLightsSpacer, useInsetTitleBar } from './SidebarToggle';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { AttentionNeed, FocusTicket, RemoteWorktree, RunnerStatus, WorkspaceAttention } from '../api';
 import { needCount, needText } from '../hooks/needsYou';
+import { useEscape, useOutsideClick } from '../hooks/useDismiss';
 import type { MergeRequest, RepoConfig, Workspace, Worktree } from '../types';
 import { useResizableWidth } from '../hooks/resizableWidth';
 import { useSpaceNeighbors } from '../hooks/spaceNeighbors';
@@ -86,21 +87,9 @@ function WorkspaceSwitcher({
   const needsIn = (id: string) => attention.find((a) => a.id === id)?.needs.length ?? 0;
   const needs = attention.flatMap((ws) => ws.needs.map((need) => ({ ws, need })));
 
-  useEffect(() => {
-    if (!open) return;
-    const onMouseDown = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onMouseDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onMouseDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
+  const close = () => setOpen(false);
+  useOutsideClick(ref, open, close);
+  useEscape(close, { enabled: open });
 
   return (
     <div ref={ref} className="relative flex min-w-0 items-center">

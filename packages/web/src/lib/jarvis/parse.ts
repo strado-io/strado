@@ -9,11 +9,11 @@ import type {
   TabInfo, TabMode, TabRef, Target, Where,
 } from './types';
 import { SETTINGS, type AppPage } from './types';
+import { AGENT_MODES } from '../../hooks/agentTabStatus';
 
 const PAGE_LABEL: Record<AppPage, string> = { home: 'home', reviews: 'Code reviews', usage: 'Usage' };
 
-const AGENT_MODES: AgentMode[] = ['claude', 'codex', 'opencode', 'pi', 'antigravity'];
-const OPEN_MODES: (AgentMode | 'shell')[] = ['shell', 'claude', 'codex', 'opencode', 'pi', 'antigravity'];
+export const OPEN_MODES: (AgentMode | 'shell')[] = ['shell', ...AGENT_MODES];
 export const isAgentMode = (m: TabMode): m is AgentMode => (AGENT_MODES as string[]).includes(m);
 
 // ---------- step construction ----------

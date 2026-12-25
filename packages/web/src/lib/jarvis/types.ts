@@ -3,6 +3,8 @@
 // chips) and execution (runs a Plan's steps in order). Spec:
 // docs/specs/2026-10-17-jarvis-command-box-design.md (private repo).
 
+import type { AgentMode } from '../../hooks/agentTabStatus';
+
 /** Action ids of the server's registry (server/src/services/actions.ts). A
  * server contract test reads this union from source, so keep it a literal union. */
 export type ActionId =
@@ -53,7 +55,7 @@ export type SettingId = keyof typeof SETTINGS;
 export const FOCUS_OPS = ['create', 'rename', 'delete', 'add', 'remove'] as const;
 export type FocusOp = (typeof FOCUS_OPS)[number];
 
-export type AgentMode = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity';
+export type { AgentMode };
 export type TabMode = AgentMode | 'shell' | 'browser';
 
 /** A tab, named structurally like app control's wire TabRef. A Browser tab's

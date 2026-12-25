@@ -1,7 +1,7 @@
 import type { Worktree } from '../../types';
 
 /** What a worktree is called in the rail: its ticket, else its branch, else its folder. */
-export function worktreeLabel(w: Worktree): string {
+export function worktreeLabel(w: Pick<Worktree, 'path' | 'branch' | 'meta'>): string {
   return w.meta?.ticketId?.trim() || w.branch || w.path.split('/').pop() || w.path;
 }
 

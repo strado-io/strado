@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { RepoConfig, Worktree } from '../types';
+import { useEscape } from '../hooks/useDismiss';
+import { worktreeLabel } from './sidebar/labels';
 
 export type WorktreeSettingsPatch = Partial<{
   ticketId: string;
@@ -74,22 +76,16 @@ export function WorktreeSettingsDialog({
       seen.add(sibling.path);
       candidates.push({
         path: sibling.path,
-        label: sibling.meta?.ticketId || sibling.branch || sibling.path.split('/').pop() || sibling.path,
+        label: worktreeLabel(sibling),
       });
     }
     return candidates;
   })();
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, onClose]);
+  useEscape(onClose, { enabled: !busy });
 
   const nodeModulesStatus = worktree.nodeModules?.status;
-  const label = meta?.ticketId || worktree.branch || worktree.path.split('/').pop();
+  const label = worktreeLabel(worktree);
   // A missing node_modules directory in a Rust, Go, or Java repository is not
   // an action item. Only show these controls for an actual Node-style repo.
   const nodeProject = nodeModulesStatus === 'directory' || nodeModulesStatus === 'symlink'

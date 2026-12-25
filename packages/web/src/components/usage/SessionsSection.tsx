@@ -11,7 +11,7 @@ import { api } from '../../api';
 import { readBrowserTabIds, rememberBrowserTab, rememberBrowserTabIds } from '../../hooks/browserTabs';
 import { useWorkspace } from '../../hooks/useWorkspace';
 import type { LspServerId, RepoConfig, SessionMetrics, Worktree } from '../../types';
-import { AntigravityIcon, ClaudeIcon, CodexIcon, GlobeIcon, OpencodeIcon, PiIcon, ScreenIcon, ShellIcon } from '../hub/icons';
+import { GlobeIcon, MODE_ICON, ScreenIcon } from '../hub/icons';
 import { BranchIcon, RepoIcon } from '../sidebar/rowBits';
 import {
   KIND_BG, KIND_LABEL, KIND_TEXT, MB, appRows, filterGroups, fmtCpu, fmtMem, groupSessions, lspRows, memoryByKind, serverPids, sum,
@@ -28,16 +28,12 @@ const CONFIRM_MS = 4_000;
 
 function KindIcon({ kind, size = 13 }: { kind: Kind; size?: number }) {
   const cls = `shrink-0 ${KIND_TEXT[kind]}`;
-  if (kind === 'claude') return <ClaudeIcon size={size} className={cls} />;
-  if (kind === 'codex') return <CodexIcon size={size} className={cls} />;
-  if (kind === 'opencode') return <OpencodeIcon size={size} className={cls} />;
-  if (kind === 'pi') return <PiIcon size={size} className={cls} />;
-  if (kind === 'antigravity') return <AntigravityIcon size={size} className={cls} />;
   if (kind === 'browser') return <GlobeIcon className={`h-[13px] w-[13px] ${cls}`} />;
   if (kind === 'app') return <StradoMark className={cls} />;
   if (kind === 'server') return <ScreenIcon size={size} className={cls} />;
   if (kind === 'lsp') return <BracesMark className={cls} />;
-  return <ShellIcon size={size} className={cls} />;
+  const Icon = MODE_ICON[kind];
+  return <Icon size={size} className={cls} />;
 }
 
 function StradoMark({ className = '' }: { className?: string }) {

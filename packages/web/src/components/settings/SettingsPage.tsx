@@ -14,6 +14,7 @@ import { ProjectsSection, type ProjectsProps } from './ProjectsSection';
 import { RunnersPanel } from '../RunnersPanel';
 import type { HostTab } from '../hosts/HostDetails';
 import { useEntitlements } from '../../hooks/entitlements';
+import { useEscape } from '../../hooks/useDismiss';
 import type { Feature } from '../../api';
 
 export type SettingsSection = 'profile' | 'organization' | 'appearance' | 'workspaces' | 'projects' | 'agents' | 'skills' | 'editor' | 'languageServers' | 'runners' | 'integrations' | IntegrationId | 'privacy' | 'commandbox';
@@ -215,13 +216,7 @@ export function SettingsPage({
     items: group.items.filter((item) => `${group.title} ${item.label} ${keywords[item.id] ?? ''}`.toLowerCase().includes(query)),
   })).filter((group) => group.items.length > 0);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEscape(onClose);
 
   return (
     // A modal over the app, which stays in view behind a dim backdrop; a click
