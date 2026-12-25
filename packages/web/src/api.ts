@@ -28,7 +28,7 @@ export class ApiClientError extends Error {
 // the backstop that guarantees a socket always comes back.
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-/** Opt out with `timeoutMs: 0` for calls that are legitimately unbounded (git clone). */
+/** Opt out with `timeoutMs: 0` for calls that are legitimately unbounded (git clone, push, commit). */
 type RequestOpts = { timeoutMs?: number };
 
 export async function request<T>(url: string, init?: RequestInit, opts?: RequestOpts): Promise<T> {
@@ -266,6 +266,12 @@ export type SurfaceValue = {
 export type AgentSummary = { id: string; label: string; installed: boolean; supported: boolean; files: string[] };
 export type AgentScope = 'global' | 'project';
 export type AgentReadOpts = { scope: AgentScope; worktree?: string; host?: string };
+
+/** `?a=1&b=2`: absent keys are left out, and so is a host of 'local' (this machine). */
+export const query = (o: Record<string, string | undefined>): string => {
+  const parts = Object.entries(o).filter(([k, v]) => v && !(k === 'host' && v === 'local')).map(([k, v]) => `${k}=${encodeURIComponent(v!)}`);
+  return parts.length ? `?${parts.join('&')}` : '';
+};
 
 // Built manually (not via URLSearchParams) so a worktree path with a space
 // encodes to %20 — the same as the encodeURIComponent path segments and
@@ -705,10 +711,11 @@ export const api = {
         ),
       remotes: (wsId: string, p: string) =>
         request<{ remotes: string[] }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/remotes`),
+      // Hooks and slow networks take minutes, and git goes on after a client gives up: no deadline here.
       push: (wsId: string, p: string, remote: string) =>
-        request<{ output: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/push`, { method: 'POST', body: JSON.stringify({ remote }) }),
+        request<{ output: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/push`, { method: 'POST', body: JSON.stringify({ remote }) }, { timeoutMs: 0 }),
       pull: (wsId: string, p: string, source: string) =>
-        request<{ output: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/pull`, { method: 'POST', body: JSON.stringify({ source }) }),
+        request<{ output: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/pull`, { method: 'POST', body: JSON.stringify({ source }) }, { timeoutMs: 0 }),
       log: (wsId: string, p: string, limit = 100, q?: string) =>
         request<{
           head: string | null;
@@ -729,7 +736,7 @@ export const api = {
           `${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/commit-diff?hash=${encodeURIComponent(hash)}&file=${encodeURIComponent(file)}`,
         ),
       commit: (wsId: string, p: string, message: string) =>
-        request<{ head: string; summary: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/commit`, { method: 'POST', body: JSON.stringify({ message }) }),
+        request<{ head: string; summary: string }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/git/commit`, { method: 'POST', body: JSON.stringify({ message }) }, { timeoutMs: 0 }),
     },
   },
   /** The Files tab: a worktree's folders and files. Pass `remote` for a
@@ -857,8 +864,7 @@ export const api = {
       ),
     saveRaw: (agent: string, file: string, text: string, opts: { worktree?: string; host?: string } = {}) =>
       request<{ file: string; saved: boolean }>(
-        `/api/agent-config/${encodeURIComponent(agent)}/raw` +
-          (opts.host && opts.host !== 'local' ? `?host=${encodeURIComponent(opts.host)}` : ''),
+        `/api/agent-config/${encodeURIComponent(agent)}/raw${query({ worktree: opts.worktree, host: opts.host })}`,
         { method: 'PUT', body: JSON.stringify({ file, text }) },
       ),
     launchFlags: (host?: string) => request<{ flags: LaunchFlags }>(`/api/agent-config/launch-flags${host && host !== 'local' ? `?host=${encodeURIComponent(host)}` : ''}`),

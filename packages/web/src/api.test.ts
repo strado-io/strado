@@ -224,6 +224,12 @@ describe('api.agentConfig', () => {
       expect(url).toBe('/api/agent-config/claude/raw');
     });
 
+    it('sends the worktree, or a project file is refused', async () => {
+      const fetchMock = stubOk({ file: '/w/a b/.mcp.json', saved: true });
+      await api.agentConfig.saveRaw('claude', '/w/a b/.mcp.json', '{}', { worktree: '/w/a b', host: 'local' });
+      expect(fetchMock.mock.calls[0]![0]).toBe('/api/agent-config/claude/raw?worktree=%2Fw%2Fa%20b');
+    });
+
     it('sends a non-local host as a query param', async () => {
       const fetchMock = stubOk({ file: 'CLAUDE.md', saved: true });
       await api.agentConfig.saveRaw('claude', 'CLAUDE.md', 'new text', { host: 'r1' });
@@ -250,7 +256,12 @@ describe('api client request timeout', () => {
     }
   });
 
-  it('leaves long-running calls like repo clone without a timeout', async () => {
+  it.each<[string, () => Promise<unknown>]>([
+    ['repo clone', () => api.repos.clone('default', 'git@host:g/p.git')],
+    ['push', () => api.worktrees.git.push('default', '/w', 'origin')],
+    ['pull', () => api.worktrees.git.pull('default', '/w', 'origin/main')],
+    ['commit', () => api.worktrees.git.commit('default', '/w', 'msg')],
+  ])('leaves a long-running %s without a timeout', async (_name, call) => {
     vi.useFakeTimers();
     try {
       let settled = false;
@@ -259,7 +270,7 @@ describe('api client request timeout', () => {
       }));
       vi.stubGlobal('fetch', fetchMock);
 
-      void api.repos.clone('default', 'git@host:g/p.git').then(() => { settled = true; }, () => { settled = true; });
+      void call().then(() => { settled = true; }, () => { settled = true; });
       await vi.advanceTimersByTimeAsync(120_000);
 
       expect(settled).toBe(false);
