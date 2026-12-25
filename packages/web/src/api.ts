@@ -807,10 +807,6 @@ export const api = {
       request<{ activeWorkspaceId: string | null; workspaces: Workspace[] }>('/api/workspaces'),
     create: (ws: Workspace) =>
       request<Workspace>('/api/workspaces', { method: 'POST', body: JSON.stringify(ws) }),
-    patch: (id: string, patch: Partial<Omit<Workspace, 'id'>>) =>
-      request<Workspace>(`/api/workspaces/${encodeURIComponent(id)}`, {
-        method: 'PATCH', body: JSON.stringify(patch),
-      }),
     remove: (id: string) =>
       request<void>(`/api/workspaces/${encodeURIComponent(id)}?confirm=1`, { method: 'DELETE' }),
     setActive: (id: string) =>
