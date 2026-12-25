@@ -78,8 +78,8 @@ const noop = vi.fn();
 function renderDashboard() {
   const view = render(
     <Dashboard
-      onNewWorktree={noop} onShowLogs={noop}
-      onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
+      onNewWorktree={noop}
+      onMenu={noop} onOpenDiff={noop}
       onCloseOverlays={noop} onDeleteWorktree={noop}
       update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
     />,
@@ -120,8 +120,8 @@ describe('Dashboard poll vs workspace switch', () => {
     current.workspace = { ...current.workspace, id: 'ws-b', name: 'B' };
     view.rerender(
       <Dashboard
-        onNewWorktree={noop} onShowLogs={noop}
-        onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
+        onNewWorktree={noop}
+        onMenu={noop} onOpenDiff={noop}
         onCloseOverlays={noop} onDeleteWorktree={noop}
         update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
       />,
@@ -149,8 +149,8 @@ describe('Dashboard poll vs workspace switch', () => {
     current.workspace = { ...current.workspace, id: 'ws-b', name: 'B' };
     view.rerender(
       <Dashboard
-        onNewWorktree={noop} onShowLogs={noop}
-        onMenu={noop} onOpenNote={noop} onOpenDiff={noop}
+        onNewWorktree={noop}
+        onMenu={noop} onOpenDiff={noop}
         onCloseOverlays={noop} onDeleteWorktree={noop}
         update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }}
       />,

@@ -73,7 +73,6 @@ vi.mock('../eventStream', () => ({
     sseHandler = handler;
     return () => { sseHandler = null; };
   },
-  subscribeLogs: () => () => {},
 }));
 
 // --- Mock the api module (the component calls killSession/upload/lists) ---
@@ -207,7 +206,6 @@ beforeEach(() => {
   sseHandler = null;
   (globalThis as any).WebSocket = FakeWS;
   (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
-  (Element.prototype as any).scrollTo = vi.fn(); // jsdom lacks scrollTo (LogPanel autoscroll)
 });
 afterEach(() => { vi.clearAllMocks(); });
 

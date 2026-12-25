@@ -6,7 +6,6 @@ import { NewWorktreeDialog, CreatePayload } from './components/NewWorktreeDialog
 import { DeleteWorktreeDialog } from './components/DeleteWorktreeDialog';
 import { RebuildSandboxDialog } from './components/RebuildSandboxDialog';
 import { WorktreeSettingsDialog } from './components/WorktreeSettingsDialog';
-import { LogPanel } from './components/LogPanel';
 import { WorkspaceProvider } from './contexts/WorkspaceContext';
 import { IntercomProvider } from './contexts/IntercomContext';
 import { useWorkspace } from './hooks/useWorkspace';
@@ -16,7 +15,6 @@ import { startWorktreeJob } from './lib/worktreeJob';
 import { api, type RemoteWorktree, type FocusTicket } from './api';
 import type { MergeRequest, RepoConfig, Worktree } from './types';
 import { MrReviewModal } from './components/MrReviewModal';
-import { NoteDialog } from './components/NoteDialog';
 import { DiffView } from './pages/DiffView';
 import { useUpdate } from './hooks/useUpdate';
 import { UpdateModal } from './components/UpdateModal';
@@ -26,8 +24,6 @@ type Dialog =
   | { kind: 'new'; repoId?: string; ticket?: FocusTicket; loose?: boolean }
   | { kind: 'delete'; worktree: Worktree }
   | { kind: 'menu'; worktree: Worktree }
-  | { kind: 'logs'; worktree: Worktree }
-  | { kind: 'note'; worktree: Worktree }
   | { kind: 'diff'; worktree: Worktree }
   | { kind: 'deleteRemote'; remote: RemoteWorktree }
   | { kind: 'rebuildSandbox'; remote: RemoteWorktree }
@@ -85,9 +81,7 @@ function AppShell() {
           onDismiss: upd.dismiss,
         }}
         onNewWorktree={(repoId?: string, ticket?: FocusTicket, loose?: boolean) => setDialog({ kind: 'new', repoId, ticket, loose })}
-        onShowLogs={(w) => setDialog({ kind: 'logs', worktree: w })}
         onMenu={(w) => setDialog({ kind: 'menu', worktree: w })}
-        onOpenNote={(w) => setDialog({ kind: 'note', worktree: w })}
         onOpenDiff={(w) => {
           track('diff_opened');
           setDialog({ kind: 'diff', worktree: w });
@@ -221,17 +215,6 @@ function AppShell() {
             close();
           }}
           onDelete={() => setDialog({ kind: 'delete', worktree: dialog.worktree })}
-        />
-      )}
-      {dialog.kind === 'logs' && <LogPanel worktree={dialog.worktree} onClose={close} />}
-      {dialog.kind === 'note' && (
-        <NoteDialog
-          worktree={dialog.worktree}
-          onCancel={close}
-          onSave={async (text) => {
-            await api.worktrees.patch(wsId, dialog.worktree.path, { note: text.trim() ? text : null });
-            close();
-          }}
         />
       )}
       {dialog.kind === 'diff' && <DiffView worktree={dialog.worktree} onClose={close} />}

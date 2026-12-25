@@ -207,9 +207,7 @@ export function Dashboard(props: {
   modalOpen?: boolean;
   /** New worktree, optionally in a repo and/or for a ticket (an empty Focus passes its own). `loose`: it joins no Focus, not even the active one. */
   onNewWorktree: (repoId?: string, ticket?: FocusTicket, loose?: boolean) => void;
-  onShowLogs: (w: Worktree) => void;
   onMenu: (w: Worktree) => void;
-  onOpenNote: (w: Worktree) => void;
   onOpenDiff: (w: Worktree) => void;
   // in-app MR review modal for a row's PR badge; optional so plain
   // renders (tests) fall back to the chip's external link

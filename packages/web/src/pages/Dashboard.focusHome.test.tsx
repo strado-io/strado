@@ -49,7 +49,7 @@ const noop = vi.fn();
 const leftOn = (path: string) => localStorage.setItem('strado:selected-by-focus', JSON.stringify({ 'f-a': path }));
 function renderDashboard() {
   render(
-    <Dashboard onNewWorktree={noop} onShowLogs={noop} onMenu={noop} onOpenNote={noop} onOpenDiff={noop} onCloseOverlays={noop} onDeleteWorktree={noop}
+    <Dashboard onNewWorktree={noop} onMenu={noop} onOpenDiff={noop} onCloseOverlays={noop} onDeleteWorktree={noop}
       update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }} />,
   );
   showSidebarOnHome();
@@ -97,7 +97,7 @@ describe('Dashboard: a Focus with nothing open', () => {
     let commits = 0;
     render(
       <Profiler id="dash" onRender={() => { commits += 1; }}>
-        <Dashboard onNewWorktree={noop} onShowLogs={noop} onMenu={noop} onOpenNote={noop} onOpenDiff={noop} onCloseOverlays={noop} onDeleteWorktree={noop}
+        <Dashboard onNewWorktree={noop} onMenu={noop} onOpenDiff={noop} onCloseOverlays={noop} onDeleteWorktree={noop}
           update={{ phase: 'idle', info: null, progress: 0, error: null, mode: 'swap' as const, onUpdate: noop, onInstall: noop, onDismiss: noop }} />
       </Profiler>,
     );

@@ -510,7 +510,7 @@ export const api = {
         { method: 'DELETE' },
       );
     },
-    patch: (wsId: string, p: string, patch: Partial<{ port: number; env: Record<string, string>; title: string; ticketId: string; workflowStatus: WorkflowStatus | null; note: string | null; order: number | null; startCommand: string | null; previewUrl: string | null }>) =>
+    patch: (wsId: string, p: string, patch: Partial<{ port: number; env: Record<string, string>; title: string; ticketId: string; workflowStatus: WorkflowStatus | null; order: number | null; startCommand: string | null; previewUrl: string | null }>) =>
       request(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     adopt: (wsId: string, p: string, payload: { repoId: string; ticketId: string; title: string; port?: number }) =>
       request(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/adopt`, { method: 'POST', body: JSON.stringify(payload) }),
@@ -550,8 +550,6 @@ export const api = {
       request<void>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/kill-external`, { method: 'POST' }),
     status: (wsId: string, p: string) =>
       request<ProcInfo>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/status`),
-    logs: (wsId: string, p: string, tail = 500) =>
-      request<{ lines: string[] }>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/logs?tail=${tail}`),
     openTerminal: (wsId: string, p: string) =>
       request<void>(`${wsBase(wsId)}/worktrees/${encodeURIComponent(p)}/open-terminal`, { method: 'POST' }),
     resumeClaude: (wsId: string, p: string) =>
