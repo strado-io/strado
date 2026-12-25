@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { exec } from '../shell.js';
 import { AppError } from '../errors.js';
-import { resolveSshAlias } from './gitProviders.js';
+import { parseRemoteUrl, resolveSshAlias } from './gitProviders.js';
 import { withGitAskPass } from './gitAskPass.js';
 import { githubProjectFromCloneUrl, runnerGitCredential } from './runnerGitCredential.js';
 
@@ -209,15 +209,16 @@ export function createGitChangesService(): GitChangesService {
       const [res, cur] = await Promise.all([
         exec(
           'git',
-          ['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'],
+          ['for-each-ref', '--format=%(refname)%09%(refname:short)', 'refs/heads', 'refs/remotes'],
           { cwd: worktreePath },
         ),
         exec('git', ['branch', '--show-current'], { cwd: worktreePath }),
       ]);
       const branches = res.stdout
         .split('\n')
-        .map((b) => b.trim())
-        .filter((b) => b && b !== 'origin/HEAD' && !b.endsWith('/HEAD'));
+        .map((line) => line.split('\t'))
+        // By full name: the short one of refs/remotes/origin/HEAD is just "origin".
+        .flatMap(([ref, short]) => (short && !ref!.endsWith('/HEAD') ? [short] : []));
       // Empty on a detached HEAD.
       return { branches, current: cur.stdout.trim() || null };
     },
@@ -339,7 +340,8 @@ export function createGitChangesService(): GitChangesService {
       await exec('git', ['restore', '--worktree', '--', '.'], { cwd: worktreePath }).catch((err) => {
         // `restore` fails with "pathspec did not match" when nothing is
         // tracked-and-modified; that just means there is nothing to restore.
-        if (!/did not match/i.test(String((err as Error).message))) throw err;
+        const { stderr } = ((err as AppError).details ?? {}) as { stderr?: string };
+        if (!/did not match/i.test(stderr ?? '')) throw err;
       });
       await exec('git', ['clean', '-fd'], { cwd: worktreePath });
     },
@@ -517,24 +519,15 @@ export function createGitChangesService(): GitChangesService {
       if (sourceBranch === 'HEAD') throw new AppError('VALIDATION', 'cannot create an MR from a detached HEAD');
       const remoteUrl = (await exec('git', ['remote', 'get-url', 'origin'], { cwd: worktreePath })).stdout.trim();
 
-      // Normalize ssh/https remote to a web base URL.
-      // git@host:group/repo.git → https://host/group/repo
-      let web = remoteUrl.replace(/\.git$/, '');
-      const ssh = /^(?:ssh:\/\/)?git@([^:/]+)[:/](.+)$/.exec(web);
-      if (ssh) web = `https://${ssh[1]}/${ssh[2]}`;
-      web = web.replace(/^http:\/\//, 'https://');
-      if (!/^https:\/\//.test(web)) throw new AppError('VALIDATION', `unsupported remote url: ${remoteUrl}`);
-
-      let host = new URL(web).hostname;
+      // git@host:group/repo.git → https://host/group/repo. The user, token or
+      // ssh port of the remote never belongs in the page's address.
+      const remote = parseRemoteUrl(remoteUrl);
+      if (!remote) throw new AppError('VALIDATION', 'origin is not an address with a web page');
+      const port = remote.ssh ? '' : new URL(remoteUrl).port;
       // SSH aliases (git@github-strado:…) aren't real hostnames — resolve to
       // the actual host so the compare/MR page opens in a browser.
-      const realHost = await resolveSshAlias(host);
-      if (realHost) {
-        const u = new URL(web);
-        u.hostname = realHost;
-        web = u.toString();
-        host = realHost;
-      }
+      const host = (await resolveSshAlias(remote.host)) ?? remote.host;
+      const web = `https://${host}${port && `:${port}`}/${remote.projectPath}`;
       const src = encodeURIComponent(sourceBranch);
       const dst = encodeURIComponent(target);
       let url: string;
