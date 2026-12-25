@@ -510,22 +510,3 @@ export type EditorStatus = { id: EditorId; label: string; available: boolean; li
 export type EditorsAnswer = { editors: EditorStatus[]; preferred: EditorId | null };
 /** path omitted = open the worktree folder; line/col 1-based. */
 export type OpenInEditorBody = { worktreePath: string; path?: string; line?: number; col?: number; editor?: EditorId };
-
-// A `jarvis.action` ui command: one action from the server, run by this
-// window's action engine. Mirrors the server's ui command args.
-export type JarvisCardKind = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'shell' | 'run' | 'browser';
-/** A tab an action opened or names: `tab` is its session name ("claude-1"), `worktree` the
- * worktree's name, `worktreePath` its exact path (older refs lack it). */
-export type TabCardRef = { kind: JarvisCardKind; worktree: string; worktreePath?: string; tab: string; label?: string; url?: string };
-/** The ui command the server sends this window: one action, in model args. */
-export const JARVIS_UI_OP = 'jarvis.action';
-/** `scope`: the Focus's member worktree paths; a step outside them is refused. `focusId`: the
- * action's Focus, which may not be the one the window shows. */
-export type JarvisUiActionArgs = {
-  action: string; args: Record<string, unknown>; scope: string[]; focusId: string;
-  /** Set by the server only: the action acts on exactly the tab at
-   * target.worktreePath named target.tab, never a lookup. */
-  target?: TabCardRef;
-};
-/** The ack's `result` for JARVIS_UI_OP. `askId`: agent.ask's intercom message id. */
-export type JarvisUiActionResult = { ok: boolean; text: string; card?: TabCardRef; askId?: string };

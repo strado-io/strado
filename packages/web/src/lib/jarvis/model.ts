@@ -45,11 +45,6 @@ export type ModelContext = {
 /** One step as the server returns it: a registry action id and the model's args. */
 export type ModelStep = { action: string; args: unknown };
 
-/** POST /api/w/:ws/jarvis/plan. A plan is only ever previewed (planFromModel → chips); an answer is shown as plain text. */
-export type ModelPlanResponse =
-  | { kind: 'plan'; steps: ModelStep[]; model: string; ms: number }
-  | { kind: 'answer'; text: string; model: string; ms: number };
-
 // ---------- scrubbing ----------
 
 // C0/C1 controls, zero-width and bidi overrides: text that could hide or
@@ -81,11 +76,6 @@ export function sendable(text: string): Sendable {
 
 const worktreeName = (ctx: ParseContext, path: string): string =>
   scrub(worktreeLabel(ctx, path)) ?? scrub(path.split('/').filter(Boolean).pop()) ?? 'worktree';
-
-/** A tab's exact model-facing name in this context (what planFromModel resolves exactly), or null. */
-export function modelTabName(ctx: ParseContext, ref: TabRef): string | null {
-  return nameIndex(ctx).find((e) => e.info.worktreePath === ref.worktreePath && e.info.mode === ref.mode && e.info.sessionId === ref.sessionId)?.name ?? null;
-}
 
 /** Every tab's unique model-facing name: plain in the current worktree,
  * `<worktree>/<name>` elsewhere. Deterministic, so the same context always

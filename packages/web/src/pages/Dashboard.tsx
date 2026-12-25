@@ -52,7 +52,6 @@ import { UsagePage } from '../components/usage/UsagePage';
 import { useCodeReviews } from '../hooks/codeReviews';
 import { requestRunInShell } from '../lib/runInShell';
 import { worktreeLabel } from '../components/sidebar/labels';
-import { FocusJarvisProvider } from '../components/focusJarvis/FocusJarvisHost';
 
 type State = {
   repos: RepoConfig[];
@@ -1077,8 +1076,6 @@ export function Dashboard(props: {
   return (
     <UiControlProvider wsId={wsId} openWorktree={openWorktreeForAgent}>
     <RendererOverlayContext.Provider value={overlays.report}>
-    <FocusJarvisProvider wsId={wsId} focus={focusApi.active ?? null} focuses={focusApi.focuses} worktrees={state.worktrees} repos={state.repos}
-      workspaces={allWorkspaces} stations={stations} lastActedOn={jarvisLastActed}>
     <div className="flex h-screen overflow-hidden bg-zinc-950 text-zinc-200">
       {/* Settings is a modal over the app, which stays in view behind it. */}
       <div className="flex min-w-0 flex-1" aria-hidden={settingsSection ? true : undefined}>
@@ -1331,7 +1328,6 @@ export function Dashboard(props: {
 
       {jarvisRun && <JarvisToast wsId={wsId} run={jarvisRun} onDone={() => setJarvisRun(null)} />}
     </div>
-    </FocusJarvisProvider>
     </RendererOverlayContext.Provider>
     </UiControlProvider>
   );
