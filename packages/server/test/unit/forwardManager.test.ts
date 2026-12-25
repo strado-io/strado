@@ -114,10 +114,10 @@ describe('createForwardManager', () => {
     // that silently refuses connections.
     const m = build({ autoPort: 54321 });
     await m.open('r', 3000);
-    expect(m.get('r', 3000)).toBeDefined();
+    expect(m.list('r')).toHaveLength(1);
     spawned[0]!.exit(0);
     await new Promise((r) => setTimeout(r, 0));
-    expect(m.get('r', 3000)).toBeUndefined();
+    expect(m.list('r')).toEqual([]);
   });
 
   it('a dead child\'s exit does not evict its replacement', async () => {
@@ -131,7 +131,7 @@ describe('createForwardManager', () => {
     expect(spawned.length).toBe(2);
     first.emit('exit', 0); // late duplicate from the already-dead child
     await new Promise((r) => setTimeout(r, 0));
-    expect(m.get('r', 3000)).toBeDefined();
+    expect(m.list('r')).toHaveLength(1);
   });
 
   it('close terminates the child and forgets the mapping', async () => {

@@ -10,7 +10,6 @@ export type WorkspaceStores = { repos: RepoConfigStore; state: StateStore; focus
 export type WorkspaceStoreRegistry = {
   get(wsId: string): Promise<WorkspaceStores>;
   evict(wsId: string): void;
-  rootDir: string;
   workspaceDir(wsId: string): string;
 };
 
@@ -25,7 +24,6 @@ export function createWorkspaceStoreRegistry(
   }
 
   return {
-    rootDir,
     workspaceDir,
     get(wsId) {
       const hit = cache.get(wsId);

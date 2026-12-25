@@ -27,7 +27,6 @@ export type ToolInstaller = {
   /** Starts an install; returns false when one is already running for this id. */
   start(id: string): boolean;
   cancel(id: string): void;
-  isRunning(id: string): boolean;
 };
 
 export function createToolInstaller(bus: EventBus): ToolInstaller {
@@ -36,7 +35,6 @@ export function createToolInstaller(bus: EventBus): ToolInstaller {
   const emit = (evt: InstallEvent) => bus.emit(INSTALL_CHANNEL, evt);
 
   return {
-    isRunning: (id) => running.has(id),
     cancel(id) {
       running.get(id)?.kill();
     },
