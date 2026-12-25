@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { StrictMode } from 'react';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { NewWorktreeDialog } from './NewWorktreeDialog';
 import { publishTickets } from '../hooks/tickets';
@@ -323,6 +324,25 @@ describe('NewWorktreeDialog', () => {
       expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
       expect(onDone).not.toHaveBeenCalled();
     });
+  });
+
+  it('Escape closes it, but not while the worktree is being created', async () => {
+    const onCancel = vi.fn();
+    render(<NewWorktreeDialog repos={repos} worktrees={[]} onCancel={onCancel} onSubmit={async () => ({ jobId: 'job-1' })} />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText(/title/i), { target: { value: 'Thing' } });
+    fireEvent.click(screen.getByRole('button', { name: /create/i }));
+    await vi.waitFor(() => expect(jobHandler).not.toBeNull());
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads tickets under StrictMode (the dev build)', async () => {
+    publishTickets({ configured: ['jira'] });
+    render(<StrictMode><NewWorktreeDialog repos={repos} worktrees={[]} onCancel={() => {}} onSubmit={vi.fn()} /></StrictMode>);
+    fireEvent.click(screen.getByRole('button', { name: 'Add ticket' }));
+    expect(await screen.findByText(/No open tickets found/)).toBeInTheDocument();
   });
 
   it('starts with the ticket it was given', () => {

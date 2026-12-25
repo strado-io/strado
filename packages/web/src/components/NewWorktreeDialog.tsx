@@ -141,19 +141,16 @@ export function NewWorktreeDialog({
   const [ticketsLoaded, setTicketsLoaded] = useState(false);
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const ticketPickerRef = useRef<HTMLDivElement>(null);
-  const mountedRef = useRef(true);
-
-  useEffect(() => () => { mountedRef.current = false; }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (ticketPickerOpen) setTicketPickerOpen(false);
-      else onCancel();
+      else if (!creating) onCancel();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel, ticketPickerOpen]);
+  }, [onCancel, ticketPickerOpen, creating]);
 
   // Keep ticket discovery completely on demand. Opening this dialog should be
   // instant and should not contact Jira/Linear until the user asks for tickets.
@@ -163,11 +160,10 @@ export function NewWorktreeDialog({
     setTicketsLoading(true);
     Promise.all(configured.map((p) => api.tickets.myIssues(p).catch(() => [])))
       .then((lists) => {
-        if (!mountedRef.current) return;
         setMyIssues(lists.flat());
         setTicketsLoaded(true);
       })
-      .finally(() => { if (mountedRef.current) setTicketsLoading(false); });
+      .finally(() => setTicketsLoading(false));
   }, [configured, ticketPickerOpen, ticketsLoaded]);
 
   useOutsideClick(ticketPickerRef, ticketPickerOpen, () => setTicketPickerOpen(false));

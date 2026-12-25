@@ -36,12 +36,12 @@ export function WorktreeSettingsDialog({
   repo: RepoConfig | null;
   worktrees: Worktree[];
   onSave: (patch: WorktreeSettingsPatch) => Promise<void> | void;
-  onLink: (source: string) => void;
-  onUnlink: () => void;
-  onRelink: (source: string) => void;
-  onAdopt: (ticketId: string, title: string) => void;
+  onLink: (source: string) => Promise<void> | void;
+  onUnlink: () => Promise<void> | void;
+  onRelink: (source: string) => Promise<void> | void;
+  onAdopt: (ticketId: string, title: string) => Promise<void> | void;
   onDelete: () => void;
-  onResetTime: () => void;
+  onResetTime: () => Promise<void> | void;
   onClose: () => void;
 }) {
   const meta = worktree.meta;
@@ -128,6 +128,20 @@ export function WorktreeSettingsDialog({
     }
   };
 
+  /** A maintenance action: the caller closes the dialog when it worked. */
+  const run = async (action: () => Promise<void> | void) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (actionError) {
+      setError((actionError as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -201,7 +215,7 @@ export function WorktreeSettingsDialog({
               <div className="mt-4 flex justify-end">
                 <button
                   type="button"
-                  onClick={() => onAdopt(adoptTicket.trim(), adoptTitle.trim())}
+                  onClick={() => void run(() => onAdopt(adoptTicket.trim(), adoptTitle.trim()))}
                   disabled={!adoptTicket.trim()}
                   className="rounded-md bg-zinc-100 px-3.5 py-2 text-xs font-medium text-zinc-950 hover:bg-white disabled:opacity-40"
                 >
@@ -329,7 +343,7 @@ export function WorktreeSettingsDialog({
                             )))}
                             placeholder="KEY"
                             aria-label={`Env key ${index + 1}`}
-                            className={`${inputCls} w-2/5 font-mono uppercase`}
+                            className={`${inputCls} w-2/5 font-mono`}
                           />
                           <input
                             value={row.value}
@@ -375,7 +389,7 @@ export function WorktreeSettingsDialog({
                     <div className="flex shrink-0 flex-wrap justify-end gap-1">
                       {nodeProject && nodeModulesStatus === 'symlink' && (
                         <>
-                          <button type="button" className={ghostBtn} onClick={onUnlink}>Unlink node_modules</button>
+                          <button type="button" className={ghostBtn} onClick={() => void run(onUnlink)}>Unlink node_modules</button>
                           <button type="button" className={ghostBtn} onClick={() => setLinkMode('relink')}>Relink…</button>
                         </>
                       )}
@@ -386,7 +400,7 @@ export function WorktreeSettingsDialog({
                         <button type="button" className={ghostBtn} onClick={() => setLinkMode('link')}>Link node_modules…</button>
                       )}
                       {(worktree.activitySeconds ?? 0) > 0 && (
-                        <button type="button" className={ghostBtn} onClick={onResetTime}>Reset tracked time</button>
+                        <button type="button" className={ghostBtn} onClick={() => void run(onResetTime)}>Reset tracked time</button>
                       )}
                     </div>
                   </div>
@@ -406,10 +420,7 @@ export function WorktreeSettingsDialog({
                       </select>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (linkMode === 'relink') onRelink(linkSource);
-                          else onLink(linkSource);
-                        }}
+                        onClick={() => void run(() => (linkMode === 'relink' ? onRelink : onLink)(linkSource))}
                         disabled={!linkSource}
                         className="shrink-0 rounded-md bg-zinc-100 px-3 py-2 text-xs font-medium text-zinc-950 hover:bg-white disabled:opacity-40"
                       >

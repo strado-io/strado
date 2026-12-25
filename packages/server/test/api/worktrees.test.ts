@@ -294,6 +294,15 @@ describe('PATCH + adopt', () => {
     });
     expect(patch.statusCode).toBe(200);
     expect(patch.json().port).toBe(9300);
+
+    // The ticket is optional: clearing it is an edit like any other.
+    const cleared = await app.inject({
+      method: 'PATCH',
+      url: `/api/w/default/worktrees/${encoded}`,
+      payload: { ticketId: '' },
+    });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json().ticketId).toBe('');
   });
 
   it('PATCH with note auto-adopts an untracked worktree', async () => {

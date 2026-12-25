@@ -66,10 +66,12 @@ export function useJobSteps(jobId: string | null): JobProgress {
         const data = (evt.data ?? {}) as Record<string, unknown>;
         setResult('result' in data ? data.result : data);
         setDone(true);
+        window.clearInterval(timer);
         return;
       }
       const d = (evt.data ?? {}) as { message?: string; error?: string };
       setError(d.message || d.error || 'Job failed');
+      window.clearInterval(timer);
     });
     return () => {
       off();
