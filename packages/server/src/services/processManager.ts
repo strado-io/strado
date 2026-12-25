@@ -234,10 +234,10 @@ export function createProcessManager(
 
   // The default run is the worktree's `process` (as ever); any other is a
   // `run`, so it can never overwrite the default's state in a client.
-  function emitProcess(entry: Entry, extra: Record<string, unknown> = {}) {
+  function emitProcess(entry: Entry) {
     bus.emit('worktrees', {
       type: 'worktree.updated',
-      data: { path: entry.worktree, ...extra, [entry.primary ? 'process' : 'run']: { ...entry.info } },
+      data: { path: entry.worktree, [entry.primary ? 'process' : 'run']: { ...entry.info } },
     });
   }
 
