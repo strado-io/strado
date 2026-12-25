@@ -8,6 +8,7 @@ import { readLicense } from './licenseFile.js';
 const TIMEOUT_MS = 10_000;
 
 export type CloudApi = {
+  apiUrl: string;
   /** The account token, or a 400 the UI can render as "sign in first". */
   token(): Promise<string>;
   cloud<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T>;
@@ -58,5 +59,5 @@ export function createCloudApi(): CloudApi {
     }
   }
 
-  return { token, cloud };
+  return { apiUrl, token, cloud };
 }

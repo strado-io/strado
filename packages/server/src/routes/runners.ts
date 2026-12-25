@@ -8,7 +8,7 @@ import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../errors.js';
 import { createCloudApi } from '../services/cloudApi.js';
-import { createRunnerFetch, runnerErrorMessage, type RunnerFetch } from '../services/runnerFetch.js';
+import { createRunnerFetch, type RunnerFetch } from '../services/runnerFetch.js';
 import { createForwardManager } from '../services/forwardManager.js';
 import { backfillCloneUrls } from '../services/repoBackfill.js';
 import { resolveSshAlias } from '../services/gitProviders.js';
@@ -102,13 +102,8 @@ export function runnerSessionPath(o: {
   return o.id && o.id !== '1' ? `${base}?id=${encodeURIComponent(o.id)}` : base;
 }
 
-// Re-exported for compatibility: this used to live here, now in the shared
-// runnerFetch service alongside the function that calls it.
-export { runnerErrorMessage };
-
 export async function registerRunnerRoutes(app: FastifyInstance): Promise<RunnerFetch> {
-  const apiUrl = (process.env.STRADO_LICENSE_API ?? 'https://api.strado.io').replace(/\/$/, '');
-  const { token, cloud } = createCloudApi();
+  const { apiUrl, token, cloud } = createCloudApi();
 
   app.get('/api/runners', async () => {
     const t = await token();
@@ -157,6 +152,12 @@ export async function registerRunnerRoutes(app: FastifyInstance): Promise<Runner
   });
 
   const runner = createRunnerFetch({ cloud, token, timeoutMs: TIMEOUT_MS });
+
+  /** Follow a job on a runner to its end; its result. */
+  const followJob = async (runnerId: string, jobId: string, onEvent: (evt: RemoteJobEvent) => void) => {
+    const { httpBase, ticket } = await runner.credential(runnerId);
+    return followRemoteJob(`${httpBase}/events/jobs/${encodeURIComponent(jobId)}?ticket=${ticket}`, onEvent);
+  };
 
   // ── Port forwarding ─────────────────────────────────────────────
   //
@@ -239,15 +240,6 @@ export async function registerRunnerRoutes(app: FastifyInstance): Promise<Runner
     const { path } = RpcQuery.parse(req.query);
     assertRpcPath(path);
     return runner.fetch<unknown>(id, path);
-  });
-
-  app.post('/api/runners/:id/rpc', async (req) => {
-    const { id } = RunnerParams.parse(req.params);
-    const { path } = RpcQuery.parse(req.query);
-    assertRpcPath(path);
-    // Longer than a read: this carries repo clones and worktree creation, which
-    // do real work on the far side.
-    return runner.fetch<unknown>(id, path, { method: 'POST', body: req.body, timeoutMs: 60_000 });
   });
 
   // Agent logins are sent by a host's Connect (routes/connections.ts), the only
@@ -419,18 +411,14 @@ export async function registerRunnerRoutes(app: FastifyInstance): Promise<Runner
         `/api/w/${encodeURIComponent(body.remoteWsId)}/worktrees/${encodeURIComponent(body.path)}${qs ? `?${qs}` : ''}`,
         { method: 'DELETE' },
       );
-      const { httpBase, ticket } = await runner.credential(body.runnerId);
-      await followRemoteJob(
-        `${httpBase}/events/jobs/${encodeURIComponent(jobId)}?ticket=${ticket}`,
-        (evt) => {
-          if (evt.type === 'progress') {
-            if (evt.step && ['stop', 'unlink', 'remove'].includes(evt.step)) step(evt.step);
-            else if (evt.message) step.detail(evt.message);
-          } else if (evt.type === 'error' && evt.step && ['stop', 'unlink', 'remove'].includes(evt.step)) {
-            step(evt.step);
-          }
-        },
-      );
+      await followJob(body.runnerId, jobId, (evt) => {
+        if (evt.type === 'progress') {
+          if (evt.step && ['stop', 'unlink', 'remove'].includes(evt.step)) step(evt.step);
+          else if (evt.message) step.detail(evt.message);
+        } else if (evt.type === 'error' && evt.step && ['stop', 'unlink', 'remove'].includes(evt.step)) {
+          step(evt.step);
+        }
+      });
       return { runnerId: body.runnerId, path: body.path };
     });
 
@@ -625,12 +613,8 @@ export async function registerRunnerRoutes(app: FastifyInstance): Promise<Runner
       );
 
       step('worktree');
-      const { httpBase, ticket } = await runner.credential(body.runnerId);
       // Follow the runner's own job so its steps appear in the same list.
-      const made = await followRemoteJob(
-        `${httpBase}/events/jobs/${encodeURIComponent(jobId)}?ticket=${ticket}`,
-        forwardRemoteSteps(step, 'worktree'),
-      );
+      const made = await followJob(body.runnerId, jobId, forwardRemoteSteps(step, 'worktree'));
 
       // An old runner that sends no step ids never advanced us past 'worktree';
       // close the plan out here. A sandboxed runner ended on its own last step.
@@ -684,11 +668,7 @@ export async function registerRunnerRoutes(app: FastifyInstance): Promise<Runner
         `/api/w/${encodeURIComponent(body.remoteWsId)}/worktrees/${encodeURIComponent(body.path)}/sandbox`,
         { method: 'POST', body: Object.keys(sandboxEnv).length ? { sandboxEnv } : {} },
       );
-      const { httpBase, ticket } = await runner.credential(body.runnerId);
-      await followRemoteJob(
-        `${httpBase}/events/jobs/${encodeURIComponent(jobId)}?ticket=${ticket}`,
-        forwardRemoteSteps(step, 'sandbox-detect'),
-      );
+      await followJob(body.runnerId, jobId, forwardRemoteSteps(step, 'sandbox-detect'));
       return { runnerId: body.runnerId, path: body.path };
     });
 

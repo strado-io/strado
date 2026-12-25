@@ -4,10 +4,9 @@
 // nested there instead — the same rows must never appear twice across
 // spaces), and returned unmatched only when no workspace has the repo.
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildApp, buildDeps } from '../app.js';
+import { describe, expect, it, vi } from 'vitest';
+import { useLicensedApp } from './licensedApp.fixture.js';
 import type { RunCommand } from '../repoConfig.js';
 
 // `ssh -G` on the test box knows no aliases; give it one so the create flow can
@@ -20,53 +19,14 @@ vi.mock('../services/gitProviders.js', async (importOriginal) => {
   };
 });
 
-let tmp: string;
-let home: string;
-let prevHome: string | undefined;
-let prevInprocPty: string | undefined;
-let app: Awaited<ReturnType<typeof buildApp>>;
-
+const t = useLicensedApp();
 const RUNNER_HTTP_BASE = 'https://fake-runner.test';
-
-beforeEach(async () => {
-  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'runners-remote-route-')));
-  home = path.join(tmp, 'strado-home');
-  await fs.mkdir(home, { recursive: true });
-  // token() reads ~/.strado/license.json straight off disk — no network — so a
-  // well-formed license here is enough to get past it without mocking fetch.
-  await fs.writeFile(
-    path.join(home, 'license.json'),
-    JSON.stringify({
-      token: 'a'.repeat(64),
-      name: 'Test User',
-      deviceId: 'device-1234',
-      email: 'test@example.com',
-    }),
-  );
-  prevHome = process.env.STRADO_HOME;
-  prevInprocPty = process.env.STRADO_INPROC_PTY;
-  process.env.STRADO_HOME = home;
-  process.env.STRADO_INPROC_PTY = '1';
-
-  const deps = await buildDeps({ configDir: path.join(tmp, 'config'), homeStateDir: path.join(tmp, 'state') });
-  app = await buildApp(deps);
-});
-
-afterEach(async () => {
-  await app.close();
-  if (prevHome === undefined) delete process.env.STRADO_HOME;
-  else process.env.STRADO_HOME = prevHome;
-  if (prevInprocPty === undefined) delete process.env.STRADO_INPROC_PTY;
-  else process.env.STRADO_INPROC_PTY = prevInprocPty;
-  vi.unstubAllGlobals();
-  await fs.rm(tmp, { recursive: true, force: true });
-});
 
 function repoConfig(id: string, cloneUrl: string | null) {
   return {
     id,
     name: id,
-    path: path.join(tmp, 'repos', id),
+    path: path.join(t.tmp, 'repos', id),
     cloneUrl,
     projectSubdir: null,
     startCommand: 'npm run dev',
@@ -125,7 +85,7 @@ function stubRunnerApis(o: {
 
 describe('GET /api/w/:ws/remote-worktrees', () => {
   it('hides the runner repository root and returns only real worktrees', async () => {
-    const stores = await app.deps.registry.get('default');
+    const stores = await t.app.deps.registry.get('default');
     await stores.repos.add(repoConfig('r-local', 'https://github.com/o/local.git'));
     stubRunnerApis({
       repos: [{ id: 'local', path: '/home/strado/repos/local', cloneUrl: 'https://github.com/o/local.git' }],
@@ -135,7 +95,7 @@ describe('GET /api/w/:ws/remote-worktrees', () => {
       ],
     });
 
-    const res = await app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
+    const res = await t.app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as { worktrees: { path: string }[] };
@@ -147,14 +107,14 @@ describe('GET /api/w/:ws/remote-worktrees', () => {
   });
 
   it('keeps a worktree matched in the asked-about workspace, with its repo name', async () => {
-    const stores = await app.deps.registry.get('default');
+    const stores = await t.app.deps.registry.get('default');
     await stores.repos.add(repoConfig('r-local', 'https://github.com/o/local.git'));
     stubRunnerApis({
       repos: [{ id: 'local', path: '/home/strado/local', cloneUrl: 'git@github.com:o/local.git' }],
       worktrees: [{ path: '/home/strado/local.worktrees/feat', repoId: 'local', branch: 'feat', head: 'abc' }],
     });
 
-    const res = await app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
+    const res = await t.app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as { worktrees: { localRepoId: string | null; remoteRepoName: string | null }[] };
@@ -163,18 +123,18 @@ describe('GET /api/w/:ws/remote-worktrees', () => {
   });
 
   it('omits a worktree whose repo lives in a DIFFERENT workspace — it shows nested there', async () => {
-    await app.deps.workspaces.add({
+    await t.app.deps.workspaces.add({
       id: 'other', name: 'Other', color: '#112233', icon: 'O',
       defaultPortBase: 9080, logDir: null,
     });
-    const other = await app.deps.registry.get('other');
+    const other = await t.app.deps.registry.get('other');
     await other.repos.add(repoConfig('r-site', 'https://github.com/o/site.git'));
     stubRunnerApis({
       repos: [{ id: 'site', path: '/home/strado/site', cloneUrl: 'https://github.com/o/site.git' }],
       worktrees: [{ path: '/home/strado/site.worktrees/feat', repoId: 'site', branch: 'feat', head: 'abc' }],
     });
 
-    const res = await app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
+    const res = await t.app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as { worktrees: unknown[] };
@@ -188,7 +148,7 @@ describe('GET /api/w/:ws/remote-worktrees', () => {
       worktrees: [{ path: '/home/strado/lone.worktrees/feat', repoId: 'lone', branch: 'feat', head: 'abc' }],
     });
 
-    const res = await app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
+    const res = await t.app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
 
     expect(res.statusCode).toBe(200);
     const body = res.json() as { worktrees: { localRepoId: string | null; remoteRepoName: string | null }[] };
@@ -202,7 +162,7 @@ describe('GET /api/w/:ws/remote-worktrees', () => {
       worktrees: [{ path: '/home/strado/bare-repo.worktrees/feat', repoId: 'bare', branch: 'feat', head: 'abc' }],
     });
 
-    const res = await app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
+    const res = await t.app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
 
     const body = res.json() as { worktrees: { localRepoId: string | null; remoteRepoName: string | null }[] };
     expect(body.worktrees).toHaveLength(1);
@@ -212,10 +172,10 @@ describe('GET /api/w/:ws/remote-worktrees', () => {
 
 describe('POST /api/w/:ws/remote-worktrees', () => {
   it('accepts a blank ticket and reports the actual missing-remote problem', async () => {
-    const stores = await app.deps.registry.get('default');
+    const stores = await t.app.deps.registry.get('default');
     await stores.repos.add(repoConfig('local-only', null));
 
-    const res = await app.inject({
+    const res = await t.app.inject({
       method: 'POST',
       url: '/api/w/default/remote-worktrees',
       payload: {
@@ -229,7 +189,6 @@ describe('POST /api/w/:ws/remote-worktrees', () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.json().error.message).toMatch(/has no git remote/i);
-    expect(res.json().error.message).not.toBe('invalid request body');
   });
 });
 
@@ -277,22 +236,22 @@ function stubCreateApis(o: { sandbox: boolean; events: string }) {
 }
 
 async function runCreate(cloneUrl = 'https://github.com/strado-io/strado.git', config: { runCommands?: RunCommand[] } = {}) {
-  const stores = await app.deps.registry.get('default');
+  const stores = await t.app.deps.registry.get('default');
   await stores.repos.add({ ...repoConfig('strado', cloneUrl), ...config });
   const frames: { message: string; step?: string; steps?: { id: string }[]; detail?: string }[] = [];
-  const res = await app.inject({
+  const res = await t.app.inject({
     method: 'POST',
     url: '/api/w/default/remote-worktrees',
     payload: { runnerId: 'runner-1', repoId: 'strado', ticketId: '', title: 'runner test', sourceBranch: 'main' },
   });
   expect(res.statusCode).toBe(200);
   const { jobId } = res.json() as { jobId: string };
-  const off = app.deps.bus.on(`job:${jobId}`, (evt: { type: string; data: unknown }) => {
+  const off = t.app.deps.bus.on(`job:${jobId}`, (evt: { type: string; data: unknown }) => {
     if (evt.type !== 'progress') return;
     const p = evt.data as { message: string; data?: { step?: string; steps?: { id: string }[]; detail?: string } };
     frames.push({ message: p.message, ...(p.data ?? {}) });
   });
-  const job = await app.deps.jobs.wait(jobId);
+  const job = await t.app.deps.jobs.wait(jobId);
   off();
   return { job, frames };
 }
@@ -340,7 +299,7 @@ describe('GET /api/w/:ws/remote-worktrees sandbox state', () => {
     { path: '/home/r/.strado/worktrees/r/FD-1', repoId: 'r', branch: 'FD-1', head: 'abc', ...(meta !== undefined ? { meta } : {}) },
   ];
   const stateOf = async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
+    const res = await t.app.inject({ method: 'GET', url: '/api/w/default/remote-worktrees' });
     expect(res.statusCode).toBe(200);
     return (res.json() as { worktrees: { sandbox?: string }[] }).worktrees[0]?.sandbox;
   };
@@ -373,7 +332,7 @@ describe('POST /api/w/:ws/remote-worktrees clone credentials', () => {
     expect((lastCloneBody.config as { runCommands?: unknown }).runCommands).toEqual(runCommands);
   });
   it("sends the HTTPS remote plus this machine's GitLab token for a GitLab SSH remote", async () => {
-    await fs.writeFile(path.join(home, 'gitlab.json'), JSON.stringify({ 'gitlab.example.test': { token: 'gl-tok' } }));
+    await fs.writeFile(path.join(t.home, 'gitlab.json'), JSON.stringify({ 'gitlab.example.test': { token: 'gl-tok' } }));
     stubCreateApis({ sandbox: false, events: doneOnly });
     const { job } = await runCreate('git@gitlab.example.test:acme/app.git');
     expect(job.status).toBe('done');
@@ -384,7 +343,7 @@ describe('POST /api/w/:ws/remote-worktrees clone credentials', () => {
     // The clone step de-aliases `github-personal` and finds the owner's token;
     // the worktree step on the runner fetches with the token in sandboxEnv (no
     // GitHub App for a personal account). Both must see the same host.
-    await fs.writeFile(path.join(home, 'github.json'), JSON.stringify({ 'github.com/mohan8git': { token: 'gh-tok' } }));
+    await fs.writeFile(path.join(t.home, 'github.json'), JSON.stringify({ 'github.com/mohan8git': { token: 'gh-tok' } }));
     stubCreateApis({ sandbox: true, events: doneOnly });
     const { job } = await runCreate('git@github-personal:mohan8git/app.git');
     expect(job.status).toBe('done');

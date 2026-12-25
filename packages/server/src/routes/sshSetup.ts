@@ -24,8 +24,7 @@ const JobParams = z.object({ jobId: z.string().min(1).max(64) });
 type RunnerRow = { runnerId: string; online: boolean };
 
 export async function registerSshSetupRoutes(app: FastifyInstance): Promise<void> {
-  const apiUrl = (process.env.STRADO_LICENSE_API ?? 'https://api.strado.io').replace(/\/$/, '');
-  const { token, cloud } = createCloudApi();
+  const { apiUrl, token, cloud } = createCloudApi();
   const runners = async () =>
     (await cloud<{ runners: RunnerRow[] }>(`/v1/runners?token=${encodeURIComponent(await token())}`)).runners;
 
