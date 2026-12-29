@@ -1,6 +1,6 @@
 {
   "name": "@strado/desktop",
-  "version": "0.1.88",
+  "version": "0.1.89",
   "private": true,
   "description": "Electron shell for Strado",
   "main": "main.cjs",
