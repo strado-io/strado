@@ -26,7 +26,8 @@ describe('installClaudeHooks', () => {
   it('creates settings.local.json with the four status hooks and mission control\'s', async () => {
     await installClaudeHooks(tmp);
     const s = await readSettings();
-    expect(Object.keys(s.hooks).sort()).toEqual(['Notification', 'PermissionRequest', 'PreToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit']);
+    expect(Object.keys(s.hooks).sort()).toEqual(['Notification', 'PermissionRequest', 'PreToolUse', 'SessionStart', 'Stop', 'SubagentStop', 'UserPromptSubmit']);
+    expect(s.hooks.SubagentStop).toEqual([{ hooks: [s.hooks.Stop[1].hooks[0]] }]);
     // Mission control: approvals wait for the box (Claude's dialog shows meanwhile); the live line runs in the background.
     expect(s.hooks.PermissionRequest).toEqual([{ hooks: [{ type: 'command', command: expect.stringContaining('claude-agent-hook.mjs" permission'), timeout: 600 }] }]);
     expect(s.hooks.PreToolUse).toEqual([{ hooks: [{ type: 'command', command: expect.stringContaining('claude-agent-hook.mjs" tool'), async: true }] }]);
