@@ -5,6 +5,7 @@
 // A Claude Code PermissionRequest hook runs alongside the TUI's own dialog
 // (verified against a real session): it marks the agent as needing you, and
 // when the tab answers Claude cancels the hook, which closes the request here.
+// Claude Code 2.1.358 leaves the hook running: there the asker going on closes it.
 
 export type ApprovalKind = 'command' | 'file-change' | 'file-read' | 'web' | 'tool';
 export type Approval = { id: string; kind: ApprovalKind; title: string; detail: string; createdAt: number };
@@ -14,7 +15,11 @@ export type AgentActivity = { activity: Line | null; lastResult: Line | null };
 /** How long a request is held open for (Claude's hook default is 600s). */
 export const APPROVAL_WAIT_MS = 590_000;
 
-type Pending = Approval & { scopeId: string; agentId: string };
+/** `by`: the helper that asks; null for the agent itself. */
+type Pending = Approval & { scopeId: string; agentId: string; by: string | null; settle: () => void };
+
+/** Tools called together start at the same time, also while the first one asks. */
+export const TOGETHER_MS = 1_000;
 
 export function createAgentControl(opts: {
   /** Something about this agent changed: the hub refetches its stations. */
@@ -35,7 +40,7 @@ export function createAgentControl(opts: {
      * answered (the hook was cancelled → `signal` aborts), the wait ran out,
      * or the agent left.
      */
-    request(scopeId: string, agentId: string, ask: { kind: ApprovalKind; title: string; detail: string }, signal?: AbortSignal): Promise<void> {
+    request(scopeId: string, agentId: string, ask: { kind: ApprovalKind; title: string; detail: string; by?: string }, signal?: AbortSignal): Promise<void> {
       const id = `ap_${now().toString(36)}_${(++seq).toString(36)}`;
       return new Promise<void>((resolve) => {
         let timer: ReturnType<typeof setTimeout> | null = null;
@@ -47,13 +52,19 @@ export function createAgentControl(opts: {
           opts.onChange(scopeId, agentId);
           resolve();
         };
-        pending.set(id, { id, scopeId, agentId, createdAt: now(), ...ask });
+        pending.set(id, { id, scopeId, agentId, createdAt: now(), ...ask, by: ask.by ?? null, settle });
         if (signal?.aborted) { settle(); return; }
         signal?.addEventListener('abort', settle);
         timer = setTimeout(settle, waitMs);
         timer.unref?.();
         opts.onChange(scopeId, agentId);
       });
+    },
+
+    /** Whoever asked goes on (`by`: a helper): what it asked before was answered in its tab. */
+    wentOn(scopeId: string, agentId: string, by: string | null = null, ended = false): void {
+      const before = ended ? Infinity : now() - TOGETHER_MS;
+      for (const p of [...pending.values()]) if (p.scopeId === scopeId && p.agentId === agentId && p.by === by && p.createdAt <= before) p.settle();
     },
 
     /** Open requests of one agent, oldest first. */

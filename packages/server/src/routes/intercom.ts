@@ -261,7 +261,7 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     const closed = new AbortController();
     reply.raw.on('close', () => { if (!reply.raw.writableFinished) closed.abort(); });
     const askedAt = Date.now();
-    await app.deps.agentControl.request(ex.scopeId, ex.agentId, { kind: ask.kind, title: ask.title, detail: ask.detail }, closed.signal);
+    await app.deps.agentControl.request(ex.scopeId, ex.agentId, { kind: ask.kind, title: ask.title, detail: ask.detail, by: b.helper }, closed.signal);
     // Answered in the tab (Claude cancels the hook) → it works again.
     // Nobody answered before the wait ran out → its dialog is still up.
     if (Date.now() - askedAt < APPROVAL_WAIT_MS - 5_000) resumeClaude(app, ex);
@@ -274,10 +274,15 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     const b = ActivityHookBody.parse(req.body);
     if (b.phase === 'tool') {
       const { line } = describeTool(b.tool_name, b.tool_input, parseSessionKey(ex.key).path, hideSecrets);
+      app.deps.agentControl.wentOn(ex.scopeId, ex.agentId, b.helper ?? null);
       app.deps.agentControl.toolStarted(ex.scopeId, ex.agentId, line);
       resumeClaude(app, ex);
+    } else if (b.helper) {
+      // A helper (subagent) ended, not the turn.
+      app.deps.agentControl.wentOn(ex.scopeId, ex.agentId, b.helper, true);
     } else {
       const text = b.message?.trim() ? hideSecrets(b.message.trim()).slice(0, LAST_RESULT_MAX) : null;
+      app.deps.agentControl.wentOn(ex.scopeId, ex.agentId, null, true);
       app.deps.agentControl.turnEnded(ex.scopeId, ex.agentId, text);
     }
     return { ok: true };
@@ -296,10 +301,12 @@ function resumeClaude(app: FastifyInstance, ex: { key: string; scopeId: string; 
 }
 
 const LAST_RESULT_MAX = 300;
-const PermissionHookBody = z.object({ tool_name: z.string().min(1).max(200), tool_input: z.unknown().optional() });
+/** The helper (subagent) it is about; left out for the agent itself. */
+const Helper = z.string().min(1).max(200).optional();
+const PermissionHookBody = z.object({ tool_name: z.string().min(1).max(200), tool_input: z.unknown().optional(), helper: Helper });
 const ActivityHookBody = z.discriminatedUnion('phase', [
-  z.object({ phase: z.literal('tool'), tool_name: z.string().min(1).max(200), tool_input: z.unknown().optional() }),
-  z.object({ phase: z.literal('stop'), message: z.string().max(64 * 1024).nullable().optional() }),
+  z.object({ phase: z.literal('tool'), tool_name: z.string().min(1).max(200), tool_input: z.unknown().optional(), helper: Helper }),
+  z.object({ phase: z.literal('stop'), message: z.string().max(64 * 1024).nullable().optional(), helper: Helper }),
 ]);
 
 /** Workspace-scoped, read-only UI view. No token, like every other /api/w route. */
