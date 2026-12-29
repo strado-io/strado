@@ -87,6 +87,7 @@ function desiredHooks(): Record<string, HookSpec[]> {
   for (const [event, status] of Object.entries(HOOK_EVENTS)) out[event] = [{ type: 'command', command: claudeHookCommand(status) }];
   out.PermissionRequest = [{ type: 'command', command: claudeAgentHookCommand('permission'), timeout: 600 }];
   out.PreToolUse = [{ type: 'command', command: claudeAgentHookCommand('tool'), async: true }];
+  out.SubagentStop = [{ type: 'command', command: claudeAgentHookCommand('stop'), async: true }];
   out.Stop!.push({ type: 'command', command: claudeAgentHookCommand('stop'), async: true });
   return out;
 }

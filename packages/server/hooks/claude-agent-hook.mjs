@@ -2,10 +2,12 @@
 // Claude Code hook for Strado's mission control. Usage:
 //   node claude-agent-hook.mjs permission <port>   (PermissionRequest)
 //   node claude-agent-hook.mjs tool <port>         (PreToolUse, async)
-//   node claude-agent-hook.mjs stop <port>         (Stop, async)
+//   node claude-agent-hook.mjs stop <port>         (Stop and SubagentStop, async)
 //
 // permission: tells the server the agent needs you, and holds that open while
-// the TUI shows its own dialog. Answering there makes Claude cancel this hook.
+// the TUI shows its own dialog. Answering there makes Claude cancel this hook
+// (2.1.358 doesn't: there the next tool or the turn's end tells the server).
+// A helper's is not held: Claude shows a background one's dialog only after this hook.
 // Nothing is ever printed: the decision is the dialog's.
 // tool/stop: report the live tool line and the turn's final words.
 // No agent token (a session not under Strado) or no server: does nothing.
@@ -30,15 +32,17 @@ async function main() {
   const mode = process.argv[2];
   const payload = await readStdinPayload(2000);
   if (!payload) return;
+  // Set for a helper (subagent): what it asked is answered when it goes on, not when another does.
+  const helper = typeof payload.agent_id === 'string' && payload.agent_id ? payload.agent_id : undefined;
   if (mode === 'permission') {
     if (typeof payload.tool_name !== 'string') return;
-    await post('/api/intercom/hook/permission', { tool_name: payload.tool_name, tool_input: payload.tool_input }, PERMISSION_WAIT_MS);
+    await post('/api/intercom/hook/permission', { tool_name: payload.tool_name, tool_input: payload.tool_input, helper }, PERMISSION_WAIT_MS);
   } else if (mode === 'tool') {
     if (typeof payload.tool_name !== 'string') return;
-    await post('/api/intercom/hook/activity', { phase: 'tool', tool_name: payload.tool_name, tool_input: payload.tool_input }, 1500);
+    await post('/api/intercom/hook/activity', { phase: 'tool', tool_name: payload.tool_name, tool_input: payload.tool_input, helper }, 1500);
   } else if (mode === 'stop') {
     const message = typeof payload.last_assistant_message === 'string' ? payload.last_assistant_message : null;
-    await post('/api/intercom/hook/activity', { phase: 'stop', message }, 1500);
+    await post('/api/intercom/hook/activity', { phase: 'stop', message, helper }, 1500);
   }
 }
 
