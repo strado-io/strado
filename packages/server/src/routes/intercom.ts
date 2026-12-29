@@ -255,13 +255,19 @@ export async function registerIntercomRoutes(app: FastifyInstance): Promise<void
     const ex = requireAgent(app, req);
     const b = PermissionHookBody.parse(req.body);
     const ask = describeTool(b.tool_name, b.tool_input, parseSessionKey(ex.key).path, hideSecrets);
+    if (b.helper) {
+      // Claude shows a background helper's dialog only after the hook returned: don't hold it.
+      // The helper going on, or its end, closes the request.
+      void app.deps.agentControl.request(ex.scopeId, ex.agentId, { kind: ask.kind, title: ask.title, detail: ask.detail, by: b.helper });
+      return { ok: true };
+    }
     // The hook went away: Claude cancelled it (the tab's
     // dialog was answered) or it timed out. The request body's own 'close'
     // fires once it is read, so watch the response instead.
     const closed = new AbortController();
     reply.raw.on('close', () => { if (!reply.raw.writableFinished) closed.abort(); });
     const askedAt = Date.now();
-    await app.deps.agentControl.request(ex.scopeId, ex.agentId, { kind: ask.kind, title: ask.title, detail: ask.detail, by: b.helper }, closed.signal);
+    await app.deps.agentControl.request(ex.scopeId, ex.agentId, { kind: ask.kind, title: ask.title, detail: ask.detail }, closed.signal);
     // Answered in the tab (Claude cancels the hook) → it works again.
     // Nobody answered before the wait ran out → its dialog is still up.
     if (Date.now() - askedAt < APPROVAL_WAIT_MS - 5_000) resumeClaude(app, ex);

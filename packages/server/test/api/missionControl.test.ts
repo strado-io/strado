@@ -75,15 +75,28 @@ describe('mission control: permission requests waiting in the tab', () => {
     await first;
     await holding(0);
     expect(app.deps.claudeStatus.sessions(repo)['1']).toBe('working');
-    const helpers = ask('h2');
-    await holding(1);
-    await did({ phase: 'stop', message: 'found it', helper: 'h2' });
-    await helpers;
-    await holding(0);
     const last = ask();
     await holding(1);
     await did({ phase: 'stop', message: 'done' });
     await last;
+    await holding(0);
+  });
+
+  it('a helper’s request does not hold its hook, and is open until the helper goes on or ends', async () => {
+    const ask = () => hook('/api/intercom/hook/permission', { tool_name: 'Bash', tool_input: { command: 'ls' }, helper: 'h1' });
+    const did = (body: object) => hook('/api/intercom/hook/activity', body);
+    expect((await ask()).status).toBe(200);
+    await holding(1);
+    await new Promise((r) => setTimeout(r, 1_050));
+    await did({ phase: 'tool', tool_name: 'Read' });
+    await did({ phase: 'stop', message: 'started it' });
+    await did({ phase: 'stop', message: 'x', helper: 'h2' });
+    await holding(1);
+    await did({ phase: 'tool', tool_name: 'Read', helper: 'h1' });
+    await holding(0);
+    await ask();
+    await holding(1);
+    await did({ phase: 'stop', message: 'found it', helper: 'h1' });
     await holding(0);
   });
 

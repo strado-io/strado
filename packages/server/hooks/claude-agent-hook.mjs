@@ -7,6 +7,7 @@
 // permission: tells the server the agent needs you, and holds that open while
 // the TUI shows its own dialog. Answering there makes Claude cancel this hook
 // (2.1.358 doesn't: there the next tool or the turn's end tells the server).
+// A helper's is not held: Claude shows a background one's dialog only after this hook.
 // Nothing is ever printed: the decision is the dialog's.
 // tool/stop: report the live tool line and the turn's final words.
 // No agent token (a session not under Strado) or no server: does nothing.
